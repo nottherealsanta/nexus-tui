@@ -59,7 +59,7 @@ fn screenshot(app: &mut nexus_tui::app::App, name: &str) {
 }
 
 #[test]
-fn shared_skill_boundary_picker_and_nested_details() {
+fn shared_skill_boundary_list_and_inline_details() {
     for count in [12, 13] {
         let mut app = setup(count);
         let (_, rows) = draw(&mut app, 170, 50);
@@ -67,23 +67,22 @@ fn shared_skill_boundary_picker_and_nested_details() {
         assert_eq!(shown.contains("accessibility"), count == 12, "{shown}");
         screenshot(&mut app, &format!("inline-{count}"));
         open_picker(&mut app);
-        let (buffer, rows) = draw(&mut app, 170, 50);
+        let (_, rows) = draw(&mut app, 170, 50);
         let y = rows
             .iter()
             .position(|row| row.contains("accessibility"))
             .unwrap();
-        let x = rows[y][..rows[y].find("accessibility").unwrap()]
-            .chars()
-            .count();
-        let top = (x as u16 - 1, y as u16 - 1);
-        assert_eq!(buffer[top].symbol(), " ", "cards must not have borders");
-        assert_eq!(
-            buffer[top].bg,
-            app.theme.role_style("skill_card_focus").bg.unwrap()
+        // The shared list row: switch, fold glyph, name; one cut-off description line below.
+        assert!(rows[y].contains("● ▸ accessibility"), "{}", rows[y]);
+        assert!(
+            rows[y + 1].contains("    Build accessible"),
+            "{}",
+            rows[y + 1]
         );
+        assert!(rows[y + 1].contains('…'), "{}", rows[y + 1]);
+        assert!(rows[y + 2].contains("● ▸ api-design"), "{}", rows[y + 2]);
         let shown = rows.join("\n");
-        assert!(shown.contains("Enabled"), "{shown}");
-        assert!(shown.contains("Build accessible"), "{shown}");
+        assert!(shown.contains("space toggle"), "{shown}");
         screenshot(&mut app, &format!("picker-{count}"));
         press(&mut app, &["space"]);
         assert!(app
@@ -118,6 +117,8 @@ fn shared_skill_boundary_picker_and_nested_details() {
         screenshot(&mut app, &format!("detail-{count}"));
         let (_, rows) = draw(&mut app, 170, 50);
         let mut shown = rows.join("\n");
+        // The details open under the entry itself, behind the rail.
+        assert!(shown.contains("▾ debugging"), "{shown}");
         press(&mut app, &["pagedown"]);
         screenshot(&mut app, &format!("detail-markdown-{count}"));
         shown.push_str(&draw(&mut app, 170, 50).1.join("\n"));
@@ -128,7 +129,8 @@ fn shared_skill_boundary_picker_and_nested_details() {
         for expected in scenario()["detail_expect"].as_array().unwrap() {
             assert!(shown.contains(expected.as_str().unwrap()), "{shown}");
         }
-        press(&mut app, &["pagedown", "esc"]);
+        // Enter again closes the details in place; Esc closes the list.
+        press(&mut app, &["enter"]);
         assert!(matches!(
             app.ui.overlay.as_ref().map(|o| &o.kind),
             Some(OverlayKind::ContextEntries {
@@ -158,8 +160,5 @@ fn inline_skill_name_opens_details_below_overflow_limit() {
         Some(OverlayKind::ContextEntries { open: Some(0), .. })
     ));
     press(&mut app, &["esc"]);
-    assert!(matches!(
-        app.ui.overlay.as_ref().map(|o| &o.kind),
-        Some(OverlayKind::ContextEntries { open: None, .. })
-    ));
+    assert!(app.ui.overlay.is_none());
 }

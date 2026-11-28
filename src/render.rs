@@ -9058,7 +9058,8 @@ fn draw_overlay(cx: &Cx, buf: &mut Buffer, area: Rect, o: &Overlay, hits: &mut H
             top,
             kind,
             selected,
-        } => draw_resources(cx, buf, area, *top, *kind, *selected, hits),
+            open,
+        } => draw_resources(cx, buf, area, *top, *kind, *selected, *open, hits),
         OverlayKind::Projects(o) => draw_projects_overview(cx, buf, area, o, hits),
         OverlayKind::WorktreeInfo(info) => draw_worktree_info(cx, buf, area, info, hits),
     }
@@ -10919,8 +10920,317 @@ fn draw_subagent_done(
     hint_row(cx, buf, &m, &hints);
 }
 
-/// Live kernels and background shells of the viewed session tree, newest
-/// state first. One line per fact, scrollable like an alert's full text.
+/// One entry of an entry list (Tools, Skills, MCP, kernels and shells): a name
+/// line, one description line cut to the width, and its details under it when
+/// it is open.
+struct ListEntry {
+    /// The switch column (`● `, `○ `, or blank when locked); `None` in lists
+    /// without switches.
+    marker: Option<&'static str>,
+    toggle: Option<Target>,
+    name: String,
+    meta: Vec<Span<'static>>,
+    description: String,
+    /// A right-aligned action on the name line, such as a shell's `[stop]`.
+    action: Option<(&'static str, Target)>,
+    target: Target,
+}
+
+#[allow(clippy::large_enum_variant)]
+enum ListBlock {
+    Heading(String),
+    Note(Span<'static>),
+    Entry(ListEntry),
+}
+
+/// One drawn row of an entry list: its entry and index, whether it is the
+/// entry's name line, and its spans.
+type ListRow<'a> = (
+    Option<&'a ListEntry>,
+    Option<usize>,
+    bool,
+    Vec<Span<'static>>,
+);
+
+/// Cells before an entry's name: the switch column, then the fold glyph.
+fn entry_indent(switches: bool) -> usize {
+    if switches {
+        4
+    } else {
+        2
+    }
+}
+
+/// The width of an open entry's details, which start under its name.
+fn entry_list_inner(area: Rect, switches: bool) -> usize {
+    (modal_box(area, MODAL_LARGE, 10).width.saturating_sub(4) as usize)
+        .saturating_sub(entry_indent(switches))
+        .max(1)
+}
+
+/// Rows of an open entry's details the list shows before the arrows scroll them.
+fn entry_page(area: Rect) -> usize {
+    (area.height as usize)
+        .clamp(10, 40)
+        .saturating_sub(10)
+        .max(1)
+}
+
+/// Verbatim text wrapped at `inner` cells.
+fn plain_rows(text: &str, inner: usize) -> Vec<Vec<Span<'static>>> {
+    text.lines()
+        .flat_map(|line| {
+            paint::wrap_ranges(line, inner.max(1))
+                .into_iter()
+                .map(|range| vec![Span::raw(line[range].to_owned())])
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+/// The shared list modal: the cursor entry is banded, Enter opens its details
+/// under it (`body`, scrolled by `top`), and the list scrolls to keep it in view.
+#[allow(clippy::too_many_arguments)]
+fn draw_entry_list(
+    cx: &Cx,
+    buf: &mut Buffer,
+    area: Rect,
+    title: &str,
+    blocks: &[ListBlock],
+    cursor: usize,
+    open: Option<usize>,
+    body: &[Vec<Span<'static>>],
+    top: usize,
+    hints: &[(&str, &str)],
+    hits: &mut HitMap,
+) {
+    let quiet = cx.st(MUTED, RAISED);
+    let section = quiet.add_modifier(Modifier::BOLD);
+    let room = modal_box(area, MODAL_LARGE, 10).width.saturating_sub(4) as usize;
+    let mut rows: Vec<ListRow> = Vec::new();
+    let (mut cursor_start, mut cursor_end) = (0, 0);
+    let mut index = 0;
+    let mut heading_at = None;
+    for block in blocks {
+        match block {
+            ListBlock::Heading(text) => {
+                if !rows.is_empty() {
+                    rows.push((None, None, false, Vec::new()));
+                }
+                heading_at = Some(rows.len());
+                rows.push((None, None, false, vec![Span::styled(text.clone(), section)]));
+            }
+            ListBlock::Note(span) => {
+                heading_at = None;
+                rows.push((None, None, false, vec![span.clone()]));
+            }
+            ListBlock::Entry(entry) => {
+                let i = index;
+                index += 1;
+                let start = rows.len();
+                let pad = entry.marker.map_or(0, width);
+                let mut line = Vec::new();
+                if let Some(marker) = entry.marker {
+                    line.push(Span::styled(marker, quiet));
+                }
+                line.push(Span::styled(
+                    format!("{} ", cx.t.fold(open == Some(i))),
+                    quiet,
+                ));
+                let name = cx.st(PRIMARY, RAISED);
+                line.push(Span::styled(
+                    entry.name.clone(),
+                    if i == cursor {
+                        name.add_modifier(Modifier::BOLD)
+                    } else {
+                        name
+                    },
+                ));
+                line.extend(entry.meta.iter().cloned());
+                rows.push((Some(entry), Some(i), true, line));
+                let description = entry
+                    .description
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                if !description.is_empty() {
+                    rows.push((
+                        Some(entry),
+                        Some(i),
+                        false,
+                        vec![Span::styled(
+                            format!(
+                                "{}{}",
+                                " ".repeat(pad + 2),
+                                truncate(&description, room.saturating_sub(pad + 2), cx.ell())
+                            ),
+                            quiet,
+                        )],
+                    ));
+                }
+                if open == Some(i) {
+                    let rail = format!("{}{} ", " ".repeat(pad), cx.t.structure("rail"));
+                    for row in body.iter().skip(top) {
+                        let mut spans = vec![Span::styled(rail.clone(), quiet)];
+                        spans.extend(row.iter().cloned());
+                        rows.push((None, None, false, spans));
+                    }
+                }
+                if i == cursor {
+                    // The first entry of a section brings its heading into view.
+                    cursor_start = heading_at.unwrap_or(start);
+                    cursor_end = rows.len();
+                }
+                heading_at = None;
+            }
+        }
+    }
+    if blocks.is_empty() {
+        rows.push((
+            None,
+            None,
+            false,
+            vec![Span::styled("Nothing here.", quiet)],
+        ));
+    }
+    let b = modal_box(area, MODAL_LARGE, (rows.len() + 6).clamp(10, 40) as u16);
+    let m = modal(cx, buf, area, b, title, hits);
+    let h = m.body.height as usize;
+    let first = cursor_end.saturating_sub(h).min(cursor_start);
+    let selected_bg = cx.st(PRIMARY, SELECTED).bg;
+    for (row, (entry, i, head, spans)) in rows.iter().skip(first).take(h).enumerate() {
+        let y = m.body.y + row as u16;
+        let Some(entry) = entry else {
+            draw_spans(cx, buf, m.x, y, spans, m.w);
+            continue;
+        };
+        let banded = *i == Some(cursor);
+        if banded {
+            band(cx, buf, &m, y, PRIMARY);
+        }
+        let action = entry.action.as_ref().filter(|_| *head);
+        let action_w = action.map_or(0, |(label, _)| width(label) as u16);
+        let room =
+            m.w.saturating_sub(if action_w > 0 { action_w + 1 } else { 0 });
+        let surface = cx.st(PRIMARY, RAISED);
+        let mut at = m.x;
+        for span in spans {
+            if at >= m.x + room {
+                break;
+            }
+            let mut style = surface.patch(span.style);
+            if let (true, Some(bg)) = (banded, selected_bg) {
+                style = style.bg(bg);
+            }
+            at = put(buf, at, y, span.content.as_ref(), style, m.x + room - at);
+        }
+        hits.add(Rect::new(m.x, y, room, 1), entry.target.clone());
+        if let (true, Some(toggle)) = (*head, entry.toggle.as_ref()) {
+            hits.add(Rect::new(m.x, y, 2, 1), toggle.clone());
+        }
+        if let Some((label, target)) = action {
+            let x = m.x + m.w - action_w;
+            let mut style = cx.st("status.warning", RAISED);
+            if let (true, Some(bg)) = (banded, selected_bg) {
+                style = style.bg(bg);
+            }
+            put(buf, x, y, label, style, action_w);
+            hits.add(Rect::new(x, y, action_w, 1), target.clone());
+        }
+    }
+    hint_row(cx, buf, &m, hints);
+}
+
+fn kernel_variables(kernel: &Value) -> Vec<String> {
+    kernel["variables"]
+        .as_array()
+        .map(|variables| {
+            variables
+                .iter()
+                .map(|variable| {
+                    let name = variable["name"].as_str().unwrap_or("?");
+                    let kind = variable["type"].as_str().unwrap_or("?");
+                    let repr = variable["repr"].as_str().unwrap_or("");
+                    format!("{name}: {kind} = {repr}")
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Everything known about a kernel or a shell, shown when its entry is open.
+pub(crate) fn resource_details(
+    app: &App,
+    kind: crate::ui::ResourceKind,
+    index: usize,
+) -> Option<String> {
+    let (kernels, jobs) = app.resource_entries(kind);
+    let owner = |id: &Value| {
+        id.as_str()
+            .map(|id| session_label(app, id))
+            .unwrap_or_else(|| "unknown session".to_owned())
+    };
+    if let Some(kernel) = kernels.get(index) {
+        let users = kernel["users"].as_array().map_or(0, Vec::len);
+        let age = now_secs() - kernel["created"].as_f64().unwrap_or(0.0);
+        let mut lines = vec![format!(
+            "Created by {} · {users} {} · {} ago",
+            owner(&kernel["created_by"]),
+            if users == 1 { "user" } else { "users" },
+            crate::timeline::fmt_duration(age)
+        )];
+        let variables = kernel_variables(kernel);
+        if variables.is_empty() {
+            lines.push("No variables.".to_owned());
+        } else {
+            lines.extend(variables);
+        }
+        return Some(lines.join("\n"));
+    }
+    let job = jobs.get(index.checked_sub(kernels.len())?)?;
+    let mut lines = vec![
+        format!("$ {}", job["command"].as_str().unwrap_or("")),
+        format!("Session: {}", owner(&job["session_id"])),
+    ];
+    if let Some(directory) = job["directory"].as_str().filter(|d| !d.is_empty()) {
+        lines.push(format!("Directory: {directory}"));
+    }
+    let chars = job["output_chars"].as_u64().unwrap_or(0);
+    let dropped = job["dropped_chars"].as_u64().unwrap_or(0);
+    let mut output = format!(
+        "Output: {chars} {}",
+        if chars == 1 { "char" } else { "chars" }
+    );
+    if dropped > 0 {
+        output.push_str(&format!(" · {dropped} dropped"));
+    }
+    lines.push(output);
+    if let Some(timeout) = job["timeout"].as_f64() {
+        lines.push(format!(
+            "Timeout: {}",
+            crate::timeline::fmt_duration(timeout)
+        ));
+    }
+    Some(lines.join("\n"))
+}
+
+/// How far the arrows scroll inside an open kernel or shell before moving on.
+pub(crate) fn resource_overflow(
+    app: &App,
+    area: Rect,
+    kind: crate::ui::ResourceKind,
+    index: usize,
+) -> usize {
+    resource_details(app, kind, index).map_or(0, |text| {
+        plain_rows(&text, entry_list_inner(area, false))
+            .len()
+            .saturating_sub(entry_page(area))
+    })
+}
+
+/// Live kernels and background shells of the viewed session tree, as an entry
+/// list: Enter opens an entry's details under it; `s` stops a running shell.
+#[allow(clippy::too_many_arguments)]
 fn draw_resources(
     cx: &Cx,
     buf: &mut Buffer,
@@ -10928,111 +11238,68 @@ fn draw_resources(
     top: usize,
     kind: crate::ui::ResourceKind,
     selected: usize,
+    open: Option<usize>,
     hits: &mut HitMap,
 ) {
     use crate::ui::ResourceKind;
-    // Each shell's rows: (job index, first row, row count) for selection,
-    // the stop action and scrolling.
-    let mut job_rows: Vec<(usize, usize, usize, bool, String)> = Vec::new();
-    let wide = MODAL_LARGE;
-    let inner = modal_box(area, wide, 10).width.saturating_sub(4) as usize;
-    let kernels = cx.app.view_kernels();
-    let jobs = cx.app.view_jobs();
-    let running = jobs
-        .iter()
-        .filter(|job| job["status"].as_str() == Some("running"))
-        .count();
+    let (kernels, jobs) = cx.app.resource_entries(kind);
     let quiet = cx.st(MUTED, RAISED);
-    let secondary = cx.st(SECONDARY, RAISED);
-    let bold = cx.st(PRIMARY, RAISED).add_modifier(Modifier::BOLD);
-    let section = cx.st(MUTED, RAISED).add_modifier(Modifier::BOLD);
-    let mut rows: Vec<Vec<Span<'static>>> = Vec::new();
+    let mut blocks = Vec::new();
     if let Some(error) = &cx.app.state.resources_error {
-        rows.push(vec![Span::styled(
-            truncate(&format!("Could not refresh: {error}"), inner, cx.ell()),
+        blocks.push(ListBlock::Note(Span::styled(
+            format!("Could not refresh: {error}"),
             cx.st("status.warning", RAISED),
-        )]);
-        rows.push(Vec::new());
+        )));
     }
     if kind != ResourceKind::Shells {
-        rows.push(vec![Span::styled(
-            format!("Kernels ({})", kernels.len()),
-            section,
-        )]);
+        blocks.push(ListBlock::Heading(format!("Kernels ({})", kernels.len())));
         if kernels.is_empty() {
-            rows.push(vec![Span::styled("No live kernels.", quiet)]);
+            blocks.push(ListBlock::Note(Span::styled("No live kernels.", quiet)));
         }
-        for kernel in &kernels {
-            let id = kernel["id"].as_str().unwrap_or("kernel");
+        for (index, kernel) in kernels.iter().enumerate() {
             let busy = kernel["busy"].as_bool() == Some(true);
             let cells = kernel["cell_count"].as_u64().unwrap_or(0);
-            let mut head = vec![
-                Span::styled(id.to_owned(), bold),
-                Span::styled(" · ", quiet),
-            ];
-            head.push(Span::styled(
-                if busy { "busy" } else { "idle" }.to_owned(),
-                if busy {
-                    cx.st("status.warning", RAISED)
-                } else {
-                    quiet
-                },
-            ));
-            head.push(Span::styled(
-                format!(" · {cells} {}", if cells == 1 { "cell" } else { "cells" }),
-                quiet,
-            ));
-            rows.push(head);
-            let owner = kernel["created_by"]
-                .as_str()
-                .map(|id| session_label(cx.app, id))
-                .unwrap_or_else(|| "unknown session".to_owned());
-            let users = kernel["users"].as_array().map_or(0, Vec::len);
-            let age = now_secs() - kernel["created"].as_f64().unwrap_or(0.0);
-            rows.push(vec![Span::styled(
-                truncate(
-                    &format!(
-                        "  created by {owner} · {users} {} · {} ago",
-                        if users == 1 { "user" } else { "users" },
-                        crate::timeline::fmt_duration(age)
+            blocks.push(ListBlock::Entry(ListEntry {
+                marker: None,
+                toggle: None,
+                name: kernel["id"].as_str().unwrap_or("kernel").to_owned(),
+                meta: vec![
+                    Span::styled(" · ", quiet),
+                    Span::styled(
+                        if busy { "busy" } else { "idle" },
+                        if busy {
+                            cx.st("status.warning", RAISED)
+                        } else {
+                            quiet
+                        },
                     ),
-                    inner,
-                    cx.ell(),
-                ),
-                secondary,
-            )]);
-            let variables = kernel["variables"].as_array();
-            if let Some(variables) = variables.filter(|variables| !variables.is_empty()) {
-                let text = variables
-                    .iter()
-                    .map(|variable| {
-                        let name = variable["name"].as_str().unwrap_or("?");
-                        let kind = variable["type"].as_str().unwrap_or("?");
-                        let repr = variable["repr"].as_str().unwrap_or("");
-                        format!("{name}: {kind} = {repr}")
-                    })
-                    .collect::<Vec<_>>()
-                    .join(" · ");
-                rows.push(vec![Span::styled(
-                    truncate(&format!("  {text}"), inner, cx.ell()),
-                    secondary,
-                )]);
-            }
+                    Span::styled(
+                        format!(" · {cells} {}", if cells == 1 { "cell" } else { "cells" }),
+                        quiet,
+                    ),
+                ],
+                description: kernel_variables(kernel).join(" · "),
+                action: None,
+                target: Target::ResourceEntry(index),
+            }));
         }
     }
     if kind != ResourceKind::Kernels {
-        if kind == ResourceKind::All {
-            rows.push(Vec::new());
-        }
-        rows.push(vec![Span::styled(
-            format!("Background shells ({} live, {} kept)", running, jobs.len()),
-            section,
-        )]);
+        let running = jobs
+            .iter()
+            .filter(|job| job["status"].as_str() == Some("running"))
+            .count();
+        blocks.push(ListBlock::Heading(format!(
+            "Background shells ({running} live, {} kept)",
+            jobs.len()
+        )));
         if jobs.is_empty() {
-            rows.push(vec![Span::styled("No background shells.", quiet)]);
+            blocks.push(ListBlock::Note(Span::styled(
+                "No background shells.",
+                quiet,
+            )));
         }
         for (index, job) in jobs.iter().enumerate() {
-            let first = rows.len();
             let id = job["id"].as_str().unwrap_or("job");
             let status = job["status"].as_str().unwrap_or("unknown");
             let token = match status {
@@ -11042,132 +11309,62 @@ fn draw_resources(
                 "error" => "status.error",
                 _ => MUTED,
             };
-            let mut head = vec![
-                Span::styled(id.to_owned(), bold),
+            let mut meta = vec![
                 Span::styled(" · ", quiet),
                 Span::styled(status.to_owned(), cx.st(token, RAISED)),
             ];
             if let Some(exit) = job["exit_code"].as_i64() {
-                head.push(Span::styled(format!(" · exit {exit}"), quiet));
+                meta.push(Span::styled(format!(" · exit {exit}"), quiet));
             }
             let duration = job["duration_s"].as_f64().unwrap_or(0.0);
-            head.push(Span::styled(
+            meta.push(Span::styled(
                 format!(" · {}", crate::timeline::fmt_duration(duration)),
                 quiet,
             ));
-            rows.push(head);
-            let command = job["command"].as_str().unwrap_or("");
-            rows.push(vec![Span::styled(
-                truncate(&format!("  $ {command}"), inner, cx.ell()),
-                secondary,
-            )]);
-            let owner = job["session_id"]
-                .as_str()
-                .map(|id| session_label(cx.app, id))
-                .unwrap_or_else(|| "unknown session".to_owned());
-            let chars = job["output_chars"].as_u64().unwrap_or(0);
-            let dropped = job["dropped_chars"].as_u64().unwrap_or(0);
-            let mut meta = format!(
-                "  {owner} · {chars} {}",
-                if chars == 1 { "char" } else { "chars" }
-            );
-            if dropped > 0 {
-                meta.push_str(&format!(" · {dropped} dropped"));
-            }
-            if let Some(timeout) = job["timeout"].as_f64() {
-                meta.push_str(&format!(
-                    " · timeout {}",
-                    crate::timeline::fmt_duration(timeout)
-                ));
-            }
-            rows.push(vec![Span::styled(truncate(&meta, inner, cx.ell()), quiet)]);
-            job_rows.push((
-                index,
-                first,
-                rows.len() - first,
-                status == "running",
-                id.to_owned(),
-            ));
+            blocks.push(ListBlock::Entry(ListEntry {
+                marker: None,
+                toggle: None,
+                name: id.to_owned(),
+                meta,
+                description: format!("$ {}", job["command"].as_str().unwrap_or("")),
+                action: (status == "running")
+                    .then(|| ("[stop]", Target::ResourceStop(id.to_owned()))),
+                target: Target::ResourceEntry(kernels.len() + index),
+            }));
         }
     }
-    let b = modal_box(area, wide, (rows.len() + 6).clamp(10, 40) as u16);
+    let total = kernels.len() + jobs.len();
+    let mut hints = Vec::new();
+    if total > 0 {
+        hints.push((updown(cx), "move"));
+        hints.push(("enter", "details"));
+    }
+    if !jobs.is_empty() {
+        hints.push(("s", "stop"));
+    }
+    hints.push(("esc", "close"));
+    let body = open
+        .and_then(|index| resource_details(cx.app, kind, index))
+        .map(|text| plain_rows(&text, entry_list_inner(area, false)))
+        .unwrap_or_default();
     let title = match kind {
         ResourceKind::Kernels => "Kernels",
         ResourceKind::Shells => "Shells",
         ResourceKind::All => "Kernels and shells",
     };
-    let m = modal(cx, buf, area, b, title, hits);
-    let h = m.body.height as usize;
-    let selected = selected.min(job_rows.len().saturating_sub(1));
-    let current = job_rows.iter().find(|row| row.0 == selected);
-    let mut top = top.min(rows.len().saturating_sub(h));
-    if let Some(&(_, first, count, ..)) = current {
-        // Keep the selected shell in view; the kernels above stay reachable
-        // by selecting the first shell.
-        if first < top {
-            top = first;
-        }
-        if first + count > top + h {
-            top = (first + count).saturating_sub(h);
-        }
-        if selected == 0 && first + count <= h {
-            top = 0;
-        }
-    }
-    let stop = "[stop]";
-    let stop_w = stop.chars().count() as u16;
-    for (i, row) in rows.iter().skip(top).take(h).enumerate() {
-        let y = m.body.y + i as u16;
-        let at = top + i;
-        let job = job_rows
-            .iter()
-            .find(|(_, first, count, ..)| at >= *first && at < first + count);
-        if let Some(&(index, first, _, running, ref id)) = job {
-            if index == selected {
-                band(cx, buf, &m, y, PRIMARY);
-            }
-            if at == first {
-                let room = if running {
-                    m.w.saturating_sub(stop_w + 1)
-                } else {
-                    m.w
-                };
-                draw_spans(cx, buf, m.x, y, row, room);
-                if running {
-                    let x = m.x + m.w - stop_w;
-                    put(buf, x, y, stop, cx.st("status.warning", RAISED), stop_w);
-                    hits.add(Rect::new(x, y, stop_w, 1), Target::ResourceStop(id.clone()));
-                }
-            } else {
-                draw_spans(cx, buf, m.x, y, row, m.w);
-            }
-            hits.add(
-                Rect::new(
-                    m.x,
-                    y,
-                    m.w.saturating_sub(if at == first && running {
-                        stop_w + 1
-                    } else {
-                        0
-                    }),
-                    1,
-                ),
-                Target::ResourceJob(index),
-            );
-        } else {
-            draw_spans(cx, buf, m.x, y, row, m.w);
-        }
-    }
-    if job_rows.is_empty() {
-        hint_row(cx, buf, &m, &[(updown(cx), "scroll"), ("esc", "close")]);
-    } else {
-        hint_row(
-            cx,
-            buf,
-            &m,
-            &[(updown(cx), "select"), ("s", "stop"), ("esc", "close")],
-        );
-    }
+    draw_entry_list(
+        cx,
+        buf,
+        area,
+        title,
+        &blocks,
+        selected.min(total.saturating_sub(1)),
+        open,
+        &body,
+        top,
+        &hints,
+        hits,
+    );
 }
 
 /// A session's title, falling back to its id when the row is not loaded.
@@ -11185,8 +11382,13 @@ fn session_label(app: &App, id: &str) -> String {
 fn context_doc_rows(area: Rect, theme: &Theme, text: &str) -> (u16, Vec<Vec<Span<'static>>>) {
     let wide = MODAL_LARGE;
     let inner = modal_box(area, wide, 10).width.saturating_sub(4) as usize;
+    (wide, markdown_rows(theme, text, inner))
+}
+
+/// Markdown wrapped at `inner` cells, continuation lines indented under their prefix.
+fn markdown_rows(theme: &Theme, text: &str, inner: usize) -> Vec<Vec<Span<'static>>> {
     let palette = crate::markdown::Palette::from_theme(theme);
-    let rows = crate::markdown::lines(text, &palette, inner.max(1))
+    crate::markdown::lines(text, &palette, inner.max(1))
         .into_iter()
         .flat_map(|row| {
             let prefix_width: usize = row
@@ -11207,8 +11409,7 @@ fn context_doc_rows(area: Rect, theme: &Theme, text: &str) -> (u16, Vec<Vec<Span
                     line
                 })
         })
-        .collect();
-    (wide, rows)
+        .collect()
 }
 
 fn modal_rows_height(area: Rect, wide: u16, rows: usize) -> usize {
@@ -11245,20 +11446,6 @@ fn draw_context_doc(
     top: usize,
     hits: &mut HitMap,
 ) {
-    draw_context_doc_hint(cx, buf, area, title, text, top, "close", hits);
-}
-
-#[allow(clippy::too_many_arguments)]
-fn draw_context_doc_hint(
-    cx: &Cx,
-    buf: &mut Buffer,
-    area: Rect,
-    title: &str,
-    text: &str,
-    top: usize,
-    escape_hint: &str,
-    hits: &mut HitMap,
-) {
     let (wide, rows) = context_doc_rows(area, cx.t, text);
     let b = modal_box(area, wide, (rows.len() + 6).clamp(10, 40) as u16);
     let m = modal(cx, buf, area, b, title, hits);
@@ -11267,7 +11454,7 @@ fn draw_context_doc_hint(
     for (i, row) in rows.iter().skip(top).take(h).enumerate() {
         draw_spans(cx, buf, m.x, m.body.y + i as u16, row, m.w);
     }
-    hint_row(cx, buf, &m, &[(updown(cx), "scroll"), ("esc", escape_hint)]);
+    hint_row(cx, buf, &m, &[(updown(cx), "scroll"), ("esc", "close")]);
 }
 
 /// A context entry's rows at `inner` cells: the open entry's definition, as Markdown
@@ -11281,28 +11468,9 @@ fn context_entry_body(
         return vec![vec![Span::raw("Loading…")]];
     };
     if entry.markdown {
-        let palette = crate::markdown::Palette::from_theme(theme);
-        return crate::markdown::lines(full, &palette, inner.max(1))
-            .into_iter()
-            .map(|row| row.prefix.into_iter().chain(row.spans).collect())
-            .collect();
+        return markdown_rows(theme, full, inner);
     }
-    full.lines()
-        .flat_map(|line| {
-            paint::wrap_ranges(line, inner.max(1))
-                .into_iter()
-                .map(|range| vec![Span::raw(line[range].to_owned())])
-                .collect::<Vec<_>>()
-        })
-        .collect()
-}
-
-fn context_entries_box(area: Rect) -> (u16, usize) {
-    let wide = MODAL_LARGE;
-    (
-        wide,
-        modal_box(area, wide, 10).width.saturating_sub(8) as usize,
-    )
+    plain_rows(full, inner)
 }
 
 /// How far the arrows scroll inside an open entry before moving to the next one.
@@ -11312,12 +11480,11 @@ pub(crate) fn context_entry_overflow(
     entries: &[crate::ui::ContextEntry],
     cursor: usize,
 ) -> usize {
-    let (_, inner) = context_entries_box(area);
-    let page = (area.height as usize).clamp(10, 40).saturating_sub(10);
+    let inner = entry_list_inner(area, true);
     entries.get(cursor).map_or(0, |entry| {
         context_entry_body(theme, entry, inner)
             .len()
-            .saturating_sub(page)
+            .saturating_sub(entry_page(area))
     })
 }
 
@@ -11333,216 +11500,54 @@ fn draw_context_entries(
     top: usize,
     hits: &mut HitMap,
 ) {
-    let (wide, inner) = context_entries_box(area);
-    if title == "Skills" {
-        if let Some(entry) = open.and_then(|index| entries.get(index)) {
-            draw_context_doc_hint(
-                cx,
-                buf,
-                area,
-                &entry.name,
-                entry.full.as_deref().unwrap_or("Loading…"),
-                top,
-                "back to skills",
-                hits,
-            );
-        } else {
-            draw_skill_picker(cx, buf, area, entries, cursor, hits);
-        }
-        return;
-    }
     let body = open
         .and_then(|i| entries.get(i))
-        .map(|entry| context_entry_body(cx.t, entry, inner))
+        .map(|entry| context_entry_body(cx.t, entry, entry_list_inner(area, true)))
         .unwrap_or_default();
-    // Each entry is its name, its description when it has one, then its open body.
-    let mut rows: Vec<(Option<usize>, Option<usize>, Vec<Span<'static>>)> = Vec::new();
-    let mut cursor_row = 0;
-    let quiet = cx.st(MUTED, RAISED);
     let items = cx.app.context_items_for(title);
-    for (i, entry) in entries.iter().enumerate() {
-        if i == cursor {
-            cursor_row = rows.len();
-        }
-        let item = items
-            .iter()
-            .find(|item| item.key.rsplit(':').next() == Some(entry.name.as_str()));
-        let marker = item
-            .map(|item| match (item.locked, item.on) {
-                (true, _) => "  ",
-                (false, true) => "\u{25cf} ",
-                (false, false) => "\u{25cb} ",
+    let switchable = cx.app.context_switchable();
+    let blocks: Vec<ListBlock> = entries
+        .iter()
+        .enumerate()
+        .map(|(i, entry)| {
+            let item = items
+                .iter()
+                .find(|item| item.key.rsplit(':').next() == Some(entry.name.as_str()));
+            let marker = match item.map(|item| (item.locked, item.on)) {
+                Some((false, true)) => "\u{25cf} ",
+                Some((false, false)) => "\u{25cb} ",
+                _ => "  ",
+            };
+            ListBlock::Entry(ListEntry {
+                marker: Some(marker),
+                toggle: item
+                    .filter(|item| !item.locked && switchable)
+                    .map(|item| Target::ContextToggle(item.index)),
+                name: entry.name.clone(),
+                meta: Vec::new(),
+                description: entry.description.clone(),
+                action: None,
+                target: Target::ContextEntry(i),
             })
-            .unwrap_or("");
-        let style = if i == cursor {
-            cx.st(PRIMARY, RAISED).add_modifier(Modifier::BOLD)
-        } else {
-            cx.st(PRIMARY, RAISED)
-        };
-        let fold = cx.t.fold(open == Some(i));
-        let label = if title == "Tools" {
-            format!("{marker}{fold} {}", entry.name)
-        } else {
-            format!("{fold} {marker}{}", entry.name)
-        };
-        rows.push((
-            Some(i),
-            item.filter(|item| title == "Tools" && !item.locked && cx.app.context_switchable())
-                .map(|item| item.index),
-            vec![Span::styled(label, style)],
-        ));
-        if !entry.description.is_empty() {
-            rows.push((
-                Some(i),
-                None,
-                vec![Span::styled(
-                    format!("  {}", truncate(&entry.description, inner, cx.ell())),
-                    quiet,
-                )],
-            ));
-        }
-        if open == Some(i) {
-            let rail = cx.t.structure("rail").to_owned();
-            for row in body.iter().skip(top) {
-                let mut spans = vec![Span::styled(format!("  {rail} "), quiet)];
-                spans.extend(row.iter().cloned());
-                rows.push((None, None, spans));
-            }
-        }
-    }
-    if entries.is_empty() {
-        rows.push((None, None, vec![Span::styled("Nothing here.", quiet)]));
-    }
-    let b = modal_box(area, wide, (rows.len() + 6).clamp(10, 40) as u16);
-    let m = modal(cx, buf, area, b, title, hits);
-    let h = m.body.height as usize;
-    let first = (cursor_row + 1)
-        .saturating_sub(h.saturating_sub(1).max(1))
-        .min(cursor_row);
-    for (i, (entry, toggle, row)) in rows.iter().skip(first).take(h).enumerate() {
-        let y = m.body.y + i as u16;
-        draw_spans(cx, buf, m.x, y, row, m.w);
-        if let Some(entry) = entry {
-            hits.add(Rect::new(m.x, y, m.w, 1), Target::ContextEntry(*entry));
-        }
-        if let Some(index) = toggle {
-            hits.add(Rect::new(m.x, y, 2, 1), Target::ContextToggle(*index));
-        }
-    }
-    let mut hints = vec![(updown(cx), "move"), ("enter", "details")];
-    if matches!(title, "Tools" | "MCP") {
-        hints.push(if cx.app.context_switchable() {
+        })
+        .collect();
+    let command = match title {
+        "Skills" => "/skills",
+        "MCP" => "/mcp",
+        _ => "/tools",
+    };
+    let hints = [
+        (updown(cx), "move"),
+        ("enter", "details"),
+        if switchable {
             ("space", "toggle")
         } else {
-            (if title == "Tools" { "/tools" } else { "/mcp" }, "switches")
-        });
-    }
-    hints.push(("esc", "close"));
-    hint_row(cx, buf, &m, &hints);
-}
-
-fn draw_skill_picker(
-    cx: &Cx,
-    buf: &mut Buffer,
-    area: Rect,
-    entries: &[crate::ui::ContextEntry],
-    cursor: usize,
-    hits: &mut HitMap,
-) {
-    let b = modal_box(area, MODAL_LARGE, 40);
-    let m = modal(cx, buf, area, b, "Skills", hits);
-    let column_len = entries.len().div_ceil(2).max(1);
-    let page = (m.body.height as usize / 7).max(1);
-    let row = cursor % column_len;
-    let first = row.saturating_sub(page - 1);
-    let width = m.w.saturating_sub(2) / 2;
-    let items = cx.app.context_items_for("Skills");
-    for (index, entry) in entries.iter().enumerate() {
-        let row = index % column_len;
-        if row < first || row >= first + page {
-            continue;
-        }
-        let x = m.x + (index / column_len) as u16 * (width + 2);
-        let y = m.body.y + ((row - first) * 7) as u16;
-        if y + 5 >= m.body.bottom() {
-            continue;
-        }
-        let selected = index == cursor;
-        let role = if selected {
-            "skill_card_focus"
-        } else {
-            "skill_card"
-        };
-        let background = &cx.t.role(role).bg;
-        clear(buf, Rect::new(x, y, width, 6), cx.t.role_style(role));
-        put(
-            buf,
-            x + 1,
-            y + 1,
-            &truncate(&entry.name, width.saturating_sub(2) as usize, cx.ell()),
-            cx.st(PRIMARY, background).add_modifier(if selected {
-                Modifier::BOLD | Modifier::UNDERLINED
-            } else {
-                Modifier::BOLD
-            }),
-            width.saturating_sub(2),
-        );
-        hits.add(Rect::new(x, y + 1, width, 1), Target::ContextEntry(index));
-        let description = entry
-            .description
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ");
-        let lines = text::wrap(&description, width.saturating_sub(2).max(1) as usize);
-        for (i, line) in lines.iter().take(2).enumerate() {
-            put(
-                buf,
-                x + 1,
-                y + 2 + i as u16,
-                line,
-                cx.st(SECONDARY, background),
-                width.saturating_sub(2),
-            );
-        }
-        if let Some(item) = items.get(index) {
-            let label = if item.locked {
-                "Locked · new session"
-            } else if item.on {
-                "● Enabled"
-            } else {
-                "○ Disabled"
-            };
-            put(
-                buf,
-                x + 1,
-                y + 4,
-                label,
-                cx.st(SECONDARY, background),
-                width.saturating_sub(2),
-            );
-            if !item.locked && cx.app.context_switchable() {
-                hits.add(
-                    Rect::new(x + 1, y + 4, width.saturating_sub(2), 1),
-                    Target::ContextToggle(item.index),
-                );
-            }
-        }
-    }
-    let switch = if cx.app.context_switchable() {
-        ("space", "toggle")
-    } else {
-        ("/skills", "switches")
-    };
-    hint_row(
-        cx,
-        buf,
-        &m,
-        &[
-            (updown(cx), "move"),
-            ("enter", "details"),
-            switch,
-            ("esc", "close"),
-        ],
+            (command, "switches")
+        },
+        ("esc", "close"),
+    ];
+    draw_entry_list(
+        cx, buf, area, title, &blocks, cursor, open, &body, top, &hints, hits,
     );
 }
 

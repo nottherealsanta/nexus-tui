@@ -3322,6 +3322,23 @@ impl App {
             .collect()
     }
 
+    /// The kernels and shells a kernels-and-shells modal of `kind` lists, in
+    /// that order; its entry index runs over both.
+    pub fn resource_entries(&self, kind: crate::ui::ResourceKind) -> (Vec<&Value>, Vec<&Value>) {
+        use crate::ui::ResourceKind;
+        let kernels = if kind == ResourceKind::Shells {
+            Vec::new()
+        } else {
+            self.view_kernels()
+        };
+        let jobs = if kind == ResourceKind::Kernels {
+            Vec::new()
+        } else {
+            self.view_jobs()
+        };
+        (kernels, jobs)
+    }
+
     /// `(live kernels, running background shells)` for the location strip. The
     /// shells are the agent's bash jobs; user terminals are counted separately
     /// by `terminal_shell_count`.
@@ -3335,6 +3352,37 @@ impl App {
         )
     }
 
+    /// Open or close a kernel or shell's details (`None`: the selected one).
+    fn resource_entry_toggle(&mut self, index: Option<usize>) {
+        let total = match self.ui.overlay.as_ref().map(|o| &o.kind) {
+            Some(OverlayKind::Resources { kind, .. }) => {
+                let (kernels, jobs) = self.resource_entries(*kind);
+                kernels.len() + jobs.len()
+            }
+            _ => return,
+        };
+        if total == 0 {
+            return;
+        }
+        let Some(Overlay {
+            kind:
+                OverlayKind::Resources {
+                    selected,
+                    open,
+                    top,
+                    ..
+                },
+            ..
+        }) = self.ui.overlay.as_mut()
+        else {
+            return;
+        };
+        let index = index.unwrap_or(*selected);
+        *selected = index;
+        *top = 0;
+        *open = (*open != Some(index)).then_some(index);
+    }
+
     /// User terminals in the dock.
     /// Stop the background shell selected in the Shells modal, if it is still running.
     fn stop_selected_shell(&mut self) {
@@ -3345,13 +3393,12 @@ impl App {
         else {
             return;
         };
-        if *kind == crate::ui::ResourceKind::Kernels {
+        let (kernels, jobs) = self.resource_entries(*kind);
+        let Some(index) = selected.checked_sub(kernels.len()) else {
             return;
-        }
-        let selected = *selected;
-        let id = self
-            .view_jobs()
-            .get(selected)
+        };
+        let id = jobs
+            .get(index)
             .filter(|job| job["status"].as_str() == Some("running"))
             .and_then(|job| job["id"].as_str())
             .map(str::to_owned);
@@ -4081,19 +4128,6 @@ impl App {
                 if let Some(session) = btw.session {
                     self.api(ApiCall::Interrupt { session });
                 }
-            }
-        }
-        if let Some(Overlay {
-            kind: OverlayKind::ContextEntries {
-                title, open, top, ..
-            },
-            ..
-        }) = self.ui.overlay.as_mut()
-        {
-            if title == "Skills" && open.is_some() {
-                *open = None;
-                *top = 0;
-                return;
             }
         }
         if let Some(Overlay {
@@ -7476,6 +7510,7 @@ impl App {
                     top: 0,
                     kind: crate::ui::ResourceKind::All,
                     selected: 0,
+                    open: None,
                 });
             }
             "session.worktree_info" => {
@@ -12142,40 +12177,26 @@ impl App {
                     title,
                     entries,
                     cursor,
-                    open,
                     ..
                 },
             ..
         }) = &self.ui.overlay
         {
-            if matches!(title.as_str(), "Tools" | "Skills" | "MCP") && open.is_none() {
+            if matches!(title.as_str(), "Tools" | "Skills" | "MCP") {
                 let cursor = *cursor;
                 let section = title.clone();
-                match name {
-                    "space" => {
-                        if let Some(item) = entries.get(cursor).and_then(|entry| {
-                            self.context_items_for(&section).into_iter().find(|item| {
-                                item.key.rsplit(':').next() == Some(entry.name.as_str())
-                            })
-                        }) {
-                            let index = item.index;
-                            if !item.locked {
-                                self.toggle_context_item(index);
-                            }
+                if name == "space" {
+                    if let Some(item) = entries.get(cursor).and_then(|entry| {
+                        self.context_items_for(&section)
+                            .into_iter()
+                            .find(|item| item.key.rsplit(':').next() == Some(entry.name.as_str()))
+                    }) {
+                        let index = item.index;
+                        if !item.locked {
+                            self.toggle_context_item(index);
                         }
-                        return true;
                     }
-                    "left" | "right" | "tab" | "shift+tab" if section == "Skills" => {
-                        let columns = self.context_items_for("Skills").len().div_ceil(2) as isize;
-                        self.overlay_move(match name {
-                            "left" => -columns,
-                            "right" => columns,
-                            "shift+tab" => -1,
-                            _ => 1,
-                        });
-                        return true;
-                    }
-                    _ => {}
+                    return true;
                 }
             }
         }
@@ -12284,6 +12305,17 @@ impl App {
                 if matches!(
                     self.ui.overlay,
                     Some(Overlay {
+                        kind: OverlayKind::Resources { .. },
+                        ..
+                    })
+                ) =>
+            {
+                self.resource_entry_toggle(None);
+            }
+            "enter"
+                if matches!(
+                    self.ui.overlay,
+                    Some(Overlay {
                         kind: OverlayKind::ContextEntries { .. },
                         ..
                     })
@@ -12369,15 +12401,32 @@ impl App {
 
     fn overlay_move(&mut self, delta: isize) {
         let n_notices = self.ui.alerts.history.len();
-        let n_jobs = self.view_jobs().len();
         let area = self.regions.area;
+        // The kernels-and-shells list: its length and how far its open entry scrolls.
+        let resources = match self.ui.overlay.as_ref().map(|o| &o.kind) {
+            Some(OverlayKind::Resources {
+                kind,
+                selected,
+                open,
+                ..
+            }) => {
+                let (kernels, jobs) = self.resource_entries(*kind);
+                let extra = open.filter(|o| o == selected).map_or(0, |index| {
+                    crate::render::resource_overflow(self, area, *kind, index)
+                });
+                (kernels.len() + jobs.len(), extra)
+            }
+            _ => (0, 0),
+        };
         match self.ui.overlay.as_mut().map(|o| &mut o.kind) {
-            // With shells listed, the arrows move the shell selection; the
-            // modal scrolls to keep it in view.
-            Some(OverlayKind::Resources { kind, selected, .. })
-                if *kind != crate::ui::ResourceKind::Kernels && n_jobs > 0 =>
-            {
-                *selected = (*selected as isize + delta).clamp(0, n_jobs as isize - 1) as usize;
+            Some(OverlayKind::Resources {
+                selected,
+                open,
+                top,
+                ..
+            }) => {
+                let (len, extra) = resources;
+                entry_list_step(selected, *open, top, extra, len, delta);
             }
             Some(OverlayKind::Palette(_)) => self.palette_move(delta),
             Some(OverlayKind::Notifications { selected }) => {
@@ -12385,11 +12434,7 @@ impl App {
                     .clamp(0, n_notices.saturating_sub(1) as isize)
                     as usize;
             }
-            Some(
-                OverlayKind::Help { top }
-                | OverlayKind::AlertDetail { top, .. }
-                | OverlayKind::Resources { top, .. },
-            ) => {
+            Some(OverlayKind::Help { top } | OverlayKind::AlertDetail { top, .. }) => {
                 *top = (*top as isize + delta).max(0) as usize;
             }
             Some(OverlayKind::Inspector(i)) => {
@@ -12409,38 +12454,16 @@ impl App {
                 *top = (*top as isize + delta).clamp(0, max as isize) as usize;
             }
             Some(OverlayKind::ContextEntries {
-                title,
                 entries,
                 cursor,
                 open,
                 top,
                 ..
             }) => {
-                if title == "Skills" {
-                    if let Some(index) = *open {
-                        let text = entries[index].full.as_deref().unwrap_or("Loading…");
-                        let max = crate::render::context_doc_max(area, &self.theme, text);
-                        *top = (*top as isize + delta).clamp(0, max as isize) as usize;
-                    } else {
-                        *cursor = (*cursor as isize + delta)
-                            .clamp(0, entries.len().saturating_sub(1) as isize)
-                            as usize;
-                    }
-                    return;
-                }
-                // Inside an open entry the arrows read it first, then leave it.
                 let extra = open.filter(|o| o == cursor).map_or(0, |_| {
                     crate::render::context_entry_overflow(area, &self.theme, entries, *cursor)
                 });
-                let inside = *top as isize + delta;
-                if open.is_some_and(|o| o == *cursor) && (0..=extra as isize).contains(&inside) {
-                    *top = inside as usize;
-                } else {
-                    *cursor = (*cursor as isize + delta)
-                        .clamp(0, entries.len().saturating_sub(1) as isize)
-                        as usize;
-                    *top = 0;
-                }
+                entry_list_step(cursor, *open, top, extra, entries.len(), delta);
             }
             Some(OverlayKind::LearnChecklist(checklist)) => {
                 checklist.cursor = (checklist.cursor as isize + delta)
@@ -13120,26 +13143,25 @@ impl App {
             );
             return;
         }
-        let skill_index = self
-            .context_items_for("Skills")
-            .iter()
-            .position(|item| item.index == index);
-        if let Some(Overlay {
-            kind:
-                OverlayKind::ContextEntries {
-                    title,
-                    cursor,
-                    open: None,
-                    ..
-                },
-            ..
-        }) = self.ui.overlay.as_mut()
+        // A clicked switch in a list modal moves the list's cursor to its entry.
+        let section = match self.ui.overlay.as_ref().map(|o| &o.kind) {
+            Some(OverlayKind::ContextEntries { title, .. }) => Some(title.clone()),
+            _ => None,
+        };
+        let list_index = section.and_then(|section| {
+            self.context_items_for(&section)
+                .iter()
+                .position(|item| item.index == index)
+        });
+        if let (
+            Some(Overlay {
+                kind: OverlayKind::ContextEntries { cursor, .. },
+                ..
+            }),
+            Some(list_index),
+        ) = (self.ui.overlay.as_mut(), list_index)
         {
-            if title == "Skills" {
-                if let Some(index) = skill_index {
-                    *cursor = index;
-                }
-            }
+            *cursor = list_index;
         }
         self.ui.context_cursor = index;
         self.ui.focus = Focus::Timeline;
@@ -17069,15 +17091,7 @@ impl App {
             }
             Target::SettingsEntry => self.run_command("app.settings"),
             Target::UsageRefresh => self.api(ApiCall::RefreshUsage),
-            Target::ResourceJob(index) => {
-                if let Some(Overlay {
-                    kind: OverlayKind::Resources { selected, .. },
-                    ..
-                }) = self.ui.overlay.as_mut()
-                {
-                    *selected = index;
-                }
-            }
+            Target::ResourceEntry(index) => self.resource_entry_toggle(Some(index)),
             Target::ResourceStop(id) => self.api(ApiCall::StopJob { id }),
             Target::SideRow(i) => {
                 self.ui.focus = Focus::Sidebar;
@@ -17267,6 +17281,7 @@ impl App {
                     top: 0,
                     kind: crate::ui::ResourceKind::Kernels,
                     selected: 0,
+                    open: None,
                 });
             }
             Target::ComposerShells => {
@@ -17275,6 +17290,7 @@ impl App {
                     top: 0,
                     kind: crate::ui::ResourceKind::Shells,
                     selected: 0,
+                    open: None,
                 });
             }
             Target::ComposerTerminals => self.execute("terminal.open"),
@@ -17923,6 +17939,24 @@ fn message_text(m: &Message) -> String {
 }
 
 /// Keys `edit_buffer` knows how to apply to a text field.
+/// The arrows in an entry list: inside the open entry they scroll its details
+/// first (up to `extra` rows), then move to the next entry.
+fn entry_list_step(
+    cursor: &mut usize,
+    open: Option<usize>,
+    top: &mut usize,
+    extra: usize,
+    len: usize,
+    delta: isize,
+) {
+    if open == Some(*cursor) && ((delta > 0 && *top < extra) || (delta < 0 && *top > 0)) {
+        *top = (*top as isize + delta).clamp(0, extra as isize) as usize;
+        return;
+    }
+    *cursor = (*cursor as isize + delta).clamp(0, len.saturating_sub(1) as isize) as usize;
+    *top = 0;
+}
+
 fn edit_key(name: &str) -> bool {
     matches!(
         name,
