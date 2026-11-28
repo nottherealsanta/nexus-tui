@@ -476,7 +476,7 @@ async fn a_newer_minor_goes_live_with_a_banner() {
     let home = temp_home("minor");
     write_daemon(&home, &mock.url, 10, "tok");
     let mut info: Value = serde_json::from_str(INFO).unwrap();
-    info["api_version"] = json!("1.7");
+    info["api_version"] = json!("1.8");
     mock.set_info(info);
     mock.script(Script::Hold(connected(3, Some(3))));
     let mut h = sync::spawn(config(&home));
@@ -484,7 +484,7 @@ async fn a_newer_minor_goes_live_with_a_banner() {
     drive(&mut h, &mut st, &mut log, |s, _| s.connection.is_live()).await;
     assert_eq!(
         st.banners,
-        [nexus_tui::state::Banner::NewerCore { core: "1.7".into() }]
+        [nexus_tui::state::Banner::NewerCore { core: "1.8".into() }]
     );
     h.commands.send(Command::Shutdown).unwrap();
 }

@@ -4635,7 +4635,8 @@ fn draw_timeline(
             if y1 <= y0 {
                 continue;
             }
-            if let Some(state) = viewer.protocol(&preview.key, &preview.data_url) {
+            let data_url = viewer.preview_url(preview, &cx.app.state.artifacts);
+            if let Some(state) = viewer.protocol(&preview.key, data_url) {
                 draw_image_clipped(
                     buf,
                     state,
@@ -4648,7 +4649,7 @@ fn draw_timeline(
                 Rect::new(x, y0, width, y1 - y0),
                 Target::ImagePreview {
                     name: preview.name.clone(),
-                    data_url: preview.data_url.clone(),
+                    data_url: data_url.to_owned(),
                 },
             ));
         }

@@ -239,6 +239,10 @@ impl Interactive {
     fn draw(&mut self) -> std::io::Result<()> {
         draw_terminal(&mut self.terminal, &mut self.app)?;
         self.app.terminal_resize();
+        // Stored images a drawn thumbnail needs: fetched once each, then redrawn.
+        for id in self.app.image_viewer.borrow_mut().take_wanted() {
+            let _ = self.commands.send(sync::Command::Artifact(id));
+        }
         Ok(())
     }
 
@@ -1092,6 +1096,26 @@ async fn dump(cfg: SyncConfig, args: &Args) -> i32 {
         }
         if session_loading(&app) {
             eprintln!("nexus-tui: the opened session did not finish loading");
+        }
+    }
+    // Stored images the frames show are fetched first, as the live loop
+    // fetches them after a frame.
+    for (w, h) in &args.dump {
+        app.set_size(*w, *h);
+        let _ = render::render_buffer(&mut app, *w, *h);
+    }
+    let wanted = app.image_viewer.borrow_mut().take_wanted();
+    if !wanted.is_empty() {
+        for id in &wanted {
+            let _ = handle.commands.send(sync::Command::Artifact(id.clone()));
+        }
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while wanted.iter().any(|id| !app.state.artifacts.contains_key(id)) && Instant::now() < deadline {
+            if let Ok(Some(m)) =
+                tokio::time::timeout(Duration::from_millis(200), handle.messages.recv()).await
+            {
+                app.apply_sync(m);
+            }
         }
     }
     for (w, h) in &args.dump {

@@ -2377,6 +2377,36 @@ fn image_previews_share_rows_and_wrap() {
 }
 
 #[test]
+fn a_stored_image_is_fetched_once_and_drawn_from_its_artifact() {
+    let mut a = app();
+    let image = nexus_tui::images::Image::from_png(
+        "Image A".into(),
+        include_bytes!("../fixtures/clipboard.png"),
+    )
+    .unwrap();
+    let message = &mut a.state.model.selected.as_mut().unwrap().messages[0];
+    message.parts.push(serde_json::json!({
+        "type": "image", "name": "Image A", "artifact": "art_1", "mime": "image/png"
+    }));
+    // Not fetched yet: the frame is reserved and the image asked for, once.
+    let half_blocks =
+        |rows: &[String]| rows.iter().map(|row| row.matches(['▀', '▄']).count()).sum::<usize>();
+    let (_, rows) = draw(&mut a, 120, 36);
+    assert!(rows.iter().any(|row| row.contains('┌')), "the thumbnail frame is drawn");
+    let empty = half_blocks(&rows);
+    assert_eq!(a.image_viewer.borrow_mut().take_wanted(), vec!["art_1".to_owned()]);
+    draw(&mut a, 120, 36);
+    assert!(a.image_viewer.borrow_mut().take_wanted().is_empty(), "asked for once");
+    // Fetched: drawn from its bytes, with no further request.
+    a.state
+        .artifacts
+        .insert("art_1".into(), Some(image.data_url.clone()));
+    let (_, rows) = draw(&mut a, 120, 36);
+    assert!(half_blocks(&rows) > empty, "the image is drawn once fetched");
+    assert!(a.image_viewer.borrow_mut().take_wanted().is_empty());
+}
+
+#[test]
 fn image_marker_is_neutral_and_its_preview_is_a_small_square() {
     use ratatui::style::Modifier;
     let mut a = app();

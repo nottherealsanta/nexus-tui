@@ -114,6 +114,11 @@ pub enum SyncMsg {
         project: String,
         data: Result<Value, String>,
     },
+    /// A stored artifact's bytes as a data URL (a user's image in the timeline).
+    Artifact {
+        id: String,
+        data: Result<String, String>,
+    },
     /// Live kernels and background bash jobs, compact (no cell bodies or output).
     Resources {
         kernels: Result<Vec<Value>, String>,
@@ -286,6 +291,8 @@ pub enum Command {
     Worktrees(String),
     /// The project's own checkout, for a session that does not exist yet.
     ProjectWorktrees(String),
+    /// Fetch a stored artifact (a user's image a visible thumbnail shows).
+    Artifact(String),
     /// Refresh live kernels and background bash jobs.
     Resources,
     SkillMcp(String),
@@ -391,6 +398,7 @@ struct Ctx {
     config_patch: Option<(String, String, Value)>,
     worktrees: Option<String>,
     project_worktrees: Vec<String>,
+    artifacts: Vec<String>,
     resources: bool,
     skill_mcp: Option<String>,
     files: Option<(String, Option<String>, String, bool)>,
@@ -448,6 +456,11 @@ impl Ctx {
             Command::ProjectWorktrees(project) => {
                 if !self.project_worktrees.contains(&project) {
                     self.project_worktrees.push(project);
+                }
+            }
+            Command::Artifact(id) => {
+                if !self.artifacts.contains(&id) {
+                    self.artifacts.push(id);
                 }
             }
             Command::Resources => self.resources = true,
@@ -1226,6 +1239,7 @@ pub async fn run(
         config_patch: None,
         worktrees: None,
         project_worktrees: Vec::new(),
+        artifacts: Vec::new(),
         resources: false,
         skill_mcp: None,
         files: None,
@@ -1468,6 +1482,13 @@ fn spawn_slow_reads(cx: &mut Ctx, api: &CoreApi) {
                 .await
                 .map_err(|e| e.to_string());
             let _ = out.send(SyncMsg::ProjectWorktrees { project, data });
+        });
+    }
+    for id in std::mem::take(&mut cx.artifacts) {
+        let (api, out) = (api.clone(), cx.out.clone());
+        tokio::spawn(async move {
+            let data = api.artifact_data_url(&id).await.map_err(|e| e.to_string());
+            let _ = out.send(SyncMsg::Artifact { id, data });
         });
     }
 }
@@ -2049,7 +2070,7 @@ async fn stream(
                     }
                     Some(c) => {
                         let view_changed = matches!(&c, Command::View(_));
-                        let was_catalog = matches!(c, Command::Config | Command::Context(_) | Command::DraftContext(_) | Command::PatchConfig { .. } | Command::Catalog(_) | Command::Worktrees(_) | Command::ProjectWorktrees(_) | Command::Resources | Command::SkillMcp(_) | Command::Files { .. } | Command::Complete { .. });
+                        let was_catalog = matches!(c, Command::Config | Command::Context(_) | Command::DraftContext(_) | Command::PatchConfig { .. } | Command::Catalog(_) | Command::Worktrees(_) | Command::ProjectWorktrees(_) | Command::Artifact(_) | Command::Resources | Command::SkillMcp(_) | Command::Files { .. } | Command::Complete { .. });
                         cx.handle(c);
                         if cx.shutdown { return StreamEnd::Stop; }
                         if view_changed {
