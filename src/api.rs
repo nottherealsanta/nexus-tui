@@ -16,7 +16,7 @@ use serde_json::{json, Map, Value};
 use crate::transport::{ApiError, Error, Http, SseFrame};
 
 /// The Core API major/minor this client was written against.
-pub const CLIENT_API: ApiVersion = ApiVersion { major: 1, minor: 6 };
+pub const CLIENT_API: ApiVersion = ApiVersion { major: 1, minor: 7 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct ApiVersion {
@@ -1414,6 +1414,15 @@ impl CoreApi {
                 .await?,
         )
         .map_err(dec)
+    }
+
+    /// A stored artifact as a data URL (a user's image is stored by reference,
+    /// API 1.7, and shown from its bytes).
+    pub async fn artifact_data_url(&self, id: &str) -> Result<String, Error> {
+        use base64::{engine::general_purpose::STANDARD, Engine};
+        let (bytes, mime) = self.http.get_bytes(&format!("/api/artifact/{id}")).await?;
+        let mime = mime.unwrap_or_else(|| "application/octet-stream".to_owned());
+        Ok(format!("data:{mime};base64,{}", STANDARD.encode(bytes)))
     }
 
     /// Move the session to an existing directory. Returns the session and the

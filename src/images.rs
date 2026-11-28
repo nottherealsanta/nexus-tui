@@ -49,7 +49,10 @@ pub struct Preview {
     pub rows: usize,
     pub key: String,
     pub name: String,
+    /// The bytes, when the message carries them (an image just sent, older
+    /// history). Empty for a stored image, which is fetched by `artifact`.
     pub data_url: String,
+    pub artifact: Option<String>,
 }
 
 struct Cached {
@@ -66,6 +69,10 @@ pub struct Viewer {
     picker: Picker,
     states: HashMap<String, Cached>,
     failed: HashMap<String, u64>,
+    /// Artifacts a drawn thumbnail needs and that were not asked for yet; the
+    /// loop sends them to sync after the frame (`take_wanted`).
+    wanted: Vec<String>,
+    requested: std::collections::HashSet<String>,
 }
 
 impl Default for Viewer {
@@ -78,6 +85,8 @@ impl Default for Viewer {
             picker,
             states: HashMap::new(),
             failed: HashMap::new(),
+            wanted: Vec::new(),
+            requested: std::collections::HashSet::new(),
         }
     }
 }
@@ -91,6 +100,34 @@ impl Viewer {
             self.failed.clear();
         }
         self.picker = picker;
+    }
+
+    /// The bytes to draw `preview` from: its own data URL, or its fetched
+    /// artifact. A stored image not fetched yet is asked for once and drawn
+    /// empty until it arrives (or stays empty if the fetch failed).
+    pub fn preview_url<'a>(
+        &mut self,
+        preview: &'a Preview,
+        fetched: &'a HashMap<String, Option<String>>,
+    ) -> &'a str {
+        let Some(id) = preview.artifact.as_ref().filter(|_| preview.data_url.is_empty()) else {
+            return &preview.data_url;
+        };
+        match fetched.get(id) {
+            Some(Some(url)) => url,
+            Some(None) => "",
+            None => {
+                if self.requested.insert(id.clone()) {
+                    self.wanted.push(id.clone());
+                }
+                ""
+            }
+        }
+    }
+
+    /// Artifacts to fetch, each once.
+    pub fn take_wanted(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.wanted)
     }
 
     /// The protocol for `key`, decoding its data URL on first use. `None` means

@@ -507,6 +507,7 @@ impl LayoutCache {
                     key: format!("document:{}", row.fence.unwrap_or(lines.len())),
                     name: "mermaid diagram".into(),
                     data_url,
+                    artifact: None,
                 });
                 for _ in 0..rows {
                     lines.push(ratatui::text::Line::default());
@@ -2709,6 +2710,11 @@ impl Builder<'_> {
                     .enumerate()
                     .filter(|(_, part)| part["type"] == "image")
                     .filter_map(|(index, image)| {
+                        // A stored image (API 1.7) is a reference; its bytes are
+                        // fetched when the thumbnail is drawn.
+                        if image["artifact"].is_string() {
+                            return Some((index, image));
+                        }
                         let data_url = image["data_url"].as_str().unwrap_or_default();
                         crate::images::preview_size(data_url, available.saturating_sub(2))?;
                         Some((index, image))
@@ -2787,6 +2793,7 @@ impl Builder<'_> {
                             key: format!("{}:{index}", message.id),
                             name: image["name"].as_str().unwrap_or("image").to_owned(),
                             data_url: image["data_url"].as_str().unwrap_or_default().to_owned(),
+                            artifact: image["artifact"].as_str().map(str::to_owned),
                         });
                     }
                 }
@@ -4615,6 +4622,7 @@ impl Builder<'_> {
                     key,
                     name: "mermaid diagram".into(),
                     data_url,
+                    artifact: None,
                 });
                 has_image = true;
                 continue;

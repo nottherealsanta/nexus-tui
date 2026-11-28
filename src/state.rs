@@ -135,6 +135,9 @@ pub struct AppState {
     pub worktrees: std::collections::BTreeMap<String, serde_json::Value>,
     /// Last worktree listing per project's own checkout (no session yet).
     pub project_worktrees: std::collections::BTreeMap<String, serde_json::Value>,
+    /// Fetched artifacts as data URLs, by id (`None`: the fetch failed). A
+    /// user's image is stored by reference and fetched when a thumbnail shows.
+    pub artifacts: std::collections::HashMap<String, Option<String>>,
     /// Live kernels (compact, without retained cell bodies) and background bash jobs.
     pub kernels: Vec<serde_json::Value>,
     pub jobs: Vec<serde_json::Value>,
@@ -176,6 +179,7 @@ impl Default for AppState {
             config_error: None,
             worktrees: std::collections::BTreeMap::new(),
             project_worktrees: std::collections::BTreeMap::new(),
+            artifacts: std::collections::HashMap::new(),
             kernels: Vec::new(),
             jobs: Vec::new(),
             resources_error: None,
@@ -262,6 +266,9 @@ impl AppState {
                     self.project_worktrees.remove(&project);
                 }
             },
+            SyncMsg::Artifact { id, data } => {
+                self.artifacts.insert(id, data.ok());
+            }
             SyncMsg::Resources { kernels, jobs } => match (kernels, jobs) {
                 (Ok(kernels), Ok(jobs)) => {
                     self.kernels = kernels;

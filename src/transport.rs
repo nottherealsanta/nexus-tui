@@ -454,6 +454,24 @@ impl Http {
         Ok((text, name))
     }
 
+    /// A GET whose body is bytes (a stored artifact). Returns the body and its
+    /// `content-type`.
+    pub async fn get_bytes(&self, path: &str) -> Result<(Vec<u8>, Option<String>), Error> {
+        let resp = self.calls.get(format!("{}{}", self.base, path));
+        let resp = self.authorized(resp).send().await?;
+        let status = resp.status().as_u16();
+        let mime = resp
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .map(|v| v.split(';').next().unwrap_or(v).trim().to_owned());
+        if status >= 400 {
+            let text = resp.text().await.unwrap_or_default();
+            return Err(Error::Api(ApiError::from_body(status, &text)));
+        }
+        Ok((resp.bytes().await?.to_vec(), mime))
+    }
+
     /// A POST whose reply is a stream of bytes (spoken audio). A failure status is read as the usual JSON error.
     pub async fn post_stream(&self, path: &str, body: &Value) -> Result<reqwest::Response, Error> {
         let resp = self
