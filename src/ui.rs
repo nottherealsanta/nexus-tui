@@ -586,12 +586,16 @@ pub enum OverlayKind {
         rows: Vec<crate::usage::Row>,
         top: usize,
     },
-    /// Live kernels and background shells of the viewed session tree.
+    /// Live kernels and background shells of the viewed session tree, as an
+    /// entry list like the context entries.
     Resources {
+        /// Rows scrolled inside the open entry.
         top: usize,
         kind: ResourceKind,
-        /// The selected background shell (index into the viewed jobs); `s` stops it.
+        /// The selected entry: kernels first, then shells; `s` stops a running shell.
         selected: usize,
+        /// The entry whose details are open under it.
+        open: Option<usize>,
     },
     /// The full text of one alert (a toast or a past notification), wrapped
     /// and scrollable (DESIGN_PLAN.md D15). `back` is the notifications row
@@ -1132,8 +1136,9 @@ pub enum Target {
     ComposerResources,
     ComposerShells,
     ComposerTerminals,
-    /// A background shell row in the Shells modal: select it.
-    ResourceJob(usize),
+    /// A kernel or shell in the kernels-and-shells modal: select it and open or
+    /// close its details.
+    ResourceEntry(usize),
     /// A running background shell's `[stop]` action: kill the job.
     ResourceStop(String),
     TerminalCopy,

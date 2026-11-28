@@ -38,7 +38,7 @@ mouse events when they request them; hold Shift to select text instead.
 The toolbar row above the screen offers rename, take/release control, attach and
 copy; hover a control for its label. Terminals are the user's only; the
 agent's running background shells have their own `N shell` indicator, which opens the Shells modal.
-In the Shells modal, ↑/↓ select a shell and `s` (or its `[stop]` / **Stop** action) stops a running one (`DELETE /api/bash/{id}`).
+In the Shells modal (the shared list modal), ↑/↓ select, Enter opens details and `s` (or its `[stop]` / **Stop** action) stops a running one (`DELETE /api/bash/{id}`).
 The terminal list is read when a restored layout has terminal tabs to check; closed
 resources are dropped from the layout. The PTY resizes with its pane (controller only).
 Exit immediately disables input and updates the tab; a late control acknowledgment
@@ -188,12 +188,9 @@ cursor stop) asks the agent to start in a new worktree (its `›` opens the noti
 Use `/tools`, `/skills` or `/mcp` to switch the started session. Tests: `behaviour.rs` `draft_worktree_*`,
 `the_header_is_fixed_from_the_first_send`, `started_header_is_fixed_and_slash_skills_switches_the_session`.
 Skills stay inline through 12 entries; above 12 only the clickable `Skills [N]` heading remains.
-The heading opens a scrollable two-column card picker at any count. Names open a separate
-Markdown detail view. Cards are borderless dark gray, with a lighter focused card.
-The detail view shows the full description, complete `SKILL.md` and names of other files
-and folders. Inline skill names also open that view. In the picker, arrows/Tab move,
-Enter opens details and Space toggles; the marker and name have separate mouse targets.
-Esc returns from details to the same picker card, then closes the picker.
+The heading opens the Skills list at any count. Tools, Skills, MCP and Kernels and shells share one list modal: each entry is a switch (where the list has switches), a fold chevron, its name and facts, and one description line cut off with an ellipsis. ↑/↓ move, Enter or a click opens the entry's details under it (schema, `SKILL.md`, server facts, or a kernel's variables / a shell's full command, session, directory, output and timeout) and closes them again, Space flips the switch, and Esc closes the list. For a skill the details are
+the full description, complete `SKILL.md` and names of other files and folders; inline skill
+names open the list with that skill open. The marker and name have separate mouse targets.
 Locked session rows are dimmed and say `new session`; in the new-session preview a locked row
 names its state or configuration instead, because that view already is the next session. Each header keeps its estimated count
 (`~2,140 tok`, characters ÷ 4) and meta, a text row gives the total and the share of the model's

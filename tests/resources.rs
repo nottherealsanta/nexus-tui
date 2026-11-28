@@ -221,3 +221,39 @@ fn a_running_shell_can_be_stopped_from_the_modal() {
     click(&mut app, stop.x + 1, stop.y);
     assert_eq!(stops(&app), vec!["job_1".to_owned()]);
 }
+
+#[test]
+fn kernels_and_shells_open_their_details_inline() {
+    let mut app = with_resources();
+    draw(&mut app, 160, 50);
+    app.execute("session.resources");
+    let shown = draw(&mut app, 160, 50).1.join("\n");
+    // The shared list: name and facts, then one cut-off description line.
+    assert!(shown.contains("▸ krn_1 · busy · 2 cells"), "{shown}");
+    assert!(shown.contains("answer: int = 42"), "{shown}");
+    assert!(shown.contains("▸ job_1 · running"), "{shown}");
+    assert!(shown.contains("$ sleep 30"), "{shown}");
+    assert!(shown.contains("enter details"), "{shown}");
+    assert!(!shown.contains("Session:"), "{shown}");
+    // Kernels come first; the arrows run over both.
+    press(&mut app, &["down", "enter"]);
+    let shown = draw(&mut app, 160, 50).1.join("\n");
+    assert!(shown.contains("▾ job_1"), "{shown}");
+    assert!(shown.contains("Session: "), "{shown}");
+    assert!(shown.contains("Directory: /work/demo"), "{shown}");
+    assert!(shown.contains("Output: 0 chars"), "{shown}");
+    // `s` stops the selected shell, Enter closes its details.
+    press(&mut app, &["s"]);
+    assert_eq!(stops(&app), vec!["job_1".to_owned()]);
+    press(&mut app, &["enter"]);
+    assert!(!draw(&mut app, 160, 50).1.join("\n").contains("Session: "));
+    // A click on the kernel opens it.
+    let row = app
+        .hits
+        .rect_of(&Target::ResourceEntry(0))
+        .expect("the kernel row is clickable");
+    click(&mut app, row.x + 2, row.y);
+    let shown = draw(&mut app, 160, 50).1.join("\n");
+    assert!(shown.contains("▾ krn_1"), "{shown}");
+    assert!(shown.contains("Created by"), "{shown}");
+}
