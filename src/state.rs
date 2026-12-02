@@ -143,6 +143,10 @@ pub struct AppState {
     pub jobs: Vec<serde_json::Value>,
     /// Why the last resource read failed; the previous lists stay visible.
     pub resources_error: Option<String>,
+    /// The agent's browser tabs (`GET /api/browser/tabs`), global; the app filters them to the viewed session tree.
+    pub browser_tabs: Vec<serde_json::Value>,
+    /// The latest screenshot of an expanded browser tab, as a data URL, or why it could not be taken.
+    pub tab_previews: std::collections::HashMap<String, Result<String, String>>,
     /// Directory listings for the Files tree, keyed by relative path (`""` is
     /// the selected root). A failure is kept so an expanded folder can say why.
     pub file_dirs: std::collections::BTreeMap<String, Result<Vec<serde_json::Value>, String>>,
@@ -183,6 +187,8 @@ impl Default for AppState {
             kernels: Vec::new(),
             jobs: Vec::new(),
             resources_error: None,
+            browser_tabs: Vec::new(),
+            tab_previews: std::collections::HashMap::new(),
             file_dirs: std::collections::BTreeMap::new(),
             file_scope: None,
             project_git: None,
@@ -269,8 +275,19 @@ impl AppState {
             SyncMsg::Artifact { id, data } => {
                 self.artifacts.insert(id, data.ok());
             }
-            SyncMsg::Resources { kernels, jobs } => match (kernels, jobs) {
+            SyncMsg::TabPreview { id, data } => {
+                self.tab_previews.insert(id, data);
+            }
+            SyncMsg::Resources {
+                kernels,
+                jobs,
+                tabs,
+            } => match (kernels, jobs) {
                 (Ok(kernels), Ok(jobs)) => {
+                    // An older Core has no browser tabs; a failed read keeps the last list.
+                    if let Ok(tabs) = tabs {
+                        self.browser_tabs = tabs;
+                    }
                     self.kernels = kernels;
                     self.jobs = jobs;
                     self.resources_error = None;

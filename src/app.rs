@@ -1115,6 +1115,7 @@ pub struct Ui {
     /// The last `GET /api/usage` snapshot (the rail's Usage preview); read on first hover, never refreshed by it.
     pub usage_snapshot: Option<Value>,
     pub usage_requested: bool,
+    usage_hover: bool,
 }
 
 pub struct App {
@@ -1169,6 +1170,7 @@ pub struct App {
     shortcut_leader: Option<Instant>,
     /// Last kernel/shell refresh while a session tree was busy.
     last_resources_at: Option<Instant>,
+    last_tab_preview_at: Option<Instant>,
     /// First Ctrl+C on an empty composer; a second within two seconds quits.
     ctrl_c: Option<Instant>,
 }
@@ -1583,6 +1585,7 @@ impl App {
                 tab_hover: None,
                 usage_snapshot: None,
                 usage_requested: false,
+                usage_hover: false,
             },
             hits: HitMap::default(),
             regions,
@@ -1608,6 +1611,7 @@ impl App {
             bindings,
             shortcut_leader: None,
             last_resources_at: None,
+            last_tab_preview_at: None,
             ctrl_c: None,
         }
     }
@@ -3363,21 +3367,88 @@ impl App {
             .collect()
     }
 
-    /// The kernels and shells a kernels-and-shells modal of `kind` lists, in
-    /// that order; its entry index runs over both.
+    /// The agent's browser tabs opened by the viewed session tree.
+    pub fn view_tabs(&self) -> Vec<&Value> {
+        let tree = self.resource_tree();
+        self.state
+            .browser_tabs
+            .iter()
+            .filter(|tab| tab["session"].as_str().is_some_and(|id| tree.contains(id)))
+            .collect()
+    }
+
+    /// The kernels and shells a modal of `kind` lists, in that order; its entry
+    /// index runs over both, then over `resource_tabs`.
     pub fn resource_entries(&self, kind: crate::ui::ResourceKind) -> (Vec<&Value>, Vec<&Value>) {
         use crate::ui::ResourceKind;
-        let kernels = if kind == ResourceKind::Shells {
-            Vec::new()
-        } else {
+        let kernels = if matches!(kind, ResourceKind::All | ResourceKind::Kernels) {
             self.view_kernels()
-        };
-        let jobs = if kind == ResourceKind::Kernels {
-            Vec::new()
         } else {
+            Vec::new()
+        };
+        let jobs = if matches!(kind, ResourceKind::All | ResourceKind::Shells) {
             self.view_jobs()
+        } else {
+            Vec::new()
         };
         (kernels, jobs)
+    }
+
+    /// The browser tabs a modal of `kind` lists, after its kernels and shells.
+    pub fn resource_tabs(&self, kind: crate::ui::ResourceKind) -> Vec<&Value> {
+        use crate::ui::ResourceKind;
+        if matches!(kind, ResourceKind::All | ResourceKind::Browser) {
+            self.view_tabs()
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// How many browser tabs the viewed session tree has open, for the location strip.
+    pub fn browser_tab_count(&self) -> usize {
+        self.view_tabs().len()
+    }
+
+    /// The browser tab the open (or, failing that, selected) Resources entry is on, with whether it is expanded.
+    fn resource_selected_tab(&self, expanded_only: bool) -> Option<String> {
+        let Some(OverlayKind::Resources {
+            kind,
+            selected,
+            open,
+            ..
+        }) = self.ui.overlay.as_ref().map(|o| &o.kind)
+        else {
+            return None;
+        };
+        let index = if expanded_only { (*open)? } else { *selected };
+        let (kernels, jobs) = self.resource_entries(*kind);
+        let index = index.checked_sub(kernels.len() + jobs.len())?;
+        self.resource_tabs(*kind)
+            .get(index)
+            .and_then(|tab| tab["id"].as_str())
+            .map(str::to_owned)
+    }
+
+    /// Close the browser tab selected in the modal.
+    fn close_selected_tab(&mut self) {
+        if let Some(id) = self.resource_selected_tab(false) {
+            self.api(ApiCall::CloseBrowserTab { id });
+        }
+    }
+
+    /// Bring the selected browser tab to the front. Core says why when the browser is hidden.
+    fn front_selected_tab(&mut self) {
+        if let Some(id) = self.resource_selected_tab(false) {
+            self.api(ApiCall::FrontBrowserTab { id });
+        }
+    }
+
+    /// Ask for a fresh screenshot of the expanded tab now.
+    fn preview_expanded_tab(&mut self, now: Instant) {
+        if let Some(id) = self.resource_selected_tab(true) {
+            self.last_tab_preview_at = Some(now);
+            self.effects.push(Effect::Sync(SyncCommand::TabPreview(id)));
+        }
     }
 
     /// `(live kernels, running background shells)` for the location strip. The
@@ -3398,7 +3469,7 @@ impl App {
         let total = match self.ui.overlay.as_ref().map(|o| &o.kind) {
             Some(OverlayKind::Resources { kind, .. }) => {
                 let (kernels, jobs) = self.resource_entries(*kind);
-                kernels.len() + jobs.len()
+                kernels.len() + jobs.len() + self.resource_tabs(*kind).len()
             }
             _ => return,
         };
@@ -3422,6 +3493,8 @@ impl App {
         *selected = index;
         *top = 0;
         *open = (*open != Some(index)).then_some(index);
+        // An expanded browser tab starts its preview now; the tick keeps it fresh.
+        self.preview_expanded_tab(Instant::now());
     }
 
     /// User terminals in the dock.
@@ -6640,6 +6713,10 @@ impl App {
             self.ui
                 .last_project_session
                 .insert(project.clone(), id.to_owned());
+            if self.ui.project.as_deref() != Some(project.as_str()) {
+                // The rail follows the project it opens in.
+                self.ui.rail_top = None;
+            }
             self.ui.project = Some(project.clone());
             if !self.ui.inventories.contains_key(&project) {
                 self.effects
@@ -9982,9 +10059,21 @@ impl App {
             self.inspector_done(done);
             return;
         }
-        if matches!(&done.call, ApiCall::StopJob { .. }) {
+        if matches!(
+            &done.call,
+            ApiCall::StopJob { .. } | ApiCall::CloseBrowserTab { .. }
+        ) {
             // The job list changes now; Core's own event may arrive later.
             self.effects.push(Effect::Sync(SyncCommand::Resources));
+        }
+        if matches!(&done.call, ApiCall::UsagePreview) {
+            self.ui.usage_requested = false;
+            if let Some(usage) = done.result.ok().and_then(|r| r.usage) {
+                if usage.get("providers").is_some() {
+                    self.ui.usage_snapshot = Some(usage);
+                }
+            }
+            return;
         }
         if matches!(&done.call, ApiCall::Usage | ApiCall::RefreshUsage) {
             match done.result {
@@ -11010,6 +11099,14 @@ impl App {
         {
             self.last_resources_at = Some(now);
             self.effects.push(Effect::Sync(SyncCommand::Resources));
+        }
+        // An expanded browser tab's screenshot refreshes about every 2 s while the modal is open.
+        if self
+            .last_tab_preview_at
+            .is_none_or(|at| now.duration_since(at) >= std::time::Duration::from_secs(2))
+            && self.resource_selected_tab(true).is_some()
+        {
+            self.preview_expanded_tab(now);
         }
         self.inspector_poll(now);
         // The tour's search step and Settings follow a background start until it runs or reports an error.
@@ -12469,6 +12566,26 @@ impl App {
             {
                 self.stop_selected_shell();
             }
+            "x" if matches!(
+                self.ui.overlay,
+                Some(Overlay {
+                    kind: OverlayKind::Resources { .. },
+                    ..
+                })
+            ) =>
+            {
+                self.close_selected_tab();
+            }
+            "f" if matches!(
+                self.ui.overlay,
+                Some(Overlay {
+                    kind: OverlayKind::Resources { .. },
+                    ..
+                })
+            ) =>
+            {
+                self.front_selected_tab();
+            }
             "up" => self.overlay_move(-1),
             "down" => self.overlay_move(1),
             "pageup" => self.overlay_move(-8),
@@ -12606,7 +12723,10 @@ impl App {
                 let extra = open.filter(|o| o == selected).map_or(0, |index| {
                     crate::render::resource_overflow(self, area, *kind, index)
                 });
-                (kernels.len() + jobs.len(), extra)
+                (
+                    kernels.len() + jobs.len() + self.resource_tabs(*kind).len(),
+                    extra,
+                )
             }
             Some(OverlayKind::Automations { selected, open, .. }) => {
                 let extra = open.filter(|o| o == selected).map_or(0, |index| {
@@ -16760,17 +16880,17 @@ impl App {
             }
         };
         self.mouse = Some((ev.column, ev.row));
-        if !self.ui.usage_requested && self.ui.usage_snapshot.is_none() {
-            if let Some(rail) = self.regions.rail {
-                let over = crate::render::rail_layout(self, rail).into_iter().any(|(item, band)| {
-                    item == crate::render::RailItem::Usage && contains(band, ev.column, ev.row)
-                });
-                if over {
-                    self.ui.usage_requested = true;
-                    self.api(ApiCall::Usage);
-                }
-            }
+        let over_usage = self.regions.rail.is_some_and(|rail| {
+            crate::render::rail_layout(self, rail).into_iter().any(|(item, band)| {
+                item == crate::render::RailItem::Usage && contains(band, ev.column, ev.row)
+            })
+        });
+        // Read once per entry while there is no snapshot (a failed read retries on the next entry).
+        if over_usage && !self.ui.usage_hover && !self.ui.usage_requested && self.ui.usage_snapshot.is_none() {
+            self.ui.usage_requested = true;
+            self.api(ApiCall::UsagePreview);
         }
+        self.ui.usage_hover = over_usage;
         if ev.kind == MouseEventKind::Down(MouseButton::Left) {
             self.timeline_selection = None;
         }
@@ -17202,7 +17322,7 @@ impl App {
         if let Some(rail) = self.regions.rail.filter(|r| contains(*r, x, y)) {
             // The rail shows a window of the projects: the wheel moves it.
             let total = self.rail_project_ids().len();
-            let shown = crate::render::rail_capacity(rail);
+            let shown = crate::render::rail_capacity(rail, total);
             let top = crate::render::rail_top(self, shown);
             let max = total.saturating_sub(shown);
             self.ui.rail_top = Some(top.saturating_add_signed(delta.signum()).min(max));
@@ -17361,10 +17481,23 @@ impl App {
             }
             Target::SettingsEntry => self.run_command("app.settings"),
             Target::RailUsage => self.run_command("app.usage"),
+            Target::RailPage(dir) => {
+                if let Some(rail) = self.regions.rail {
+                    let total = self.rail_project_ids().len();
+                    let shown = crate::render::rail_capacity(rail, total);
+                    let top = crate::render::rail_top(self, shown);
+                    let page = crate::render::rail_page(shown);
+                    let max = total.saturating_sub(shown);
+                    let next = if dir < 0 { top.saturating_sub(page) } else { (top + page).min(max) };
+                    self.ui.rail_top = Some(next);
+                }
+            }
             Target::OpenUrl(url) => self.effects.push(Effect::OpenUrl(url)),
             Target::UsageRefresh => self.api(ApiCall::RefreshUsage),
             Target::ResourceEntry(index) => self.resource_entry_toggle(Some(index)),
             Target::ResourceStop(id) => self.api(ApiCall::StopJob { id }),
+            Target::ResourceTabClose(id) => self.api(ApiCall::CloseBrowserTab { id }),
+            Target::ResourceTabFront(id) => self.api(ApiCall::FrontBrowserTab { id }),
             Target::AutomationEntry(index) => self.automation_entry_toggle(Some(index)),
             Target::AutomationToggle(index) => self.automation_action(Some(index), "toggle"),
             Target::AutomationRun(index) => self.automation_action(Some(index), "run"),
@@ -17556,6 +17689,15 @@ impl App {
                 self.open_overlay(OverlayKind::Resources {
                     top: 0,
                     kind: crate::ui::ResourceKind::Kernels,
+                    selected: 0,
+                    open: None,
+                });
+            }
+            Target::ComposerBrowserTabs => {
+                self.effects.push(Effect::Sync(SyncCommand::Resources));
+                self.open_overlay(OverlayKind::Resources {
+                    top: 0,
+                    kind: crate::ui::ResourceKind::Browser,
                     selected: 0,
                     open: None,
                 });
@@ -18142,8 +18284,10 @@ impl ActionDone {
             ApiCall::Prompts { .. } | ApiCall::Search { .. } => "",
             ApiCall::OlderMessages { .. } => "Older messages failed to load",
             ApiCall::SwitchCost { .. } => "",
-            ApiCall::Usage | ApiCall::RefreshUsage => "Provider usage failed to load",
+            ApiCall::Usage | ApiCall::UsagePreview | ApiCall::RefreshUsage => "Provider usage failed to load",
             ApiCall::StopJob { .. } => "Could not stop the shell",
+            ApiCall::CloseBrowserTab { .. } => "Could not close the browser tab",
+            ApiCall::FrontBrowserTab { .. } => "Could not bring the tab to the front",
             ApiCall::Automations { .. } | ApiCall::AutomationDetail { .. } => {
                 "Could not read automations"
             }
