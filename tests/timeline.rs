@@ -219,6 +219,12 @@ fn footer_copy_actions_and_table_copy_preserve_the_turn() {
     let (y, row) = drawn.iter().enumerate().find(|(_, row)| row.contains("copy") && row.contains('┌')).unwrap_or_else(|| panic!("focused table copy: {}", drawn.join("\n")));
     click(&mut a, row[..row.find("copy").unwrap()].chars().count() as u16, y as u16);
     assert!(a.effects.contains(&Effect::Copy("Name\tValue\nLink\tx".into())));
+    if let Ok(path) = std::env::var("NEUTRAL_PANEL_SHOT") {
+        a.theme = nexus_tui::theme::Theme::new(opts(Mode::Light, Tier::TrueColor));
+        let (buffer, _) = draw(&mut a, 120, 36);
+        let (fg, bg) = nexus_tui::svg::page_colors(true);
+        std::fs::write(path, nexus_tui::svg::to_svg(&buffer, fg, bg)).unwrap();
+    }
 }
 
 #[test]

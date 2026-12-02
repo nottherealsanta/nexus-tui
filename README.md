@@ -18,6 +18,8 @@ sidebar/fold/tool glyphs and compact full-width reading gutters. Its interface a
 prose use proportional text, while the TUI uses the terminal's monospace font;
 code and commands remain monospace in both.
 
+Light-theme panel fills (including tool output and table headers) use neutral gray `#efefef`, shared with NSH, without the previous yellow tint.
+
 In a session timeline, hold the left mouse button and scroll to extend a text
 selection beyond the visible rows. Releasing the button copies the selected text;
 the half-opacity highlight remains until the next click. Limited-colour terminals
@@ -1009,7 +1011,8 @@ TUI can be driven by hand in a browser.
 - A large text paste (at least 500 characters, regardless of line count) collapses into one
   `[Pasted ~N tokens]` marker at the cursor, as in the old editor; pasting the
   same text again reveals it in place of its marker (the one before the cursor,
-  else the first in the draft); the composer shows no preview row, as in NSH. Sending
+  else the first in the draft); the composer shows no preview row, as in NSH. Undoing
+  an edit to the marker restores its backing text. Sending
   sends the marker and the full text separately: Core stores the text as a
   collapsed part, so the model reads it while the user message shows only the
   marker. In the message the marker is a clickable chip above the text, with no

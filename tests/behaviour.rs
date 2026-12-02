@@ -2073,6 +2073,11 @@ fn composer_paste_selection_undo_and_send_preserve_full_text() {
     press(&mut a, &["ctrl+y"]);
     assert_eq!(a.composer_ref().expanded_text(), pasted);
     let marker = a.composer_ref().text();
+    press(&mut a, &["backspace"]);
+    assert!(a.composer_ref().is_empty());
+    press(&mut a, &["ctrl+z"]);
+    assert_eq!(a.composer_ref().text(), marker);
+    assert_eq!(a.composer_ref().expanded_text(), pasted);
     press(&mut a, &["enter"]);
     assert!(a.effects.iter().any(
         |e| matches!(e, Effect::Api(ApiCall::Prompt { text, pastes, .. })

@@ -690,6 +690,16 @@ mod tests {
     }
 
     #[test]
+    fn light_panel_is_neutral_gray() {
+        let t = Theme::new(Options {
+            mode: Mode::Light,
+            tier: Tier::TrueColor,
+            ..Options::default()
+        });
+        assert_eq!(t.color("surface.panel"), Some(Color::Rgb(239, 239, 239)));
+    }
+
+    #[test]
     fn monochrome_uses_only_attributes() {
         let t = Theme::new(Options {
             tier: Tier::Mono,
