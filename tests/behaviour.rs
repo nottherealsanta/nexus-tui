@@ -558,8 +558,21 @@ fn draft_worktree_switch_follows_the_inventory_and_goes_in_the_create_fields() {
     a.click(Target::ContextToggle(worktree));
     assert!(a.ui.draft.worktree);
     assert_eq!(a.ui.draft.fields()["worktree"], serde_json::json!(true));
-    let screen = draw(&mut a, 120, 36).1.join("\n");
-    assert!(screen.contains("Worktree ~190  \u{203a}"), "{screen}");
+    let (buffer, screen) = draw(&mut a, 120, 36);
+    if let Ok(path) = std::env::var("CONTEXT_HEADER_SHOT") {
+        let (fg, bg) = nexus_tui::svg::page_colors(false);
+        std::fs::write(path, nexus_tui::svg::to_svg(&buffer, fg, bg)).unwrap();
+    }
+    let screen = screen.join("\n");
+    assert!(screen.contains("Worktree \u{25cf} ~190  \u{203a}"), "{screen}");
+    assert!(screen.find("Worktree").unwrap() < screen.find("total  ").unwrap());
+    let rows: Vec<_> = screen.lines().collect();
+    let worktree_row = rows.iter().find(|row| row.contains("Worktree")).unwrap();
+    let system_row = rows.iter().find(|row| row.contains("System prompt")).unwrap();
+    assert_eq!(
+        nexus_tui::text::width(&worktree_row[..worktree_row.find("Worktree").unwrap()]),
+        nexus_tui::text::width(&system_row[..system_row.find("System prompt").unwrap()]),
+    );
     assert!(!screen.contains("uncommitted changes stay"));
     a.click(Target::ContextToggle(worktree));
     assert!(a.ui.draft.fields().get("worktree").is_none());

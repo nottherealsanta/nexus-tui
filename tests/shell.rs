@@ -5422,7 +5422,7 @@ fn the_new_session_view_shows_the_header_block_and_d10_sections_with_agents_md()
     // The description is for the pickers; the model never receives it.
     assert!(!all.contains("Does the actual work."), "{all}");
     // Estimated until Core drafts land: every count carries `~`.
-    assert!(all.contains("~") && all.contains(" tok"), "{all}");
+    assert!(all.contains("~") && !all.contains(" tok"), "{all}");
     // The centred placeholder is gone, and there is no bar in the total row.
     assert!(!all.contains("Type a message below"), "{all}");
     let total = rows.iter().find(|l| l.contains("total  ~")).unwrap();
@@ -5448,7 +5448,11 @@ fn changing_effort_keeps_core_starting_context_on_screen() {
         })),
     });
     let (_, before) = draw(&mut app, 120, 36);
-    assert!(joined(&before).contains("3,210 tok"), "{}", joined(&before));
+    assert!(
+        joined(&before).contains("total  ~3,210 · 1.6%"),
+        "{}",
+        joined(&before)
+    );
 
     // Effort steers the model; it is not part of the starting context, so Core's
     // last plan stays on screen until the new one arrives (and has the same counts).

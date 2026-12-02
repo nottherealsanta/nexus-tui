@@ -1374,8 +1374,8 @@ fn the_context_section_lists_d10_sections_with_estimates_and_the_window_share() 
         "Tools [3] ~14",
         "Skills [0]  none",
         "MCP [0]",
-        "total  ~1,020 tok",
-        "of the window",
+        "total  ~1,020",
+        "1.0%",
     ] {
         assert!(text.contains(needle), "missing {needle:?}:\n{text}");
     }
@@ -1383,6 +1383,7 @@ fn the_context_section_lists_d10_sections_with_estimates_and_the_window_share() 
     assert!(!text.contains("Child agents"));
     // The total is text: no meter cells.
     let total_row = text.lines().find(|l| l.contains("total  ~")).unwrap();
+    assert!(!total_row.contains("tok") && !total_row.contains("of the window"));
     assert!(
         !total_row.contains('\u{2571}') && !total_row.contains('/'),
         "no context bar: {total_row}"
@@ -2375,10 +2376,12 @@ fn background_shell_completion_is_a_notice_without_a_user_turn() {
         .push(message);
     let text = rows(&mut a).join("\n");
     assert!(
-        text.contains("$ Background Shell Done: 'make test'"),
+        text.contains("$ Background Shell Done"),
         "{text}"
     );
     assert!(!text.contains("exit code 0"));
+    assert!(!text.contains("make test"));
+    assert!(!text.contains("show full output"));
     let index = a
         .blocks()
         .iter()
@@ -2386,6 +2389,7 @@ fn background_shell_completion_is_a_notice_without_a_user_turn() {
         .unwrap();
     a.click(nexus_tui::ui::Target::Block(index));
     assert!(rows(&mut a).join("\n").contains("exit code 0"));
+    assert!(rows(&mut a).join("\n").contains("make test"));
     assert_eq!(
         a.blocks()
             .iter()
