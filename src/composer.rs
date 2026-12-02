@@ -231,6 +231,23 @@ impl Composer {
     pub fn vertical_wrapped(&mut self, down: bool, width: usize) {
         self.editor.vertical_wrapped(down, width);
     }
+    /// The cursor's wrapped row and the number of wrapped rows at this width.
+    pub fn visual_row(&self, width: usize) -> (usize, usize) {
+        let (rows, (row, _)) = self.layout(width.max(1));
+        (row, rows.len())
+    }
+    /// Move up one wrapped row; false when already on the first.
+    pub fn up_wrapped(&mut self, width: usize) -> bool {
+        let before = self.editor.cursor;
+        self.editor.vertical_wrapped(false, width.max(1));
+        self.editor.cursor != before
+    }
+    /// Move down one wrapped row; false when already on the last.
+    pub fn down_wrapped(&mut self, width: usize) -> bool {
+        let before = self.editor.cursor;
+        self.editor.vertical_wrapped(true, width.max(1));
+        self.editor.cursor != before
+    }
     pub fn home(&mut self) {
         self.editor.home();
     }

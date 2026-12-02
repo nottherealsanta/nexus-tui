@@ -20,7 +20,13 @@ const TITLE_MAX: usize = 24;
 /// one-cell gap between tabs).
 const CELL_EXTRA: usize = 6;
 
-pub(super) fn draw_groups(cx: &Cx, buf: &mut Buffer, g: &Regions, hits: &mut HitMap) -> Drawn {
+pub(super) fn draw_groups(
+    cx: &Cx,
+    buf: &mut Buffer,
+    g: &Regions,
+    session_owner: Option<GroupId>,
+    hits: &mut HitMap,
+) -> Drawn {
     let a = cx.app;
     let ui = &a.ui.groups;
     let focused = ui.layout.focused;
@@ -63,7 +69,7 @@ pub(super) fn draw_groups(cx: &Cx, buf: &mut Buffer, g: &Regions, hits: &mut Hit
         };
         match tab.kind {
             Kind::Session => {
-                if !is_focus {
+                if Some(*id) != session_owner {
                     let (timeline, composer) = peer_split(cx, body, &tab.id);
                     draw_session_stub(cx, buf, timeline, &tab.id);
                     if let Some(r) = composer {

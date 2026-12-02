@@ -6,7 +6,7 @@ reads Nexus state files, SQLite or provider credentials. The one file it owns in
 the Nexus home is its own preferences file, `tui.json` (see Preferences below). Old Nexus's client in
 `~/repos/nexus-old/rust/tui` is reference.
 
-Core's experimental `claude-direct` provider appears beside the Agent SDK provider, with unprefixed model names,
+Core's experimental `claude` Messages provider has unprefixed model names,
 model-specific effort choices, regular/1-year browser sign-in, read-only signed-in CLI profiles and direct subscription usage. Connection notes preserve line
 breaks, matching NSH. Shared fixture: `../interface/scenarios/claude-direct.json`.
 Direct's user-approved Claude Code compatibility instruction is included verbatim in System prompt details;
@@ -139,8 +139,7 @@ Archiving closes the session's tab and any archived descendant's tab in every
 connected client, whoever archived it (this client, another client, the Manager
 or Core's idle auto-archive); focus moves to the neighbouring tab, or the
 new-session screen when none is left. `/archive` performs the same archive.
-The pinned footer stays put as the list scrolls; the list has `⌥ branch  ~/…/dir`
-sub-groups for linked worktrees that hold two or more listed sessions (one session shows only its row's `⌥ branch`; archived and scope filters recount), and two-line rows (mark slot, title, time;
+The pinned footer stays put as the list scrolls; sessions are flat across worktrees and ordered by most recent activity within the active and archived sections. Every row shows its checkout branch, or the linked worktree's folder when its branch is unavailable, with no worktree headings. Rows have two lines (mark slot, title, time;
 `⌥ branch`, `2 ↳`); `Settings` stays at the rail's foot.
 Drag its inner edge to resize it (20–60 columns); dragging below 14 columns closes it.
 Settings → Sidebar switches full / rail. The project
@@ -217,7 +216,10 @@ from the first line of the agent's prompt body, the project's `AGENTS.md` when t
 it, and the selected agent's tool list or the default tools. Counts read `~N` with "estimated"
 on hover. Finished-turn footers show model, tool count, input, output and reasoning
 tokens, cached input percentage, elapsed time and recorded finish time. Click the
-footer or select it in the timeline and press Enter for further details including effort. Missing usage is
+footer or select it in the timeline and press Enter for further details including effort. Hovering or focusing it shows
+`copy` (the last assistant message, raw Markdown) and `copy all` (the complete turn), on a row of their own above the
+stats when the width leaves no room beside them; their shared format is in
+[Timeline copying](../docs/timeline-copy.md). Running turns have no footer. Missing usage is
 marked unknown, and finish time is omitted when it was not recorded; elapsed
 time based on the last available message is prefixed `~`.
 
@@ -236,7 +238,8 @@ inactive; Enter opens a session or a project's new-session view). NSH draws the 
 `/learn <source>` asks whether to install into this project or every project, previews the
 source, then either installs an unambiguous set of new skills or opens a checklist. The checklist
 uses ↑/↓, Space, `a` (all), `n` (none), `i` (invert), Enter (install) and Esc (cancel); ticking
-an installed skill replaces it. Successful installs are available in new sessions. Settings →
+an installed skill replaces it. Successful installs load immediately in the session `/learn` ran from, which gets one
+`context · Nexus notice: skills added` row; other sessions see them in their next session's index. Settings →
 MCP is a page (like Providers): *Add a remote server* (an address; Core names it), *Add to this project*, then
 the servers with their state; Enter opens one in a modal with Sign in (the link opens in the browser; Core waits for the
 redirect), Add a header (`Name: value`, masked), Switch off/on, Restart and Remove (confirmed). Below them, the
@@ -274,8 +277,9 @@ same segmented controls as NSH.
 its connection actions live there, one row per method Core lists (`Sign in with
 browser`, `Sign in with a device code`, the provider's CLI or local server). A
 sign-in link and code are their own rows, so Enter opens the link (the URL is
-underlined) and Enter on the code copies it. Agents: the default agent and effort, then one line per
-subagent; Enter opens its pane with its Models (and their odds) and Fallbacks,
+underlined) and Enter on the code copies it. Agents: the default agent and effort, a warning while `orchestrate`'s
+delegates (scout, quick, build) have no model and so would run on its model (the agent picker's hint says the same),
+then one line per subagent; Enter opens its pane with its Models (and their odds) and Fallbacks,
 where Enter on `+ add …` picks a model, `d` removes one, `K`/`J` move a
 fallback, Enter on a model opens its effort picker, and Right cycles its effort. The picker offers catalog-listed
 levels and the effective agent or model default; a model without listed levels has no control unless an override can be cleared. Tools shows one permission choice and one tool grid; Right chooses a tool
@@ -357,8 +361,9 @@ cached (every delta is a new body); the durable message is. Headings are bold: H
 below in `text.secondary`. Tables have a bold header and ruled rows and columns. Inline code is `text.primary` on `surface.panel`,
 padded by one space, never accent. A fence has no background, framed as in old Nexus: a `╭─ language` header and a `╰─`
 footer in `text.muted`, each code line behind a muted `│ ` and drawn in
-`status.warning` (ASCII: `+-` and `| `). A focused or hovered fence shows `copy` at the right end of its header
-(a click copies the source). Lists use `•` and `◦`; block quotes sit behind a
+`status.warning` (ASCII: `+-` and `| `). A focused or hovered fence or table shows `copy` at the right end of its header
+(a click copies the source or, for a table, plain tab-separated cells); a table too wide for it beside its top edge keeps
+a row above itself for `copy`. Lists use `•` and `◦`; block quotes sit behind a
 `│` in `border.strong` with `text.secondary` text; links are `status.info` and
 underlined, followed by `(url)` unless the target is a file path; task items
 show `[✓]` (success) or `[ ]`. Mermaid uses the shared `nexus-mermaid` renderer: pie/Gantt/timeline
@@ -449,8 +454,10 @@ ambient dots, intro particles and a light sweep across the logo run on the clock
 moves from the first frame (painted before the terminal capability probes); after 5 s of waiting one
 quiet `Starting Nexus Core…` line shows. The milestones (`daemon` … `ready`) are tracked only to
 know when `ready` is reached.
-When the stream is live the logo flashes and a `▓▒░` curtain wipes into the first frame; with
-animations off the logo is static and the frame follows with a cut. A failed start
+When the launch had to start Core, the logo flashes once the stream is live and a `▓▒░` curtain
+wipes into the first frame; with animations off the logo is static and the frame follows with a
+cut. A Core that is already running answers within a frame, so the shell shows at once with no
+flash. A failed start
 dismisses the splash so the error is readable. After launch, the connecting screen and the
 empty workspace show the same logo (`paint::LOGO`, five rows of `_/` strokes, accent, bold in
 mono, centred as one block) over the title. An empty workspace reads `No projects yet` with
@@ -527,6 +534,7 @@ opens with the worker card instead of the starting context: `context incomplete`
 rows as the worker reports them (shared `interface/scenarios/zmx-*.json`). The `Needs attention` detail wraps
 under its title, so a long error is never clipped to one line. Claude Code's
 own subagents show read-only inside the calling tool's card. As in NSH.
+Claude Code PTY workers are retired; their existing histories remain readable, but cannot be continued.
 New Antigravity children use Auto by default and decline any remaining permission requests without a card. Use the
 Ask permission policy for a new child to review requests.
 Group headers, thoughts, tools, child cards and notices share one left icon column and label edge;
@@ -543,7 +551,9 @@ fold, including inside an expanded group; ASCII `o Thought`;
 no duration, see Interface notes) and strips raw Markdown emphasis from the
 one-line preview. It stays open with its last ten wrapped lines while it streams,
 with a count of earlier lines hidden. Once finished, opening it shows the full
-text. A finished background subagent is one row, `⣿ Agent · title`
+text. Named subagents launch in the background by default in new sessions;
+their cards keep spinning after the launch acknowledgement while the child works.
+A finished background subagent is one row, `⣿ Agent · title`
 with `failed` or `interrupted` in the error colour; Enter opens a modal with the
 agent, title, model, duration and the exact notice text the model received, and
 `enter open session` opens the child. Other context notices keep
@@ -607,6 +617,8 @@ effects run in order between items. `wire_event` and `wire_response` still
 advance the reducer's cursor but need no frame; every other event kind is
 conservative. A finite burst's last visible state is drawn before the loop waits
 again, and an invisible-only burst does not clear a pending draw.
+Completion sounds check a session tree only on events that can change its busy
+state; wire diagnostics do not trigger this check.
 
 **Rendered bodies are cached per app** (`timeline::LayoutCache`). Markdown
 bodies (including fenced-code block offsets), wrapped plain text and unclipped
@@ -1089,7 +1101,10 @@ session compaction leaves messages, starting context and turn summaries intact.
 The Files command palette offers New file, New folder, Rename file or folder,
 and Delete file or folder. Paths are relative to the displayed workspace root.
 Delete is permanent and asks for confirmation; a folder's descendant count is
-shown when Core can count it within its safety budget.
+shown when Core can count it within its safety budget. Open with system app
+(row menu and palette) hands the file to the OS default application on Core's
+machine; opening a file Core cannot show as text (415 `not_text`: binary, not
+UTF-8, over 1 MiB) closes its tab and does the same.
 
 Known text terminal types (`TERM=dumb`, `linux`, `vt100`, `ansi`) skip the image
 capability query at launch; other terminals keep automatic protocol detection.

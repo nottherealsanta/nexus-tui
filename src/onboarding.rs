@@ -21,6 +21,8 @@ pub struct Tour {
     pub hints_agents: String,
     pub hints_search: String,
     pub search_retry: String,
+    pub hints_browser: String,
+    pub browser_retry: String,
     #[serde(default)]
     pub step: Vec<Step>,
     #[serde(default)]
@@ -83,6 +85,10 @@ impl Tour {
         self.current(state).kind == "search"
     }
 
+    pub fn is_browser(&self, state: &Onboarding) -> bool {
+        self.current(state).kind == "browser"
+    }
+
     pub fn hints(&self, state: &Onboarding) -> &str {
         if self.current(state).kind == "agents" {
             &self.hints_agents
@@ -90,6 +96,8 @@ impl Tour {
             &self.hints_rows
         } else if self.is_search(state) {
             &self.hints_search
+        } else if self.is_browser(state) {
+            &self.hints_browser
         } else {
             &self.hints_info
         }
@@ -258,6 +266,11 @@ impl App {
         {
             self.search_step_entered();
         }
+        if self.ui.view == View::Onboarding
+            && Tour::of(&self.manifest).is_browser(&self.ui.onboarding)
+        {
+            self.refresh_browser_status();
+        }
     }
 
     /// Entering the search step starts SearXNG in the background: ask Core for its state, then start it unless it is
@@ -294,6 +307,12 @@ impl App {
     pub fn retry_onboarding_search(&mut self) {
         self.ui.onboarding_search_asked = true;
         self.start_search_service();
+    }
+
+    /// The browser step's Retry: ask Core again. Nothing is installed.
+    pub fn retry_onboarding_browser(&mut self) {
+        self.ui.browser_status = None;
+        self.refresh_browser_status();
     }
 
     /// Enter on the selected row: a provider opens its connection modal, an agent row picks a model or cycles the default agent.
@@ -385,6 +404,8 @@ impl App {
             "enter" => {
                 if tour.is_search(&self.ui.onboarding) {
                     self.retry_onboarding_search();
+                } else if tour.is_browser(&self.ui.onboarding) {
+                    self.retry_onboarding_browser();
                 } else if rows > 0 {
                     self.onboarding_activate();
                 } else if tour.is_last(&self.ui.onboarding) {
@@ -426,7 +447,13 @@ impl App {
                 self.ui.onboarding.row = i;
                 self.onboarding_open_effort();
             }
-            T::Retry => self.retry_onboarding_search(),
+            T::Retry => {
+                if Tour::of(&self.manifest).is_browser(&self.ui.onboarding) {
+                    self.retry_onboarding_browser();
+                } else {
+                    self.retry_onboarding_search();
+                }
+            }
         }
     }
 }
@@ -462,6 +489,13 @@ mod tests {
         assert!(t.step[search].lines.iter().any(|l| l.contains("image")));
         assert!(!t.hints_search.is_empty());
         assert!(!t.search_retry.is_empty());
+        assert_eq!(
+            kinds.iter().position(|k| *k == "browser"),
+            Some(search + 1),
+            "the browser step follows the search step"
+        );
+        assert!(!t.hints_browser.is_empty());
+        assert!(!t.browser_retry.is_empty());
     }
 
     #[test]
@@ -541,14 +575,14 @@ mod tests {
     #[test]
     fn a_model_choice_touches_only_its_own_agent() {
         let config =
-            json!({"values": {"agents": {"models": {"scout": ["a/x"], "plan": ["b/y", "c/z"]}}}});
+            json!({"values": {"agents": {"models": {"scout": ["a/x"], "build": ["b/y", "c/z"]}}}});
         let patch = agent_models_patch(Some(&config), "quick", Some("a/luna"));
         assert_eq!(patch["quick"], json!(["a/luna"]));
         assert_eq!(patch["scout"], json!(["a/x"]));
-        assert_eq!(patch["plan"], json!(["b/y", "c/z"]));
+        assert_eq!(patch["build"], json!(["b/y", "c/z"]));
         let cleared = agent_models_patch(Some(&config), "scout", None);
         assert!(cleared.get("scout").is_none());
-        assert_eq!(agent_model_line(Some(&config), "plan"), "b/y +1");
+        assert_eq!(agent_model_line(Some(&config), "build"), "b/y +1");
         assert_eq!(
             agent_model_line(Some(&config), "quick"),
             "the session's model"

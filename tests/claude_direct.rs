@@ -14,7 +14,7 @@ fn shared_direct_model_name_has_no_redundant_prefix_in_composer() {
     app.state.models = vec![scenario["model"].clone()];
     let (_, rows) = draw(&mut app, 160, 48);
     let all = rows.join("\n");
-    assert!(all.contains("Claude Haiku 4.5 claude-direct"), "{all}");
+    assert!(all.contains("Claude Haiku 4.5 claude"), "{all}");
     assert!(!all.contains("Direct · Claude Haiku"), "{all}");
 }
 
@@ -52,22 +52,22 @@ fn shared_direct_provider_note_and_actions_are_data_driven() {
         serde_json::from_str(include_str!("../../interface/scenarios/claude-direct.json")).unwrap();
     let mut app = empty(opts(Mode::Dark, Tier::TrueColor), (160, 50));
     app.state.providers = vec![scenario["provider"].clone()];
-    let lines = app.provider_detail_lines("claude-direct");
+    let lines = app.provider_detail_lines("claude");
     for note in scenario["provider"]["note"].as_str().unwrap().lines() {
         assert!(lines
             .iter()
             .any(|line| matches!(line, PageLine::Text(text, _) if text == note)));
     }
-    assert!(lines.iter().any(|line| matches!(line, PageLine::Item { action: PageAction::Disconnect(id), .. } if id == "claude-direct")));
+    assert!(lines.iter().any(|line| matches!(line, PageLine::Item { action: PageAction::Disconnect(id), .. } if id == "claude")));
     app.state.providers[0]["connected"] = false.into();
-    let lines = app.provider_detail_lines("claude-direct");
+    let lines = app.provider_detail_lines("claude");
     assert!(lines.iter().any(
         |line| matches!(line, PageLine::Item { label, .. } if label == "Sign in with browser")
     ));
     assert!(lines.iter().any(|line| matches!(line, PageLine::Item { label, .. } if label == "Sign in with browser (1-year token)")));
     assert!(lines.iter().any(|line| matches!(line, PageLine::Item { label, .. } if label == "Use signed-in Claude Code profile (read-only)")));
     app.execute("app.sign_in");
-    app.ui.provider_detail = Some("claude-direct".into());
+    app.ui.provider_detail = Some("claude".into());
     press(&mut app, &["esc"]);
     assert!(app.ui.provider_detail.is_none());
 }

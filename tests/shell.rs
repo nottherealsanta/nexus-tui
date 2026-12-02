@@ -143,6 +143,26 @@ fn terminal_command_opens_a_new_terminal_in_a_split_below() {
 }
 
 #[test]
+fn viewed_session_keeps_its_full_composer_when_terminal_is_focused() {
+    let mut app = with_turn(opts(Mode::Dark, Tier::TrueColor), (120, 36));
+    draw(&mut app, 120, 36);
+    app.execute("terminal.open");
+    created(&mut app, "t1", "Build");
+    app.execute("layout.focus_up");
+    let (_, focused) = draw(&mut app, 120, 36);
+    let composer = app.regions.composer;
+    let focused_controls = focused[(composer.bottom() - 3) as usize].clone();
+    app.execute("layout.focus_down");
+    let (_, unfocused) = draw(&mut app, 120, 36);
+    assert_eq!(app.regions.composer, composer);
+    assert_eq!(unfocused[(composer.bottom() - 3) as usize], focused_controls);
+    assert!(matches!(
+        app.hits.at(composer.x + 3, composer.y + 1),
+        Some(Target::GroupBody(_))
+    ));
+}
+
+#[test]
 fn terminal_toolbar_tooltips_follow_the_pointer() {
     use crossterm::event::{KeyModifiers, MouseEvent, MouseEventKind};
     let mut app = with_turn(opts(Mode::Dark, Tier::TrueColor), (120, 36));
@@ -1289,6 +1309,34 @@ fn project_worktrees_supply_sidebar_and_location_branches_without_a_session_list
 }
 
 #[test]
+fn new_session_refreshes_the_project_checkout_branch() {
+    use nexus_tui::sync::{Command as SyncCommand, SyncMsg};
+    let mut app = with_turn(opts(Mode::Dark, Tier::TrueColor), (120, 36));
+    let project = app.current_project().unwrap();
+    app.state.project_worktrees.insert(
+        project.clone(),
+        serde_json::json!({
+            "worktrees": [{"path": "/work/nexus-home", "branch": "old", "main": true}]
+        }),
+    );
+    app.effects.clear();
+    app.execute("session.new");
+    assert!(!app.state.project_worktrees.contains_key(&project));
+    assert!(app
+        .effects
+        .iter()
+        .any(|e| matches!(e, Effect::Sync(SyncCommand::ProjectWorktrees(id)) if id == &project)));
+    app.apply_sync(SyncMsg::ProjectWorktrees {
+        project,
+        data: Ok(serde_json::json!({
+            "worktrees": [{"path": "/work/nexus-home", "branch": "main", "main": true}]
+        })),
+    });
+    let (_, rows) = draw(&mut app, 120, 36);
+    assert!(joined(&rows).contains("⌥ main"));
+}
+
+#[test]
 fn files_tree_expands_with_git_marks_and_hides_ignored() {
     use nexus_tui::sync::SyncMsg;
     let mut app = with_turn(opts(Mode::Dark, Tier::TrueColor), (120, 36));
@@ -1367,6 +1415,56 @@ fn files_tree_expands_with_git_marks_and_hides_ignored() {
     press(&mut app, &["left"]);
     let (_, rows) = draw(&mut app, 120, 36);
     assert!(!joined(&rows).contains("b.rs"), "left collapses the folder");
+}
+
+#[test]
+fn files_open_with_the_system_and_unreadable_files_fall_back_to_it() {
+    use nexus_tui::actions::ApiCall;
+    use nexus_tui::app::Effect;
+    use nexus_tui::sync::SyncMsg;
+    let mut app = with_turn(opts(Mode::Dark, Tier::TrueColor), (120, 36));
+    let project = app.current_project().unwrap();
+    app.execute("sidebar.tab.files");
+    app.apply_sync(SyncMsg::Files {
+        project: project.clone(),
+        session: None,
+        path: String::new(),
+        file: false,
+        data: Ok(serde_json::json!({"entries": [
+            {"name": "pic.png", "kind": "file"}
+        ]})),
+    });
+    draw(&mut app, 120, 36);
+    app.effects.clear();
+    app.execute("files.open_system");
+    assert!(
+        app.effects.iter().any(|effect| matches!(
+            effect,
+            Effect::Api(ApiCall::FileOpenSystem { path, .. }) if path == "pic.png"
+        )),
+        "{:?}",
+        app.effects
+    );
+
+    // Opening it in the editor: Core says it is not text, so the system gets it and no tab stays.
+    app.effects.clear();
+    press(&mut app, &["enter"]);
+    app.apply_sync(SyncMsg::Files {
+        project,
+        session: None,
+        path: "pic.png".into(),
+        file: true,
+        data: Err("HTTP 415: file is binary".into()),
+    });
+    assert!(
+        app.effects.iter().any(|effect| matches!(
+            effect,
+            Effect::Api(ApiCall::FileOpenSystem { path, .. }) if path == "pic.png"
+        )),
+        "{:?}",
+        app.effects
+    );
+    assert!(app.state.file.is_none());
 }
 
 #[test]
@@ -2031,7 +2129,7 @@ fn selected_session_row_takes_the_gray_fill_and_no_bar() {
 }
 
 #[test]
-fn worktree_groups_keep_cursor_on_the_same_session_when_branch_data_arrives() {
+fn worktree_data_keeps_cursor_on_the_same_session_when_it_arrives() {
     use nexus_tui::api::Frame;
     use nexus_tui::sync::SyncMsg;
     use nexus_tui::ui::Tab;
@@ -2040,7 +2138,6 @@ fn worktree_groups_keep_cursor_on_the_same_session_when_branch_data_arrives() {
     other.id = "worktree-session".into();
     other.directory = "/work/aaa".into();
     other.title = "Worktree task".into();
-    // A header needs two sessions in the worktree (plan 39).
     let mut sibling = other.clone();
     sibling.id = "worktree-sibling".into();
     sibling.title = "Worktree sibling".into();
@@ -2069,14 +2166,7 @@ fn worktree_groups_keep_cursor_on_the_same_session_when_branch_data_arrives() {
         .position(|e| e.id == "worktree-session")
         .unwrap();
     assert_eq!(entries[app.cursor(Tab::Sessions)].id, "worktree-session");
-    let header = entries
-        .iter()
-        .find(|e| e.tree.is_some())
-        .expect("the group's first session carries the header");
-    assert_eq!(
-        header.tree,
-        Some(("feature".to_owned(), "/work/aaa".to_owned()))
-    );
+    assert!(entries.iter().all(|e| e.tree.is_none()));
     assert!(at < entries.len());
     assert!(entries
         .iter()
@@ -4853,7 +4943,7 @@ fn session_rows_follow_d03_at_sidebar_widths_22_28_and_34() {
 }
 
 #[test]
-fn a_focused_session_row_has_no_bar_and_headers_group_worktrees() {
+fn a_focused_session_row_has_no_bar_and_worktree_labels_are_on_rows() {
     use nexus_tui::ui::Focus;
     let mut app = with_turn(opts(Mode::Dark, Tier::TrueColor), (160, 40));
     let mut other = app.state.model.sessions[SESSION].clone();
@@ -4875,17 +4965,15 @@ fn a_focused_session_row_has_no_bar_and_headers_group_worktrees() {
     app.ui.focus = Focus::Sidebar;
     let (_, rows) = draw(&mut app, 160, 40);
     let text = sidebar(&rows, 33);
-    let tree = text
-        .iter()
-        .position(|l| l.contains("⌥ feat/cache"))
-        .expect("worktree sub-group");
-    assert_eq!(col_of(&text[tree], "⌥"), 2);
-    assert!(
-        text[tree].contains("/work/aaa") || text[tree].contains('…'),
-        "{:?}",
-        text[tree]
-    );
-    assert!(text[tree + 1].contains("Worktree task"));
+    for title in ["Worktree task", "Worktree sibling"] {
+        let row = text
+            .iter()
+            .position(|l| l.contains(title))
+            .expect("session row");
+        assert!(text[row + 1].contains("⌥ feat/cache"), "{text:#?}");
+        assert_eq!(col_of(&text[row + 1], "⌥"), 3);
+    }
+    assert!(!text.iter().any(|l| l.contains("/work/aaa")));
     let cursor = app.cursor(nexus_tui::ui::Tab::Sessions);
     let id = &app.side_entries()[cursor].id;
     let rule = text.iter().position(|l| l.starts_with('─')).expect("rule");
@@ -7090,33 +7178,57 @@ fn git_tab_groups_by_top_level_folder_and_expands_on_enter() {
 }
 
 #[test]
-fn a_worktree_with_one_listed_session_has_no_header_until_the_archived_filter_adds_another() {
-    use nexus_tui::api::Frame;
-    use nexus_tui::sync::SyncMsg;
+fn sidebar_sessions_are_flat_recent_and_label_every_worktree() {
     let mut app = with_turn(opts(Mode::Dark, Tier::TrueColor), (120, 36));
-    let mut only = app.state.model.sessions[SESSION].clone();
-    only.id = "worktree-only".into();
-    only.directory = "/work/aaa".into();
-    only.title = "Only one".into();
-    let mut old = only.clone();
-    old.id = "worktree-old".into();
-    old.title = "Archived one".into();
-    old.archived = true;
-    app.state.model.sessions.insert(only.id.clone(), only);
-    app.state.model.sessions.insert(old.id.clone(), old);
-    app.state.worktrees.insert(
-        "worktree-old".into(),
-        serde_json::json!({"session_directory": "/work/aaa",
-            "worktrees": [{"path": "/work/aaa", "branch": "feature", "main": false}]}),
-    );
-    let value = serde_json::json!({"id": 221, "type": "worktree.listed", "session_id": "worktree-only", "cursor": "log_c915bfc9b6d826c4:221", "data": {
-        "session_directory": "/work/aaa", "worktrees": [{"path": "/work/aaa", "branch": "feature", "main": false}]
-    }});
-    if let Ok(Frame::Event(event)) = Frame::from_value("worktree.listed", None, &value) {
-        app.apply_sync(SyncMsg::Event(event));
+    let template = app.state.model.sessions[SESSION].clone();
+    app.state.model.sessions.clear();
+    for (id, dir, updated, archived, parent) in [
+        ("a1", "/work/demo-a", 10.0, false, None),
+        ("b1", "/work/demo-b", 9.0, false, None),
+        ("main", "/work/demo", 8.0, false, None),
+        ("detached", "/work/demo-detached", 7.0, false, None),
+        ("a2", "/work/demo-a/subdir", 6.0, false, None),
+        ("old-a", "/work/demo-a", 12.0, true, None),
+        ("old-b", "/work/demo-b", 11.0, true, None),
+        ("child", "/work/demo-b", 13.0, false, Some("b1")),
+    ] {
+        let mut s = template.clone();
+        s.id = id.into();
+        s.title = format!("Title {id}");
+        s.directory = dir.into();
+        s.updated = updated;
+        s.archived = archived;
+        s.parent_id = parent.map(str::to_owned);
+        app.state.model.sessions.insert(s.id.clone(), s);
     }
+    app.state.project_worktrees.insert(
+        template.project_id.clone(),
+        serde_json::json!({"worktrees": [
+            {"path": "/work/demo", "branch": "main", "main": true},
+            {"path": "/work/demo-a", "branch": "feature-a", "main": false},
+            {"path": "/work/demo-b", "branch": "feature-b", "main": false},
+            {"path": "/work/demo-detached", "branch": null, "main": false}
+        ]}),
+    );
     app.ui.show_archived = false;
-    assert!(app.side_entries().iter().all(|e| e.tree.is_none()));
+    let entries = app.side_entries();
+    assert_eq!(
+        entries.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(),
+        ["a1", "b1", "main", "detached", "a2"]
+    );
+    assert!(entries.iter().all(|e| e.tree.is_none()));
+    app.ui.left_width = 40;
+    let (_, lines) = draw(&mut app, 160, 36);
+    let text = lines.join("\n");
+    assert_eq!(text.matches("⌥ feature-a").count(), 2, "{text}");
+    assert_eq!(text.matches("⌥ feature-b").count(), 1, "{text}");
+    assert_eq!(text.matches("⌥ demo-detached").count(), 1, "{text}");
+    assert!(!text.contains("/work/demo-a"), "{text}");
     app.ui.show_archived = true;
-    assert!(app.side_entries().iter().any(|e| e.tree.is_some()));
+    let entries = app.side_entries();
+    assert_eq!(
+        entries.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(),
+        ["a1", "b1", "main", "detached", "a2", "old-a", "old-b"]
+    );
+    assert!(entries.iter().all(|e| e.tree.is_none()));
 }

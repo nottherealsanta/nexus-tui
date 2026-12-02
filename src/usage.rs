@@ -82,6 +82,12 @@ pub enum Row {
     Provider {
         name: String,
         plan: String,
+        url: String,
+    },
+    /// `Limit resets  N available · expires 3d 4h`; the link opens the provider's usage page.
+    Resets {
+        text: String,
+        url: String,
     },
     Window {
         label: String,
@@ -94,6 +100,78 @@ pub enum Row {
     },
     Note(String),
     Gap,
+}
+
+fn dashboard_url(p: &Value) -> String {
+    p["dashboard_url"].as_str().unwrap_or_default().to_owned()
+}
+
+/// Stale cached snapshots may still carry Claude's breakdown row, which has no usage data.
+fn hidden_window(w: &Value) -> bool {
+    let label = w["label"].as_str().unwrap_or_default();
+    label.starts_with("Weekly (Breakdown)")
+        || (w["kind"].as_str() == Some("other") && w["used_percent"].as_f64().is_none())
+}
+
+fn resets_text(p: &Value, now: f64) -> Option<String> {
+    let credits = p.get("reset_credits").filter(|c| c.is_object())?;
+    let available = credits["available"].as_f64().filter(|n| *n > 0.0)? as u64;
+    let mut at: Vec<f64> = credits["expires_at"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_f64)
+        .collect();
+    at.sort_by(f64::total_cmp);
+    at.dedup();
+    let mut text = format!("Limit resets   {available} available");
+    if let Some(first) = at.first() {
+        text += &format!(" · expires {}", duration(Some(*first), now));
+        if at.len() > 1 {
+            text += &format!(" +{}", at.len() - 1);
+        }
+    }
+    Some(text)
+}
+
+pub struct Preview {
+    pub label: String,
+    pub text: String,
+    pub error: bool,
+}
+
+/// One compact line per provider for the rail's hover popup: remaining budget of the gating windows.
+pub fn preview(usage: &Value) -> Vec<Preview> {
+    let mut out = Vec::new();
+    for p in usage["providers"].as_array().into_iter().flatten() {
+        let label = p["label"].as_str().or(p["id"].as_str()).unwrap_or("provider").to_owned();
+        if let Some(error) = p["error"].as_str().filter(|s| !s.is_empty()) {
+            let short: String = error.chars().take(40).collect();
+            out.push(Preview { label, text: short, error: true });
+            continue;
+        }
+        let mut parts = Vec::new();
+        for (kind, tag) in [("five_hour", "5h"), ("weekly", "wk"), ("monthly", "mo")] {
+            let found = p["windows"].as_array().into_iter().flatten().find(|w| {
+                !hidden_window(w) && w["kind"].as_str() == Some(kind) && w["used_percent"].as_f64().is_some()
+            });
+            if let Some(w) = found {
+                parts.push(format!("{tag} {}", percent_left(w["used_percent"].as_f64())));
+            }
+        }
+        if let Some(n) = p
+            .get("reset_credits")
+            .and_then(|c| c["available"].as_f64())
+            .filter(|n| *n > 0.0)
+        {
+            parts.push(format!("{} resets", n as u64));
+        }
+        if parts.is_empty() {
+            continue;
+        }
+        out.push(Preview { label, text: parts.join(" · "), error: false });
+    }
+    out
 }
 
 pub const EMPTY: &str = "No provider is connected. Connect one in Settings.";
@@ -119,7 +197,14 @@ pub fn rows(usage: &Value, now: f64) -> Vec<Row> {
                 .unwrap_or("provider")
                 .to_owned(),
             plan: p["plan"].as_str().unwrap_or_default().to_owned(),
+            url: dashboard_url(p),
         });
+        if let Some(text) = resets_text(p, now) {
+            out.push(Row::Resets {
+                text,
+                url: dashboard_url(p),
+            });
+        }
         if let Some(error) = p["error"].as_str().filter(|s| !s.is_empty()) {
             out.push(Row::Note(format!("Could not read the limits: {error}")));
             continue;
@@ -130,7 +215,7 @@ pub fn rows(usage: &Value, now: f64) -> Vec<Row> {
             .flatten()
             .filter(|w| {
                 let label = w["label"].as_str().unwrap_or_default();
-                id != "copilot" || !(label == "Chat (monthly)" || label == "Completions (monthly)")
+                !hidden_window(w) && (id != "copilot" || !(label == "Chat (monthly)" || label == "Completions (monthly)"))
             })
             .collect();
         for w in &windows {
@@ -152,7 +237,7 @@ pub fn rows(usage: &Value, now: f64) -> Vec<Row> {
             .flatten()
             .filter_map(Value::as_str)
             .filter(|n| !n.is_empty())
-            .filter(|n| !(id == "codex" && n.starts_with("Limit reached:")))
+            .filter(|_| id != "codex")
             .filter(|n| {
                 !(id == "grok" && (n.starts_with("Prepaid credits:") || n.ends_with(" of credits")))
             })

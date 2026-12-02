@@ -273,7 +273,7 @@ fn enter_on_the_provider_step_opens_the_connection_modal() {
 fn the_last_step_finishes_and_opens_add_project_when_there_is_none() {
     let mut a = app();
     a.apply_sync(config(false));
-    for _ in 0..8 {
+    for _ in 0..9 {
         press(&mut a, &["right"]);
     }
     let shown = text(&mut a);
@@ -397,9 +397,58 @@ fn the_search_step_follows_the_agents_step_and_starts_search_in_the_background()
     assert!(shown.contains("running"), "{shown}");
     // Next continues without waiting; skipping leaves the tour.
     press(&mut a, &["right"]);
+    assert!(text(&mut a).contains("Browser"));
+    press(&mut a, &["right"]);
     assert!(text(&mut a).contains("One timeline"));
     press(&mut a, &["s"]);
     assert_eq!(a.ui.view, View::Session);
+}
+
+#[test]
+fn the_browser_step_shows_core_guidance_and_retry_only_asks_again() {
+    let mut a = app();
+    a.apply_sync(config(false));
+    a.effects.clear();
+    press(&mut a, &["right", "right", "right", "right"]);
+    assert!(api_calls(&a).contains(&ApiCall::BrowserStatus));
+    let shown = text(&mut a);
+    assert!(shown.contains("Browser"), "{shown}");
+    assert!(shown.contains("doesn't download one"), "{shown}");
+    assert!(shown.contains("Use my Chrome profile"), "{shown}");
+    assert!(!shown.contains("browser-use install"), "{shown}");
+    a.apply_done(ActionDone {
+        call: ApiCall::BrowserStatus,
+        result: Ok(Done {
+            browser_status: Some(json!({
+                "ok": false, "mode": "own", "uvx": "/u/uvx", "browser": null, "chrome": null,
+                "problems": ["no Chrome or Chromium found: install Google Chrome or Chromium (macOS: brew install --cask google-chrome)"],
+                "note": "The browser tools use their own profile."
+            })),
+            ..Done::default()
+        }),
+    });
+    let shown = text(&mut a);
+    assert!(shown.contains("not ready"), "{shown}");
+    assert!(shown.contains("install Google Chrome"), "{shown}");
+    a.effects.clear();
+    press(&mut a, &["enter"]);
+    assert_eq!(api_calls(&a), vec![ApiCall::BrowserStatus]);
+    a.apply_done(ActionDone {
+        call: ApiCall::BrowserStatus,
+        result: Ok(Done {
+            browser_status: Some(json!({
+                "ok": true, "mode": "own", "uvx": "/u/uvx",
+                "browser": {"name": "Google Chrome", "path": "/c"}, "chrome": null,
+                "problems": [], "note": ""
+            })),
+            ..Done::default()
+        }),
+    });
+    let shown = text(&mut a);
+    assert!(shown.contains("ready") && !shown.contains("not ready"), "{shown}");
+    assert!(shown.contains("Google Chrome"), "{shown}");
+    press(&mut a, &["right"]);
+    assert!(text(&mut a).contains("One timeline"));
 }
 
 #[test]
