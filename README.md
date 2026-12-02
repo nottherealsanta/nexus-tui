@@ -181,7 +181,7 @@ MCP and Child agents or Workspace tools when present. Tools shows only its count
 Open **Tools** in the draft header or type `/tools` to switch individual tools in the modal
 (↑/↓ to move, Space to switch, Enter for schema details). Skill and MCP rows show their
 on/off state inline. In a draft, click a row or focus the timeline and use ↑/↓ then Enter/Space to switch
-it; the `Worktree` row under `total` (Git checkouts only; the switch index after the last inventory row is the last
+it; the regular-weight `Worktree` row above `total`, aligned with the section headings (Git checkouts only; the switch index after the last inventory row is the last
 cursor stop) asks the agent to start in a new worktree (its `›` opens the notice; when on, the row shows the notice's estimated tokens). From the first send the header is fixed
 (plan 48): no `PANEL` background, no inline switches, and read-only header dialogs.
 Use `/tools`, `/skills` or `/mcp` to switch the started session. Tests: `behaviour.rs` `draft_worktree_*`,
@@ -194,8 +194,8 @@ the full description, complete `SKILL.md` and names of other files and folders; 
 names open the list with that skill open. The marker and name have separate mouse targets.
 Locked session rows are dimmed and say `new session`; in the new-session preview a locked row
 names its state or configuration instead, because that view already is the next session. Each header keeps its estimated count
-(`~2,140 tok`, characters ÷ 4) and meta, a text row gives the total and the share of the model's
-window, and there is no bar. The instruction file is part of the system prompt, so the total
+(`~2.1K`, characters ÷ 4) and meta, a compact text row gives the total and the share of the model's
+window (`total  ~13,425 · 1.3%`, without `tok` or `of the window`), and there is no bar. The instruction file is part of the system prompt, so the total
 counts the prompt and the tool schemas only. Previews clip with `…`. After the first turn the
 whole section folds to `▸ Context · 4 items · ~2.9k tokens`. The new-session view shows the same
 sections under a header block (`New session in <project>`, agent, model, effort, directory and
@@ -981,7 +981,7 @@ TUI can be driven by hand in a browser.
 - Background shell completions (`→ Background Shell Done: <command>`, then the
   job id, status, exit code, retained output tail and the `bash_output` hint)
   stay model context but show as a one-line expandable notice, not a user card or
-  turn. One completion shows `$` in place of the fold and drops the `→` prefix;
+  turn. The collapsed label is only `Background Shell Done`: no command, output or extra hint until opened. One completion shows `$` in place of the fold;
   consecutive completions stay one group with `▸`, and expanding shows the full
   context in order, including any output clipping notice.
 - Clipboard paste: **Ctrl+V** in the composer in a local macOS or Linux

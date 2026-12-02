@@ -2475,9 +2475,7 @@ impl Builder<'_> {
                         CtxRole::Mark | CtxRole::Meta | CtxRole::Preview | CtxRole::Detail => {
                             b.st(MUTED, CANVAS)
                         }
-                        CtxRole::Title | CtxRole::TotalLabel => {
-                            b.st(SECONDARY, CANVAS).add_modifier(Modifier::BOLD)
-                        }
+                        CtxRole::Title | CtxRole::TotalLabel => b.st(SECONDARY, CANVAS),
                         CtxRole::Tokens => b.st(SECONDARY, CANVAS),
                         CtxRole::ToggleOn(_) => b.st(SECONDARY, CANVAS),
                         CtxRole::ToggleOff(_) => {
@@ -3253,23 +3251,14 @@ impl Builder<'_> {
         }
         let key = format!("notice:{}", notices[0].0);
         let single = notices.len() == 1;
-        let label = if single {
-            let head = first_line(&notices[0].1);
-            let head = head.strip_prefix("→ ").unwrap_or(&head);
-            format!("{head} · show full output")
-        } else {
-            format!(
-                "→ {} background shells done · show full output",
-                notices.len()
-            )
-        };
+        let label = "Background Shell Done";
         let full = notices
             .iter()
             .map(|(_, text)| text.as_str())
             .collect::<Vec<_>>()
             .join("\n\n");
         let icon = single.then(|| crate::paint::verb_glyph("bash", self.t.opts.ascii));
-        self.notice_row(key, &label, full, icon);
+        self.notice_row(key, label, full, icon);
         notices.clear();
     }
 

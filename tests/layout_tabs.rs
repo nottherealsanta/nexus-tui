@@ -71,6 +71,39 @@ fn strip_text(app: &App, rows: &[String], group: u32) -> String {
 }
 
 #[test]
+fn an_empty_new_session_tab_stays_open_and_returning_restores_the_session() {
+    let mut app = app_at(160, 48);
+    app.ui.focus = nexus_tui::ui::Focus::Composer;
+    typing(&mut app, "existing session draft");
+    app.execute("session.new");
+    draw(&mut app, 160, 48);
+    assert_eq!(app.viewed_id(), None);
+    let blank = Tab::session(String::new());
+    assert!(app.groups().contains(&blank));
+    let (g, i) = app.groups().find(&Tab::session(SESSION))[0];
+    app.click(Target::GroupTab(g, i));
+    let (_, rows) = draw(&mut app, 160, 48);
+    assert_eq!(app.viewed_id(), Some(SESSION));
+    assert!(rows.join("\n").contains("Hello"));
+    assert_eq!(app.composer_ref().text(), "existing session draft");
+    assert!(app.groups().contains(&blank));
+    let (g, i) = app.groups().find(&blank)[0];
+    app.click(Target::GroupTab(g, i));
+    draw(&mut app, 160, 48);
+    assert_eq!(app.viewed_id(), None);
+    assert!(app.composer_ref().text().is_empty());
+    app.ui.focus = nexus_tui::ui::Focus::Composer;
+    typing(&mut app, "new session draft");
+    app.open_session(SESSION);
+    draw(&mut app, 160, 48);
+    assert_eq!(app.composer_ref().text(), "existing session draft");
+    let (g, i) = app.groups().find(&blank)[0];
+    app.click(Target::GroupTab(g, i));
+    draw(&mut app, 160, 48);
+    assert_eq!(app.composer_ref().text(), "new session draft");
+}
+
+#[test]
 fn split_right_and_down_show_the_session_again_in_new_groups() {
     let mut app = app_at(160, 48);
     assert_eq!(app.groups().group_count(), 1);

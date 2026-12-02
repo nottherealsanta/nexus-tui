@@ -49,7 +49,12 @@ fn strings(v: &Value) -> Vec<&str> {
 #[test]
 fn subagent_done_notice_and_single_item_icons() {
     let (scenario, mut app) = open(include_str!("../../interface/scenarios/subagent-done.json"));
-    let shown = draw(&mut app, 160, 50).1.join("\n");
+    let (buffer, shown) = draw(&mut app, 160, 50);
+    if let Ok(path) = std::env::var("SHELL_DONE_SHOT") {
+        let (fg, bg) = nexus_tui::svg::page_colors(false);
+        std::fs::write(path, nexus_tui::svg::to_svg(&buffer, fg, bg)).unwrap();
+    }
+    let shown = shown.join("\n");
     for fact in strings(&scenario["expect"]) {
         assert!(shown.contains(fact), "missing {fact:?} in:\n{shown}");
     }

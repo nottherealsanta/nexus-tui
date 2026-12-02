@@ -4259,7 +4259,7 @@ fn preview_rows(
             )]);
         }
     } else if a.draft_worktree_offer().is_some() {
-        rows.push(Vec::new());
+        let total = rows.pop().expect("context has a total row");
         rows.extend(paint::worktree_rows(
             a.context_items().len(),
             a.ui.draft.worktree,
@@ -4267,6 +4267,8 @@ fn preview_rows(
                 .and_then(|d| d["parts"]["worktree"].as_u64()),
             layout,
         ));
+        rows.push(Vec::new());
+        rows.push(total);
     }
     let rows = std::rc::Rc::new(rows);
     *a.preview_cache.borrow_mut() = Some((key, std::rc::Rc::clone(&rows)));
@@ -4284,7 +4286,6 @@ fn draw_new_session_context(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMa
     // timeline's background with nothing to switch (plan 48). Padding stays, so nothing jumps.
     let fixed = a.context_fixed();
     let surface = if fixed { CANVAS } else { PANEL };
-    let bold = |fg| cx.st(fg, surface).add_modifier(Modifier::BOLD);
     let boxed = r;
     let r = Rect::new(
         r.x + 2,
@@ -4424,7 +4425,7 @@ fn draw_new_session_context(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMa
                 | paint::CtxRole::Meta
                 | paint::CtxRole::Preview
                 | paint::CtxRole::Detail => cx.st(MUTED, surface),
-                paint::CtxRole::Title | paint::CtxRole::TotalLabel => bold(SECONDARY),
+                paint::CtxRole::Title | paint::CtxRole::TotalLabel => cx.st(SECONDARY, surface),
                 paint::CtxRole::Tokens => cx.st(SECONDARY, surface),
                 paint::CtxRole::ToggleOn(_) => cx.st(SECONDARY, bg),
                 paint::CtxRole::ToggleOff(_) => {
@@ -4433,6 +4434,9 @@ fn draw_new_session_context(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMa
                 paint::CtxRole::ToggleLocked(_) => cx.st(MUTED, bg),
                 paint::CtxRole::TotalFigure => cx.st(SECONDARY, surface),
             };
+            if text == "Worktree" && own.is_some() {
+                style = cx.st(SECONDARY, bg);
+            }
             if hovered_header || on_cell {
                 style = style.patch(cx.t.bg(RAISED));
             }

@@ -589,7 +589,7 @@ pub fn context_rows(sections: &[CtxSection], total: u64, layout: &CtxLayout) -> 
     let mut totals: CtxRow = vec![
         ("total".to_owned(), CtxRole::TotalLabel),
         (
-            format!("  {tilde}{} tok", thousands(total)),
+            format!("  {tilde}{}", thousands(total)),
             CtxRole::TotalFigure,
         ),
     ];
@@ -600,18 +600,15 @@ pub fn context_rows(sections: &[CtxSection], total: u64, layout: &CtxLayout) -> 
         } else {
             format!("{pct:.1}%")
         };
-        totals.push((
-            format!("{}{share} of the window", layout.sep),
-            CtxRole::Meta,
-        ));
+        totals.push((format!("{}{share}", layout.sep), CtxRole::Meta));
     }
     rows.push(clip_row(totals, layout));
     rows
 }
 
 /// A switch's marker: a full circle when on, an empty one when off.
-/// The new-session worktree switch (plan 48), after the total. `index` follows the last
-/// inventory switch. Off reads muted (not struck through: nothing is removed). When on it
+/// The new-session worktree switch (plan 48), before the total. `index` follows the last
+/// inventory switch. The label keeps its heading emphasis in both states. When on it
 /// shows what the nudge costs; the `›` opens the notice the agent would receive.
 pub fn worktree_rows(
     index: usize,
@@ -621,7 +618,6 @@ pub fn worktree_rows(
 ) -> Vec<CtxRow> {
     let tilde = if layout.estimated { "~" } else { "" };
     let mut row = vec![
-        (switch_marker(on, layout.ascii).to_owned(), CtxRole::Meta),
         (
             "Worktree".to_owned(),
             if on {
@@ -629,6 +625,10 @@ pub fn worktree_rows(
             } else {
                 CtxRole::ToggleLocked(index)
             },
+        ),
+        (
+            format!(" {}", switch_marker(on, layout.ascii).trim()),
+            CtxRole::Meta,
         ),
     ];
     if let Some(tokens) = tokens.filter(|_| on) {
