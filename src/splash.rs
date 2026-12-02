@@ -73,6 +73,9 @@ pub struct Splash {
     marks: [Option<u32>; 5],
     animate: bool,
     dismissed: bool,
+    /// This launch had to start Core, so the splash plays through its flash and
+    /// curtain rather than giving way to the first Core reply.
+    starting: bool,
 }
 
 fn ease(t: f32) -> f32 {
@@ -109,7 +112,18 @@ impl Splash {
             marks: [None; 5],
             animate,
             dismissed: false,
+            starting: false,
         }
+    }
+
+    /// Core is being started for this launch.
+    pub fn core_starting(&mut self) {
+        self.starting = true;
+    }
+
+    /// Whether Core had to be started for this launch.
+    pub fn waited_for_core(&self) -> bool {
+        self.starting
     }
 
     pub fn set_animate(&mut self, animate: bool) {

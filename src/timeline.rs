@@ -67,6 +67,7 @@ pub enum BlockKind {
     User,
     Assistant,
     Code,
+    Table,
     Reasoning,
     Group,
     Tool,
@@ -248,6 +249,7 @@ struct CachedFence {
     end: usize,
     index: usize,
     source: String,
+    kind: BlockKind,
 }
 
 #[derive(Clone)]
@@ -270,7 +272,7 @@ impl CachedMarkdown {
         }
         let fences: Vec<CachedFence> = blocks
             .iter()
-            .filter(|block| block.kind == BlockKind::Code)
+            .filter(|block| matches!(block.kind, BlockKind::Code | BlockKind::Table))
             .filter_map(|block| {
                 let (_, index) = block.key.rsplit_once(':')?;
                 Some(CachedFence {
@@ -278,6 +280,7 @@ impl CachedMarkdown {
                     end: block.end.checked_sub(base)?,
                     index: index.parse().ok()?,
                     source: block.target.clone().unwrap_or_default(),
+                    kind: block.kind,
                 })
             })
             .collect();
@@ -1122,6 +1125,10 @@ fn user_tags(message: &crate::api::Message) -> Vec<&'static str> {
     // A message the Manager sent on the user's words says so (docs/manager-design.md 9).
     if message.origin.as_deref() == Some("manager") {
         tags.push("via Manager");
+    }
+    // An automation's run opens with the message the automation sent (docs/automations.md).
+    if message.origin.as_deref() == Some("automation") {
+        tags.push("via Automation");
     }
     tags
 }
@@ -3115,6 +3122,14 @@ impl Builder<'_> {
             }
         }
         let start = self.out.len();
+        if self.bw < 18 || rows.first().is_some_and(|spans| {
+            spans.iter().map(|s| width(s.content.as_ref())).sum::<usize>() + 16 > self.bw
+        }) {
+            self.line(vec![Span::raw(" ".repeat(self.bw))]);
+            if self.bw < 18 {
+                self.line(vec![Span::raw(" ".repeat(self.bw))]);
+            }
+        }
         for mut spans in rows {
             let used: usize = spans.iter().map(|s| width(s.content.as_ref())).sum();
             spans.insert(0, Span::raw(" ".repeat(self.bw.saturating_sub(used))));
@@ -4198,10 +4213,11 @@ impl Builder<'_> {
         let busy = !stale && child.as_ref().is_some_and(|c| self.app.is_busy(&c.id));
         // A background start returns at once with a start notice, not the outcome:
         // the card follows the child session until it stops.
-        let background = follow || a["wait"].as_bool() == Some(false);
-        let done = results
-            .get(call_id)
-            .filter(|d| !(background && busy && !d.is_error));
+        let result = results.get(call_id);
+        let background = follow
+            || a["wait"].as_bool() == Some(false)
+            || result.is_some_and(|d| d.output.starts_with("Started sub agent "));
+        let done = result.filter(|d| !(background && busy && !d.is_error));
         let waits = child.as_ref().is_some_and(|c| {
             self.app
                 .state
@@ -4563,8 +4579,12 @@ impl Builder<'_> {
                 self.out.extend(hit.lines.iter().cloned());
                 for fence in hit.fences {
                     self.blocks.push(Block {
-                        key: format!("code:{parent_key}:{}", fence.index),
-                        kind: BlockKind::Code,
+                        key: format!(
+                            "{}:{parent_key}:{}",
+                            if fence.kind == BlockKind::Table { "table" } else { "code" },
+                            fence.index
+                        ),
+                        kind: fence.kind,
                         start: base + fence.start,
                         end: base + fence.end,
                         turn: self.turn,
@@ -4584,6 +4604,8 @@ impl Builder<'_> {
         let sources = crate::markdown::fence_sources(full_text);
         let mut fences: std::collections::BTreeMap<usize, (usize, usize)> =
             std::collections::BTreeMap::new();
+        let mut tables: std::collections::BTreeMap<usize, (usize, usize, Rc<str>)> =
+            std::collections::BTreeMap::new();
         let mut has_image = false;
         let rows = crate::markdown::lines(text, &palette, self.bw);
         if rows.is_empty() && !text.trim().is_empty() {
@@ -4591,7 +4613,7 @@ impl Builder<'_> {
             return;
         }
         for row in rows {
-            let row_start = self.out.len();
+            let mut row_start = self.out.len();
             if row.blank {
                 self.blank();
                 continue;
@@ -4632,6 +4654,14 @@ impl Builder<'_> {
                 .iter()
                 .map(|span| crate::text::width(&span.content))
                 .sum();
+            if let Some((index, _)) = &row.table {
+                let row_width = prefix_width
+                    + row.spans.iter().map(|s| crate::text::width(&s.content)).sum::<usize>();
+                if !tables.contains_key(index) && row_width + 6 > self.bw {
+                    self.line(vec![]);
+                    row_start = self.out.len() - 1;
+                }
+            }
             let width = self.bw.saturating_sub(prefix_width).max(1);
             let parts = crate::markdown::wrap_linked_spans(&row.spans, &row.links, width);
             for (index, (part, links)) in parts.into_iter().enumerate() {
@@ -4660,6 +4690,10 @@ impl Builder<'_> {
                 let range = fences.entry(index).or_insert((row_start, self.out.len()));
                 range.1 = self.out.len();
             }
+            if let Some((index, source)) = row.table {
+                let range = tables.entry(index).or_insert((row_start, self.out.len(), source));
+                range.1 = self.out.len();
+            }
         }
         for (index, (start, end)) in fences {
             if let Some(source) = sources.get(index) {
@@ -4678,6 +4712,22 @@ impl Builder<'_> {
                 });
             }
         }
+        for (index, (start, end, source)) in tables {
+            self.blocks.push(Block {
+                key: format!("table:{parent_key}:{index}"),
+                kind: BlockKind::Table,
+                start,
+                end,
+                turn: self.turn,
+                focusable: true,
+                toggle: false,
+                default_open: None,
+                target: Some(source.to_string()),
+                clipped: false,
+                subagent: None,
+            });
+        }
+        self.blocks[blocks_start..].sort_by_key(|block| block.start);
         if cache && !has_image && self.out.len() > start {
             let entry =
                 CachedMarkdown::capture(&self.out[start..], &self.blocks[blocks_start..], start);

@@ -123,6 +123,61 @@ impl PreviewPacer {
     }
 }
 
+/// Holding Ctrl+Space dictates until it is let go. Terminals
+/// report no key release, so a hold is the auto-repeat: the first repeat comes
+/// after the keyboard's delay, the rest in quick succession, and silence ends it.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct SpaceHold {
+    count: u8,
+    last: Option<Instant>,
+    pub active: bool,
+}
+
+pub const HOLD_FIRST_REPEAT: Duration = Duration::from_millis(1200);
+pub const HOLD_REPEAT: Duration = Duration::from_millis(250);
+pub const HOLD_RELEASE: Duration = Duration::from_millis(400);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HoldStep {
+    /// Not yet a hold; the space is swallowed.
+    Pending,
+    /// The hold just began: start dictating.
+    Start,
+    /// Dictation already runs from this hold.
+    Held,
+}
+
+impl SpaceHold {
+    pub fn press(&mut self, now: Instant) -> HoldStep {
+        if self.active {
+            self.last = Some(now);
+            return HoldStep::Held;
+        }
+        let within = |gap: Duration| self.last.is_some_and(|l| now.saturating_duration_since(l) <= gap);
+        self.count = if (self.count == 1 && within(HOLD_FIRST_REPEAT)) || (self.count >= 2 && within(HOLD_REPEAT)) {
+            self.count + 1
+        } else {
+            1
+        };
+        self.last = Some(now);
+        if self.count >= 3 {
+            self.active = true;
+            HoldStep::Start
+        } else {
+            HoldStep::Pending
+        }
+    }
+
+    /// The repeats stopped: the key is up.
+    pub fn released(&self, now: Instant) -> bool {
+        self.active && self.last.is_some_and(|l| now.saturating_duration_since(l) >= HOLD_RELEASE)
+    }
+
+    pub fn reset(&mut self) {
+        *self = Self::default();
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct DownloadProgress {
     pub state: String,
@@ -153,6 +208,9 @@ pub struct DictationUi {
     /// The stopped recording waits here if a partial request is still in flight.
     pub final_wav: Option<Vec<u8>>,
     pub download: Option<DownloadProgress>,
+    pub hold: SpaceHold,
+    /// A quick edit (Ctrl+Space held): the words go in without the voice-transcript note.
+    pub plain: bool,
 }
 
 impl Default for DictationUi {
@@ -172,6 +230,8 @@ impl Default for DictationUi {
             pacer: PreviewPacer::default(),
             final_wav: None,
             download: None,
+            hold: SpaceHold::default(),
+            plain: false,
         }
     }
 }
@@ -180,6 +240,7 @@ impl DictationUi {
     pub fn begin(&mut self, draft_key: String) -> u64 {
         self.anchor = 0;
         self.send_after = false;
+        self.plain = false;
         self.generation = self.generation.wrapping_add(1);
         self.draft_key = draft_key;
         self.preview.clear();
@@ -730,6 +791,30 @@ mod tests {
     use super::*;
     use crate::audio_capture::acquire_mic;
     use crate::audio_capture::stream_error_is_fatal;
+
+    #[test]
+    fn space_hold_starts_on_repeats_and_ends_on_silence() {
+        let t0 = Instant::now();
+        let ms = Duration::from_millis;
+        let mut hold = SpaceHold::default();
+        assert_eq!(hold.press(t0), HoldStep::Pending);
+        assert_eq!(hold.press(t0 + ms(500)), HoldStep::Pending);
+        assert_eq!(hold.press(t0 + ms(530)), HoldStep::Start);
+        assert_eq!(hold.press(t0 + ms(560)), HoldStep::Held);
+        assert!(!hold.released(t0 + ms(700)));
+        assert!(hold.released(t0 + ms(960)));
+    }
+
+    #[test]
+    fn slow_taps_are_not_a_hold() {
+        let t0 = Instant::now();
+        let ms = Duration::from_millis;
+        let mut hold = SpaceHold::default();
+        assert_eq!(hold.press(t0), HoldStep::Pending);
+        assert_eq!(hold.press(t0 + ms(2000)), HoldStep::Pending);
+        assert_eq!(hold.press(t0 + ms(2900)), HoldStep::Pending);
+        assert!(!hold.active);
+    }
 
     #[test]
     fn stream_glitches_do_not_abort_capture() {

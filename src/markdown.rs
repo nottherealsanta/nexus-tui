@@ -261,6 +261,7 @@ pub struct Row {
     pub blank: bool,
     /// Index of the fenced code block this row draws (see [`fence_sources`]).
     pub fence: Option<usize>,
+    pub table: Option<(usize, std::rc::Rc<str>)>,
     pub image: Option<(String, usize, usize)>,
 }
 
@@ -288,6 +289,7 @@ struct Walker<'a> {
     table: Option<Table>,
     item_depth: usize,
     fences: usize,
+    tables: usize,
 }
 
 #[derive(Default)]
@@ -343,6 +345,7 @@ impl<'a> Walker<'a> {
             blank: false,
             image: None,
             fence: None,
+            table: None,
         });
     }
     fn blank(&mut self) {
@@ -457,6 +460,7 @@ impl<'a> Walker<'a> {
                 blank: false,
                 image: None,
                 fence: Some(index),
+                table: None,
                 links: Vec::new(),
             });
         }
@@ -472,6 +476,7 @@ impl<'a> Walker<'a> {
             blank: false,
             image: None,
             fence: Some(index),
+            table: None,
             links: Vec::new(),
         });
         true
@@ -489,6 +494,7 @@ impl<'a> Walker<'a> {
             prefix,
             image: Some((data_url, columns, rows)),
             fence: Some(index),
+            table: None,
             ..Default::default()
         });
         let label = Style::default().fg(self.p.quiet);
@@ -503,6 +509,7 @@ impl<'a> Walker<'a> {
             blank: false,
             image: None,
             fence: Some(index),
+            table: None,
             links: Vec::new(),
         });
         true
@@ -535,6 +542,7 @@ impl<'a> Walker<'a> {
                 blank: false,
                 image: None,
                 fence: Some(index),
+                table: None,
                 links: Vec::new(),
             });
         }
@@ -550,6 +558,7 @@ impl<'a> Walker<'a> {
             blank: false,
             image: None,
             fence: Some(index),
+            table: None,
             links: Vec::new(),
         });
         true
@@ -565,6 +574,7 @@ impl<'a> Walker<'a> {
             blank: false,
             image: None,
             fence: Some(index),
+            table: None,
             links: Vec::new(),
         });
     }
@@ -572,10 +582,29 @@ impl<'a> Walker<'a> {
         let Some(table) = self.table.take() else {
             return;
         };
+        let index = self.tables;
+        self.tables += 1;
         let columns = table.rows.iter().map(Vec::len).max().unwrap_or(0);
         if columns == 0 {
             return;
         }
+        let start = self.rows.len();
+        let tsv: std::rc::Rc<str> = table
+            .rows
+            .iter()
+            .map(|row| {
+                (0..columns)
+                    .map(|i| {
+                        row.get(i)
+                            .map_or("", String::as_str)
+                            .replace(['\t', '\r', '\n'], " ")
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\t")
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+            .into();
         // Boxed table fitted to the row width: every cell wraps inside its
         // column, so no row is ever wrapped by the transcript (which would
         // tear the borders apart).
@@ -606,6 +635,13 @@ impl<'a> Walker<'a> {
             Span::styled(format!("{l}{body}{r}"), Style::default().fg(self.p.quiet))
         };
         let border = Style::default().fg(self.p.quiet);
+        // A table too wide to keep its hover `copy` beside the top border gets
+        // a row of its own above the table for it, so the action never drops.
+        let total = widths.iter().sum::<usize>() + overhead;
+        if total + 6 > avail {
+            self.cur.push(Span::raw(" "));
+            self.flush();
+        }
         self.cur.push(rule("┌", "┬", "┐"));
         self.flush();
         for (i, cells) in table.rows.iter().enumerate() {
@@ -637,6 +673,9 @@ impl<'a> Walker<'a> {
         }
         self.cur.push(rule("└", "┴", "┘"));
         self.flush();
+        for row in &mut self.rows[start..] {
+            row.table = Some((index, tsv.clone()));
+        }
         self.blank();
     }
 }
@@ -939,6 +978,7 @@ pub fn lines(text: &str, p: &Palette, width: usize) -> Vec<Row> {
         table: None,
         item_depth: 0,
         fences: 0,
+        tables: 0,
     };
     let mut fence_body = String::new();
     for (event, range) in Parser::new_ext(
@@ -1025,7 +1065,9 @@ pub fn lines(text: &str, p: &Palette, width: usize) -> Vec<Row> {
                 w.item_depth = w.item_depth.saturating_sub(1);
             }
             Event::Start(Tag::Image { dest_url, .. }) => {
-                w.text("[image: ", w.style());
+                if w.table.is_none() {
+                    w.text("[image: ", w.style());
+                }
                 w.links.push(dest_url.to_string());
             }
             Event::Start(Tag::Link { dest_url, .. }) => {
@@ -1034,7 +1076,9 @@ pub fn lines(text: &str, p: &Palette, width: usize) -> Vec<Row> {
             }
             Event::End(TagEnd::Image) => {
                 if let Some(url) = w.links.pop() {
-                    w.text(&format!(" ({url})]"), w.style().fg(p.quiet));
+                    if w.table.is_none() {
+                        w.text(&format!(" ({url})]"), w.style().fg(p.quiet));
+                    }
                 }
             }
             Event::End(TagEnd::Link) => {
@@ -1050,7 +1094,7 @@ pub fn lines(text: &str, p: &Palette, width: usize) -> Vec<Row> {
                     // The URL stays visible (the reader sees where a link goes),
                     // except for a file path, which is the link text, and for a
                     // link whose text already is the URL.
-                    if url.contains("://") && shown != url {
+                    if w.table.is_none() && url.contains("://") && shown != url {
                         let style = w.style().fg(p.quiet);
                         w.text(&format!(" ({url})"), style);
                     }
@@ -1152,6 +1196,18 @@ pub fn lines(text: &str, p: &Palette, width: usize) -> Vec<Row> {
 mod tests {
     use super::*;
     use crate::theme::{Options, Theme};
+
+    #[test]
+    fn table_copy_is_plain_tsv_with_empty_cells() {
+        let palette = Palette::from_theme(&Theme::new(Options::default()));
+        let rows = lines(
+            "| **A** | B |\n| --- | --- |\n| [link](https://example.test) | `code` |\n| last |",
+            &palette,
+            60,
+        );
+        let tsv = &rows.iter().find_map(|row| row.table.as_ref()).unwrap().1;
+        assert_eq!(tsv.as_ref(), "A\tB\nlink\tcode\nlast\t");
+    }
 
     #[test]
     fn mermaid_diagram_keeps_model_visible_source_and_fallback() {

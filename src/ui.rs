@@ -597,6 +597,16 @@ pub enum OverlayKind {
         /// The entry whose details are open under it.
         open: Option<usize>,
     },
+    /// Automations of this project (or all projects), as an entry list (plan 56).
+    Automations {
+        /// All projects (`a` switches); otherwise this project and the global ones that run in it.
+        all: bool,
+        selected: usize,
+        /// The entry whose details and recent checks are open under it.
+        open: Option<usize>,
+        /// Rows scrolled inside the open entry.
+        top: usize,
+    },
     /// The full text of one alert (a toast or a past notification), wrapped
     /// and scrollable (DESIGN_PLAN.md D15). `back` is the notifications row
     /// it was opened from; Esc returns there.
@@ -661,6 +671,8 @@ pub struct LearnChecklist {
     pub source: String,
     pub scope: String,
     pub project: String,
+    /// The session `/learn` ran in, if any; carried to the install notice.
+    pub session: Option<String>,
     pub skills: Vec<LearnSkill>,
     pub selected: Vec<bool>,
     pub cursor: usize,
@@ -719,6 +731,10 @@ pub enum Confirmed {
         path: String,
     },
     CloseTerminal(String),
+    /// Delete an automation's file and its history (plan 56).
+    DeleteAutomation {
+        id: String,
+    },
     /// Remove an MCP server: (project, name).
     RemoveMcp(Option<String>, String),
     /// Closing a file tab with unsaved text: Save, Discard or Cancel.
@@ -1068,6 +1084,10 @@ pub enum Target {
     Tab(Tab),
     SettingsEntry,
     UsageRefresh,
+    /// The rail's Usage button.
+    RailUsage,
+    /// A provider's usage page, opened in the browser.
+    OpenUrl(String),
     SideRow(usize),
     /// The left sidebar's inner edge: drag to resize.
     SidebarEdge,
@@ -1102,6 +1122,7 @@ pub enum Target {
     /// The left edge of a user band: fold or unfold it.
     BandToggle(usize),
     CopyBlock(usize),
+    CopyTurn(usize, bool),
     /// The pinned copy of a user band (sticky header): scrolls back to the band, by block index.
     StickyUser(usize),
     /// The message rail at the timeline's right edge: a mark (by turn block index)
@@ -1141,6 +1162,12 @@ pub enum Target {
     ResourceEntry(usize),
     /// A running background shell's `[stop]` action: kill the job.
     ResourceStop(String),
+    /// An automation in the Automations list: open or close its details.
+    AutomationEntry(usize),
+    /// An automation's switch: pause or resume it.
+    AutomationToggle(usize),
+    /// An automation's `[run]` action: check it now.
+    AutomationRun(usize),
     TerminalCopy,
     TerminalAttach,
     TerminalTakeControl,

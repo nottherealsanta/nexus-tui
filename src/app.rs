@@ -25,6 +25,7 @@ use crate::sync::{Command as SyncCommand, SyncMsg};
 use crate::theme::{Mode, Theme, Tier};
 use crate::ui::*;
 
+pub(crate) mod automations;
 pub mod mcp;
 mod recorder;
 pub mod tabs;
@@ -147,6 +148,7 @@ pub const WIRED: &[&str] = &[
     "sidebar.tab.files",
     "copy.file_path",
     "file.open_external",
+    "files.open_system",
     "file.insert_mention",
     "sidebar.tab.git",
     "git.discard",
@@ -256,6 +258,8 @@ pub const WIRED: &[&str] = &[
     "session.child.open",
     "sessions.scope_toggle",
     "sessions.archived_filter",
+    "sessions.automation_filter",
+    "automations.open",
     "turn.fold_toggle",
     "turn.fold_all_but_last",
     "turn.unfold_all",
@@ -950,6 +954,13 @@ pub struct Ui {
     pub composer_drag: Option<(usize, usize)>,
     pub scope_all: bool,
     pub show_archived: bool,
+    /// Finished automation runs in the session list (off by default; running or waiting runs always show).
+    pub show_automation_runs: bool,
+    /// The Automations list as Core last answered it, and why the last read failed.
+    pub automations: Option<Vec<Value>>,
+    pub automations_error: Option<String>,
+    /// Each opened automation's details (its file and recent checks), by id.
+    pub automation_details: HashMap<String, Value>,
     pub unread_sessions: HashSet<String>,
     pub failed_sessions: HashSet<String>,
     pub notify: Notify,
@@ -1101,6 +1112,9 @@ pub struct Ui {
     pub splash: crate::splash::Splash,
     /// The session tab under the pointer and the frame its title marquee began.
     pub tab_hover: Option<(usize, usize)>,
+    /// The last `GET /api/usage` snapshot (the rail's Usage preview); read on first hover, never refreshed by it.
+    pub usage_snapshot: Option<Value>,
+    pub usage_requested: bool,
 }
 
 pub struct App {
@@ -1470,6 +1484,10 @@ impl App {
                 composer_drag: None,
                 scope_all: false,
                 show_archived: false,
+                show_automation_runs: false,
+                automations: None,
+                automations_error: None,
+                automation_details: HashMap::new(),
                 unread_sessions: HashSet::new(),
                 failed_sessions: HashSet::new(),
                 notify: Notify::default(),
@@ -1563,6 +1581,8 @@ impl App {
                 prefs: None,
                 splash,
                 tab_hover: None,
+                usage_snapshot: None,
+                usage_requested: false,
             },
             hits: HitMap::default(),
             regions,
@@ -1631,7 +1651,15 @@ impl App {
 
     pub fn is_busy(&self, id: &str) -> bool {
         self.ui.pending_turns.contains_key(id)
-            || self.state.model.running.contains_key(id)
+            || self.directly_busy(id)
+            || self.state.model.sessions.values().any(|s| {
+                (s.status.as_deref() == Some("busy") || self.state.model.running.contains_key(&s.id))
+                    && self.is_descendant(&s.id, id)
+            })
+    }
+
+    fn directly_busy(&self, id: &str) -> bool {
+        self.state.model.running.contains_key(id)
             || self
                 .state
                 .model
@@ -1639,12 +1667,6 @@ impl App {
                 .get(id)
                 .and_then(|s| s.status.as_deref())
                 == Some("busy")
-            || self.state.model.sessions.values().any(|s| {
-                s.id != id
-                    && self.is_descendant(&s.id, id)
-                    && (self.state.model.running.contains_key(&s.id)
-                        || s.status.as_deref() == Some("busy"))
-            })
     }
 
     pub fn current_project(&self) -> Option<String> {
@@ -2542,7 +2564,16 @@ impl App {
     }
 
     fn is_descendant(&self, id: &str, ancestor: &str) -> bool {
-        self.ancestors_of(id).iter().any(|s| s.id == ancestor)
+        let sessions = &self.state.model.sessions;
+        let mut current = sessions.get(id);
+        for _ in 0..17 {
+            let Some(session) = current else { break };
+            if session.id == ancestor {
+                return true;
+            }
+            current = session.parent_id.as_deref().and_then(|p| sessions.get(p));
+        }
+        false
     }
 
     pub fn descendants(&self, id: &str) -> usize {
@@ -3191,6 +3222,15 @@ impl App {
         "idle"
     }
 
+    /// Whether the session list shows this session as far as automations go: anything not an automation's run, and
+    /// a run while it works or waits; a finished run only with `show_automation_runs` (docs/automations.md).
+    pub fn automation_run_listed(&self, s: &Session) -> bool {
+        s.launched_by != "automation"
+            || self.ui.show_automation_runs
+            || self.is_busy(&s.id)
+            || self.session_waiting(&s.id)
+    }
+
     pub fn session_waiting(&self, id: &str) -> bool {
         let m = &self.state.model;
         m.approvals
@@ -3240,11 +3280,12 @@ impl App {
     }
 
     fn tree_busy(&self, root: &str) -> bool {
-        self.state
-            .model
-            .sessions
-            .keys()
-            .any(|id| self.is_busy(id) && self.root_session(id).as_deref() == Some(root))
+        self.state.model.sessions.values().any(|s| {
+            (s.status.as_deref() == Some("busy")
+                || self.state.model.running.contains_key(&s.id)
+                || self.ui.pending_turns.contains_key(&s.id))
+                && self.root_session(&s.id).as_deref() == Some(root)
+        })
     }
 
     pub fn session_worktree<'a>(&'a self, session: &Session) -> Option<&'a Value> {
@@ -3427,80 +3468,17 @@ impl App {
             .into_iter()
             .filter(|s| s.parent_id.is_none())
             .filter(|s| self.ui.show_archived || !s.archived)
+            .filter(|s| self.automation_run_listed(s))
             .filter(|s| cur.as_deref() == Some(s.project_id.as_str()))
             .collect();
-        let project_order = self.project_ids();
-        let root = |s: &Session| {
-            self.session_worktree(s)
-                .and_then(|tree| tree["path"].as_str())
-                .map(str::to_owned)
-                .or_else(|| m.projects.get(&s.project_id).map(|p| p.path.clone()))
-                .unwrap_or_else(|| s.directory.clone())
-        };
-        // Per project: the main checkout first, then linked worktrees by path.
-        sessions.sort_by_key(|s| {
-            let linked = self
-                .session_worktree(s)
-                .is_some_and(|tree| tree["main"].as_bool() == Some(false));
-            (
-                s.archived,
-                project_order
-                    .iter()
-                    .position(|id| id == &s.project_id)
-                    .unwrap_or(usize::MAX),
-                linked,
-                root(s),
-            )
-        });
-        let mut roots: HashMap<String, HashSet<String>> = HashMap::new();
-        for session in &sessions {
-            roots
-                .entry(session.project_id.clone())
-                .or_default()
-                .insert(root(session));
-        }
-        // A worktree with a single root session shows no group header: its row's
-        // second line already names the branch (plan 39). Counted after the
-        // archived and scope filters, so toggling archived recounts.
-        let mut per_root: HashMap<(String, String), usize> = HashMap::new();
-        for session in &sessions {
-            *per_root
-                .entry((session.project_id.clone(), root(session)))
-                .or_default() += 1;
-        }
-        let mut last: Option<(String, String)> = None;
+        // Stable sort keeps the existing recency order within each section.
+        sessions.sort_by_key(|s| s.archived);
         sessions
             .into_iter()
-            .map(|s| {
-                let worktree = root(s);
-                let group = (s.project_id.clone(), worktree.clone());
-                let multiple = roots
-                    .get(&s.project_id)
-                    .is_some_and(|items| items.len() > 1);
-                let new_root = last.as_ref() != Some(&group);
-                let linked = self
-                    .session_worktree(s)
-                    .is_some_and(|tree| tree["main"].as_bool() == Some(false));
-                let crowded = per_root.get(&group).is_some_and(|n| *n > 1);
-                let tree = (new_root && multiple && linked && crowded).then(|| {
-                    let label = self
-                        .session_worktree(s)
-                        .and_then(|tree| tree["branch"].as_str())
-                        .filter(|name| !name.is_empty())
-                        .or_else(|| {
-                            std::path::Path::new(&worktree)
-                                .file_name()
-                                .and_then(|name| name.to_str())
-                        })
-                        .unwrap_or("worktree");
-                    (label.to_owned(), worktree.clone())
-                });
-                last = Some(group);
-                SideEntry {
-                    id: s.id.clone(),
-                    project: None,
-                    tree,
-                }
+            .map(|s| SideEntry {
+                id: s.id.clone(),
+                project: None,
+                tree: None,
             })
             .collect()
     }
@@ -4466,6 +4444,54 @@ impl App {
         )
     }
 
+    /// Hand a file of the explorer's root to the operating system's default application.
+    fn open_with_system(&mut self, path: String) {
+        let Some(project) = self.current_project() else {
+            return;
+        };
+        let session = self.files_session();
+        self.api(ApiCall::FileOpenSystem {
+            project,
+            session,
+            path,
+        });
+    }
+
+    /// A file the editor cannot show (Core answered 415: binary, not UTF-8 or too large)
+    /// closes its tab and opens with the system instead.
+    fn open_unsupported_file_with_system(&mut self) {
+        if !self.ui.file_open {
+            return;
+        }
+        let Some((project, session, path, Err(error))) = self.state.file.clone() else {
+            return;
+        };
+        if !error.starts_with("HTTP 415") || Some(&project) != self.current_project().as_ref() {
+            return;
+        }
+        self.close_panel();
+        self.state.file = None;
+        self.api(ApiCall::FileOpenSystem {
+            project,
+            session,
+            path,
+        });
+    }
+
+    /// Show a file of the explorer's root (`path` relative to it) in the editor.
+    pub(crate) fn open_project_file(&mut self, path: String) {
+        self.stash_edit();
+        self.terminal_focused = false;
+        self.ui.diff_open = None;
+        self.ui.file_open = true;
+        self.ui.file_scroll = 0;
+        self.ui.file_source = false;
+        self.ui.file_search = None;
+        self.groups_note_open(crate::groups::Tab::file(path.clone()));
+        self.request_files(path, true);
+        self.ui.focus = Focus::Timeline;
+    }
+
     fn request_files(&mut self, path: String, file: bool) {
         if let Some(project) = self.current_project() {
             if file {
@@ -4870,10 +4896,21 @@ impl App {
                         PaletteItem {
                             kind: PaletteKind::Agent(name.to_owned()),
                             label: name.to_owned(),
-                            hint: a["mode"]
-                                .as_str()
-                                .map(|m| format!("{} · {}", a["source"].as_str().unwrap_or(""), m))
-                                .unwrap_or_else(|| a["source"].as_str().unwrap_or("").to_owned()),
+                            hint: {
+                                let unset = self.unset_delegates(a);
+                                let warning = (!unset.is_empty()).then(|| {
+                                    self.manifest.ui_text(
+                                        "agents.delegates_unset_hint",
+                                        &[("agents", &unset.join(", "))],
+                                    )
+                                });
+                                [a["source"].as_str(), a["mode"].as_str(), warning.as_deref()]
+                                    .into_iter()
+                                    .flatten()
+                                    .filter(|s| !s.is_empty())
+                                    .collect::<Vec<_>>()
+                                    .join(" · ")
+                            },
                             category: if name == current { "current" } else { "agent" }.into(),
                             reason: None,
                         },
@@ -5308,6 +5345,9 @@ impl App {
                         project,
                         source,
                         scope,
+                        session: (self.ui.view == View::Session)
+                            .then(|| self.viewed_id().map(str::to_owned))
+                            .flatten(),
                     });
                 }
             }
@@ -5737,7 +5777,7 @@ impl App {
         self.api(ApiCall::SearchServiceStatus);
     }
 
-    fn refresh_browser_status(&mut self) {
+    pub(crate) fn refresh_browser_status(&mut self) {
         self.api(ApiCall::BrowserStatus);
     }
 
@@ -6081,6 +6121,51 @@ impl App {
 
     fn stop_dictation(&mut self) {
         self.stop_dictation_with(false);
+    }
+
+    /// Ctrl+Space held dictates. Returns whether the key was consumed.
+    fn space_hold_key(&mut self) -> bool {
+        use crate::dictation::{HoldStep, Phase};
+        let holding = self.ui.dictation.hold.active
+            && matches!(self.ui.dictation.phase, Phase::Starting | Phase::Recording);
+        let may_begin = self.ui.dictation.phase == Phase::Idle
+            && self.ui.focus == Focus::Composer
+            && self.ui.view == View::Session
+            && self.ui.overlay.is_none()
+            && self.ui.dialog.is_none()
+            && self.ui.edit.is_none()
+            && self.writable();
+        if !holding && !may_begin {
+            self.ui.dictation.hold.reset();
+            return false;
+        }
+        if self.ui.dictation.hold.press(Instant::now()) == HoldStep::Start {
+            self.begin_dictation();
+            if self.ui.dictation.phase == Phase::Idle {
+                self.ui.dictation.hold.reset();
+            } else {
+                self.ui.dictation.plain = true;
+            }
+        }
+        true
+    }
+
+    /// The key repeats stopped: the held Space came up.
+    fn space_hold_tick(&mut self, now: Instant) -> bool {
+        use crate::dictation::Phase;
+        if !self.ui.dictation.hold.active {
+            return false;
+        }
+        if !matches!(self.ui.dictation.phase, Phase::Starting | Phase::Recording) {
+            self.ui.dictation.hold.reset();
+            return false;
+        }
+        if self.ui.dictation.hold.released(now) {
+            self.ui.dictation.hold.reset();
+            self.stop_dictation();
+            return true;
+        }
+        false
     }
 
     /// Stop capturing; `send` sends the draft once the final words are in.
@@ -6427,6 +6512,11 @@ impl App {
 
     /// Show the new-session screen: no session is created until a message is sent.
     fn show_new_session(&mut self) {
+        if let Some(project) = self.current_project() {
+            self.state.project_worktrees.remove(&project);
+            self.effects
+                .push(Effect::Sync(SyncCommand::ProjectWorktrees(project)));
+        }
         self.groups_note_open(crate::groups::Tab::session(String::new()));
         self.show_new_session_live();
     }
@@ -6486,6 +6576,21 @@ impl App {
 
     /// The composer's text area, below the pending inputs and image strip: the
     /// same rect the composer is drawn in.
+    /// Width of the composer's text area, which wrapped-row movement must match.
+    fn composer_text_width(&self) -> usize {
+        usize::from(
+            Self::composer_text_inner(
+                crate::render::composer_without_pending(
+                    self.regions.composer,
+                    self.pending_inputs().len(),
+                ),
+                self.composer_ref().images.len(),
+            )
+            .width,
+        )
+        .max(1)
+    }
+
     fn composer_text_inner(composer: Rect, images: usize) -> Rect {
         crate::render::composer_inner_with(composer, images)
     }
@@ -7009,18 +7114,7 @@ impl App {
                             }
                         }
                     }
-                    "file" | "symlink" => {
-                        self.stash_edit();
-                        self.terminal_focused = false;
-                        self.ui.diff_open = None;
-                        self.ui.file_open = true;
-                        self.ui.file_scroll = 0;
-                        self.ui.file_source = false;
-                        self.ui.file_search = None;
-                        self.groups_note_open(crate::groups::Tab::file(row.path.clone()));
-                        self.request_files(row.path.clone(), true);
-                        self.ui.focus = Focus::Timeline;
-                    }
+                    "file" | "symlink" => self.open_project_file(row.path.clone()),
                     _ => {}
                 }
             }
@@ -7705,6 +7799,16 @@ impl App {
                     self.effects.push(Effect::OpenEditor(path));
                 }
             }
+            "files.open_system" => {
+                let Some(row) = self
+                    .selected_file()
+                    .filter(|row| row.kind == "file")
+                else {
+                    self.toast(Level::Info, "Select a file first");
+                    return;
+                };
+                self.open_with_system(row.path);
+            }
             "files.new_file" | "files.new_folder" | "files.rename" | "files.delete" => {
                 let Some(project) = self.current_project() else {
                     return;
@@ -7799,6 +7903,12 @@ impl App {
                 self.ui.cursor.insert(Tab::Sessions, 0);
                 self.ui.side_top = 0;
             }
+            "sessions.automation_filter" => {
+                self.ui.show_automation_runs = !self.ui.show_automation_runs;
+                self.ui.cursor.insert(Tab::Sessions, 0);
+                self.ui.side_top = 0;
+            }
+            "automations.open" => self.open_automations(),
             "waiting.allow_once"
             | "waiting.allow_session"
             | "waiting.deny"
@@ -8190,6 +8300,7 @@ impl App {
                         );
                     }
                 }
+                Confirmed::DeleteAutomation { id } => self.delete_automation(id),
                 Confirmed::ResumeArchived { session, mode } => {
                     if self.viewed_id() == Some(session.as_str()) {
                         self.send_mode_confirmed(mode.as_deref(), true);
@@ -8695,6 +8806,12 @@ impl App {
     }
 
     pub fn apply_sync(&mut self, msg: SyncMsg) {
+        if matches!(
+            msg,
+            SyncMsg::Connection(crate::state::ConnectionState::Starting)
+        ) {
+            self.ui.splash.core_starting();
+        }
         if let SyncMsg::History(history) = &msg {
             for pending in self.ui.first_prompts.values_mut() {
                 if pending.session.as_deref() == Some(history.session_id.as_str()) {
@@ -8979,15 +9096,31 @@ impl App {
         let turn_closed = matches!(&msg, SyncMsg::Event(e) if e.kind == "turn.summary");
         let catalog = matches!(&msg, SyncMsg::Catalog { .. });
         let file_read = matches!(&msg, SyncMsg::Files { file: true, .. });
-        let notice_event = match &msg {
-            SyncMsg::Event(event) => Some((event.kind.clone(), event.session_id.clone())),
-            _ => None,
+        let (finished_root, input_cue) = match &msg {
+            SyncMsg::Event(event) if self.ui.sound => {
+                let kind = event.kind.as_str();
+                let finished_root = event.session_id.as_deref().and_then(|id| {
+                    // Wire diagnostics and streamed deltas can't change the tree's activity,
+                    // except when the first output settles a local pending start.
+                    let can_finish = matches!(
+                        kind,
+                        "session.status" | "session.created" | "session.updated"
+                            | "session.deleted" | "project.deleted" | "turn.recovered"
+                    ) || (self.ui.pending_turns.contains_key(id)
+                        && matches!(
+                            kind,
+                            "text_delta" | "reasoning_delta" | "tool_call_started"
+                                | "tool_args_delta" | "part_done" | "turn.summary" | "session.error"
+                        ));
+                    if !can_finish {
+                        return None;
+                    }
+                    self.root_session(id).filter(|root| self.tree_busy(root))
+                });
+                (finished_root, matches!(kind, "permission.asked" | "question.asked"))
+            }
+            _ => (None, false),
         };
-        let notice_root = notice_event
-            .as_ref()
-            .and_then(|(_, id)| id.as_deref())
-            .and_then(|id| self.root_session(id));
-        let was_busy = notice_root.as_deref().is_some_and(|id| self.tree_busy(id));
         if let SyncMsg::Event(event) = &msg {
             if let Some(sid) = event.session_id.as_deref() {
                 self.settle_pending(&event.kind, sid, &event.data);
@@ -9053,6 +9186,7 @@ impl App {
             }
         }
         if file_read {
+            self.open_unsupported_file_with_system();
             self.file_read();
         }
         if turn_closed || snapshot {
@@ -9077,21 +9211,21 @@ impl App {
             self.open_palette(PaletteMode::Models);
         }
         if self.state.events_applied > applied_before {
-            if self.ui.sound {
-                if let Some((kind, _)) = &notice_event {
-                    if notice_root
-                        .as_deref()
-                        .is_some_and(|id| was_busy && !self.tree_busy(id))
-                    {
-                        self.effects.push(Effect::Sound(Sound::Finished));
-                    }
-                    if matches!(kind.as_str(), "permission.asked" | "question.asked") {
-                        self.effects.push(Effect::Sound(Sound::Input));
-                    }
-                }
+            if finished_root
+                .as_deref()
+                .is_some_and(|id| !self.tree_busy(id))
+            {
+                self.effects.push(Effect::Sound(Sound::Finished));
+            }
+            if input_cue {
+                self.effects.push(Effect::Sound(Sound::Input));
             }
             if let Some((kind, data)) = global_event {
                 match kind.as_str() {
+                    "automation.updated" | "automation.fired" | "automation.run_stopped" => {
+                        self.refresh_automations();
+                    }
+                    "automation.notified" => self.automation_notified(&data),
                     "skills.changed" => {
                         let own_learn = self.ui.learn_install_pending
                             || self
@@ -9140,6 +9274,15 @@ impl App {
                         }
                     }
                     "git.changed" => {
+                        if let Some(project) = data["project_id"].as_str() {
+                            self.effects.push(Effect::Sync(SyncCommand::ProjectWorktrees(
+                                project.to_owned(),
+                            )));
+                            if let Some(session) = self.viewed().filter(|s| s.project_id == project) {
+                                self.effects
+                                    .push(Effect::Sync(SyncCommand::Worktrees(session.id.clone())));
+                            }
+                        }
                         if self.ui.tab == Tab::Git
                             && self.current_project().as_deref() == data["project_id"].as_str()
                         {
@@ -9273,6 +9416,16 @@ impl App {
     pub fn apply_done(&mut self, done: ActionDone) {
         self.timeline_revision
             .set(self.timeline_revision.get().wrapping_add(1));
+        if matches!(
+            done.call,
+            ApiCall::Automations { .. } | ApiCall::AutomationDetail { .. }
+        ) {
+            self.automations_done(&done);
+            return;
+        }
+        if matches!(done.call, ApiCall::AutomationAction { .. }) {
+            self.automations_done(&done);
+        }
         match done.call.clone() {
             ApiCall::ProjectGitDiff { project, path, .. } => {
                 self.state.diff = Some((
@@ -9404,6 +9557,22 @@ impl App {
                         Ok(result) => result.file_watch_status.unwrap_or_default(),
                         Err(_) => "disconnected".into(),
                     };
+                }
+                return;
+            }
+            ApiCall::FileOpenSystem { path, .. } => {
+                match done.result {
+                    Ok(_) => {
+                        let name = path.rsplit('/').next().unwrap_or(&path).to_owned();
+                        self.toast(
+                            Level::Info,
+                            format!("Opened {name} with the system app"),
+                        );
+                    }
+                    Err(error) => self.toast(
+                        Level::Error,
+                        format!("Could not open with the system app: {error}"),
+                    ),
                 }
                 return;
             }
@@ -9672,12 +9841,13 @@ impl App {
             project,
             source,
             scope,
+            session,
         } = done.call.clone()
         {
             match done.result {
                 Ok(result) => {
                     if let Some(preview) = result.learn_preview {
-                        self.apply_learn_preview(project, source, scope, preview);
+                        self.apply_learn_preview(project, source, scope, session, preview);
                     } else {
                         self.toast(Level::Error, "Learn failed: Core returned no preview");
                     }
@@ -9819,7 +9989,11 @@ impl App {
         if matches!(&done.call, ApiCall::Usage | ApiCall::RefreshUsage) {
             match done.result {
                 Ok(r) => {
-                    let rows = crate::usage::rows(&r.usage.unwrap_or_default(), now_secs());
+                    let usage = r.usage.unwrap_or_default();
+                    if usage.get("providers").is_some() {
+                        self.ui.usage_snapshot = Some(usage.clone());
+                    }
+                    let rows = crate::usage::rows(&usage, now_secs());
                     if let Some(OverlayKind::Usage { rows: shown, top }) =
                         self.ui.overlay.as_mut().map(|o| &mut o.kind)
                     {
@@ -10343,11 +10517,12 @@ impl App {
                 if let Some(text) = done.transcript.filter(|text| !text.trim().is_empty()) {
                     let key = self.ui.dictation.draft_key.clone();
                     let at = self.ui.dictation.anchor;
-                    self.ui
-                        .drafts
-                        .entry(key)
-                        .or_default()
-                        .insert_transcript(at, &text);
+                    let draft = self.ui.drafts.entry(key).or_default();
+                    if self.ui.dictation.plain {
+                        draft.insert_at(at, text.trim());
+                    } else {
+                        draft.insert_transcript(at, &text);
+                    }
                 } else {
                     self.toast(Level::Info, "No speech was recognized");
                 }
@@ -10371,6 +10546,7 @@ impl App {
         project: String,
         source: String,
         scope: String,
+        session: Option<String>,
         preview: Value,
     ) {
         let found = preview["found"].as_array().cloned().unwrap_or_default();
@@ -10423,6 +10599,7 @@ impl App {
                 skills: requested,
                 overwrite: false,
                 replacing: Vec::new(),
+                session,
             });
             return;
         }
@@ -10448,6 +10625,7 @@ impl App {
             source,
             scope,
             project,
+            session,
             selected: skills.iter().map(|skill| !skill.installed).collect(),
             skills,
             cursor: 0,
@@ -10535,6 +10713,7 @@ impl App {
             skills,
             overwrite: !replacing.is_empty(),
             replacing,
+            session: checklist.session.clone(),
         };
         self.close_overlay();
         self.ui.learn_install_pending = true;
@@ -10728,7 +10907,7 @@ impl App {
             }
         }
         self.renew_file_watch(now);
-        let mut changed = false;
+        let mut changed = self.space_hold_tick(now);
         if self.writable() {
             let queued: Vec<(String, crate::api::RequestId)> = self
                 .ui
@@ -11501,6 +11680,9 @@ impl App {
         if self.manager_key(&ev, &name) {
             return;
         }
+        if name == "ctrl+space" && self.space_hold_key() {
+            return;
+        }
         if self.ui.dialog.is_none() && self.ui.dictation.phase != crate::dictation::Phase::Idle {
             use crate::dictation::Phase;
             let capturing = matches!(self.ui.dictation.phase, Phase::Starting | Phase::Recording);
@@ -12200,6 +12382,16 @@ impl App {
                 }
             }
         }
+        if matches!(
+            self.ui.overlay,
+            Some(Overlay {
+                kind: OverlayKind::Automations { .. },
+                ..
+            })
+        ) && self.automations_key(name)
+        {
+            return true;
+        }
         match name {
             "tab"
                 if matches!(
@@ -12416,10 +12608,25 @@ impl App {
                 });
                 (kernels.len() + jobs.len(), extra)
             }
+            Some(OverlayKind::Automations { selected, open, .. }) => {
+                let extra = open.filter(|o| o == selected).map_or(0, |index| {
+                    crate::render::automation_overflow(self, area, index)
+                });
+                (self.automation_entries().len(), extra)
+            }
             _ => (0, 0),
         };
         match self.ui.overlay.as_mut().map(|o| &mut o.kind) {
             Some(OverlayKind::Resources {
+                selected,
+                open,
+                top,
+                ..
+            }) => {
+                let (len, extra) = resources;
+                entry_list_step(selected, *open, top, extra, len, delta);
+            }
+            Some(OverlayKind::Automations {
                 selected,
                 open,
                 top,
@@ -12835,10 +13042,10 @@ impl App {
             "ctrl+j" => self.composer().newline(),
             "up" | "down" => {
                 let down = name == "down";
-                let (row, _) = self.composer_ref().cursor();
-                let last = self.composer_ref().expanded_text().matches('\n').count();
+                let width = self.composer_text_width();
+                let (row, total) = self.composer_ref().visual_row(width);
                 let recall = if down {
-                    self.composer_ref().in_history() && row >= last
+                    self.composer_ref().in_history() && row + 1 >= total
                 } else {
                     row == 0
                 };
@@ -12847,10 +13054,19 @@ impl App {
                 } else {
                     self.composer().select_move(false);
                     if down {
-                        self.composer().down();
-                    } else if !self.composer().up() {
+                        self.composer().down_wrapped(width);
+                    } else if !self.composer().up_wrapped(width) {
                         self.ui.focus = Focus::Timeline;
                     }
+                }
+            }
+            "shift+up" | "shift+down" => {
+                let width = self.composer_text_width();
+                self.composer().select_move(true);
+                if name == "shift+down" {
+                    self.composer().down_wrapped(width);
+                } else {
+                    self.composer().up_wrapped(width);
                 }
             }
             _ => edit_composer(self.composer(), ev, name),
@@ -12873,7 +13089,7 @@ impl App {
             Turn | User | Assistant => true,
             Context => true,
             Notice | Footer | Handoff | Diagnostic | Reasoning | Group | Tool | Child | Older
-            | Code => false,
+            | Code | Table => false,
         }
     }
 
@@ -13321,9 +13537,13 @@ impl App {
                 let call = b.key.strip_prefix("tool:").unwrap_or_default();
                 self.tool_result(call).unwrap_or_default()
             }
-            crate::timeline::BlockKind::Assistant | crate::timeline::BlockKind::Code => {
-                b.target.clone().unwrap_or_default()
-            }
+            crate::timeline::BlockKind::Assistant
+            | crate::timeline::BlockKind::Code
+            | crate::timeline::BlockKind::Table => b.target.clone().unwrap_or_default(),
+            crate::timeline::BlockKind::Footer => b
+                .turn
+                .map(|n| copy_turn(self.messages(), n).0)
+                .unwrap_or_default(),
             crate::timeline::BlockKind::User | crate::timeline::BlockKind::Turn => self
                 .message_by_prefix(b.target.as_deref().unwrap_or_default())
                 .map(|m| message_text(&m))
@@ -14473,10 +14693,11 @@ impl App {
                 | "appearance.turn_rail"
                 | "appearance.session_scope"
                 | "appearance.show_archived"
+                | "appearance.show_automation_runs"
                 | "browser.use_my_chrome"
+                | "browser.show_window"
                 | "mcp.full_definitions"
                 | "mcp.max_listed_tools"
-                | "workers.claude_backend"
                 | "workers.antigravity"
                 | "context.handoff_percent"
                 | "context.usage_refresh_minutes"
@@ -14559,6 +14780,9 @@ impl App {
                 .to_owned(),
             ),
             "appearance.show_archived" => pair(&["off", "on"], on_off(self.ui.show_archived)),
+            "appearance.show_automation_runs" => {
+                pair(&["off", "on"], on_off(self.ui.show_automation_runs))
+            }
             "appearance.timeline_detail" => pair(
                 &["low", "medium", "high"],
                 self.ui.detail.label().to_owned(),
@@ -14599,17 +14823,13 @@ impl App {
                         .unwrap_or(false),
                 ),
             ),
-            "workers.claude_backend" => pair(
-                &["Agent SDK", "PTY"],
-                if matches!(
-                    values.and_then(|v| v["workers"]["claude_backend"].as_str()),
-                    Some("cli" | "zmx")
-                ) {
-                    "PTY"
-                } else {
-                    "Agent SDK"
-                }
-                .to_owned(),
+            "browser.show_window" => pair(
+                &["off", "on"],
+                on_off(
+                    values
+                        .and_then(|v| v["browser"]["show_window"].as_bool())
+                        .unwrap_or(false),
+                ),
             ),
             "workers.antigravity" => pair(
                 &["off", "ACP"],
@@ -14715,6 +14935,11 @@ impl App {
                     self.run_command("sessions.archived_filter");
                 }
             }
+            "appearance.show_automation_runs" => {
+                if self.ui.show_automation_runs != (chosen == "on") {
+                    self.run_command("sessions.automation_filter");
+                }
+            }
             "appearance.timeline_detail" => {
                 if let Some(detail) = crate::ui::Detail::from_label(chosen) {
                     self.set_detail(detail);
@@ -14745,13 +14970,12 @@ impl App {
             "browser.use_my_chrome" => {
                 self.patch_config_value("browser.use_my_chrome", json!(chosen == "on"))
             }
+            "browser.show_window" => {
+                self.patch_config_value("browser.show_window", json!(chosen == "on"))
+            }
             "tools.default_permission" => {
                 self.patch_config_value("defaults.permission", json!(chosen))
             }
-            "workers.claude_backend" => self.patch_config_value(
-                "workers.claude_backend",
-                json!(if chosen == "PTY" { "cli" } else { "sdk" }),
-            ),
             "workers.antigravity" => {
                 self.patch_config_value("workers.antigravity", json!(chosen == "ACP"))
             }
@@ -14940,7 +15164,7 @@ impl App {
             }
             "manager.model" => self.manager_edit_model(),
             "manager.privacy" => {}
-            "mcp.full_definitions" | "browser.use_my_chrome" => {
+            "mcp.full_definitions" | "browser.use_my_chrome" | "browser.show_window" => {
                 let (section, key) = row.id.split_once('.').unwrap_or_default();
                 if let Some(config) = &self.state.config {
                     if let Some(revision) = config["revision"].as_str() {
@@ -15135,7 +15359,6 @@ impl App {
             "agents.default_effort"
             | "agents.default_root"
             | "tools.default_permission"
-            | "workers.claude_backend"
             | "workers.antigravity"
             | "appearance.sidebar"
             | "notifications.sound"
@@ -15146,6 +15369,7 @@ impl App {
             | "appearance.turn_rail" => self.settings_change_row(row, 1),
             "mcp.full_definitions"
             | "browser.use_my_chrome"
+            | "browser.show_window"
             | "mcp.max_listed_tools"
             | "context.handoff_percent"
             | "context.usage_refresh_minutes" => self.settings_change_row(row, 1),
@@ -15165,6 +15389,7 @@ impl App {
             }
             "appearance.session_scope" => self.run_command("sessions.scope_toggle"),
             "appearance.show_archived" => self.run_command("sessions.archived_filter"),
+            "appearance.show_automation_runs" => self.run_command("sessions.automation_filter"),
             "keybindings.list" => self.execute("app.help_keys"),
             "dictation.push_to_talk" => self.run_command("voice.dictate"),
             "about.inspector" => self.open_inspector(),
@@ -15241,6 +15466,29 @@ impl App {
                     .collect()
             })
             .unwrap_or_default()
+    }
+
+    /// An orchestrating agent's delegates (Core's `delegates`) with no `[agents.models]` pool and no model in their
+    /// file: they run on its model, so Settings > Agents and the agent picker warn.
+    pub fn unset_delegates(&self, agent: &Value) -> Vec<String> {
+        let Some(delegates) = agent["delegates"].as_array() else {
+            return Vec::new();
+        };
+        delegates
+            .iter()
+            .filter_map(Value::as_str)
+            .filter(|name| {
+                let own = self.state.agents.iter().any(|a| {
+                    a["name"].as_str() == Some(name)
+                        && a["subagent"]["effective"]["source"].as_str() == Some("agent")
+                        && a["subagent"]["effective"]["model"]
+                            .as_str()
+                            .is_some_and(|m| !m.is_empty())
+                });
+                self.agent_refs(name, false).is_empty() && !own
+            })
+            .map(str::to_owned)
+            .collect()
     }
 
     /// `[agents.efforts]` for one agent and model: the reasoning effort a subagent uses when it runs that model.
@@ -15620,6 +15868,17 @@ impl App {
                     };
                     out.push(PageLine::Text(text, Tone::Error));
                 }
+                for agent in &self.state.agents {
+                    let unset = self.unset_delegates(agent);
+                    if !unset.is_empty() {
+                        let name = agent["name"].as_str().unwrap_or_default();
+                        let text = self.manifest.ui_text(
+                            "agents.delegates_unset",
+                            &[("agent", name), ("agents", &unset.join(", "))],
+                        );
+                        out.push(PageLine::Text(text, Tone::Warning));
+                    }
+                }
                 for agent in self.subagents() {
                     let name = agent["name"].as_str().unwrap_or_default().to_owned();
                     let (value, tone) = self.agent_summary(agent);
@@ -15768,7 +16027,7 @@ impl App {
             } else {
                 Tone::Warning
             };
-            if id == "claude-direct" {
+            if id == "claude" {
                 out.extend(
                     note.lines()
                         .map(|line| PageLine::Text(line.to_owned(), tone)),
@@ -16501,6 +16760,17 @@ impl App {
             }
         };
         self.mouse = Some((ev.column, ev.row));
+        if !self.ui.usage_requested && self.ui.usage_snapshot.is_none() {
+            if let Some(rail) = self.regions.rail {
+                let over = crate::render::rail_layout(self, rail).into_iter().any(|(item, band)| {
+                    item == crate::render::RailItem::Usage && contains(band, ev.column, ev.row)
+                });
+                if over {
+                    self.ui.usage_requested = true;
+                    self.api(ApiCall::Usage);
+                }
+            }
+        }
         if ev.kind == MouseEventKind::Down(MouseButton::Left) {
             self.timeline_selection = None;
         }
@@ -17090,9 +17360,14 @@ impl App {
                 self.run_command(id);
             }
             Target::SettingsEntry => self.run_command("app.settings"),
+            Target::RailUsage => self.run_command("app.usage"),
+            Target::OpenUrl(url) => self.effects.push(Effect::OpenUrl(url)),
             Target::UsageRefresh => self.api(ApiCall::RefreshUsage),
             Target::ResourceEntry(index) => self.resource_entry_toggle(Some(index)),
             Target::ResourceStop(id) => self.api(ApiCall::StopJob { id }),
+            Target::AutomationEntry(index) => self.automation_entry_toggle(Some(index)),
+            Target::AutomationToggle(index) => self.automation_action(Some(index), "toggle"),
+            Target::AutomationRun(index) => self.automation_action(Some(index), "run"),
             Target::SideRow(i) => {
                 self.ui.focus = Focus::Sidebar;
                 self.ui.cursor.insert(self.ui.tab, i);
@@ -17199,6 +17474,16 @@ impl App {
                 self.select_block(i);
                 self.copy_selected();
             }
+            Target::CopyTurn(i, all) => {
+                if let Some(n) = self.ui.timeline_blocks.get(i).and_then(|b| b.turn) {
+                    let (last, whole) = copy_turn(self.messages(), n);
+                    let text = if all { whole } else { last };
+                    if !text.is_empty() {
+                        self.effects.push(Effect::Copy(text));
+                        self.toast(Level::Success, "Copied");
+                    }
+                }
+            }
             Target::StickyUser(i) => self.select_block(i),
             Target::TurnRail(Some(i)) => self.rail_jump(i),
             Target::TurnRail(None) => {
@@ -17251,16 +17536,7 @@ impl App {
                         Some(path.to_string_lossy().into_owned())
                     };
                     if let Some(path) = relative.filter(|p| !p.is_empty()) {
-                        self.stash_edit();
-                        self.terminal_focused = false;
-                        self.ui.diff_open = None;
-                        self.ui.file_open = true;
-                        self.ui.file_scroll = 0;
-                        self.ui.file_source = false;
-                        self.ui.file_search = None;
-                        self.groups_note_open(crate::groups::Tab::file(path.clone()));
-                        self.request_files(path, true);
-                        self.ui.focus = Focus::Timeline;
+                        self.open_project_file(path);
                     }
                 }
             }
@@ -17806,7 +18082,9 @@ impl ActionDone {
             | ApiCall::ProjectGitDiff { .. }
             | ApiCall::ProjectGitLive { .. }
             | ApiCall::ProjectGitAction { .. } => "Git operation failed",
-            ApiCall::FileMutation { .. } | ApiCall::FileCount { .. } => "File operation failed",
+            ApiCall::FileMutation { .. }
+            | ApiCall::FileCount { .. }
+            | ApiCall::FileOpenSystem { .. } => "File operation failed",
             ApiCall::TerminalList { .. }
             | ApiCall::TerminalCreate { .. }
             | ApiCall::TerminalRename { .. }
@@ -17866,6 +18144,10 @@ impl ActionDone {
             ApiCall::SwitchCost { .. } => "",
             ApiCall::Usage | ApiCall::RefreshUsage => "Provider usage failed to load",
             ApiCall::StopJob { .. } => "Could not stop the shell",
+            ApiCall::Automations { .. } | ApiCall::AutomationDetail { .. } => {
+                "Could not read automations"
+            }
+            ApiCall::AutomationAction { .. } => "Automation action failed",
             ApiCall::Inspector { .. }
             | ApiCall::InspectorHead { .. }
             | ApiCall::InspectorRecord { .. } => "Inspector failed to load",
@@ -17936,6 +18218,74 @@ fn message_text(m: &Message) -> String {
         .map(|p| p["text"].as_str().unwrap_or(""))
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+fn copy_turn(messages: &[Message], n: usize) -> (String, String) {
+    let starts: Vec<_> = messages
+        .iter()
+        .enumerate()
+        .filter(|(_, m)| crate::timeline::is_turn_start(m))
+        .map(|(i, _)| i)
+        .collect();
+    let Some(&start) = starts.get(n) else {
+        return (String::new(), String::new());
+    };
+    let end = starts.get(n + 1).copied().unwrap_or(messages.len());
+    let messages = &messages[start..end];
+    let results: std::collections::HashMap<&str, &str> = messages
+        .iter()
+        .flat_map(|m| &m.parts)
+        .filter(|p| p["type"] == "tool_result")
+        .filter_map(|p| Some((p["call_id"].as_str()?, p["output"].as_str().unwrap_or(""))))
+        .collect();
+    let fence = |body: &str| {
+        let max = body.split(|c| c != '`').map(str::len).max().unwrap_or(0);
+        let marks = "`".repeat(3.max(max + 1));
+        format!("{marks}\n{body}\n{marks}")
+    };
+    let mut sections = Vec::new();
+    let mut last = String::new();
+    for m in messages {
+        if m.role == "user" {
+            let body = message_text(m);
+            if !body.is_empty() {
+                sections.push(format!("## User\n\n{body}"));
+            }
+        } else if m.role == "assistant" {
+            let body = message_text(m);
+            if !body.is_empty() {
+                last = body;
+            }
+            let mut pending = Vec::new();
+            for p in &m.parts {
+                if p["type"] == "text" {
+                    if let Some(text) = p["text"].as_str().filter(|s| !s.is_empty()) {
+                        pending.push(text);
+                    }
+                } else if p["type"] == "tool_call" {
+                    if !pending.is_empty() {
+                        sections.push(format!("## Assistant\n\n{}", pending.join("\n")));
+                        pending.clear();
+                    }
+                    let name = p["name"].as_str().unwrap_or("tool");
+                    let args = p["arguments"].as_str().unwrap_or("");
+                    let output = results
+                        .get(p["id"].as_str().unwrap_or(""))
+                        .copied()
+                        .unwrap_or("");
+                    sections.push(format!(
+                        "## Tool: {name}\n\n### Arguments\n\n{}\n\n### Output\n\n{}",
+                        fence(args),
+                        fence(output)
+                    ));
+                }
+            }
+            if !pending.is_empty() {
+                sections.push(format!("## Assistant\n\n{}", pending.join("\n")));
+            }
+        }
+    }
+    (last, sections.join("\n\n"))
 }
 
 /// Keys `edit_buffer` knows how to apply to a text field.

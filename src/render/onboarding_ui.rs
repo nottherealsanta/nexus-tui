@@ -196,6 +196,7 @@ pub(super) fn draw_onboarding(cx: &Cx, buf: &mut Buffer, area: Rect, hits: &mut 
         "provider" => y = draw_providers(cx, buf, hits, x, y, w, limit),
         "agents" => y = draw_agents(cx, buf, hits, x, y, w, limit),
         "search" => y = draw_search(cx, buf, hits, x, y, w, limit),
+        "browser" => y = draw_browser(cx, buf, hits, x, y, w, limit),
         _ => {}
     }
     if step.kind == "done" && a.current_project().is_none() {
@@ -302,6 +303,59 @@ fn draw_search(
             enabled,
             T::Retry,
         );
+        y += 1;
+    }
+    y
+}
+
+/// The browser step: whether Core finds a Chrome or Chromium (ready or not, with Core's guidance), then Retry, which
+/// only asks again. Nothing is installed.
+fn draw_browser(
+    cx: &Cx,
+    buf: &mut Buffer,
+    hits: &mut HitMap,
+    x: u16,
+    mut y: u16,
+    w: u16,
+    limit: u16,
+) -> u16 {
+    let a = cx.app;
+    let tour = Tour::of(&a.manifest);
+    let lines = a.browser_status_lines();
+    let (glyph, token) = match lines[0].as_str() {
+        "ready" => (cx.t.status("done").0, "status.success"),
+        "not ready" | "status unavailable" => (cx.t.status("error").0, "status.error"),
+        _ => ("\u{25cb}", MUTED),
+    };
+    for (i, line) in lines.iter().enumerate() {
+        if y >= limit {
+            return y;
+        }
+        if i == 0 {
+            put(
+                buf,
+                x,
+                y,
+                &format!("{glyph} {line}"),
+                cx.st(token, CANVAS),
+                w,
+            );
+        } else {
+            let style = cx.st(if i == 1 { SECONDARY } else { MUTED }, CANVAS);
+            put(
+                buf,
+                x + 2,
+                y,
+                &truncate(line, w.saturating_sub(2) as usize, cx.ell()),
+                style,
+                w.saturating_sub(2),
+            );
+        }
+        y += 1;
+    }
+    y += 1;
+    if y < limit {
+        button(cx, buf, hits, x, y, &tour.browser_retry, ACCENT, true, T::Retry);
         y += 1;
     }
     y

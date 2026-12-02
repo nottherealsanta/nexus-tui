@@ -599,6 +599,8 @@ async fn run(
     // an answer, and the launch must not look blank while they do. The query
     // still runs before the input thread starts, so its replies are not eaten.
     draw_terminal(&mut terminal, &mut app)?;
+    // Connect to (or start) Core while the probe waits; sync never reads stdin.
+    let mut handle = sync::spawn(cfg);
     let picker = if should_probe_images(std::env::var("TERM").ok().as_deref()) {
         let started = Instant::now();
         let probed = ratatui_image::picker::Picker::from_query_stdio();
@@ -637,7 +639,6 @@ async fn run(
             }
         }
     });
-    let mut handle = sync::spawn(cfg);
     let (done_tx, mut done_rx) = mpsc::unbounded_channel::<ActionDone>();
     let (image_tx, mut image_rx) =
         mpsc::unbounded_channel::<(String, Result<nexus_tui::images::Clip, String>)>();

@@ -92,6 +92,12 @@ pub enum ApiCall {
         session: Option<String>,
         path: String,
     },
+    /// Hand a workspace file to the system's default application (on Core's machine).
+    FileOpenSystem {
+        project: String,
+        session: Option<String>,
+        path: String,
+    },
     TerminalControl {
         id: String,
         attachment: String,
@@ -128,6 +134,19 @@ pub enum ApiCall {
     /// Stop (kill) a background bash job from the Shells modal.
     StopJob {
         id: String,
+    },
+    /// The Automations list (`GET /api/automation`), of one project or of all.
+    Automations {
+        project: Option<String>,
+    },
+    /// One automation with its file and recent checks.
+    AutomationDetail {
+        id: String,
+    },
+    /// `pause`, `resume`, `run` or `delete` one automation.
+    AutomationAction {
+        id: String,
+        action: String,
     },
     TerminalClose {
         id: String,
@@ -322,6 +341,8 @@ pub enum ApiCall {
         project: String,
         source: String,
         scope: String,
+        /// The session `/learn` ran in, if any; carried to the install notice.
+        session: Option<String>,
     },
     /// Install the selected skills from one short-lived preview fetch.
     LearnInstall {
@@ -331,6 +352,8 @@ pub enum ApiCall {
         skills: Vec<String>,
         overwrite: bool,
         replacing: Vec<String>,
+        /// The session `/learn` ran in, if any: Core sends only that session a notice.
+        session: Option<String>,
     },
     /// Update the session-local tool/skill/MCP switch list.
     SetDisabledTools {
@@ -462,7 +485,7 @@ impl ApiCall {
             | ApiCall::ProjectGitLive { .. } => "",
             ApiCall::ProjectGitAction { .. } => "Git updated",
             ApiCall::FileMutation { .. } => "File updated",
-            ApiCall::FileCount { .. } => "",
+            ApiCall::FileCount { .. } | ApiCall::FileOpenSystem { .. } => "",
             ApiCall::TerminalList { .. }
             | ApiCall::TerminalCreate { .. }
             | ApiCall::TerminalRename { .. }
@@ -512,6 +535,13 @@ impl ApiCall {
             } => "Voice model removed from cache",
             ApiCall::Interrupt { .. } => "Interrupt sent",
             ApiCall::StopJob { .. } => "Shell stopped",
+            ApiCall::Automations { .. } | ApiCall::AutomationDetail { .. } => "",
+            ApiCall::AutomationAction { action, .. } => match action.as_str() {
+                "pause" => "Automation paused",
+                "resume" => "Automation resumed",
+                "delete" => "Automation deleted",
+                _ => "Automation checked",
+            },
             ApiCall::Archive { archived: true, .. } => "Archived",
             ApiCall::Archive { .. } => "Unarchived",
             ApiCall::Rename { .. } => "Renamed",
@@ -625,6 +655,9 @@ pub struct Done {
     pub answer: Option<String>,
     pub btw_context: Option<String>,
     pub btw_state: Option<Value>,
+    /// Core's `/api/automation` list, or one automation's details.
+    pub automations: Option<Value>,
+    pub automation: Option<Value>,
 }
 
 /// One write to an MCP server (Settings › MCP).
@@ -812,6 +845,27 @@ async fn execute(api: &CoreApi, call: &ApiCall) -> Result<Done, String> {
                 .await
                 .map_err(e)?;
         }
+        ApiCall::FileOpenSystem {
+            project,
+            session,
+            path,
+        } => {
+            let mut query = vec![("path", path.clone())];
+            if let Some(s) = session {
+                query.push(("session", s.clone()));
+            }
+            api.http
+                .call(
+                    reqwest::Method::POST,
+                    &format!("/api/project/{project}/file/open"),
+                    &query,
+                    None,
+                    None,
+                    None,
+                )
+                .await
+                .map_err(e)?;
+        }
         ApiCall::FileCount {
             project,
             session,
@@ -898,6 +952,42 @@ async fn execute(api: &CoreApi, call: &ApiCall) -> Result<Done, String> {
         }
         ApiCall::StopJob { id } => {
             api.stop_bash_job(id).await.map_err(e)?;
+        }
+        ApiCall::Automations { project } => {
+            let query: Vec<(&str, String)> =
+                project.iter().map(|p| ("project", p.clone())).collect();
+            done.automations = Some(api.http.get("/api/automation", &query).await.map_err(e)?);
+        }
+        ApiCall::AutomationDetail { id } => {
+            done.automation = Some(
+                api.http
+                    .get(&format!("/api/automation/{id}"), &[])
+                    .await
+                    .map_err(e)?,
+            );
+        }
+        ApiCall::AutomationAction { id, action } => {
+            let (method, path) = if action == "delete" {
+                (reqwest::Method::DELETE, format!("/api/automation/{id}"))
+            } else {
+                (
+                    reqwest::Method::POST,
+                    format!("/api/automation/{id}/{action}"),
+                )
+            };
+            let reply = api
+                .http
+                .call(method, &path, &[], None, None, None)
+                .await
+                .map_err(e)?
+                .body;
+            if action == "run" {
+                done.message = Some(format!(
+                    "Checked: {}",
+                    crate::app::automations::firing_outcome(&reply)
+                ));
+            }
+            done.automation = Some(reply);
         }
         ApiCall::TerminalBusy { id } => {
             // An unreadable answer asks rather than closing a terminal that may be busy.
@@ -1600,6 +1690,7 @@ async fn execute(api: &CoreApi, call: &ApiCall) -> Result<Done, String> {
             project,
             source,
             scope,
+            ..
         } => {
             let value = api
                 .http
@@ -1623,20 +1714,25 @@ async fn execute(api: &CoreApi, call: &ApiCall) -> Result<Done, String> {
             skills,
             overwrite,
             replacing,
+            session,
         } => {
+            let mut body = json!({
+                "fetch_id": fetch_id,
+                "skills": skills,
+                "scope": scope,
+                "project": project,
+                "overwrite": overwrite,
+            });
+            if let Some(session) = session {
+                body["session"] = json!(session);
+            }
             let value = api
                 .http
                 .call(
                     reqwest::Method::POST,
                     "/api/skill/install",
                     &[],
-                    Some(&json!({
-                        "fetch_id": fetch_id,
-                        "skills": skills,
-                        "scope": scope,
-                        "project": project,
-                        "overwrite": overwrite,
-                    })),
+                    Some(&body),
                     None,
                     None,
                 )
@@ -1942,6 +2038,7 @@ mod tests {
                 project: "prj_1".into(),
                 source: "owner/repo".into(),
                 scope: "project".into(),
+                session: Some("ses_1".into()),
             },
         )
         .await;
@@ -1964,6 +2061,7 @@ mod tests {
                 skills: vec!["alpha".into(), "beta".into()],
                 overwrite: true,
                 replacing: vec!["beta".into()],
+                session: Some("ses_1".into()),
             },
         )
         .await;
@@ -1998,7 +2096,8 @@ mod tests {
                 "skills":["alpha", "beta"],
                 "scope":"global",
                 "project":"prj_1",
-                "overwrite":true
+                "overwrite":true,
+                "session":"ses_1"
             })
         );
         assert!(requests[2].starts_with("PATCH /api/session/ses_1 "));

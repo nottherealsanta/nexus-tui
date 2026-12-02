@@ -214,11 +214,29 @@ fn render_frame(frame: &mut Frame, app: &mut App) {
         .find(|(g, _)| *g == focused_id)
         .map(|(_, r)| crate::layout::group_body(*r));
     let collapsed = app.ui.groups.layout.collapsed(tree);
-    let session_page = app.session_focused();
+    let session_focused = app.session_focused();
+    let session_owner = if session_focused {
+        Some(focused_id)
+    } else {
+        app.viewed_id().and_then(|id| {
+            visible.iter().find_map(|(group_id, _)| {
+                app.ui.groups.layout.group(*group_id).and_then(|group| {
+                    group
+                        .active_tab()
+                        .filter(|tab| tab.kind == crate::groups::Kind::Session && tab.id == id)
+                        .map(|_| *group_id)
+                })
+            })
+        })
+    };
+    let session_page = session_owner.is_some();
     let active_kind = app.ui.groups.layout.active_tab().map(|t| t.kind);
     {
         let a: &App = app;
-        regions.retarget_session(focused_body.filter(|_| session_page), |w| heights(a, w));
+        let session_body = session_owner
+            .and_then(|id| visible.iter().find(|(g, _)| *g == id))
+            .map(|(_, r)| crate::layout::group_body(*r));
+        regions.retarget_session(session_body, |w| heights(a, w));
     }
     if matches!(
         active_kind,
@@ -250,7 +268,7 @@ fn render_frame(frame: &mut Frame, app: &mut App) {
     // Unfocused groups show their session's own timeline, read-only.
     let mut wanted: Vec<(String, u16)> = Vec::new();
     for (gid, rect) in &visible {
-        if *gid == focused_id {
+        if Some(*gid) == session_owner {
             continue;
         }
         let id = app
@@ -365,7 +383,7 @@ fn render_frame(frame: &mut Frame, app: &mut App) {
             draw_session_back(&cx, buf, back, &mut hits);
         }
         // Group strips and the bodies of everything but the focused session page.
-        let drawn = groups_ui::draw_groups(&cx, buf, &regions, &mut hits);
+        let drawn = groups_ui::draw_groups(&cx, buf, &regions, session_owner, &mut hits);
         tab_rects = drawn.tab_rects;
         tab_tips = drawn.tips;
         if session_page {
@@ -402,11 +420,19 @@ fn render_frame(frame: &mut Frame, app: &mut App) {
         if session_page {
             draw_waiting(&cx, buf, regions.waiting, &mut hits);
             draw_composer(&cx, buf, regions.composer, &mut hits);
+            if !session_focused {
+                if let (Some(id), Some((_, rect))) = (
+                    session_owner,
+                    visible.iter().find(|(g, _)| Some(*g) == session_owner),
+                ) {
+                    hits.add(crate::layout::group_body(*rect), Target::GroupBody(id));
+                }
+            }
         }
         if let Some(behind) = metrics.2 {
             draw_jump(&cx, buf, regions.composer, behind, &mut hits);
         }
-        if session_page {
+        if session_focused {
             draw_completion(&cx, buf, &regions, &mut hits);
         }
         if let Some(rail) = regions.rail {
@@ -591,10 +617,11 @@ fn observe_splash(app: &mut App, now: std::time::Instant) {
         app.ui.splash.dismiss();
         return;
     }
-    // A client that already has Core data before its first frame (a warm local
-    // Core, or a headless test) has nothing to wait for; do not flash a splash
-    // over it.
+    // A running Core answers within a frame or two (or a headless test already
+    // has its data): nothing was waited for, so no flash over it. A launch that
+    // had to start Core plays the flash and curtain once it is live.
     if app.ui.splash.reached() == 0
+        && !app.ui.splash.waited_for_core()
         && (app.state.connection.is_live()
             || app.state.snapshots_applied > 0
             || app.state.config.is_some()
@@ -1842,6 +1869,7 @@ fn draw_tab_icons(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RailItem {
     Project(usize),
+    Usage,
     Add,
     Settings,
 }
@@ -1851,8 +1879,8 @@ const RAIL_ITEM: u16 = 4;
 
 /// How many project tiles the rail has room for.
 pub(crate) fn rail_capacity(r: Rect) -> usize {
-    // One row above the first tile, then the add control and Settings (3 rows each) at the foot.
-    (r.height.saturating_sub(7) / RAIL_ITEM) as usize
+    // One row above the first tile, then Usage, the add control and Settings (3 rows each) at the foot.
+    (r.height.saturating_sub(10) / RAIL_ITEM) as usize
 }
 
 /// The first project drawn: the wheel's position, else the one that keeps the
@@ -1882,6 +1910,9 @@ pub(crate) fn rail_layout(a: &App, r: Rect) -> Vec<(RailItem, Rect)> {
     for i in (top..entries.len()).take(shown) {
         out.push((RailItem::Project(i), Rect::new(r.x, y, r.width, RAIL_ITEM)));
         y += RAIL_ITEM;
+    }
+    if r.height >= 9 {
+        out.push((RailItem::Usage, Rect::new(r.x, r.bottom() - 9, r.width, 3)));
     }
     if r.height >= 6 {
         out.push((RailItem::Add, Rect::new(r.x, r.bottom() - 6, r.width, 3)));
@@ -1981,6 +2012,11 @@ fn draw_rail(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
     for (item, band) in rail_layout(a, r) {
         let hovered = cx.hovered(band);
         match item {
+            RailItem::Usage => {
+                let style = cx.st(if hovered { PRIMARY } else { MUTED }, SIDEBAR);
+                put(buf, centre, band.y + 1, "%", style, 1);
+                hits.add(band, Target::RailUsage);
+            }
             RailItem::Add => {
                 let style = cx.st(if hovered { PRIMARY } else { MUTED }, SIDEBAR);
                 put(buf, centre, band.y + 1, "+", style, 1);
@@ -2098,6 +2134,13 @@ fn draw_rail_popup(cx: &Cx, buf: &mut Buffer, r: Rect, limit: Rect) {
     let a = cx.app;
     let entries = a.rail_project_ids();
     let keyed = a.ui.focus == Focus::Rail;
+    if let Some((_, band)) = rail_layout(a, r)
+        .into_iter()
+        .find(|(item, band)| *item == RailItem::Usage && cx.hovered(*band))
+    {
+        draw_usage_preview(cx, buf, r, limit, band);
+        return;
+    }
     let Some((RailItem::Project(i), band)) =
         rail_layout(a, r)
             .into_iter()
@@ -2157,6 +2200,66 @@ fn draw_rail_popup(cx: &Cx, buf: &mut Buffer, r: Rect, limit: Rect) {
             &truncate(detail, (w - 3) as usize, cx.ell()),
             cx.st(token, bg),
             w - 3,
+        );
+    }
+}
+
+/// The rail Usage button's hover preview: one line per provider from the cached snapshot.
+fn draw_usage_preview(cx: &Cx, buf: &mut Buffer, r: Rect, limit: Rect, band: Rect) {
+    let lines: Vec<crate::usage::Preview> = match &cx.app.ui.usage_snapshot {
+        Some(usage) => crate::usage::preview(usage),
+        None => Vec::new(),
+    };
+    let empty = if cx.app.ui.usage_snapshot.is_none() {
+        "Reading provider usage…"
+    } else {
+        "No usage reported"
+    };
+    let label_w = lines.iter().map(|l| width(&l.label)).max().unwrap_or(0);
+    let body_w = lines
+        .iter()
+        .map(|l| label_w + 2 + width(&l.text))
+        .max()
+        .unwrap_or_else(|| width(empty))
+        .max(width("Provider usage"));
+    let max = limit.right().saturating_sub(r.right() + 1).min(70) as usize;
+    if max < 10 {
+        return;
+    }
+    let w = (body_w + 4).min(max) as u16;
+    let height = ((lines.len().max(1) + 3) as u16).min(limit.height);
+    let pop = Rect::new(
+        r.right(),
+        band.y.min(limit.bottom().saturating_sub(height)),
+        w,
+        height,
+    )
+    .intersection(limit);
+    let bg = RAISED;
+    clear(buf, pop, cx.st(PRIMARY, bg));
+    put(
+        buf,
+        pop.x + 2,
+        pop.y + 1,
+        "Provider usage",
+        cx.st(PRIMARY, bg).add_modifier(Modifier::BOLD),
+        w - 3,
+    );
+    if lines.is_empty() {
+        put(buf, pop.x + 2, pop.y + 2, &truncate(empty, (w - 3) as usize, cx.ell()), cx.st(MUTED, bg), w - 3);
+    }
+    for (i, line) in lines.iter().enumerate().take(pop.height.saturating_sub(3) as usize) {
+        let y = pop.y + 2 + i as u16;
+        let x = put(buf, pop.x + 2, y, &line.label, cx.st(PRIMARY, bg), w - 3);
+        let x = pop.x + 2 + (label_w as u16 + 2).max(x - pop.x - 2);
+        let room = (pop.right()).saturating_sub(x + 1);
+        put(
+            buf,
+            x,
+            y,
+            &truncate(&line.text, room as usize, cx.ell()),
+            cx.st(if line.error { MUTED } else { PRIMARY }, bg),
+            room,
         );
     }
 }
@@ -3446,10 +3549,21 @@ fn session_detail(
     let a = cx.app;
     let muted = cx.st(MUTED, SIDEBAR);
     let mut left = Vec::new();
-    let branch = a
-        .session_worktree(s)
-        .and_then(|tree| tree["branch"].as_str())
-        .filter(|branch| !branch.is_empty());
+    let branch = a.session_worktree(s).and_then(|tree| {
+        tree["branch"]
+            .as_str()
+            .filter(|branch| !branch.is_empty())
+            .or_else(|| {
+                (tree["main"].as_bool() == Some(false)).then(|| {
+                    tree["path"]
+                        .as_str()
+                        .and_then(|path| std::path::Path::new(path).file_name())
+                        .and_then(|name| name.to_str())
+                        .filter(|name| !name.is_empty())
+                        .unwrap_or("worktree")
+                })
+            })
+    });
     if let Some(branch) = branch {
         let mark = if cx.t.opts.ascii { "~" } else { "⌥" };
         left.push((format!("{mark} {branch}"), muted));
@@ -4713,13 +4827,36 @@ fn draw_timeline(
             }
         }
         // A fence's `copy` sits at the right end of its header row, on focus or hover, when the row has room.
-        if b.kind == crate::timeline::BlockKind::Code
+        if matches!(
+            b.kind,
+            crate::timeline::BlockKind::Code | crate::timeline::BlockKind::Table
+        )
             && b.start >= top
             && inner.width >= 8
             && (cx.hovered(rect)
                 || (a.ui.focus == Focus::Timeline && a.ui.timeline_sel == Some(bi)))
         {
-            let button = Rect::new(inner.right() - 6, y0, 5, 1);
+            let row = &lines[b.start];
+            let used = row
+                .spans
+                .iter()
+                .map(|span| crate::text::width(span.content.as_ref()))
+                .sum::<usize>()
+                + row.indent as usize;
+            // A narrow table's own `copy` row above it is blank: the action
+            // goes at its right end, as above a wide table in NSH.
+            let blank = row.spans.iter().all(|span| span.content.trim().is_empty());
+            let x = if b.kind == crate::timeline::BlockKind::Table && (used == 0 || blank) {
+                inner.right() - 6
+            } else if b.kind == crate::timeline::BlockKind::Table {
+                inner
+                    .x
+                    .saturating_add(used.saturating_add(1) as u16)
+                    .min(inner.right() - 6)
+            } else {
+                inner.right() - 6
+            };
+            let button = Rect::new(x, y0, 5, 1);
             let empty = (button.x..button.right()).all(|x| buf[(x, y0)].symbol() == " ");
             if empty {
                 put(
@@ -4731,6 +4868,30 @@ fn draw_timeline(
                     button.width,
                 );
                 hits.add(button, Target::CopyBlock(bi));
+            }
+        }
+        if b.kind == crate::timeline::BlockKind::Footer
+            && b.start >= top
+            && inner.width >= 8
+            && (cx.hovered(rect)
+                || (a.ui.focus == Focus::Timeline && a.ui.timeline_sel == Some(bi)))
+        {
+            let y = r.y + (b.start - top) as u16;
+            let first = Rect::new(inner.x + 1, y, 4, 1);
+            let second = if inner.width >= 15 {
+                Rect::new(inner.x + 7, y, 8, 1)
+            } else if b.start + 1 < top + h {
+                Rect::new(inner.x, y + 1, 8, 1)
+            } else {
+                continue;
+            };
+            if (first.x..first.right()).all(|x| buf[(x, y)].symbol() == " ")
+                && (second.x..second.right()).all(|x| buf[(x, second.y)].symbol() == " ")
+            {
+                put(buf, first.x, y, "copy", cx.st(MUTED, CANVAS), first.width);
+                put(buf, second.x, second.y, "copy all", cx.st(MUTED, CANVAS), second.width);
+                hits.add(first, Target::CopyTurn(bi, false));
+                hits.add(second, Target::CopyTurn(bi, true));
             }
         }
         // An open user band shows `copy` at the top-right of its top padding
@@ -6157,6 +6318,15 @@ fn model_name_for_id(app: &App, id: &str) -> String {
         .to_owned()
 }
 
+/// A dollar amount: cents normally, more digits for the sub-cent costs of small sessions.
+fn money(usd: f64) -> String {
+    if usd >= 0.01 || usd == 0.0 {
+        format!("${usd:.2}")
+    } else {
+        format!("${usd:.4}")
+    }
+}
+
 fn percent(used: u64, limit: u64) -> String {
     format!("{:0.1}%", 100.0 * used as f64 / limit as f64)
 }
@@ -6242,6 +6412,31 @@ fn composer_usage(cx: &Cx, session: &crate::api::Session) -> Option<ComposerUsag
         }
         .to_owned(),
     );
+    if let Some(totals) = budget.and_then(|b| b.get("totals")) {
+        let n = |key: &str| totals[key].as_u64().unwrap_or(0);
+        if n("requests") > 0 {
+            lines.push(format!(
+                "Session: {} in ({} cached) · {} out · {} total tokens",
+                text::count(n("input")),
+                text::count(n("cached")),
+                text::count(n("output")),
+                text::count(n("input") + n("output")),
+            ));
+            lines.push(match totals["cost"].as_object() {
+                Some(cost) => {
+                    let usd = |key: &str| cost.get(key).and_then(Value::as_f64).unwrap_or(0.0);
+                    format!(
+                        "Cost: {} (input {} · cached {} · output {})",
+                        money(usd("total")),
+                        money(usd("input")),
+                        money(usd("cached")),
+                        money(usd("output")),
+                    )
+                }
+                None => "Cost: unknown (no models.dev price for a model used)".to_owned(),
+            });
+        }
+    }
     let fraction = tiers
         .first()
         .filter(|&&tier| input < tier)
@@ -7532,7 +7727,7 @@ fn draw_usage_tooltip(cx: &Cx, buf: &mut Buffer, composer: Rect, usage: &Compose
         return;
     }
     let area = Rect::new(composer.right().saturating_sub(w + 1), composer.y - h, w, h);
-    boxed(cx, buf, area, "", RAISED);
+    clear(buf, area, cx.st(PRIMARY, RAISED));
     for (index, line) in usage.lines.iter().enumerate() {
         let style = if index == 0 {
             cx.st(PRIMARY, RAISED)
@@ -7741,6 +7936,14 @@ fn settings_value(cx: &Cx, row: &crate::manifest::Row) -> (String, bool) {
             }
             .into(),
         ),
+        "appearance.show_automation_runs" => Some(
+            if a.ui.show_automation_runs {
+                "shown"
+            } else {
+                "running only"
+            }
+            .into(),
+        ),
         "mcp.full_definitions" => a
             .state
             .config
@@ -7753,16 +7956,12 @@ fn settings_value(cx: &Cx, row: &crate::manifest::Row) -> (String, bool) {
             .as_ref()
             .and_then(|c| c["values"]["browser"]["use_my_chrome"].as_bool())
             .map(on_off),
-        "workers.claude_backend" => a.state.config.as_ref().map(|c| {
-            if matches!(
-                c["values"]["workers"]["claude_backend"].as_str(),
-                Some("cli" | "zmx")
-            ) {
-                "PTY".to_owned()
-            } else {
-                "Agent SDK".to_owned()
-            }
-        }),
+        "browser.show_window" => a
+            .state
+            .config
+            .as_ref()
+            .and_then(|c| c["values"]["browser"]["show_window"].as_bool())
+            .map(on_off),
         "workers.antigravity" => a.state.config.as_ref().map(|c| {
             if c["values"]["workers"]["antigravity"].as_bool() == Some(true) {
                 "ACP".to_owned()
@@ -8961,35 +9160,6 @@ fn palette_box(area: Rect) -> Rect {
 // overlays and dialogs
 // ============================================================================
 
-fn boxed(cx: &Cx, buf: &mut Buffer, r: Rect, title: &str, bg: &str) {
-    let base = cx.st(PRIMARY, bg);
-    clear(buf, r, base);
-    let set = cx.t.border_set();
-    let b = cx.st(MUTED, bg);
-    for x in r.x + 1..r.right() - 1 {
-        put(buf, x, r.y, set.horizontal_top, b, 1);
-        put(buf, x, r.bottom() - 1, set.horizontal_bottom, b, 1);
-    }
-    for y in r.y + 1..r.bottom() - 1 {
-        put(buf, r.x, y, set.vertical_left, b, 1);
-        put(buf, r.right() - 1, y, set.vertical_right, b, 1);
-    }
-    put(buf, r.x, r.y, set.top_left, b, 1);
-    put(buf, r.right() - 1, r.y, set.top_right, b, 1);
-    put(buf, r.x, r.bottom() - 1, set.bottom_left, b, 1);
-    put(buf, r.right() - 1, r.bottom() - 1, set.bottom_right, b, 1);
-    if !title.is_empty() {
-        put(
-            buf,
-            r.x + 2,
-            r.y,
-            &format!(" {title} "),
-            base.add_modifier(Modifier::BOLD),
-            r.width.saturating_sub(4),
-        );
-    }
-}
-
 fn draw_overlay(cx: &Cx, buf: &mut Buffer, area: Rect, o: &Overlay, hits: &mut HitMap) {
     hits.add(area, Target::Scrim);
     match &o.kind {
@@ -9060,6 +9230,12 @@ fn draw_overlay(cx: &Cx, buf: &mut Buffer, area: Rect, o: &Overlay, hits: &mut H
             selected,
             open,
         } => draw_resources(cx, buf, area, *top, *kind, *selected, *open, hits),
+        OverlayKind::Automations {
+            all,
+            selected,
+            open,
+            top,
+        } => draw_automations(cx, buf, area, *all, *selected, *open, *top, hits),
         OverlayKind::Projects(o) => draw_projects_overview(cx, buf, area, o, hits),
         OverlayKind::WorktreeInfo(info) => draw_worktree_info(cx, buf, area, info, hits),
     }
@@ -9368,8 +9544,19 @@ fn draw_usage(
                     );
                 }
             }
-            Row::Provider { name, plan } => {
-                let x = put(
+            Row::Resets { text, url } => {
+                let shown = truncate(text, m.w.saturating_sub(2) as usize, cx.ell());
+                let x = put(buf, m.x + 2, y, &shown, cx.st("status.success", RAISED), m.w);
+                if !url.is_empty() {
+                    let end = put(buf, x, y, " ↗", cx.st(MUTED, RAISED), 2);
+                    hits.add(
+                        Rect::new(m.x + 2, y, end - m.x - 2, 1),
+                        Target::OpenUrl(url.clone()),
+                    );
+                }
+            }
+            Row::Provider { name, plan, url } => {
+                let mut x = put(
                     buf,
                     m.x,
                     y,
@@ -9377,6 +9564,14 @@ fn draw_usage(
                     cx.st(PRIMARY, RAISED).add_modifier(Modifier::BOLD),
                     m.w,
                 );
+                if !url.is_empty() {
+                    let start = m.x;
+                    x = put(buf, x, y, " ↗", cx.st(MUTED, RAISED), 2);
+                    hits.add(
+                        Rect::new(start, y, x - start, 1),
+                        Target::OpenUrl(url.clone()),
+                    );
+                }
                 if !plan.is_empty() {
                     put(
                         buf,
@@ -11367,6 +11562,173 @@ fn draw_resources(
     );
 }
 
+/// The details of the automation at `index`, as the open entry shows them.
+pub(crate) fn automation_body(app: &App, index: usize) -> Option<String> {
+    let summary = *app.automation_entries().get(index)?;
+    let detail = summary["id"]
+        .as_str()
+        .and_then(|id| app.ui.automation_details.get(id));
+    Some(crate::app::automations::automation_details(summary, detail))
+}
+
+/// How far the arrows scroll inside an open automation before moving on.
+pub(crate) fn automation_overflow(app: &App, area: Rect, index: usize) -> usize {
+    automation_body(app, index).map_or(0, |text| {
+        plain_rows(&text, entry_list_inner(area, true))
+            .len()
+            .saturating_sub(entry_page(area))
+    })
+}
+
+/// Every automation of this project (or all projects), grouped by project, as
+/// an entry list: the switch pauses or resumes, `[run]` checks it now, Enter
+/// opens its details and recent checks (docs/automations.md).
+#[allow(clippy::too_many_arguments)]
+fn draw_automations(
+    cx: &Cx,
+    buf: &mut Buffer,
+    area: Rect,
+    all: bool,
+    selected: usize,
+    open: Option<usize>,
+    top: usize,
+    hits: &mut HitMap,
+) {
+    let app = cx.app;
+    let quiet = cx.st(MUTED, RAISED);
+    let entries = app.automation_entries();
+    let mut blocks = Vec::new();
+    if let Some(error) = &app.ui.automations_error {
+        blocks.push(ListBlock::Note(Span::styled(
+            format!("Could not refresh: {error}"),
+            cx.st("status.warning", RAISED),
+        )));
+    }
+    if app.ui.automations.is_none() && app.ui.automations_error.is_none() {
+        blocks.push(ListBlock::Note(Span::styled("Loading…", quiet)));
+    } else if entries.is_empty() {
+        blocks.push(ListBlock::Note(Span::styled(
+            "No automations. Add a file under .nexus/automations/ or ask an agent to make one.",
+            quiet,
+        )));
+    }
+    let mut heading: Option<String> = None;
+    for (index, a) in entries.iter().enumerate() {
+        let group = if a["scope"].as_str() == Some("global") {
+            "Global".to_owned()
+        } else {
+            a["project_id"]
+                .as_str()
+                .and_then(|id| app.state.model.projects.get(id))
+                .map_or_else(|| "Project".to_owned(), |p| p.name.clone())
+        };
+        if heading.as_deref() != Some(group.as_str()) {
+            blocks.push(ListBlock::Heading(group.clone()));
+            heading = Some(group);
+        }
+        let error = a["error"].as_str();
+        let active = a["active"].as_bool() == Some(true);
+        let enabled = a["enabled"].as_bool() != Some(false);
+        let mut meta = Vec::new();
+        if error.is_none() {
+            meta.push(Span::styled(
+                format!(" · {}", a["schedule"].as_str().unwrap_or("")),
+                quiet,
+            ));
+        }
+        let (state, token) = match (error, active, enabled) {
+            (Some(_), _, _) => (Some("error"), "status.error"),
+            (None, false, false) => (Some("off in its file"), MUTED),
+            (None, false, true) => (Some("paused"), "status.warning"),
+            (None, true, _) => (None, MUTED),
+        };
+        if let Some(state) = state {
+            meta.push(Span::styled(" · ", quiet));
+            meta.push(Span::styled(state, cx.st(token, RAISED)));
+        }
+        if a["running"].as_bool() == Some(true) {
+            meta.push(Span::styled(" · ", quiet));
+            meta.push(Span::styled("checking", cx.st("status.info", RAISED)));
+        } else if let Some(status) = a["last"]["status"].as_str() {
+            let token = match status {
+                "started" => "status.success",
+                "error" => "status.error",
+                _ => MUTED,
+            };
+            meta.push(Span::styled(" · last ", quiet));
+            meta.push(Span::styled(status.to_owned(), cx.st(token, RAISED)));
+        }
+        let description = error
+            .map(str::to_owned)
+            .or_else(|| {
+                a["description"]
+                    .as_str()
+                    .filter(|d| !d.is_empty())
+                    .map(str::to_owned)
+            })
+            .or_else(|| a["condition"]["summary"].as_str().map(str::to_owned))
+            .unwrap_or_else(|| "No condition: every check runs the prompt".to_owned());
+        blocks.push(ListBlock::Entry(ListEntry {
+            marker: Some(if error.is_some() {
+                "  "
+            } else if active {
+                "● "
+            } else {
+                "○ "
+            }),
+            toggle: (error.is_none() && enabled).then_some(Target::AutomationToggle(index)),
+            name: a["name"].as_str().unwrap_or("automation").to_owned(),
+            meta,
+            description,
+            action: error
+                .is_none()
+                .then_some(("[run]", Target::AutomationRun(index))),
+            target: Target::AutomationEntry(index),
+        }));
+    }
+    // One line of hints within the modal's width (so no arrows hint): an open automation's details swap the list's
+    // keys for its file's.
+    let mut hints = Vec::new();
+    if open.is_some_and(|index| index < entries.len()) {
+        hints.push(("enter", "close"));
+        hints.push(("r", "run now"));
+        hints.push(("o", "open run"));
+        hints.push(("e", "edit"));
+        hints.push(("d", "delete"));
+    } else {
+        if !entries.is_empty() {
+            hints.push(("enter", "details"));
+            hints.push(("space", "pause"));
+            hints.push(("r", "run now"));
+            hints.push(("o", "open run"));
+        }
+        hints.push(("a", if all { "this project" } else { "all projects" }));
+    }
+    hints.push(("esc", "close"));
+    let body = open
+        .and_then(|index| automation_body(app, index))
+        .map(|text| plain_rows(&text, entry_list_inner(area, true)))
+        .unwrap_or_default();
+    let title = if all {
+        "Automations · All projects"
+    } else {
+        "Automations · This project"
+    };
+    draw_entry_list(
+        cx,
+        buf,
+        area,
+        title,
+        &blocks,
+        selected.min(entries.len().saturating_sub(1)),
+        open,
+        &body,
+        top,
+        &hints,
+        hits,
+    );
+}
+
 /// A session's title, falling back to its id when the row is not loaded.
 fn session_label(app: &App, id: &str) -> String {
     app.state
@@ -11841,6 +12203,57 @@ mod tests {
         );
         app.terminal_controlled = false;
         assert_eq!(cursor_position(&app, &regions), None);
+    }
+
+    fn splash_app() -> App {
+        let options = Options {
+            mode: Mode::Dark,
+            tier: Tier::TrueColor,
+            ascii: false,
+            reduced_motion: false,
+        };
+        App::new(AppState::new(), Theme::new(options), (80, 24))
+    }
+
+    fn go_live(app: &mut App) {
+        app.state.connection = ConnectionState::Live;
+        app.state.snapshots_applied = 1;
+    }
+
+    #[test]
+    fn a_running_core_skips_the_splash() {
+        let mut app = splash_app();
+        let t0 = std::time::Instant::now();
+        observe_splash(&mut app, t0);
+        go_live(&mut app);
+        observe_splash(&mut app, t0);
+        assert_eq!(
+            app.ui.splash.phase(app.ui.splash.frame(t0), 80),
+            crate::splash::Phase::Done
+        );
+    }
+
+    #[test]
+    fn starting_core_plays_the_flash_and_curtain() {
+        let mut app = splash_app();
+        let t0 = std::time::Instant::now();
+        app.apply_sync(SyncMsg::Connection(ConnectionState::Starting));
+        observe_splash(&mut app, t0);
+        let live = t0 + std::time::Duration::from_millis(300);
+        go_live(&mut app);
+        observe_splash(&mut app, live);
+        let phase = |ms| {
+            let at = t0 + std::time::Duration::from_millis(ms);
+            app.ui.splash.phase(app.ui.splash.frame(at), 80)
+        };
+        assert_eq!(
+            phase(300),
+            crate::splash::Phase::Loading,
+            "the intro finishes first"
+        );
+        assert_eq!(phase(560), crate::splash::Phase::Flash);
+        assert_eq!(phase(700), crate::splash::Phase::Curtain);
+        assert_eq!(phase(2000), crate::splash::Phase::Done);
     }
 
     #[test]

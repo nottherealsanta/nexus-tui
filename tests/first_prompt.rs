@@ -35,7 +35,7 @@ fn sending() -> (App, ApiCall) {
 fn created(a: &mut App, call: ApiCall) -> ApiCall {
     let mut session = a.state.model.sessions[SESSION].clone();
     session.id = "ses_instant".into();
-    session.agent = "plan".into();
+    session.agent = "orchestrate".into();
     session.model = Some("codex/gpt-5".into());
     a.apply_done(ActionDone {
         call,
@@ -72,7 +72,7 @@ fn first_prompt_is_visible_before_any_network_reply_and_keeps_its_header() {
         for fact in s["absent"].as_array().unwrap() {
             assert!(!text.contains(fact.as_str().unwrap()), "{stage}: {text}");
         }
-        assert_eq!(a.current_agent(), "plan");
+        assert_eq!(a.current_agent(), "orchestrate");
         if let Ok(dir) = std::env::var("NEXUS_FIRST_PROMPT_SHOTS") {
             std::fs::create_dir_all(&dir).unwrap();
             std::fs::write(
@@ -118,7 +118,7 @@ fn creation_failure_restores_the_draft_and_allows_retry() {
         a.composer_ref().text(),
         scenario()["text"].as_str().unwrap()
     );
-    assert_eq!(a.ui.draft.agent.as_deref(), Some("plan"));
+    assert_eq!(a.ui.draft.agent.as_deref(), Some("orchestrate"));
     a.effects.clear();
     press(&mut a, &["enter"]);
     assert!(a.pending_first_prompt().is_some());

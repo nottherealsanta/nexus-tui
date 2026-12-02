@@ -642,9 +642,9 @@ mod tests {
             ("build", "blue"),
             ("quick", "green"),
             ("scout", "teal"),
-            ("plan", "violet"),
             ("fork", "sky"),
-            ("review", "rose"),
+            ("review", "violet"),
+            ("helper", "rose"),
             ("tester", "gold"),
         ] {
             assert_eq!(theme.agent_slot(name), slot);

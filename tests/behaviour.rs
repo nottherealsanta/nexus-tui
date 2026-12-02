@@ -256,6 +256,7 @@ fn learn_checklist_defaults_and_all_selection_keys_drive_install() {
         project,
         source,
         scope,
+        ..
     } = call.clone()
     else {
         panic!("expected preview")
@@ -1047,6 +1048,7 @@ fn skills_and_mcp_events_toast_and_debounce() {
             skills: vec!["new-skill".into()],
             overwrite: false,
             replacing: Vec::new(),
+            session: None,
         },
         result: Ok(Done::default()),
     });
@@ -1061,6 +1063,59 @@ fn skills_and_mcp_events_toast_and_debounce() {
         count + 1,
         "only the install toast is added"
     );
+}
+
+#[test]
+fn orchestrate_warns_while_its_delegates_have_no_model() {
+    let mut a = app();
+    let child = |name: &str, model: &str| {
+        serde_json::json!({"name": name, "mode": "subagent", "source": "builtin",
+            "subagent": {"effective": {"model": model, "source": if model.is_empty() { "parent" } else { "agent" }}}})
+    };
+    a.state.agents = vec![
+        serde_json::json!({"name": "build", "mode": "all", "source": "builtin",
+                           "subagent": {"effective": {"model": "", "source": "parent"}}}),
+        serde_json::json!({"name": "orchestrate", "mode": "primary", "source": "builtin",
+                           "delegates": ["scout", "quick", "build"]}),
+        child("quick", "codex/small"),
+        child("scout", ""),
+    ];
+    a.state.config = Some(serde_json::json!({"revision": "cfg-1",
+        "values": {"agents": {"models": {"build": ["codex/big"]}, "fallbacks": {}}}}));
+    a.execute("app.settings");
+    a.ui.settings_section = "agents".into();
+    a.ui.settings_nav_focus = false;
+    a.ui.settings_page = None;
+    let warnings: Vec<String> = a
+        .settings_page_lines()
+        .into_iter()
+        .filter_map(|l| match l {
+            nexus_tui::app::PageLine::Text(text, nexus_tui::app::Tone::Warning) => Some(text),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        warnings,
+        ["orchestrate hands work to subagents with no model set (scout), so they run on orchestrate's own model. Choose cheaper models for them below."]
+    );
+    a.execute("agent.change");
+    let hints: Vec<(String, String)> = a
+        .palette_items()
+        .into_iter()
+        .map(|i| (i.label, i.hint))
+        .collect();
+    assert!(
+        hints.contains(&(
+            "orchestrate".into(),
+            "builtin \u{b7} primary \u{b7} no model: scout would use its model".into()
+        )),
+        "{hints:?}"
+    );
+    assert!(hints.contains(&("build".into(), "builtin \u{b7} all".into())), "{hints:?}");
+    // Once every delegate has a model the warning goes.
+    a.state.config = Some(serde_json::json!({"revision": "cfg-2",
+        "values": {"agents": {"models": {"build": ["codex/big"], "scout": ["codex/small"]}, "fallbacks": {}}}}));
+    assert!(a.unset_delegates(&a.state.agents[1]).is_empty());
 }
 
 #[test]
@@ -3414,6 +3469,18 @@ fn only_the_finished_root_tree_and_every_wait_play_their_cue() {
         .sessions
         .insert(grandchild.id.clone(), grandchild);
     a.state.model.sessions.get_mut("ses_child").unwrap().status = Some("busy".into());
+    let mut unrelated = a.state.model.sessions[SESSION].clone();
+    unrelated.id = "ses_unrelated".into();
+    unrelated.status = Some("busy".into());
+    a.state.model.sessions.insert(unrelated.id.clone(), unrelated);
+    for index in 0..375 {
+        let mut archived = a.state.model.sessions["ses_child"].clone();
+        archived.id = format!("ses_archived_{index}");
+        archived.parent_id = Some("ses_unrelated".into());
+        archived.status = Some("idle".into());
+        archived.archived = true;
+        a.state.model.sessions.insert(archived.id.clone(), archived);
+    }
     a.effects.clear();
     a.apply_sync(event(
         105,
@@ -3425,18 +3492,25 @@ fn only_the_finished_root_tree_and_every_wait_play_their_cue() {
         cues(&a).is_empty(),
         "a running grandchild prevents completion"
     );
+    for id in 106..1106 {
+        a.apply_sync(event(id, "wire_event", "ses_grandchild", serde_json::json!({})));
+    }
+    assert!(cues(&a).is_empty());
+    assert!(a.is_busy(SESSION));
     a.apply_sync(event(
-        106,
+        1106,
         "session.status",
         "ses_grandchild",
         serde_json::json!({"status": "idle"}),
     ));
     assert_eq!(cues(&a), vec![nexus_tui::app::Sound::Finished]);
+    assert!(!a.is_busy(SESSION));
+    assert!(a.is_busy("ses_unrelated"));
 
     // A wait in either session asks for the user with the other cue.
     a.effects.clear();
     a.apply_sync(event(
-        107,
+        1107,
         "permission.asked",
         "ses_child",
         serde_json::json!(
@@ -3449,7 +3523,7 @@ fn only_the_finished_root_tree_and_every_wait_play_their_cue() {
     a.ui.sound = false;
     a.effects.clear();
     a.apply_sync(event(
-        108,
+        1108,
         "question.asked",
         "ses_child",
         serde_json::json!(
@@ -3575,7 +3649,7 @@ fn workers_settings_show_core_s_unavailable_reason_and_change_nothing() {
     a.ui.settings_nav_focus = false;
     let rows = a.settings_rows();
     let items = a.settings_items();
-    for id in ["workers.claude_backend", "workers.antigravity"] {
+    for id in ["workers.antigravity"] {
         let at = rows
             .iter()
             .position(|at| matches!(&items[*at], SettingsItem::Row { row, .. } if row.id == id))
@@ -3621,7 +3695,10 @@ fn workers_settings_show_core_s_unavailable_reason_and_change_nothing() {
     }));
     let shown = draw(&mut a, 120, 36).1.join("\n");
     assert!(shown.contains("External workers"), "{shown}");
-    assert!(shown.contains("PTY") && shown.contains("ACP"), "{shown}");
+    assert!(
+        shown.contains("ACP") && !shown.contains("Claude Code subagents"),
+        "{shown}"
+    );
 }
 
 #[test]
@@ -3668,6 +3745,45 @@ fn browser_chrome_profile_setting_is_off_by_default_and_patches_core() {
 }
 
 #[test]
+fn browser_show_window_setting_is_off_by_default_and_patches_core() {
+    let mut a = app();
+    a.state.config = Some(serde_json::json!({
+        "revision": "cfg-1",
+        "values": {"browser": {}}
+    }));
+    a.execute("app.settings");
+    a.ui.settings_section = "browser".into();
+    a.ui.settings_nav_focus = false;
+    let rows = a.settings_rows();
+    let items = a.settings_items();
+    let ids: Vec<&str> = rows
+        .iter()
+        .filter_map(|at| match &items[*at] {
+            SettingsItem::Row { row, .. } => Some(row.id.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        ids,
+        ["browser.use_my_chrome", "browser.show_window", "browser.status"]
+    );
+    let at = rows
+        .iter()
+        .position(|at| {
+            matches!(&items[*at], SettingsItem::Row { row, .. } if row.id == "browser.show_window")
+        })
+        .expect("Browser > Show browser window");
+    a.ui.settings_row = at;
+    a.effects.clear();
+    press(&mut a, &["space"]);
+    assert!(matches!(
+        a.effects.last(),
+        Some(Effect::Sync(nexus_tui::sync::Command::PatchConfig { revision, path, value }))
+            if revision == "cfg-1" && path == "browser.show_window" && value == &serde_json::json!(true)
+    ));
+}
+
+#[test]
 fn browser_status_row_says_what_is_missing_and_asks_again_when_the_mode_changes() {
     let mut a = app();
     assert_eq!(
@@ -3681,14 +3797,14 @@ fn browser_status_row_says_what_is_missing_and_asks_again_when_the_mode_changes(
         .any(|e| matches!(e, Effect::Api(nexus_tui::actions::ApiCall::BrowserStatus))));
     a.ui.browser_status = Some(serde_json::json!({
         "ok": false, "mode": "own", "uvx": "/u/uvx", "browser": null, "chrome": null,
-        "problems": ["no Chrome, Chromium or Edge was found: install Google Chrome, or run `uvx --from 'browser-use[cli]==1.0.2' browser-use install` for a Chromium only the browser tools use"],
+        "problems": ["no Chrome or Chromium found: install Google Chrome or Chromium (macOS: brew install --cask google-chrome)"],
         "note": "The browser tools use their own profile; your Chrome profile is never touched."
     }));
     let lines = a.browser_status_lines();
     assert_eq!(lines[0], "not ready");
     assert!(
-        lines[1].starts_with("no Chrome, Chromium or Edge was found")
-            && lines[1].contains("browser-use install")
+        lines[1].starts_with("no Chrome or Chromium found")
+            && lines[1].contains("install Google Chrome")
     );
     assert!(lines[2].contains("never touched"));
     a.ui.browser_status = Some(serde_json::json!({
@@ -3824,4 +3940,98 @@ fn settings_footer_shows_the_keys_of_the_current_mode() {
         shown.contains("move") && shown.contains("change") && shown.contains("back"),
         "{shown}"
     );
+}
+
+fn usage_scenario() -> serde_json::Value {
+    serde_json::from_str(include_str!(
+        "../../interface/scenarios/provider-usage.json"
+    ))
+    .unwrap()
+}
+
+fn mouse_to(app: &mut nexus_tui::app::App, x: u16, y: u16) {
+    app.handle_mouse(crossterm::event::MouseEvent {
+        kind: crossterm::event::MouseEventKind::Moved,
+        column: x,
+        row: y,
+        modifiers: crossterm::event::KeyModifiers::NONE,
+    });
+}
+
+#[test]
+fn usage_hides_codex_notes_and_breakdown_and_links_reset_credits() {
+    use nexus_tui::usage::{rows, Row};
+    let data = usage_scenario();
+    let all = rows(&data, 1.0);
+    let text = format!("{all:?}");
+    assert!(!text.contains("Other Codex note"), "{text}");
+    assert!(!text.contains("Breakdown"), "{text}");
+    assert!(text.contains("Other xAI note"));
+    let url = "https://chatgpt.com/codex/settings/usage";
+    assert!(all.iter().any(|r| matches!(r, Row::Provider { url: u, .. } if u == url)));
+    assert!(all.iter().any(|r| matches!(r, Row::Resets { text, url: u }
+        if u == url && text == "Limit resets   2 available · expires 3d 4h +1")), "{text}");
+    let none = serde_json::json!({"providers": [{"id": "codex", "label": "C", "windows": [], "reset_credits": {"available": 0, "expires_at": []}}]});
+    assert!(!format!("{:?}", rows(&none, 1.0)).contains("Resets"));
+}
+
+#[test]
+fn usage_modal_links_open_the_dashboard_url() {
+    use nexus_tui::app::Effect;
+    use nexus_tui::ui::Target;
+    let mut app = app();
+    press(&mut app, &["ctrl+u"]);
+    app.apply_done(ActionDone {
+        call: ApiCall::Usage,
+        result: Ok(Done {
+            usage: Some(usage_scenario()),
+            ..Done::default()
+        }),
+    });
+    let (_, rows) = draw(&mut app, 120, 40);
+    let text = rows.join("\n");
+    assert!(text.contains("Limit resets   2 available · expires"), "{text}");
+    if let Some(dir) = std::env::var_os("NEXUS_SHOT_DIR") {
+        std::fs::write(std::path::Path::new(&dir).join("tui-usage-modal.txt"), &text).unwrap();
+    }
+    let url = "https://chatgpt.com/codex/settings/usage".to_string();
+    let rect = app.hits.rect_of(&Target::OpenUrl(url.clone())).expect("link");
+    app.effects.clear();
+    click(&mut app, rect.x, rect.y);
+    assert!(app.effects.iter().any(|e| matches!(e, Effect::OpenUrl(u) if *u == url)));
+}
+
+#[test]
+fn rail_usage_button_sits_above_add_previews_on_hover_and_opens_the_modal() {
+    use nexus_tui::ui::Target;
+    let mut app = app();
+    let (_, _) = draw(&mut app, 120, 36);
+    let usage = app.hits.rect_of(&Target::RailUsage).expect("usage button");
+    let add = app.hits.rect_of(&Target::AddProject).expect("add");
+    assert_eq!(usage.bottom(), add.y);
+    app.effects.clear();
+    mouse_to(&mut app, usage.x, usage.y + 1);
+    assert!(app.effects.iter().any(|e| matches!(e, Effect::Api(ApiCall::Usage))));
+    app.apply_done(ActionDone {
+        call: ApiCall::Usage,
+        result: Ok(Done {
+            usage: Some(usage_scenario()),
+            ..Done::default()
+        }),
+    });
+    assert!(app.ui.overlay.is_none());
+    let (_, rows) = draw(&mut app, 120, 36);
+    let text = rows.join("\n");
+    assert!(text.contains("5h 0% · wk 76% · 2 resets"), "{text}");
+    if let Some(dir) = std::env::var_os("NEXUS_SHOT_DIR") {
+        std::fs::write(std::path::Path::new(&dir).join("tui-rail-usage-hover.txt"), &text).unwrap();
+    }
+    assert!(text.contains("OpenCode Go"), "{text}");
+    assert!(text.contains("timed out"), "{text}");
+    app.effects.clear();
+    click(&mut app, usage.x, usage.y + 1);
+    assert!(matches!(
+        app.ui.overlay.as_ref().map(|o| &o.kind),
+        Some(OverlayKind::Usage { .. })
+    ));
 }

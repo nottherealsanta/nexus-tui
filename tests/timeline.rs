@@ -183,6 +183,92 @@ fn a_turn_has_a_header_content_and_a_footer() {
 }
 
 #[test]
+fn footer_copy_actions_and_table_copy_preserve_the_turn() {
+    use nexus_tui::app::Effect;
+    use nexus_tui::timeline::BlockKind;
+    let mut a = app();
+    for v in [
+        serde_json::json!({"id": 70, "type": "message.added", "session_id": SESSION, "cursor": "log_c915bfc9b6d826c4:70", "data": {"id":"copy_call", "session_id":SESSION, "seq":70, "created":1793113410.0, "role":"assistant", "parts":[{"type":"text","text":"Before"},{"type":"tool_call","id":"copy_1","name":"read","arguments":"{\"path\":\"a\"}"}]}}),
+        serde_json::json!({"id": 71, "type": "message.added", "session_id": SESSION, "cursor": "log_c915bfc9b6d826c4:71", "data": {"id":"copy_result", "session_id":SESSION, "seq":71, "created":1793113411.0, "role":"tool", "parts":[{"type":"tool_result","call_id":"copy_1","output":"contents"}]}}),
+        serde_json::json!({"id": 72, "type": "message.added", "session_id": SESSION, "cursor": "log_c915bfc9b6d826c4:72", "data": {"id":"copy_reply", "session_id":SESSION, "seq":72, "created":1793113412.0, "role":"assistant", "parts":[{"type":"text","text":"**Done**\n\n| **Name** | Value |\n| --- | --- |\n| [Link](https://example.test) | `x` |"}]}}),
+    ] {
+        if let Ok(nexus_tui::api::Frame::Event(e)) = nexus_tui::api::Frame::from_value("message.added", None, &v) {
+            a.apply_sync(nexus_tui::sync::SyncMsg::Event(e));
+        }
+    }
+    rows(&mut a);
+    a.ui.focus = Focus::Timeline;
+    a.ui.timeline_sel = a.blocks().iter().position(|b| b.kind == BlockKind::Footer);
+    let drawn = rows(&mut a);
+    let (y, row) = drawn.iter().enumerate().find(|(_, row)| row.contains("copy all")).expect("focused footer actions");
+    let x = row[..row.find("copy all").unwrap()].chars().count() as u16;
+    click(&mut a, x, y as u16);
+    let all = a.effects.iter().find_map(|e| match e { Effect::Copy(s) => Some(s), _ => None }).unwrap();
+    assert_eq!(all, "## User\n\nhi\n\n## Assistant\n\nHello\n\n## Assistant\n\nBefore\n\n## Tool: read\n\n### Arguments\n\n```\n{\"path\":\"a\"}\n```\n\n### Output\n\n```\ncontents\n```\n\n## Assistant\n\n**Done**\n\n| **Name** | Value |\n| --- | --- |\n| [Link](https://example.test) | `x` |");
+    a.effects.clear();
+    rows(&mut a);
+    let x = row[..row.find("copy").unwrap()].chars().count() as u16;
+    click(&mut a, x, y as u16);
+    assert!(a.effects.contains(&Effect::Copy("**Done**\n\n| **Name** | Value |\n| --- | --- |\n| [Link](https://example.test) | `x` |".into())));
+    a.effects.clear();
+    a.mouse = None;
+    a.ui.focus = Focus::Timeline;
+    a.ui.timeline_sel = a.blocks().iter().position(|b| b.kind == BlockKind::Table);
+    a.ui.timeline_sel_key = a.ui.timeline_sel.map(|i| a.blocks()[i].key.clone());
+    let drawn = rows(&mut a);
+    let (y, row) = drawn.iter().enumerate().find(|(_, row)| row.contains("copy") && row.contains('┌')).unwrap_or_else(|| panic!("focused table copy: {}", drawn.join("\n")));
+    click(&mut a, row[..row.find("copy").unwrap()].chars().count() as u16, y as u16);
+    assert!(a.effects.contains(&Effect::Copy("Name\tValue\nLink\tx".into())));
+}
+
+#[test]
+fn narrow_footer_and_table_keep_copy_controls_on_separate_rows() {
+    use nexus_tui::app::Effect;
+    use nexus_tui::timeline::BlockKind;
+    use nexus_tui::ui::Target;
+
+    let mut a = app();
+    let event = serde_json::json!({"id": 72, "type": "message.added", "session_id": SESSION,
+        "cursor": "log_c915bfc9b6d826c4:72", "data": {"id":"narrow_table", "session_id":SESSION,
+        "seq":72, "created":1793113412.0, "role":"assistant", "parts":[{"type":"text",
+        "text":"| **Long header name** | Value |\n| --- | --- |\n| [Link](https://example.test) | `x` |"}]}});
+    if let Ok(nexus_tui::api::Frame::Event(e)) = nexus_tui::api::Frame::from_value("message.added", None, &event) {
+        a.apply_sync(nexus_tui::sync::SyncMsg::Event(e));
+    }
+    rich_footer(&mut a);
+    draw(&mut a, 36, 45);
+    let footer = a.blocks().iter().position(|b| b.kind == BlockKind::Footer).unwrap();
+    a.ui.focus = Focus::Timeline;
+    a.ui.timeline_sel = Some(footer);
+    a.ui.timeline_sel_key = Some(a.blocks()[footer].key.clone());
+    let (_, screen) = draw(&mut a, 36, 45);
+    let copy = a.hits.rect_of(&Target::CopyTurn(footer, false)).expect("copy");
+    let all = a.hits.rect_of(&Target::CopyTurn(footer, true)).expect("copy all");
+    assert_eq!(copy.y, all.y);
+    assert!(screen[copy.y as usize].contains("copy  copy all"));
+    assert!(screen[copy.y as usize + 1].contains("GPT-5"), "{}", screen.join("\n"));
+    click(&mut a, all.x, all.y);
+    assert!(a.effects.iter().any(|e| matches!(e, Effect::Copy(s) if s.contains("## User"))));
+    a.effects.clear();
+    draw(&mut a, 36, 45);
+    click(&mut a, copy.x, copy.y);
+    assert!(a.effects.iter().any(|e| matches!(e, Effect::Copy(s) if s.contains("**Long header name**"))));
+
+    a.effects.clear();
+    a.mouse = None;
+    a.ui.focus = Focus::Timeline;
+    let table = a.blocks().iter().position(|b| b.kind == BlockKind::Table).unwrap();
+    a.ui.timeline_sel = Some(table);
+    a.ui.timeline_sel_key = Some(a.blocks()[table].key.clone());
+    let (_, screen) = draw(&mut a, 36, 45);
+    let copy = a.hits.rect_of(&Target::CopyBlock(table)).expect("table copy");
+    assert!(screen[copy.y as usize].contains("copy"));
+    assert!(screen[copy.y as usize + 1].contains('┌'), "{}", screen.join("\n"));
+    click(&mut a, copy.x, copy.y);
+    assert!(a.effects.contains(&Effect::Copy("Long header name\tValue\nLink\tx".into())));
+}
+
+#[test]
 fn folding_a_turn_keeps_only_its_header_and_never_deletes_context() {
     let mut a = app();
     rows(&mut a);
@@ -482,7 +568,7 @@ fn hovering_user_block_reveals_copy_and_copies_that_message() {
         .position(|b| b.kind == BlockKind::Turn)
         .unwrap();
     let rect = a.hits.rect_of(&Target::Block(user)).unwrap();
-    a.mouse = Some((rect.x + 2, rect.y));
+    a.mouse = Some((rect.right() - 2, rect.y));
     rows(&mut a);
     let copy = a
         .hits
@@ -556,7 +642,7 @@ fn footer_shows_usage_without_hover_and_click_reveals_details() {
     assert!(text.contains("33%c"), "{text}");
     assert!(text.contains("500r"), "{text}");
     assert!(!text.contains("Turn details"), "{text}");
-    click(&mut a, rect.x + 2, rect.y);
+    click(&mut a, rect.right() - 2, rect.y);
     assert!(
         matches!(a.ui.overlay.as_ref().map(|o| &o.kind), Some(OverlayKind::ContextDetail { text, .. }) if text.contains("Reasoning: 500 tokens"))
     );
@@ -1773,8 +1859,9 @@ fn the_footer_is_right_aligned_and_wraps_from_the_left_at_every_width() {
             texts.iter().all(|r| r.width() == page - 2),
             "{page}: every footer row is padded to the right edge: {texts:?}"
         );
-        let wraps = texts.len() > 1;
-        let joined = texts.iter().map(|r| r.trim()).collect::<Vec<_>>().join(" ");
+        let stats: Vec<_> = texts.iter().filter(|r| !r.trim().is_empty()).collect();
+        let wraps = stats.len() > 1;
+        let joined = stats.iter().map(|r| r.trim()).collect::<Vec<_>>().join(" ");
         for part in ["GPT-5 Terra", "0 tools", "12.0Ki", "2.0Ko"] {
             assert!(joined.contains(part), "{page}: {part:?} in {joined:?}");
         }
@@ -1784,7 +1871,7 @@ fn the_footer_is_right_aligned_and_wraps_from_the_left_at_every_width() {
         );
         // Segments break at ` · `, never inside one; the second row has no leading separator.
         if wraps {
-            assert!(!texts[1].trim().starts_with('·'), "{texts:?}");
+            assert!(!stats[1].trim().starts_with('·'), "{texts:?}");
         }
     }
 }
@@ -3180,6 +3267,31 @@ fn a_zmx_child_card_names_the_agent_and_puts_the_worker_in_metadata() {
     let meta = line_text(&t.lines[card.start + 1]);
     assert!(head.contains(scenario["head"].as_str().unwrap()), "{head}");
     assert!(meta.contains(scenario["meta"].as_str().unwrap()), "{meta}");
+}
+
+#[test]
+fn a_default_background_child_keeps_spinning_after_its_start_result() {
+    use nexus_tui::timeline::{build, BlockKind};
+    let scenario: serde_json::Value = serde_json::from_str(include_str!(
+        "../../interface/scenarios/background-child-default.json"
+    ))
+    .unwrap();
+    let mut a = app();
+    let mut messages = scenario["messages"].clone();
+    for message in messages.as_array_mut().unwrap() {
+        message["session_id"] = serde_json::json!(SESSION);
+    }
+    let view = a.state.model.selected.as_mut().unwrap();
+    view.messages = serde_json::from_value(messages).unwrap();
+    view.scratch.clear();
+    let mut child: nexus_tui::api::Session = serde_json::from_value(scenario["child"].clone()).unwrap();
+    child.parent_id = Some(SESSION.into());
+    a.state.model.sessions.insert(child.id.clone(), child);
+    let t = build(&a, &a.theme, 0, 100);
+    let card = t.blocks.iter().find(|b| b.kind == BlockKind::Child).unwrap();
+    let head = line_text(&t.lines[card.start]);
+    assert!(head.contains("Scout Research") && head.contains("Background"), "{head}");
+    assert!(head.contains(a.theme.spinner(0)) && !head.contains(a.theme.dots_full()), "{head}");
 }
 
 #[test]
