@@ -59,6 +59,49 @@ fn activity_group() {
 }
 
 #[test]
+fn edit_line_ranges() {
+    let (scenario, mut app) = open(include_str!(
+        "../../interface/scenarios/edit-line-ranges.json"
+    ));
+    let mut approval = scenario["approval"].clone();
+    approval["session_id"] = SESSION.into();
+    app.state.model.approvals.insert(
+        "apr_1".into(),
+        serde_json::from_value(approval).unwrap(),
+    );
+    let shown = draw(&mut app, 160, 50).1.join("\n");
+    for fact in strings(&scenario["expect_pending"]) {
+        assert!(shown.contains(fact), "missing {fact:?} in:\n{shown}");
+    }
+    for fact in strings(&scenario["absent_pending"]) {
+        assert!(!shown.contains(fact), "unexpected {fact:?} in:\n{shown}");
+    }
+    // The finished row, without the approval: a fresh view of the same history.
+    let (_, mut app) = open(include_str!(
+        "../../interface/scenarios/edit-line-ranges.json"
+    ));
+    draw(&mut app, 160, 50);
+    app.execute("turn.unfold_all");
+    app.ui.timeline_open.insert("tool:call_1".into(), true);
+    let shown = draw(&mut app, 160, 50).1.join("\n");
+    for fact in strings(&scenario["expect_finished"]) {
+        assert!(shown.contains(fact), "missing {fact:?} in:\n{shown}");
+    }
+    for fact in strings(&scenario["absent_finished"]) {
+        assert!(!shown.contains(fact), "unexpected {fact:?} in:\n{shown}");
+    }
+    // A read result headed by `[version …]`: its own row, the tab gutter expanded, only file lines counted.
+    app.ui.timeline_open.insert("tool:call_3".into(), true);
+    let shown = draw(&mut app, 160, 50).1.join("\n");
+    for fact in strings(&scenario["expect_read"]) {
+        assert!(shown.contains(fact), "missing {fact:?} in:\n{shown}");
+    }
+    for fact in strings(&scenario["absent_read"]) {
+        assert!(!shown.contains(fact), "unexpected {fact:?} in:\n{shown}");
+    }
+}
+
+#[test]
 fn collapsed_paste() {
     let (scenario, mut app) = open(include_str!(
         "../../interface/scenarios/collapsed-paste.json"

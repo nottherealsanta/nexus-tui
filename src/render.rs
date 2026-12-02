@@ -1869,6 +1869,9 @@ fn draw_tab_icons(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RailItem {
     Project(usize),
+    /// The chevrons shown while the projects overflow: one page up / down.
+    ScrollUp,
+    ScrollDown,
     Usage,
     Add,
     Settings,
@@ -1877,13 +1880,30 @@ pub(crate) enum RailItem {
 /// The corner counters and the label between them, and a separating row.
 const RAIL_ITEM: u16 = 4;
 
-/// How many project tiles the rail has room for.
-pub(crate) fn rail_capacity(r: Rect) -> usize {
+/// How many project tiles the rail has room for. When `total` tiles overflow, a row at each end
+/// is kept for the ▲ / ▼ chevrons.
+pub(crate) fn rail_capacity(r: Rect, total: usize) -> usize {
     // One row above the first tile, then Usage, the add control and Settings (3 rows each) at the foot.
-    (r.height.saturating_sub(10) / RAIL_ITEM) as usize
+    let fits = (r.height.saturating_sub(10) / RAIL_ITEM) as usize;
+    if total <= fits {
+        fits
+    } else {
+        (r.height.saturating_sub(11) / RAIL_ITEM) as usize
+    }
 }
 
-/// The first project drawn: the wheel's position, else the one that keeps the
+/// Whether the projects overflow the rail, so the chevrons are shown.
+pub(crate) fn rail_overflows(r: Rect, total: usize) -> bool {
+    total > (r.height.saturating_sub(10) / RAIL_ITEM) as usize
+}
+
+/// A chevron moves the rail by one page: every visible tile but one, so the tile
+/// that was last stays on screen as the anchor and a phone-sized rail needs few taps.
+pub(crate) fn rail_page(shown: usize) -> usize {
+    shown.saturating_sub(1).max(1)
+}
+
+/// The first project drawn: the wheel's or a chevron's position, else the one that keeps the
 /// current project (or the keyboard cursor) in view.
 pub(crate) fn rail_top(a: &App, shown: usize) -> usize {
     let entries = a.rail_project_ids();
@@ -1898,14 +1918,22 @@ pub(crate) fn rail_top(a: &App, shown: usize) -> usize {
             .and_then(|id| entries.iter().position(|e| *e == id))
             .unwrap_or(0)
     };
-    (current + 1).saturating_sub(shown)
+    ((current + 1).saturating_sub(shown)).min(last)
 }
 
 pub(crate) fn rail_layout(a: &App, r: Rect) -> Vec<(RailItem, Rect)> {
     let entries = a.rail_project_ids();
-    let shown = rail_capacity(r);
+    let shown = rail_capacity(r, entries.len());
     let top = rail_top(a, shown);
     let mut out = Vec::new();
+    if rail_overflows(r, entries.len()) && r.height >= 10 {
+        if top > 0 {
+            out.push((RailItem::ScrollUp, Rect::new(r.x, r.y, r.width, 1)));
+        }
+        if top + shown < entries.len() {
+            out.push((RailItem::ScrollDown, Rect::new(r.x, r.bottom() - 10, r.width, 1)));
+        }
+    }
     let mut y = r.y.saturating_add(1);
     for i in (top..entries.len()).take(shown) {
         out.push((RailItem::Project(i), Rect::new(r.x, y, r.width, RAIL_ITEM)));
@@ -2012,9 +2040,22 @@ fn draw_rail(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
     for (item, band) in rail_layout(a, r) {
         let hovered = cx.hovered(band);
         match item {
+            RailItem::ScrollUp | RailItem::ScrollDown => {
+                let up = item == RailItem::ScrollUp;
+                let glyph = match (cx.t.opts.ascii, up) {
+                    (true, true) => "^",
+                    (true, false) => "v",
+                    (false, true) => "▲",
+                    (false, false) => "▼",
+                };
+                let style = cx.st(if hovered { PRIMARY } else { MUTED }, SIDEBAR);
+                put(buf, centre, band.y, glyph, style, 1);
+                hits.add(band, Target::RailPage(if up { -1 } else { 1 }));
+            }
             RailItem::Usage => {
                 let style = cx.st(if hovered { PRIMARY } else { MUTED }, SIDEBAR);
-                put(buf, centre, band.y + 1, "%", style, 1);
+                let glyph = if cx.t.opts.ascii { "%" } else { "◔" };
+                put(buf, centre, band.y + 1, glyph, style, 1);
                 hits.add(band, Target::RailUsage);
             }
             RailItem::Add => {
@@ -2205,9 +2246,19 @@ fn draw_rail_popup(cx: &Cx, buf: &mut Buffer, r: Rect, limit: Rect) {
 }
 
 /// The rail Usage button's hover preview: one line per provider from the cached snapshot.
+fn level_token(level: crate::usage::Level) -> &'static str {
+    use crate::usage::Level;
+    match level {
+        Level::Green => "status.success",
+        Level::Gray => MUTED,
+        Level::Orange => "status.warning",
+        Level::Red => "status.error",
+    }
+}
+
 fn draw_usage_preview(cx: &Cx, buf: &mut Buffer, r: Rect, limit: Rect, band: Rect) {
     let lines: Vec<crate::usage::Preview> = match &cx.app.ui.usage_snapshot {
-        Some(usage) => crate::usage::preview(usage),
+        Some(usage) => crate::usage::preview(usage, now_secs()),
         None => Vec::new(),
     };
     let empty = if cx.app.ui.usage_snapshot.is_none() {
@@ -2218,7 +2269,7 @@ fn draw_usage_preview(cx: &Cx, buf: &mut Buffer, r: Rect, limit: Rect, band: Rec
     let label_w = lines.iter().map(|l| width(&l.label)).max().unwrap_or(0);
     let body_w = lines
         .iter()
-        .map(|l| label_w + 2 + width(&l.text))
+        .map(|l| label_w + 2 + width(&l.text()))
         .max()
         .unwrap_or_else(|| width(empty))
         .max(width("Provider usage"));
@@ -2253,14 +2304,15 @@ fn draw_usage_preview(cx: &Cx, buf: &mut Buffer, r: Rect, limit: Rect, band: Rec
         let x = put(buf, pop.x + 2, y, &line.label, cx.st(PRIMARY, bg), w - 3);
         let x = pop.x + 2 + (label_w as u16 + 2).max(x - pop.x - 2);
         let room = (pop.right()).saturating_sub(x + 1);
-        put(
-            buf,
-            x,
-            y,
-            &truncate(&line.text, room as usize, cx.ell()),
-            cx.st(if line.error { MUTED } else { PRIMARY }, bg),
-            room,
-        );
+        let base = cx.st(if line.error { MUTED } else { PRIMARY }, bg);
+        let x = put(buf, x, y, &truncate(&line.before, room as usize, cx.ell()), base, room);
+        let room = (pop.right()).saturating_sub(x + 1);
+        let x = match &line.reserve {
+            Some((text, level)) => put(buf, x, y, &truncate(text, room as usize, cx.ell()), cx.st(level_token(*level), bg), room),
+            None => x,
+        };
+        let room = (pop.right()).saturating_sub(x + 1);
+        put(buf, x, y, &truncate(&line.after, room as usize, cx.ell()), base, room);
     }
 }
 
@@ -5428,24 +5480,33 @@ fn approval_parts(app: &App, id: &str) -> ApprovalParts {
             .unwrap_or("")
             .to_owned()
     };
+    let mut lines_form = false;
     let (diff, skip): (Option<Diff>, &[&str]) = match p.tool.as_str() {
         "edit" | "patch" => {
+            let ranges = Diff::from_lines(&args["lines"]);
             let d = match args["patch"].as_str() {
                 Some(patch) => Diff::from_patch(patch),
-                None => Diff::from_replace(
-                    &str_of(&["old_string", "old"]),
-                    &str_of(&["new_string", "new"]),
-                ),
+                None => match ranges {
+                    Some(d) => {
+                        lines_form = true;
+                        d
+                    }
+                    None => Diff::from_replace(
+                        &str_of(&["old_string", "old"]),
+                        &str_of(&["new_string", "new"]),
+                    ),
+                },
             };
             (
                 Some(d),
-                &["patch", "old_string", "new_string", "old", "new"],
+                &["patch", "old_string", "new_string", "old", "new", "lines"],
             )
         }
         "write" => (Some(Diff::from_new(&str_of(&["content"]))), &["content"]),
         _ => (None, &[]),
     };
-    let diff = diff.filter(|d| !d.is_empty());
+    // A delete-only `lines` edit has headers but no added rows.
+    let diff = diff.filter(|d| lines_form || !d.is_empty());
     let mut table = Vec::new();
     match &args {
         Value::Object(m) => {
@@ -7488,12 +7549,19 @@ fn draw_strip(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
     // Each indicator is absent when its corresponding resource count is zero.
     let (kernels, jobs) = a.resource_counts();
     let shells = a.terminal_shell_count();
+    let tabs = a.browser_tab_count();
     let mut parts = Vec::new();
     if kernels > 0 {
         parts.push(("kernel".to_string(), Target::ComposerResources));
     }
     if jobs > 0 {
         parts.push((format!("{jobs} shell"), Target::ComposerShells));
+    }
+    if tabs > 0 {
+        parts.push((
+            format!("{tabs} {}", if tabs == 1 { "tab" } else { "tabs" }),
+            Target::ComposerBrowserTabs,
+        ));
     }
     if shells > 0 {
         parts.push((
@@ -9548,7 +9616,8 @@ fn draw_usage(
                 let shown = truncate(text, m.w.saturating_sub(2) as usize, cx.ell());
                 let x = put(buf, m.x + 2, y, &shown, cx.st("status.success", RAISED), m.w);
                 if !url.is_empty() {
-                    let end = put(buf, x, y, " ↗", cx.st(MUTED, RAISED), 2);
+                    let arrow = if cx.t.opts.ascii { " ->" } else { " ↗" };
+                    let end = put(buf, x, y, arrow, cx.st(ACCENT, RAISED), 3);
                     hits.add(
                         Rect::new(m.x + 2, y, end - m.x - 2, 1),
                         Target::OpenUrl(url.clone()),
@@ -9566,7 +9635,8 @@ fn draw_usage(
                 );
                 if !url.is_empty() {
                     let start = m.x;
-                    x = put(buf, x, y, " ↗", cx.st(MUTED, RAISED), 2);
+                    let arrow = if cx.t.opts.ascii { " ->" } else { " ↗" };
+                    x = put(buf, x, y, arrow, cx.st(ACCENT, RAISED), 3);
                     hits.add(
                         Rect::new(start, y, x - start, 1),
                         Target::OpenUrl(url.clone()),
@@ -9599,6 +9669,7 @@ fn draw_usage(
                 cells,
                 left,
                 reserve,
+                level,
                 expires,
                 ..
             } => {
@@ -9632,13 +9703,7 @@ fn draw_usage(
                         );
                     }
                 }
-                let reserve_tone = if reserve.starts_with('+') {
-                    "status.success"
-                } else if reserve.starts_with('-') {
-                    "status.warning"
-                } else {
-                    MUTED
-                };
+                let reserve_tone = level_token(*level);
                 for (x, text, width, tone) in [
                     (
                         lx,
@@ -11128,6 +11193,8 @@ struct ListEntry {
     description: String,
     /// A right-aligned action on the name line, such as a shell's `[stop]`.
     action: Option<(&'static str, Target)>,
+    /// A second action left of `action`, such as a browser tab's `[front]`.
+    action_extra: Option<(&'static str, Target)>,
     target: Target,
 }
 
@@ -11197,10 +11264,13 @@ fn draw_entry_list(
     body: &[Vec<Span<'static>>],
     top: usize,
     hints: &[(&str, &str)],
+    image: Option<&EntryImage>,
     hits: &mut HitMap,
 ) {
     let quiet = cx.st(MUTED, RAISED);
     let section = quiet.add_modifier(Modifier::BOLD);
+    // The row (in `rows`, possibly above the first one drawn) where the open entry's image begins.
+    let mut image_row: Option<i64> = None;
     let room = modal_box(area, MODAL_LARGE, 10).width.saturating_sub(4) as usize;
     let mut rows: Vec<ListRow> = Vec::new();
     let (mut cursor_start, mut cursor_end) = (0, 0);
@@ -11265,6 +11335,9 @@ fn draw_entry_list(
                 }
                 if open == Some(i) {
                     let rail = format!("{}{} ", " ".repeat(pad), cx.t.structure("rail"));
+                    if let Some(image) = image {
+                        image_row = Some(rows.len() as i64 + image.at as i64 - top as i64);
+                    }
                     for row in body.iter().skip(top) {
                         let mut spans = vec![Span::styled(rail.clone(), quiet)];
                         spans.extend(row.iter().cloned());
@@ -11323,6 +11396,16 @@ fn draw_entry_list(
         if let (true, Some(toggle)) = (*head, entry.toggle.as_ref()) {
             hits.add(Rect::new(m.x, y, 2, 1), toggle.clone());
         }
+        if let (true, Some((label, target))) = (*head, entry.action_extra.as_ref()) {
+            let w = width(label) as u16;
+            let x = m.x + m.w - action_w - 1 - w;
+            let mut style = cx.st("status.info", RAISED);
+            if let (true, Some(bg)) = (banded, selected_bg) {
+                style = style.bg(bg);
+            }
+            put(buf, x, y, label, style, w);
+            hits.add(Rect::new(x, y, w, 1), target.clone());
+        }
         if let Some((label, target)) = action {
             let x = m.x + m.w - action_w;
             let mut style = cx.st("status.warning", RAISED);
@@ -11333,8 +11416,39 @@ fn draw_entry_list(
             hits.add(Rect::new(x, y, action_w, 1), target.clone());
         }
     }
+    if let (Some(image), Some(first_row)) = (image, image_row) {
+        let x = m.x + 2;
+        let w = m.w.saturating_sub(2).min(image.width);
+        let virtual_top = m.body.y as i64 + first_row - first as i64;
+        let y0 = virtual_top.max(m.body.y as i64);
+        let y1 = (virtual_top + image.rows as i64).min(m.body.bottom() as i64);
+        if w > 0 && y1 > y0 {
+            let mut viewer = cx.app.image_viewer.borrow_mut();
+            if let Some(state) = viewer.protocol(&image.key, &image.data_url) {
+                draw_image_clipped(
+                    buf,
+                    state,
+                    Rect::new(x, 0, w, image.rows as u16),
+                    virtual_top,
+                    Rect::new(x, y0 as u16, w, (y1 - y0) as u16),
+                );
+            }
+        }
+    }
     hint_row(cx, buf, &m, hints);
 }
+
+/// A picture under an open entry's details: `rows` blank body rows start at body row `at`.
+struct EntryImage {
+    key: String,
+    data_url: String,
+    at: usize,
+    rows: usize,
+    width: u16,
+}
+
+/// The rows a browser tab's screenshot preview takes under its details.
+const TAB_PREVIEW_ROWS: usize = 10;
 
 fn kernel_variables(kernel: &Value) -> Vec<String> {
     kernel["variables"]
@@ -11382,7 +11496,17 @@ pub(crate) fn resource_details(
         }
         return Some(lines.join("\n"));
     }
-    let job = jobs.get(index.checked_sub(kernels.len())?)?;
+    let Some(job) = jobs.get(index.checked_sub(kernels.len())?) else {
+        let tab = *app
+            .resource_tabs(kind)
+            .get(index.checked_sub(kernels.len() + jobs.len())?)?;
+        return Some(format!(
+            "URL: {}\nSession: {}\nBrowser: {}",
+            tab["url"].as_str().unwrap_or(""),
+            owner(&tab["session"]),
+            tab_browser_label(tab)
+        ));
+    };
     let mut lines = vec![
         format!("$ {}", job["command"].as_str().unwrap_or("")),
         format!("Session: {}", owner(&job["session_id"])),
@@ -11416,9 +11540,14 @@ pub(crate) fn resource_overflow(
     kind: crate::ui::ResourceKind,
     index: usize,
 ) -> usize {
+    let (kernels, jobs) = app.resource_entries(kind);
+    let preview = if index >= kernels.len() + jobs.len() {
+        TAB_PREVIEW_ROWS + 1
+    } else {
+        0
+    };
     resource_details(app, kind, index).map_or(0, |text| {
-        plain_rows(&text, entry_list_inner(area, false))
-            .len()
+        (plain_rows(&text, entry_list_inner(area, false)).len() + preview)
             .saturating_sub(entry_page(area))
     })
 }
@@ -11446,7 +11575,7 @@ fn draw_resources(
             cx.st("status.warning", RAISED),
         )));
     }
-    if kind != ResourceKind::Shells {
+    if matches!(kind, ResourceKind::All | ResourceKind::Kernels) {
         blocks.push(ListBlock::Heading(format!("Kernels ({})", kernels.len())));
         if kernels.is_empty() {
             blocks.push(ListBlock::Note(Span::styled("No live kernels.", quiet)));
@@ -11475,11 +11604,12 @@ fn draw_resources(
                 ],
                 description: kernel_variables(kernel).join(" · "),
                 action: None,
+                action_extra: None,
                 target: Target::ResourceEntry(index),
             }));
         }
     }
-    if kind != ResourceKind::Kernels {
+    if matches!(kind, ResourceKind::All | ResourceKind::Shells) {
         let running = jobs
             .iter()
             .filter(|job| job["status"].as_str() == Some("running"))
@@ -11524,11 +11654,37 @@ fn draw_resources(
                 description: format!("$ {}", job["command"].as_str().unwrap_or("")),
                 action: (status == "running")
                     .then(|| ("[stop]", Target::ResourceStop(id.to_owned()))),
+                action_extra: None,
                 target: Target::ResourceEntry(kernels.len() + index),
             }));
         }
     }
-    let total = kernels.len() + jobs.len();
+    let tabs = cx.app.resource_tabs(kind);
+    if matches!(kind, ResourceKind::All | ResourceKind::Browser) {
+        blocks.push(ListBlock::Heading(format!("Browser tabs ({})", tabs.len())));
+        if tabs.is_empty() {
+            blocks.push(ListBlock::Note(Span::styled("No browser tabs.", quiet)));
+        }
+        for (index, tab) in tabs.iter().enumerate() {
+            let id = tab["id"].as_str().unwrap_or("tab");
+            let url = tab["url"].as_str().unwrap_or("");
+            let title = tab["title"].as_str().filter(|t| !t.is_empty()).unwrap_or(url);
+            blocks.push(ListBlock::Entry(ListEntry {
+                marker: None,
+                toggle: None,
+                name: title.to_owned(),
+                meta: vec![
+                    Span::styled(" · ", quiet),
+                    Span::styled(tab_browser_label(tab), quiet),
+                ],
+                description: url.to_owned(),
+                action: Some(("[close]", Target::ResourceTabClose(id.to_owned()))),
+                action_extra: Some(("[front]", Target::ResourceTabFront(id.to_owned()))),
+                target: Target::ResourceEntry(kernels.len() + jobs.len() + index),
+            }));
+        }
+    }
+    let total = kernels.len() + jobs.len() + tabs.len();
     let mut hints = Vec::new();
     if total > 0 {
         hints.push((updown(cx), "move"));
@@ -11537,15 +11693,46 @@ fn draw_resources(
     if !jobs.is_empty() {
         hints.push(("s", "stop"));
     }
+    if !tabs.is_empty() {
+        hints.push(("x", "close tab"));
+        hints.push(("f", "front"));
+    }
     hints.push(("esc", "close"));
-    let body = open
+    let mut body = open
         .and_then(|index| resource_details(cx.app, kind, index))
         .map(|text| plain_rows(&text, entry_list_inner(area, false)))
         .unwrap_or_default();
+    // An open browser tab shows its latest screenshot under its details.
+    let mut image = None;
+    if let Some(tab) = open
+        .and_then(|index| index.checked_sub(kernels.len() + jobs.len()))
+        .and_then(|index| tabs.get(index))
+    {
+        let id = tab["id"].as_str().unwrap_or("");
+        let at = body.len();
+        match cx.app.state.tab_previews.get(id) {
+            Some(Ok(url)) => {
+                body.extend(std::iter::repeat_n(Vec::new(), TAB_PREVIEW_ROWS));
+                image = Some(EntryImage {
+                    key: format!("tab:{id}"),
+                    data_url: url.clone(),
+                    at,
+                    rows: TAB_PREVIEW_ROWS,
+                    width: 60,
+                });
+            }
+            Some(Err(error)) => body.push(vec![Span::styled(
+                format!("preview unavailable: {error}"),
+                cx.st("status.warning", RAISED),
+            )]),
+            None => body.push(vec![Span::styled("preview: loading…", quiet)]),
+        }
+    }
     let title = match kind {
         ResourceKind::Kernels => "Kernels",
         ResourceKind::Shells => "Shells",
-        ResourceKind::All => "Kernels and shells",
+        ResourceKind::Browser => "Browser tabs",
+        ResourceKind::All => "Kernels, shells and browser tabs",
     };
     draw_entry_list(
         cx,
@@ -11558,8 +11745,18 @@ fn draw_resources(
         &body,
         top,
         &hints,
+        image.as_ref(),
         hits,
     );
+}
+
+/// Which browser a tab is in: Nexus's own or the user's Chrome.
+fn tab_browser_label(tab: &Value) -> &'static str {
+    if tab["mode"].as_str() == Some("chrome") {
+        "your Chrome"
+    } else {
+        "Nexus browser"
+    }
 }
 
 /// The details of the automation at `index`, as the open entry shows them.
@@ -11680,6 +11877,7 @@ fn draw_automations(
             name: a["name"].as_str().unwrap_or("automation").to_owned(),
             meta,
             description,
+            action_extra: None,
             action: error
                 .is_none()
                 .then_some(("[run]", Target::AutomationRun(index))),
@@ -11725,6 +11923,7 @@ fn draw_automations(
         &body,
         top,
         &hints,
+        None,
         hits,
     );
 }
@@ -11889,6 +12088,7 @@ fn draw_context_entries(
                 meta: Vec::new(),
                 description: entry.description.clone(),
                 action: None,
+                action_extra: None,
                 target: Target::ContextEntry(i),
             })
         })
@@ -11909,7 +12109,7 @@ fn draw_context_entries(
         ("esc", "close"),
     ];
     draw_entry_list(
-        cx, buf, area, title, &blocks, cursor, open, &body, top, &hints, hits,
+        cx, buf, area, title, &blocks, cursor, open, &body, top, &hints, None, hits,
     );
 }
 

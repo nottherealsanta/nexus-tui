@@ -260,6 +260,44 @@ impl Diff {
         })
     }
 
+    /// The `lines` form of an edit, from its call arguments: one hunk per
+    /// range, headed by what it does (`replace lines 120–180`, `insert before
+    /// line 300`, `delete lines 5–9`) and holding the new text as added rows.
+    /// NSH `lineRangeDiff` writes the same words.
+    pub fn from_lines(lines: &serde_json::Value) -> Option<Self> {
+        let mut hunks = Vec::new();
+        for r in lines.as_array()? {
+            let (start, end) = (r["start"].as_i64()?, r["end"].as_i64()?);
+            let text = r["text"].as_str().unwrap_or("");
+            let header = if end == start - 1 {
+                format!("insert before line {start}")
+            } else if text.is_empty() {
+                format!("delete lines {start}\u{2013}{end}")
+            } else {
+                format!("replace lines {start}\u{2013}{end}")
+            };
+            let rows = text
+                .lines()
+                .map(|t| Row {
+                    kind: Kind::Add,
+                    old: None,
+                    new: None,
+                    text: t.to_owned(),
+                })
+                .collect();
+            hunks.push(Hunk { header, rows });
+        }
+        if hunks.is_empty() {
+            return None;
+        }
+        Some(Self {
+            files: vec![File {
+                path: String::new(),
+                hunks,
+            }],
+        })
+    }
+
     /// A new file: every line added, numbered from 1.
     pub fn from_new(content: &str) -> Self {
         let rows = content
@@ -585,6 +623,27 @@ mod tests {
 
     fn text(rows: &[Vec<Span<'static>>]) -> Vec<String> {
         rows.iter().map(|r| plain(r)).collect()
+    }
+
+    #[test]
+    fn line_ranges_read_as_what_they_do() {
+        let args = serde_json::json!([
+            {"start": 120, "end": 180, "text": "a\nb\n"},
+            {"start": 300, "end": 299, "text": "c\n"},
+            {"start": 5, "end": 9, "text": ""}
+        ]);
+        let diff = Diff::from_lines(&args).unwrap();
+        let headers: Vec<&str> = diff.files[0]
+            .hunks
+            .iter()
+            .map(|h| h.header.as_str())
+            .collect();
+        assert_eq!(
+            headers,
+            ["replace lines 120–180", "insert before line 300", "delete lines 5–9"]
+        );
+        assert_eq!(diff.counts(), (3, 0));
+        assert!(Diff::from_lines(&serde_json::json!(null)).is_none());
     }
 
     #[test]

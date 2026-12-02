@@ -257,3 +257,176 @@ fn kernels_and_shells_open_their_details_inline() {
     assert!(shown.contains("▾ krn_1"), "{shown}");
     assert!(shown.contains("Created by"), "{shown}");
 }
+
+const PNG_1X1: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+
+fn with_tabs() -> nexus_tui::app::App {
+    let mut app = with_resources();
+    app.state.browser_tabs = vec![
+        json!({"id": "tab_1", "session": SESSION, "title": "LinkedIn", "url": "https://www.linkedin.com/feed/", "mode": "chrome"}),
+        json!({"id": "tab_2", "session": SESSION, "title": "", "url": "https://example.com/", "mode": "own"}),
+        json!({"id": "tab_x", "session": "ses_other_tree", "title": "Elsewhere", "url": "https://elsewhere.test/", "mode": "own"}),
+    ];
+    app
+}
+
+fn tab_calls(app: &nexus_tui::app::App) -> Vec<String> {
+    use nexus_tui::actions::ApiCall;
+    use nexus_tui::app::Effect;
+    app.effects
+        .iter()
+        .filter_map(|e| match e {
+            Effect::Api(ApiCall::CloseBrowserTab { id }) => Some(format!("close {id}")),
+            Effect::Api(ApiCall::FrontBrowserTab { id }) => Some(format!("front {id}")),
+            _ => None,
+        })
+        .collect()
+}
+
+fn previews(app: &nexus_tui::app::App) -> Vec<String> {
+    use nexus_tui::app::Effect;
+    use nexus_tui::sync::Command;
+    app.effects
+        .iter()
+        .filter_map(|e| match e {
+            Effect::Sync(Command::TabPreview(id)) => Some(id.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn the_strip_counts_this_trees_browser_tabs_and_opens_the_filtered_modal() {
+    let mut app = with_tabs();
+    let (_, rows) = draw(&mut app, 160, 50);
+    let strip = rows.iter().find(|row| row.contains("kernel")).unwrap();
+    assert!(strip.contains("2 tabs"), "{strip:?}");
+    assert!(
+        strip.find("1 shell").unwrap() < strip.find("2 tabs").unwrap(),
+        "tabs follow the shell count: {strip:?}"
+    );
+    let chip = app.hits.rect_of(&Target::ComposerBrowserTabs).expect("clickable");
+    click(&mut app, chip.x + 1, chip.y);
+    let shown = draw(&mut app, 160, 50).1.join("\n");
+    assert!(shown.contains("Browser tabs (2)"), "{shown}");
+    assert!(shown.contains("LinkedIn"), "{shown}");
+    assert!(shown.contains("https://www.linkedin.com/feed/"), "{shown}");
+    // A tab with no title shows its URL; another tree's tab and the kernels are not listed.
+    assert!(shown.contains("https://example.com/"), "{shown}");
+    assert!(!shown.contains("Elsewhere"), "{shown}");
+    assert!(!shown.contains("Kernels (1)"), "{shown}");
+    press(&mut app, &["esc"]);
+    app.state.browser_tabs.clear();
+    let (_, rows) = draw(&mut app, 160, 50);
+    assert!(!rows.join("\n").contains(" tab"), "no tabs, no indicator");
+    assert!(app.hits.rect_of(&Target::ComposerBrowserTabs).is_none());
+}
+
+#[test]
+fn the_all_modal_lists_browser_tabs_after_kernels_and_shells() {
+    let mut app = with_tabs();
+    app.execute("session.resources");
+    let shown = draw(&mut app, 160, 50).1.join("\n");
+    assert!(shown.contains("Kernels, shells and browser tabs"), "{shown}");
+    let (k, s, t) = (
+        shown.find("Kernels (1)").unwrap(),
+        shown.find("Background shells").unwrap(),
+        shown.find("Browser tabs (2)").unwrap(),
+    );
+    assert!(k < s && s < t, "{shown}");
+    assert!(shown.contains("x close tab"), "{shown}");
+    assert!(shown.contains("f front"), "{shown}");
+}
+
+#[test]
+fn browser_tabs_close_and_front_by_key_and_click() {
+    let mut app = with_tabs();
+    app.execute("session.resources");
+    draw(&mut app, 160, 50);
+    // Entries run kernel, 2 shells, then the tabs.
+    press(&mut app, &["down", "down", "down"]);
+    app.effects.clear();
+    press(&mut app, &["f"]);
+    assert_eq!(tab_calls(&app), vec!["front tab_1".to_owned()]);
+    app.effects.clear();
+    press(&mut app, &["x"]);
+    assert_eq!(tab_calls(&app), vec!["close tab_1".to_owned()]);
+    app.effects.clear();
+    // `s` still stops shells only; on a tab it does nothing.
+    press(&mut app, &["s"]);
+    assert!(stops(&app).is_empty());
+    draw(&mut app, 160, 50);
+    let close = app.hits.rect_of(&Target::ResourceTabClose("tab_2".into())).unwrap();
+    click(&mut app, close.x + 1, close.y);
+    assert_eq!(tab_calls(&app), vec!["close tab_2".to_owned()]);
+    app.effects.clear();
+    let front = app.hits.rect_of(&Target::ResourceTabFront("tab_2".into())).unwrap();
+    click(&mut app, front.x + 1, front.y);
+    assert_eq!(tab_calls(&app), vec!["front tab_2".to_owned()]);
+}
+
+#[test]
+fn a_refused_bring_to_front_shows_cores_message() {
+    use nexus_tui::actions::{ActionDone, ApiCall};
+    let mut app = with_tabs();
+    app.execute("session.resources");
+    app.apply_done(ActionDone {
+        call: ApiCall::FrontBrowserTab { id: "tab_2".into() },
+        result: Err("the browser is hidden; turn on Show browser window".into()),
+    });
+    assert!(app
+        .ui
+        .alerts
+        .toasts
+        .iter()
+        .any(|t| t.text.contains("the browser is hidden; turn on Show browser window")));
+}
+
+#[test]
+fn an_expanded_tab_previews_its_screenshot_and_refreshes_only_while_open() {
+    use std::time::{Duration, Instant};
+    let mut app = with_tabs();
+    app.execute("session.resources");
+    draw(&mut app, 160, 50);
+    press(&mut app, &["down", "down", "down"]);
+    app.effects.clear();
+    // Collapsed: no preview is requested.
+    let t0 = Instant::now();
+    app.tick(t0);
+    assert!(previews(&app).is_empty());
+    press(&mut app, &["enter"]);
+    assert_eq!(previews(&app), vec!["tab_1".to_owned()], "opening asks at once");
+    let shown = draw(&mut app, 160, 50).1.join("\n");
+    assert!(shown.contains("URL: https://www.linkedin.com/feed/"), "{shown}");
+    assert!(shown.contains("Browser: your Chrome"), "{shown}");
+    assert!(shown.contains("preview: loading"), "{shown}");
+    // Every ~2 s while expanded.
+    app.effects.clear();
+    app.tick(t0 + Duration::from_millis(500));
+    assert!(previews(&app).is_empty());
+    app.tick(t0 + Duration::from_secs(3));
+    assert_eq!(previews(&app), vec!["tab_1".to_owned()]);
+    // The screenshot arrives and is drawn; a failure shows its reason.
+    app.apply_sync(nexus_tui::sync::SyncMsg::TabPreview {
+        id: "tab_1".into(),
+        data: Ok(PNG_1X1.into()),
+    });
+    let shown = draw(&mut app, 160, 50).1.join("\n");
+    assert!(!shown.contains("preview: loading"), "{shown}");
+    app.apply_sync(nexus_tui::sync::SyncMsg::TabPreview {
+        id: "tab_1".into(),
+        data: Err("the browser is not running".into()),
+    });
+    let shown = draw(&mut app, 160, 50).1.join("\n");
+    assert!(shown.contains("preview unavailable: the browser is not running"), "{shown}");
+    // Collapsing stops it, and so does closing the modal.
+    press(&mut app, &["enter"]);
+    app.effects.clear();
+    app.tick(t0 + Duration::from_secs(10));
+    assert!(previews(&app).is_empty());
+    press(&mut app, &["enter"]);
+    press(&mut app, &["esc"]);
+    app.effects.clear();
+    app.tick(t0 + Duration::from_secs(20));
+    assert!(previews(&app).is_empty());
+}

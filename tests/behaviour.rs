@@ -3949,12 +3949,58 @@ fn usage_scenario() -> serde_json::Value {
     .unwrap()
 }
 
+/// The scenario's timestamps are written against `fetched: 1`; move them to `now`.
+fn usage_at(now: f64) -> serde_json::Value {
+    fn shift(v: &mut serde_json::Value, by: f64) {
+        match v {
+            serde_json::Value::Object(map) => {
+                for (k, v) in map.iter_mut() {
+                    if matches!(k.as_str(), "resets_at" | "fetched") {
+                        if let Some(n) = v.as_f64() {
+                            *v = serde_json::json!(n + by);
+                        }
+                    } else if k == "expires_at" {
+                        if let Some(list) = v.as_array_mut() {
+                            for e in list {
+                                *e = serde_json::json!(e.as_f64().unwrap() + by);
+                            }
+                        }
+                    } else {
+                        shift(v, by);
+                    }
+                }
+            }
+            serde_json::Value::Array(list) => list.iter_mut().for_each(|v| shift(v, by)),
+            _ => {}
+        }
+    }
+    let mut data = usage_scenario();
+    shift(&mut data, now - 1.0);
+    data
+}
+
 fn mouse_to(app: &mut nexus_tui::app::App, x: u16, y: u16) {
     app.handle_mouse(crossterm::event::MouseEvent {
         kind: crossterm::event::MouseEventKind::Moved,
         column: x,
         row: y,
         modifiers: crossterm::event::KeyModifiers::NONE,
+    });
+}
+
+fn shot(name: &str, text: &str) {
+    if let Some(dir) = std::env::var_os("NEXUS_SHOT_DIR") {
+        std::fs::write(std::path::Path::new(&dir).join(name), text).unwrap();
+    }
+}
+
+fn usage_done(app: &mut nexus_tui::app::App, call: ApiCall) {
+    app.apply_done(ActionDone {
+        call,
+        result: Ok(Done {
+            usage: Some(usage_at(nexus_tui::app::now_secs())),
+            ..Done::default()
+        }),
     });
 }
 
@@ -3976,24 +4022,48 @@ fn usage_hides_codex_notes_and_breakdown_and_links_reset_credits() {
 }
 
 #[test]
+fn usage_reserve_levels_use_four_shared_thresholds() {
+    use nexus_tui::usage::{reserve_level, rows, Level, Row};
+    for (value, level) in [
+        (Some(26.0), Level::Green),
+        (Some(3.0), Level::Green),
+        (Some(2.4), Level::Gray),
+        (Some(0.0), Level::Gray),
+        (Some(-2.4), Level::Gray),
+        (Some(-3.0), Level::Orange),
+        (Some(-14.0), Level::Orange),
+        (Some(-15.0), Level::Red),
+        (Some(-40.0), Level::Red),
+        (None, Level::Gray),
+    ] {
+        assert_eq!(reserve_level(value), level, "{value:?}");
+    }
+    let levels: Vec<(String, Level)> = rows(&usage_scenario(), 1.0)
+        .into_iter()
+        .filter_map(|r| match r {
+            Row::Window { reserve, level, .. } if reserve != "—" => Some((reserve, level)),
+            _ => None,
+        })
+        .collect();
+    for level in [Level::Green, Level::Gray, Level::Orange, Level::Red] {
+        assert!(levels.iter().any(|(_, l)| *l == level), "{level:?} {levels:?}");
+    }
+    assert!(levels.contains(&("+26%".into(), Level::Green)), "{levels:?}");
+}
+
+#[test]
 fn usage_modal_links_open_the_dashboard_url() {
     use nexus_tui::app::Effect;
     use nexus_tui::ui::Target;
     let mut app = app();
     press(&mut app, &["ctrl+u"]);
-    app.apply_done(ActionDone {
-        call: ApiCall::Usage,
-        result: Ok(Done {
-            usage: Some(usage_scenario()),
-            ..Done::default()
-        }),
-    });
+    usage_done(&mut app, ApiCall::Usage);
     let (_, rows) = draw(&mut app, 120, 40);
     let text = rows.join("\n");
     assert!(text.contains("Limit resets   2 available · expires"), "{text}");
-    if let Some(dir) = std::env::var_os("NEXUS_SHOT_DIR") {
-        std::fs::write(std::path::Path::new(&dir).join("tui-usage-modal.txt"), &text).unwrap();
-    }
+    assert!(text.contains("+26%") && text.contains("-25%"), "{text}");
+    assert!(!text.contains("expires now"), "{text}");
+    shot("tui-usage-modal.txt", &text);
     let url = "https://chatgpt.com/codex/settings/usage".to_string();
     let rect = app.hits.rect_of(&Target::OpenUrl(url.clone())).expect("link");
     app.effects.clear();
@@ -4004,6 +4074,8 @@ fn usage_modal_links_open_the_dashboard_url() {
 #[test]
 fn rail_usage_button_sits_above_add_previews_on_hover_and_opens_the_modal() {
     use nexus_tui::ui::Target;
+    use unicode_width::UnicodeWidthStr;
+    assert_eq!("◔".width(), 1);
     let mut app = app();
     let (_, _) = draw(&mut app, 120, 36);
     let usage = app.hits.rect_of(&Target::RailUsage).expect("usage button");
@@ -4011,27 +4083,57 @@ fn rail_usage_button_sits_above_add_previews_on_hover_and_opens_the_modal() {
     assert_eq!(usage.bottom(), add.y);
     app.effects.clear();
     mouse_to(&mut app, usage.x, usage.y + 1);
-    assert!(app.effects.iter().any(|e| matches!(e, Effect::Api(ApiCall::Usage))));
-    app.apply_done(ActionDone {
-        call: ApiCall::Usage,
-        result: Ok(Done {
-            usage: Some(usage_scenario()),
-            ..Done::default()
-        }),
-    });
+    assert!(app.effects.iter().any(|e| matches!(e, Effect::Api(ApiCall::UsagePreview))));
+    usage_done(&mut app, ApiCall::UsagePreview);
     assert!(app.ui.overlay.is_none());
     let (_, rows) = draw(&mut app, 120, 36);
     let text = rows.join("\n");
-    assert!(text.contains("5h 0% · wk 76% · 2 resets"), "{text}");
-    if let Some(dir) = std::env::var_os("NEXUS_SHOT_DIR") {
-        std::fs::write(std::path::Path::new(&dir).join("tui-rail-usage-hover.txt"), &text).unwrap();
-    }
+    assert!(text.contains("◔"), "{text}");
+    assert!(text.contains("5h 0% · wk 76% +26% · 2 resets"), "{text}");
+    assert!(text.contains("wk 32% -25%"), "{text}");
     assert!(text.contains("OpenCode Go"), "{text}");
     assert!(text.contains("timed out"), "{text}");
+    shot("tui-rail-usage-hover.txt", &text);
     app.effects.clear();
     click(&mut app, usage.x, usage.y + 1);
     assert!(matches!(
         app.ui.overlay.as_ref().map(|o| &o.kind),
         Some(OverlayKind::Usage { .. })
     ));
+}
+
+/// Root cause of "it vanished after I clicked it": the hover read used `ApiCall::Usage`, whose
+/// failure handler closes the modal and toasts. A hover read landing after the click closed the
+/// modal that had just opened. The hover read is now `ApiCall::UsagePreview` and never touches it.
+#[test]
+fn rail_usage_preview_failure_after_click_keeps_the_modal_and_the_button() {
+    use nexus_tui::ui::Target;
+    let mut app = app();
+    let (_, _) = draw(&mut app, 120, 36);
+    let usage = app.hits.rect_of(&Target::RailUsage).expect("usage button");
+    mouse_to(&mut app, usage.x, usage.y + 1);
+    click(&mut app, usage.x, usage.y + 1);
+    app.apply_done(ActionDone {
+        call: ApiCall::UsagePreview,
+        result: Err("timed out".into()),
+    });
+    assert!(matches!(
+        app.ui.overlay.as_ref().map(|o| &o.kind),
+        Some(OverlayKind::Usage { .. })
+    ));
+    usage_done(&mut app, ApiCall::Usage);
+    let (_, open) = draw(&mut app, 120, 36);
+    assert!(open.join("\n").contains("Limit resets"));
+    press(&mut app, &["esc"]);
+    assert!(app.ui.overlay.is_none());
+    let (_, rows) = draw(&mut app, 120, 36);
+    assert!(app.hits.rect_of(&Target::RailUsage).is_some());
+    // The failed read is retried on the next entry, so the preview recovers.
+    mouse_to(&mut app, 60, 5);
+    app.effects.clear();
+    mouse_to(&mut app, usage.x, usage.y + 1);
+    let (_, after) = draw(&mut app, 120, 36);
+    assert!(after.join("\n").contains("Provider usage"));
+    shot("tui-rail-after-close.txt", &after.join("\n"));
+    let _ = rows;
 }

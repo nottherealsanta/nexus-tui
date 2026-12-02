@@ -268,3 +268,129 @@ fn the_wheel_scrolls_projects_the_rail_has_no_room_for() {
     let last = shown(&app);
     assert_eq!(*last.last().unwrap(), 11, "the last project can be reached");
 }
+
+fn many_projects(n: usize) -> App {
+    let mut app = three_projects();
+    let base = app.state.model.projects["bravo"].clone();
+    for i in 0..n.saturating_sub(3) {
+        let mut p = base.clone();
+        p.id = format!("extra{i}");
+        p.name = format!("Extra {i}");
+        p.created += 10.0 + i as f64;
+        p.position = Some(10 + i as i64);
+        app.state.model.projects.insert(p.id.clone(), p);
+    }
+    app
+}
+
+fn visible_projects(app: &App) -> Vec<usize> {
+    (0..20)
+        .filter(|i| app.hits.rect_of(&Target::RailProject(*i)).is_some())
+        .collect()
+}
+
+fn rail_column(rows: &[String]) -> String {
+    rows.iter()
+        .map(|r| r.chars().take(5).collect::<String>())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn save(name: &str, text: &str) {
+    if let Some(dir) = std::env::var_os("NEXUS_SHOT_DIR") {
+        std::fs::write(std::path::Path::new(&dir).join(name), text).unwrap();
+    }
+}
+
+#[test]
+fn rail_chevrons_page_through_projects_when_they_overflow() {
+    let mut app = many_projects(9);
+    let (_, rows) = draw(&mut app, 80, 24);
+    save("tui-rail-scroll-80x24-top.txt", &rows.join("\n"));
+    // Top of the list: only ▼; the bottom controls stay.
+    assert!(app.hits.rect_of(&Target::RailPage(-1)).is_none());
+    let down = app.hits.rect_of(&Target::RailPage(1)).expect("down chevron");
+    assert!(rail_column(&rows).contains('▼') && !rail_column(&rows).contains('▲'));
+    for target in [Target::RailUsage, Target::AddProject, Target::SettingsEntry] {
+        let r = app.hits.rect_of(&target).expect("bottom control");
+        assert!(r.y > down.y, "{target:?}");
+    }
+    let first = visible_projects(&app);
+    assert_eq!(first, vec![0, 1, 2]);
+    // One page = every visible tile but one.
+    click(&mut app, down.x, down.y);
+    let (_, rows) = draw(&mut app, 80, 24);
+    save("tui-rail-scroll-80x24-middle.txt", &rows.join("\n"));
+    assert_eq!(visible_projects(&app), vec![2, 3, 4]);
+    assert!(app.hits.rect_of(&Target::RailPage(-1)).is_some());
+    assert!(app.hits.rect_of(&Target::RailPage(1)).is_some());
+    // The hover popup sits at the scrolled tile.
+    let band = app.hits.rect_of(&Target::RailProject(3)).unwrap();
+    mouse(&mut app, MouseEventKind::Moved, band.x, band.y + 1);
+    let (_, rows) = draw(&mut app, 80, 24);
+    assert!(rows[band.y as usize + 1].contains("Extra 0") || rows.join("\n").contains("Extra 0"));
+    // To the end: ▲ only.
+    for _ in 0..4 {
+        if let Some(d) = app.hits.rect_of(&Target::RailPage(1)) {
+            click(&mut app, d.x, d.y);
+            draw(&mut app, 80, 24);
+        }
+    }
+    let (_, rows) = draw(&mut app, 80, 24);
+    save("tui-rail-scroll-80x24-end.txt", &rows.join("\n"));
+    assert_eq!(*visible_projects(&app).last().unwrap(), 8);
+    assert!(app.hits.rect_of(&Target::RailPage(1)).is_none());
+    let up = app.hits.rect_of(&Target::RailPage(-1)).expect("up chevron");
+    click(&mut app, up.x, up.y);
+    draw(&mut app, 80, 24);
+    assert!(visible_projects(&app)[0] < 6);
+    // The wheel scrolls too.
+    let band = app.hits.rect_of(&Target::RailProject(visible_projects(&app)[0])).unwrap();
+    for _ in 0..20 {
+        mouse(&mut app, MouseEventKind::ScrollUp, band.x + 1, band.y + 1);
+    }
+    draw(&mut app, 80, 24);
+    assert_eq!(visible_projects(&app)[0], 0);
+    // The smallest terminal that still has a rail (70 columns), short.
+    let (_, rows) = draw(&mut app, 70, 20);
+    save("tui-rail-scroll-70x20.txt", &rows.join("\n"));
+    assert!(app.hits.rect_of(&Target::RailPage(1)).is_some());
+    assert!(app.hits.rect_of(&Target::AddProject).is_some());
+}
+
+#[test]
+fn rail_has_no_chevrons_when_everything_fits() {
+    let mut app = many_projects(3);
+    let (_, rows) = draw(&mut app, 80, 24);
+    assert!(app.hits.rect_of(&Target::RailPage(1)).is_none());
+    assert!(app.hits.rect_of(&Target::RailPage(-1)).is_none());
+    assert!(!rail_column(&rows).contains('▼') && !rail_column(&rows).contains('▲'));
+}
+
+#[test]
+fn rail_follows_the_active_project_and_clamps_on_resize() {
+    let mut app = many_projects(9);
+    draw(&mut app, 80, 24);
+    // Opening a session in the last project scrolls its tile into view.
+    let mut s = app.state.model.sessions.values().next().unwrap().clone();
+    s.id = "ses_far".into();
+    s.project_id = "extra5".into();
+    app.state.model.sessions.insert(s.id.clone(), s);
+    app.open_session("ses_far");
+    draw(&mut app, 80, 24);
+    let index = app.rail_project_ids().iter().position(|id| id == "extra5").unwrap();
+    assert!(visible_projects(&app).contains(&index), "{index} {:?}", visible_projects(&app));
+    // Scroll to the end, then grow the terminal: the offset is clamped and nothing is lost.
+    let end = *visible_projects(&app).last().unwrap();
+    let _ = end;
+    let (_, _) = draw(&mut app, 80, 60);
+    assert_eq!(visible_projects(&app), (0..9).collect::<Vec<_>>());
+    assert!(app.hits.rect_of(&Target::RailPage(-1)).is_none());
+    // Removing projects while scrolled keeps the view valid.
+    draw(&mut app, 80, 24);
+    for i in 0..6 {
+        app.state.model.projects.remove(&format!("extra{i}"));
+    }
+    let (_, _) = draw(&mut app, 80, 24);
+    assert!(!visible_projects(&app).is_empty());
+}

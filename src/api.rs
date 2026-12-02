@@ -1550,6 +1550,39 @@ impl CoreApi {
         serde_json::from_value(self.http.get("/api/bash", &[]).await?).map_err(dec)
     }
 
+    /// The agent's browser tabs, every session's (`GET /api/browser/tabs`).
+    pub async fn browser_tabs(&self) -> Result<Vec<Value>, Error> {
+        let body = self.http.get("/api/browser/tabs", &[]).await?;
+        serde_json::from_value(body["tabs"].clone()).map_err(dec)
+    }
+
+    /// Close a browser tab (`DELETE /api/browser/tabs/{id}`, 204).
+    pub async fn close_browser_tab(&self, id: &str) -> Result<(), Error> {
+        self.http
+            .call(Method::DELETE, &format!("/api/browser/tabs/{id}"), &[], None, None, None)
+            .await?;
+        Ok(())
+    }
+
+    /// Bring a browser tab to the front (`POST /api/browser/tabs/{id}/front`, 204; 409 while the browser is hidden).
+    pub async fn front_browser_tab(&self, id: &str) -> Result<(), Error> {
+        self.http
+            .call(Method::POST, &format!("/api/browser/tabs/{id}/front"), &[], None, None, None)
+            .await?;
+        Ok(())
+    }
+
+    /// A screenshot of a browser tab as a data URL (png or jpeg by Content-Type).
+    pub async fn browser_tab_screenshot(&self, id: &str) -> Result<String, Error> {
+        use base64::{engine::general_purpose::STANDARD, Engine};
+        let (bytes, mime) = self
+            .http
+            .get_bytes(&format!("/api/browser/tabs/{id}/screenshot"))
+            .await?;
+        let mime = mime.unwrap_or_else(|| "image/png".to_owned());
+        Ok(format!("data:{mime};base64,{}", STANDARD.encode(bytes)))
+    }
+
     /// Stop a background bash job (`DELETE /api/bash/{id}`); a finished job is unchanged.
     pub async fn stop_bash_job(&self, id: &str) -> Result<Value, Error> {
         Ok(self

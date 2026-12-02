@@ -123,6 +123,7 @@ pub enum ResourceKind {
     All,
     Kernels,
     Shells,
+    Browser,
 }
 
 /// What an overlay replaced: the focus and the scroll positions it must give back.
@@ -1086,6 +1087,8 @@ pub enum Target {
     UsageRefresh,
     /// The rail's Usage button.
     RailUsage,
+    /// A rail chevron: one page of projects up (-1) or down (+1).
+    RailPage(i8),
     /// A provider's usage page, opened in the browser.
     OpenUrl(String),
     SideRow(usize),
@@ -1162,6 +1165,9 @@ pub enum Target {
     ResourceEntry(usize),
     /// A running background shell's `[stop]` action: kill the job.
     ResourceStop(String),
+    ResourceTabClose(String),
+    ResourceTabFront(String),
+    ComposerBrowserTabs,
     /// An automation in the Automations list: open or close its details.
     AutomationEntry(usize),
     /// An automation's switch: pause or resume it.

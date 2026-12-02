@@ -123,6 +123,12 @@ pub enum SyncMsg {
     Resources {
         kernels: Result<Vec<Value>, String>,
         jobs: Result<Vec<Value>, String>,
+        tabs: Result<Vec<Value>, String>,
+    },
+    /// A fresh screenshot of an expanded browser tab (data URL), or why it failed.
+    TabPreview {
+        id: String,
+        data: Result<String, String>,
     },
     /// Project skills, global MCP servers and this project's MCP files' inventory
     /// for a new-session preview. None of the reads starts a server.
@@ -293,6 +299,8 @@ pub enum Command {
     ProjectWorktrees(String),
     /// Fetch a stored artifact (a user's image a visible thumbnail shows).
     Artifact(String),
+    /// Screenshot a browser tab for the open Resources entry.
+    TabPreview(String),
     /// Refresh live kernels and background bash jobs.
     Resources,
     SkillMcp(String),
@@ -400,6 +408,7 @@ struct Ctx {
     project_worktrees: Vec<String>,
     artifacts: Vec<String>,
     resources: bool,
+    tab_previews: Vec<String>,
     skill_mcp: Option<String>,
     files: Option<(String, Option<String>, String, bool)>,
     complete: Option<(String, Option<String>, String, u32)>,
@@ -461,6 +470,11 @@ impl Ctx {
             Command::Artifact(id) => {
                 if !self.artifacts.contains(&id) {
                     self.artifacts.push(id);
+                }
+            }
+            Command::TabPreview(id) => {
+                if !self.tab_previews.contains(&id) {
+                    self.tab_previews.push(id);
                 }
             }
             Command::Resources => self.resources = true,
@@ -1241,6 +1255,7 @@ pub async fn run(
         project_worktrees: Vec::new(),
         artifacts: Vec::new(),
         resources: false,
+        tab_previews: Vec::new(),
         skill_mcp: None,
         files: None,
         complete: None,
@@ -1484,6 +1499,13 @@ fn spawn_slow_reads(cx: &mut Ctx, api: &CoreApi) {
             let _ = out.send(SyncMsg::ProjectWorktrees { project, data });
         });
     }
+    for id in std::mem::take(&mut cx.tab_previews) {
+        let (api, out) = (api.clone(), cx.out.clone());
+        tokio::spawn(async move {
+            let data = api.browser_tab_screenshot(&id).await.map_err(|e| e.to_string());
+            let _ = out.send(SyncMsg::TabPreview { id, data });
+        });
+    }
     for id in std::mem::take(&mut cx.artifacts) {
         let (api, out) = (api.clone(), cx.out.clone());
         tokio::spawn(async move {
@@ -1632,10 +1654,11 @@ async fn load_resources(cx: &mut Ctx, api: &CoreApi) {
     if !std::mem::take(&mut cx.resources) {
         return;
     }
-    let (kernels, jobs) = tokio::join!(api.kernels(), api.bash_jobs());
+    let (kernels, jobs, tabs) = tokio::join!(api.kernels(), api.bash_jobs(), api.browser_tabs());
     cx.send(SyncMsg::Resources {
         kernels: kernels.map_err(|e| e.to_string()),
         jobs: jobs.map_err(|e| e.to_string()),
+        tabs: tabs.map_err(|e| e.to_string()),
     });
 }
 
@@ -2028,7 +2051,7 @@ async fn stream(
                     Ok(Frame::Event(e)) => {
                         if e.kind.starts_with("input.") { if let Some(id) = e.session_id.as_ref() { cx.inputs = Some(id.clone()); load_inputs(cx, api).await; } }
                         if e.kind == "config.changed" { cx.config = true; load_config(cx, api).await; }
-                        let resources_changed = matches!(e.kind.as_str(), "code.cell" | "kernel.deleted" | "bash.started" | "bash.finished");
+                        let resources_changed = matches!(e.kind.as_str(), "code.cell" | "kernel.deleted" | "bash.started" | "bash.finished" | "browser.tabs");
                         if matches!(e.kind.as_str(), "turn.summary" | "message.added" | "session.updated") {
                             if let Some(id) = e.session_id.as_ref().filter(|id| cx.selected.as_ref() == Some(*id)) {
                                 cx.context = Some(id.clone());
@@ -2070,7 +2093,7 @@ async fn stream(
                     }
                     Some(c) => {
                         let view_changed = matches!(&c, Command::View(_));
-                        let was_catalog = matches!(c, Command::Config | Command::Context(_) | Command::DraftContext(_) | Command::PatchConfig { .. } | Command::Catalog(_) | Command::Worktrees(_) | Command::ProjectWorktrees(_) | Command::Artifact(_) | Command::Resources | Command::SkillMcp(_) | Command::Files { .. } | Command::Complete { .. });
+                        let was_catalog = matches!(c, Command::Config | Command::Context(_) | Command::DraftContext(_) | Command::PatchConfig { .. } | Command::Catalog(_) | Command::Worktrees(_) | Command::ProjectWorktrees(_) | Command::Artifact(_) | Command::TabPreview(_) | Command::Resources | Command::SkillMcp(_) | Command::Files { .. } | Command::Complete { .. });
                         cx.handle(c);
                         if cx.shutdown { return StreamEnd::Stop; }
                         if view_changed {

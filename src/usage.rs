@@ -96,6 +96,7 @@ pub enum Row {
         kind: String,
         left: String,
         reserve: String,
+        level: Level,
         expires: String,
     },
     Note(String),
@@ -134,29 +135,71 @@ fn resets_text(p: &Value, now: f64) -> Option<String> {
     Some(text)
 }
 
+/// The four reserve levels: red (well behind), orange (moderately behind), gray (on pace), green (ahead).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Level {
+    Red,
+    Orange,
+    Gray,
+    Green,
+}
+
+/// Shared thresholds, in whole percent of the period (the same values as NSH's `reserveLevel`):
+/// green at +3% or more, gray from -2% to +2%, orange down to -14%, red at -15% or worse.
+pub const RESERVE_AHEAD: f64 = 3.0;
+pub const RESERVE_BEHIND: f64 = -3.0;
+pub const RESERVE_FAR_BEHIND: f64 = -15.0;
+
+pub fn reserve_level(value: Option<f64>) -> Level {
+    match value.filter(|v| v.is_finite()).map(f64::round_ties_even) {
+        Some(v) if v >= RESERVE_AHEAD => Level::Green,
+        Some(v) if v > RESERVE_BEHIND => Level::Gray,
+        Some(v) if v > RESERVE_FAR_BEHIND => Level::Orange,
+        Some(_) => Level::Red,
+        None => Level::Gray,
+    }
+}
+
+/// One rail-preview line: `before`, the weekly reserve (coloured by level), then `after`.
 pub struct Preview {
     pub label: String,
-    pub text: String,
+    pub before: String,
+    pub reserve: Option<(String, Level)>,
+    pub after: String,
     pub error: bool,
 }
 
+impl Preview {
+    pub fn text(&self) -> String {
+        let reserve = self.reserve.as_ref().map_or("", |(t, _)| t.as_str());
+        format!("{}{}{}", self.before, reserve, self.after)
+    }
+}
+
 /// One compact line per provider for the rail's hover popup: remaining budget of the gating windows.
-pub fn preview(usage: &Value) -> Vec<Preview> {
+pub fn preview(usage: &Value, now: f64) -> Vec<Preview> {
     let mut out = Vec::new();
     for p in usage["providers"].as_array().into_iter().flatten() {
         let label = p["label"].as_str().or(p["id"].as_str()).unwrap_or("provider").to_owned();
         if let Some(error) = p["error"].as_str().filter(|s| !s.is_empty()) {
             let short: String = error.chars().take(40).collect();
-            out.push(Preview { label, text: short, error: true });
+            out.push(Preview { label, before: short, reserve: None, after: String::new(), error: true });
             continue;
         }
         let mut parts = Vec::new();
+        let (mut weekly, mut reserve) = (None, None);
         for (kind, tag) in [("five_hour", "5h"), ("weekly", "wk"), ("monthly", "mo")] {
             let found = p["windows"].as_array().into_iter().flatten().find(|w| {
                 !hidden_window(w) && w["kind"].as_str() == Some(kind) && w["used_percent"].as_f64().is_some()
             });
-            if let Some(w) = found {
-                parts.push(format!("{tag} {}", percent_left(w["used_percent"].as_f64())));
+            let Some(w) = found else { continue };
+            parts.push(format!("{tag} {}", percent_left(w["used_percent"].as_f64())));
+            if kind == "weekly" {
+                let value = reserve_value(w, now);
+                if value.is_some() {
+                    weekly = Some(parts.len());
+                    reserve = Some((format!(" {}", reserve_text(value)), reserve_level(value)));
+                }
             }
         }
         if let Some(n) = p
@@ -169,9 +212,21 @@ pub fn preview(usage: &Value) -> Vec<Preview> {
         if parts.is_empty() {
             continue;
         }
-        out.push(Preview { label, text: parts.join(" · "), error: false });
+        let split = weekly.unwrap_or(parts.len());
+        let before = parts[..split].join(" · ");
+        let after = if split < parts.len() { format!(" · {}", parts[split..].join(" · ")) } else { String::new() };
+        out.push(Preview { label, before, reserve, after, error: false });
     }
     out
+}
+
+fn reserve_value(w: &Value, now: f64) -> Option<f64> {
+    reserve(
+        w["used_percent"].as_f64().map(|u| u.clamp(0.0, 100.0)),
+        w["resets_at"].as_f64(),
+        w["period_seconds"].as_f64(),
+        now,
+    )
 }
 
 pub const EMPTY: &str = "No provider is connected. Connect one in Settings.";
@@ -221,13 +276,15 @@ pub fn rows(usage: &Value, now: f64) -> Vec<Row> {
         for w in &windows {
             let used = w["used_percent"].as_f64().map(|u| u.clamp(0.0, 100.0));
             let reset = w["resets_at"].as_f64();
+            let value = reserve(used, reset, w["period_seconds"].as_f64(), now);
             out.push(Row::Window {
                 label: w["label"].as_str().unwrap_or("window").to_owned(),
                 used: used.map(|u| u as u8),
                 cells: gauge_cells(used),
                 kind: w["kind"].as_str().unwrap_or_default().to_owned(),
                 left: percent_left(used),
-                reserve: reserve_text(reserve(used, reset, w["period_seconds"].as_f64(), now)),
+                reserve: reserve_text(value),
+                level: reserve_level(value),
                 expires: duration(reset, now),
             });
         }

@@ -135,6 +135,14 @@ pub enum ApiCall {
     StopJob {
         id: String,
     },
+    /// Close an agent browser tab from the Resources modal.
+    CloseBrowserTab {
+        id: String,
+    },
+    /// Bring an agent browser tab to the front; Core refuses while the browser is hidden.
+    FrontBrowserTab {
+        id: String,
+    },
     /// The Automations list (`GET /api/automation`), of one project or of all.
     Automations {
         project: Option<String>,
@@ -404,6 +412,8 @@ pub enum ApiCall {
     },
     /// Usage of every connected provider, with plan windows where reported (`GET /api/usage`).
     Usage,
+    /// The rail Usage preview's cached read (`GET /api/usage`): never opens, closes or toasts over the modal.
+    UsagePreview,
     /// Refresh the stored provider usage snapshot.
     RefreshUsage,
     /// One page of the native inspector (`GET …/inspect`, API v2). `query` carries
@@ -535,6 +545,8 @@ impl ApiCall {
             } => "Voice model removed from cache",
             ApiCall::Interrupt { .. } => "Interrupt sent",
             ApiCall::StopJob { .. } => "Shell stopped",
+            ApiCall::CloseBrowserTab { .. } => "Browser tab closed",
+            ApiCall::FrontBrowserTab { .. } => "Browser tab brought to the front",
             ApiCall::Automations { .. } | ApiCall::AutomationDetail { .. } => "",
             ApiCall::AutomationAction { action, .. } => match action.as_str() {
                 "pause" => "Automation paused",
@@ -571,6 +583,7 @@ impl ApiCall {
             | ApiCall::OlderMessages { .. }
             | ApiCall::SwitchCost { .. }
             | ApiCall::Usage
+            | ApiCall::UsagePreview
             | ApiCall::Inspector { .. }
             | ApiCall::InspectorHead { .. }
             | ApiCall::InspectorRecord { .. }
@@ -953,6 +966,12 @@ async fn execute(api: &CoreApi, call: &ApiCall) -> Result<Done, String> {
         ApiCall::StopJob { id } => {
             api.stop_bash_job(id).await.map_err(e)?;
         }
+        ApiCall::CloseBrowserTab { id } => {
+            api.close_browser_tab(id).await.map_err(e)?;
+        }
+        ApiCall::FrontBrowserTab { id } => {
+            api.front_browser_tab(id).await.map_err(e)?;
+        }
         ApiCall::Automations { project } => {
             let query: Vec<(&str, String)> =
                 project.iter().map(|p| ("project", p.clone())).collect();
@@ -1068,7 +1087,7 @@ async fn execute(api: &CoreApi, call: &ApiCall) -> Result<Done, String> {
                 Err(error) => return Err(e(error)),
             }
         }
-        ApiCall::Usage => {
+        ApiCall::Usage | ApiCall::UsagePreview => {
             done.usage = Some(api.http.get("/api/usage", &[]).await.map_err(e)?);
         }
         ApiCall::Inspector { session, query, .. } => {

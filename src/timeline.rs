@@ -208,6 +208,7 @@ struct DetailKey {
     output_len: usize,
     error: u64,
     error_len: usize,
+    diff: u64,
     media: u64,
     is_error: bool,
     raw: bool,
@@ -618,6 +619,8 @@ struct Done {
     media: Vec<String>,
     /// Claude's own subagent for this call (external worker), as read-only nested rows; empty for every other tool.
     side: Vec<String>,
+    /// The exact unified diff Core computed for a line-range edit (user-only).
+    diff: Option<String>,
 }
 
 /// The rows of a Claude subagent nested in its calling tool's card. NSH `sidechainLines` writes the same words.
@@ -1056,6 +1059,35 @@ struct ToolDetail {
     rows: Vec<Vec<Span<'static>>>,
     head: usize,
     tail_cap: bool,
+}
+
+/// A tool output line with its tabs expanded to 8-cell stops: a terminal cell has no tab, so a raw `\t`
+/// (the gutter of `read`'s `{number:>6}\t{line}`) draws zero cells and jams the number against the text.
+/// NSH shows the same stops (browser `tab-size` 8).
+fn expand_tabs(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut col = 0;
+    for c in line.chars() {
+        if c == '\t' {
+            let fill = 8 - col % 8;
+            out.extend(std::iter::repeat_n(' ', fill));
+            col += fill;
+        } else {
+            out.push(c);
+            col += crate::text::cw(c);
+        }
+    }
+    out
+}
+
+/// The lines of a `read` result that belong to the file: not the `[version abcdef]` line that heads it.
+fn read_file_lines(output: &str) -> usize {
+    let n = output.lines().count();
+    let versioned = output
+        .lines()
+        .next()
+        .is_some_and(|l| l.starts_with("[version ") && l.ends_with(']'));
+    n - usize::from(versioned)
 }
 
 fn plain_rows(rows: Vec<(String, Style)>) -> Vec<Vec<Span<'static>>> {
@@ -1542,6 +1574,10 @@ impl Builder<'_> {
                             output: json_str(&p["output"]),
                             is_error: p["is_error"].as_bool().unwrap_or(false),
                             side: sidechain_lines(&p["raw"]["sidechain"]),
+                            diff: p["diff"]
+                                .as_str()
+                                .filter(|d| !d.is_empty())
+                                .map(str::to_owned),
                             media: p["media"]
                                 .as_array()
                                 .map(|list| {
@@ -3482,7 +3518,7 @@ impl Builder<'_> {
                     if self.denied.contains(id) {
                         denied_count += 1;
                     } else if !failure && is_edit_tool(name) {
-                        if let Some((a, r)) = diff_counts(args) {
+                        if let Some((a, r)) = diff_counts(args, results.get(id)) {
                             added += a;
                             removed += r;
                             edits = true;
@@ -4038,6 +4074,7 @@ impl Builder<'_> {
             output_len: output.len(),
             error: hash_str(error),
             error_len: error.len(),
+            diff: done.map_or(0, |d| hash_str(d.diff.as_deref().unwrap_or(""))),
             media,
             is_error: done.is_some_and(|d| d.is_error),
             raw,
@@ -4056,7 +4093,7 @@ impl Builder<'_> {
             }
             if let Some(d) = done {
                 for line in d.output.lines() {
-                    out.push((line.to_owned(), self.secondary()));
+                    out.push((expand_tabs(line), self.secondary()));
                 }
             }
             let detail = ToolDetail {
@@ -4070,7 +4107,13 @@ impl Builder<'_> {
         let a = arg_json(args).unwrap_or(Value::Null);
         match name {
             "edit" | "patch" => {
-                let diff = if let Some(patch) = a["patch"].as_str() {
+                let exact = done.and_then(|d| d.diff.as_deref());
+                let ranges = crate::diff::Diff::from_lines(&a["lines"]);
+                let diff = if let Some(exact) = exact {
+                    crate::diff::Diff::from_patch(exact)
+                } else if let Some(ranges) = ranges {
+                    ranges
+                } else if let Some(patch) = a["patch"].as_str() {
                     crate::diff::Diff::from_patch(patch)
                 } else {
                     let old = a["old_string"]
@@ -4127,7 +4170,7 @@ impl Builder<'_> {
                 }
                 if let Some(d) = done {
                     for line in d.output.lines() {
-                        out.push((line.to_string(), self.secondary()));
+                        out.push((expand_tabs(line), self.secondary()));
                     }
                     for label in &d.media {
                         out.push((format!("▣ {label}"), self.meta()));
@@ -5033,8 +5076,20 @@ fn is_edit_tool(name: &str) -> bool {
     matches!(name, "edit" | "patch" | "write")
 }
 
-fn diff_counts(args: &str) -> Option<(usize, usize)> {
+fn diff_counts(args: &str, done: Option<&Done>) -> Option<(usize, usize)> {
     let a = arg_json(args)?;
+    if let Some(exact) = done.and_then(|d| d.diff.as_deref()) {
+        return Some(crate::diff::Diff::from_patch(exact).counts());
+    }
+    if let Some(ranges) = a["lines"].as_array() {
+        let (mut add, mut del) = (0, 0);
+        for r in ranges {
+            add += r["text"].as_str().unwrap_or("").lines().count();
+            del += (r["end"].as_i64().unwrap_or(0) - r["start"].as_i64().unwrap_or(0) + 1).max(0)
+                as usize;
+        }
+        return Some((add, del));
+    }
     if let Some(patch) = a["patch"].as_str() {
         let mut add = 0;
         let mut del = 0;
@@ -5084,7 +5139,7 @@ fn tool_summary(
         "edit" | "patch" if done.is_some_and(|d| d.is_error) => {
             Some(vec![("failed".to_string(), summary_style)])
         }
-        "edit" | "patch" => diff_counts(args).map(|(add, del)| {
+        "edit" | "patch" => diff_counts(args, done).map(|(add, del)| {
             vec![
                 (format!("+{add} "), summary_style),
                 (format!("−{del}"), summary_style),
@@ -5095,7 +5150,7 @@ fn tool_summary(
             vec![(format!("+{n}"), summary_style)]
         }),
         "read" => done.map(|d| {
-            let n = d.output.lines().count();
+            let n = read_file_lines(&d.output);
             vec![(line_count(n), summary_style)]
         }),
         "bash" => {
