@@ -405,16 +405,17 @@ impl<'a> Walker<'a> {
         self.fences += 1;
         if closed && language == "mermaid" && !self.p.ascii {
             // The chart types that read as rows never go through the raster;
-            // in monochrome the box-art renderer keeps them drawn instead of
+            // simple flowcharts use the Unicode box-art renderer;
+            // in monochrome the box-art renderer keeps diagrams drawn instead of
             // introducing colour an image would carry.
             if self.mermaid_text(body, index) {
                 return;
             }
-            if self.p.mono {
-                if self.mermaid_art(body, index) {
-                    return;
-                }
-            } else if self.mermaid_png(body, index) {
+            if (self.p.mono || mermaid::is_simple_flowchart(body)) && self.mermaid_art(body, index)
+            {
+                return;
+            }
+            if !self.p.mono && self.mermaid_png(body, index) {
                 return;
             }
         }
@@ -1220,11 +1221,23 @@ mod tests {
             .map(|span| span.content.as_ref())
             .collect::<String>();
         assert!(text.contains("◇ mermaid · copy source"), "{text}");
+        assert!(text.contains("Start") && text.contains("Finish"), "{text}");
+        assert!(text.contains('┌') && text.contains('▼'), "{text}");
+        assert!(rows.iter().all(|row| row.image.is_none()));
         assert!(!text.contains("A[Start] --> B[Finish]"), "{text}");
         assert_eq!(
             fence_sources(source),
             ["graph TD\n  A[Start] --> B[Finish]"]
         );
+
+        let complex = "```mermaid\ngraph TD\n  subgraph G\n    A[Start] --> B[Finish]\n  end\n```";
+        let complex_rows = lines(complex, &palette, 60);
+        assert!(complex_rows.iter().any(|row| row.image.is_some()));
+
+        let too_wide = "```mermaid\ngraph TD\n  A[Alpha] --> B[Beta]\n  A --> C[Gamma]\n  A --> D[Delta]\n```";
+        let narrow_rows = lines(too_wide, &palette, 20);
+        assert!(narrow_rows.iter().any(|row| row.image.is_some()));
+
         let mono = Options {
             tier: crate::theme::Tier::Mono,
             ..Options::default()
@@ -1236,6 +1249,7 @@ mod tests {
             .map(|span| span.content.as_ref())
             .collect();
         assert!(mono_text.contains("◇ mermaid · copy source"));
+        assert!(mono_rows.iter().all(|row| row.image.is_none()));
         let ascii = Options {
             ascii: true,
             ..Options::default()

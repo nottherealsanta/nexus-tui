@@ -133,6 +133,24 @@ impl Viewer {
     /// The protocol for `key`, decoding its data URL on first use. `None` means
     /// the image cannot be decoded (the marker in the text still shows).
     pub fn protocol(&mut self, key: &str, data_url: &str) -> Option<&mut StatefulProtocol> {
+        self.protocol_for_clip(key, data_url, false)
+    }
+
+    /// Protocol escape sequences cannot be cropped by copying buffer cells.
+    /// Use a separate half-block state when only part of an image is visible.
+    pub fn protocol_for_clip(
+        &mut self,
+        key: &str,
+        data_url: &str,
+        clipped: bool,
+    ) -> Option<&mut StatefulProtocol> {
+        let halfblocks = clipped && self.picker.protocol_type() != ProtocolType::Halfblocks;
+        let cache_key = if halfblocks {
+            format!("{key}\0clipped")
+        } else {
+            key.to_owned()
+        };
+        let key = cache_key.as_str();
         let mut hasher = DefaultHasher::new();
         data_url.hash(&mut hasher);
         let hash = hasher.finish();
@@ -153,7 +171,13 @@ impl Viewer {
             return None;
         };
         self.failed.remove(key);
-        let protocol = self.picker.new_resize_protocol(image);
+        let protocol = if halfblocks {
+            let mut picker = Picker::from_fontsize(self.picker.font_size());
+            picker.set_protocol_type(ProtocolType::Halfblocks);
+            picker.new_resize_protocol(image)
+        } else {
+            self.picker.new_resize_protocol(image)
+        };
         self.states.insert(
             key.to_owned(),
             Cached {

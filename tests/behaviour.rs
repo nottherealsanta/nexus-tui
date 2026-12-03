@@ -1631,19 +1631,23 @@ fn dictation_shortcuts_check_status_before_starting_capture() {
 }
 
 #[test]
-fn enter_stops_and_sends_escape_stops_and_keeps_and_typing_stops() {
-    let mut sent = app();
-    sent.composer().set_text("typed already");
-    let generation = sent.ui.dictation.begin(SESSION.to_owned());
-    sent.ui.dictation.phase = Phase::Recording;
-    sent.effects.clear();
-    press(&mut sent, &["enter"]);
-    assert_eq!(sent.ui.dictation.phase, Phase::Stopping);
-    assert!(sent.ui.dictation.send_after);
-    assert!(sent
+fn enter_and_escape_stop_and_keep_without_sending() {
+    let mut kept_enter = app();
+    kept_enter.composer().set_text("typed already");
+    let generation = kept_enter.ui.dictation.begin(SESSION.to_owned());
+    kept_enter.ui.dictation.phase = Phase::Recording;
+    kept_enter.effects.clear();
+    press(&mut kept_enter, &["enter"]);
+    assert_eq!(kept_enter.ui.dictation.phase, Phase::Stopping);
+    assert!(!kept_enter.ui.dictation.send_after);
+    assert!(kept_enter
         .effects
         .contains(&Effect::Dictation(CaptureCommand::Stop { generation })));
-    assert_eq!(sent.composer_ref().text(), "typed already");
+    assert!(!kept_enter
+        .effects
+        .iter()
+        .any(|e| matches!(e, Effect::Api(ApiCall::Prompt { .. }))));
+    assert_eq!(kept_enter.composer_ref().text(), "typed already");
 
     let mut kept = app();
     kept.composer().set_text("keep this draft");
@@ -1652,21 +1656,328 @@ fn enter_stops_and_sends_escape_stops_and_keeps_and_typing_stops() {
     press(&mut kept, &["esc"]);
     assert_eq!(kept.ui.dictation.phase, Phase::Stopping);
     assert!(!kept.ui.dictation.send_after);
-    // Escape again, while transcribing, discards.
+    // Repeating the stop key cannot discard speech while the fallback finalizes.
     let generation = kept.ui.dictation.generation;
     kept.effects.clear();
     press(&mut kept, &["esc"]);
-    assert_eq!(kept.ui.dictation.phase, Phase::Idle);
-    assert!(kept
+    assert_eq!(kept.ui.dictation.phase, Phase::Stopping);
+    assert!(!kept
         .effects
         .contains(&Effect::Dictation(CaptureCommand::Cancel { generation })));
+}
 
-    let mut typing = app();
-    typing.ui.dictation.begin(SESSION.to_owned());
-    typing.ui.dictation.phase = Phase::Recording;
-    press(&mut typing, &["x"]);
-    assert_eq!(typing.ui.dictation.phase, Phase::Stopping);
-    assert_eq!(typing.composer_ref().text(), "x", "the key still applies");
+#[test]
+fn send_control_finishes_dictation_before_sending_the_final_words() {
+    use nexus_tui::dictation::CaptureEvent;
+    let scenario: serde_json::Value = serde_json::from_str(include_str!(
+        "../../interface/scenarios/voice-transcript.json"
+    ))
+    .unwrap();
+    let voice = &scenario["sendWhileRecording"];
+    let mut a = app();
+    let generation = a.ui.dictation.begin(SESSION.to_owned());
+    a.ui.dictation.phase = Phase::Recording;
+    a.ui.dictation.preview = voice["preview"].as_str().unwrap().into();
+    let (buf, rows) = draw(&mut a, 120, 36);
+    let first = rows.iter().position(|row| row.contains("First line")).unwrap();
+    assert!(rows[first + 2].contains("Second line"));
+    assert!(rows[first + 3].contains("Third line"));
+    let (y, row) = rows
+        .iter()
+        .enumerate()
+        .find(|(_, row)| row.contains("[Send]"))
+        .unwrap();
+    assert!(row.contains("[Stop]"));
+    if let Ok(path) = std::env::var("NEXUS_DICTATION_SEND_SCREENSHOT") {
+        let (fg, bg) = nexus_tui::svg::page_colors(false);
+        std::fs::write(path, nexus_tui::svg::to_svg(&buf, fg, bg)).unwrap();
+    }
+    let x = unicode_width::UnicodeWidthStr::width(&row[..row.find("[Send]").unwrap()]);
+    a.effects.clear();
+    click(&mut a, x as u16, y as u16);
+    assert!(a.ui.dictation.send_after);
+    assert!(a.effects.contains(&Effect::Dictation(CaptureCommand::Stop { generation })));
+    a.apply_capture_event(CaptureEvent::Stopped {
+        generation,
+        seconds: 1.0,
+        wav: vec![],
+    });
+    assert!(!a.effects.iter().any(|e| matches!(e, Effect::Api(ApiCall::Prompt { .. }))));
+    a.apply_done(ActionDone {
+        call: ApiCall::VoiceTranscribe {
+            generation,
+            partial: false,
+            wav: vec![],
+        },
+        result: Ok(Done {
+            transcript: Some(voice["transcript"].as_str().unwrap().into()),
+            ..Done::default()
+        }),
+    });
+    assert!(a.effects.iter().any(|e| matches!(e, Effect::Api(ApiCall::Prompt { text, .. })
+        if text == voice["message"].as_str().unwrap())));
+}
+
+#[test]
+fn typing_takes_over_from_live_dictation_and_ignores_late_results() {
+    let scenario: serde_json::Value = serde_json::from_str(include_str!(
+        "../../interface/scenarios/voice-transcript.json"
+    ))
+    .unwrap();
+    let takeover = &scenario["takeover"];
+    let mut a = app();
+    a.composer().set_text(takeover["draft"].as_str().unwrap());
+    let generation = a.ui.dictation.begin(SESSION.to_owned());
+    a.ui.dictation.phase = Phase::Recording;
+    a.ui.dictation.anchor = a.composer_ref().text().len();
+    a.ui.dictation.preview = takeover["preview"].as_str().unwrap().into();
+    press(&mut a, &[takeover["typed"].as_str().unwrap()]);
+    assert_eq!(a.ui.dictation.phase, Phase::Idle);
+    assert!(a.ui.dictation.preview.is_empty());
+    assert!(a
+        .effects
+        .contains(&Effect::Dictation(CaptureCommand::Cancel { generation })));
+    assert_eq!(a.composer_ref().text(), takeover["result"].as_str().unwrap());
+
+    if let Ok(path) = std::env::var("NEXUS_DICTATION_TYPING_SCREENSHOT") {
+        let (buf, _) = draw(&mut a, 120, 36);
+        let (fg, bg) = nexus_tui::svg::page_colors(false);
+        std::fs::write(path, nexus_tui::svg::to_svg(&buf, fg, bg)).unwrap();
+    }
+
+    let generation = a.ui.dictation.begin(SESSION.to_owned());
+    a.ui.dictation.phase = Phase::Transcribing;
+    a.ui.dictation.anchor = a.composer_ref().text().len();
+    a.ui.dictation.preview = takeover["preview"].as_str().unwrap().into();
+    a.ui.dictation.send_after = true;
+    a.effects.clear();
+    a.handle_paste(" pasted");
+    assert_eq!(a.ui.dictation.phase, Phase::Idle);
+    for partial in [true, false] {
+        a.apply_done(ActionDone {
+            call: ApiCall::VoiceTranscribe {
+                generation,
+                partial,
+                wav: vec![],
+            },
+            result: Ok(Done {
+                transcript: Some("late speech".into()),
+                ..Done::default()
+            }),
+        });
+    }
+    assert_eq!(
+        a.composer_ref().text(),
+        format!(
+            "{} {} pasted",
+            takeover["result"].as_str().unwrap(),
+            takeover["preview"].as_str().unwrap()
+        )
+    );
+    assert!(a.ui.dictation.preview.is_empty());
+    assert!(!a
+        .effects
+        .iter()
+        .any(|e| matches!(e, Effect::Api(ApiCall::Prompt { .. }))));
+}
+
+#[test]
+fn non_editing_key_and_enter_variants_stop_dictation_and_keep_draft() {
+    use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+    use nexus_tui::dictation::CaptureEvent;
+
+    let scenario: serde_json::Value = serde_json::from_str(include_str!(
+        "../../interface/scenarios/voice-transcript.json"
+    ))
+    .unwrap();
+    let key_stop = &scenario["keyStop"];
+
+    // 1. End key while preview exists: stops immediately, keeps preview as editable draft, no prompt.
+    let mut a = app();
+    a.composer().set_text(key_stop["draft"].as_str().unwrap());
+    let generation = a.ui.dictation.begin(SESSION.to_owned());
+    a.ui.dictation.phase = Phase::Recording;
+    a.ui.dictation.anchor = a.composer_ref().text().len();
+    a.ui.dictation.preview = key_stop["preview"].as_str().unwrap().into();
+    a.effects.clear();
+    press(&mut a, &[key_stop["key"].as_str().unwrap()]);
+    assert_eq!(a.ui.dictation.phase, Phase::Idle);
+    assert!(a.ui.dictation.preview.is_empty());
+    assert!(a
+        .effects
+        .contains(&Effect::Dictation(CaptureCommand::Cancel { generation })));
+    assert!(!a
+        .effects
+        .iter()
+        .any(|e| matches!(e, Effect::Api(ApiCall::Prompt { .. }))));
+    assert_eq!(a.composer_ref().text(), key_stop["result"].as_str().unwrap());
+    if let Ok(path) = std::env::var("NEXUS_DICTATION_KEY_STOP_SCREENSHOT") {
+        let (buf, _) = draw(&mut a, 120, 36);
+        let (fg, bg) = nexus_tui::svg::page_colors(false);
+        std::fs::write(path, nexus_tui::svg::to_svg(&buf, fg, bg)).unwrap();
+    }
+
+    // 2. Enter (and its repeat) while preview exists: stops and keeps, never submits, and repeat while idle does not send.
+    for variant in [
+        KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
+        KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT),
+        KeyEvent::new(KeyCode::Enter, KeyModifiers::CONTROL),
+        KeyEvent::new(KeyCode::Enter, KeyModifiers::SHIFT),
+    ] {
+        let mut b = app();
+        b.composer().set_text(key_stop["draft"].as_str().unwrap());
+        let gen = b.ui.dictation.begin(SESSION.to_owned());
+        b.ui.dictation.phase = Phase::Recording;
+        b.ui.dictation.anchor = b.composer_ref().text().len();
+        b.ui.dictation.preview = key_stop["preview"].as_str().unwrap().into();
+        b.effects.clear();
+        b.handle_key(variant);
+        assert_eq!(b.ui.dictation.phase, Phase::Idle);
+        assert!(!b.ui.dictation.send_after);
+        assert!(b
+            .effects
+            .contains(&Effect::Dictation(CaptureCommand::Cancel { generation: gen })));
+        assert!(!b
+            .effects
+            .iter()
+            .any(|e| matches!(e, Effect::Api(ApiCall::Prompt { .. }))));
+        assert_eq!(b.composer_ref().text(), key_stop["result"].as_str().unwrap());
+        let mut repeat = variant;
+        repeat.kind = KeyEventKind::Repeat;
+        b.handle_key(repeat);
+        assert!(!b
+            .effects
+            .iter()
+            .any(|e| matches!(e, Effect::Api(ApiCall::Prompt { .. }))));
+    }
+
+    // 3. Before any preview arrives: non-editing key (End) and Enter stop normally so final transcript arrives, without sending.
+    for key in ["end", "enter"] {
+        let mut c = app();
+        c.composer().set_text(key_stop["draft"].as_str().unwrap());
+        let gen = c.ui.dictation.begin(SESSION.to_owned());
+        c.ui.dictation.phase = Phase::Recording;
+        c.ui.dictation.anchor = c.composer_ref().text().len();
+        c.effects.clear();
+        press(&mut c, &[key]);
+        assert_eq!(c.ui.dictation.phase, Phase::Stopping);
+        assert!(!c.ui.dictation.send_after);
+        assert!(c
+            .effects
+            .contains(&Effect::Dictation(CaptureCommand::Stop { generation: gen })));
+        assert!(!c
+            .effects
+            .iter()
+            .any(|e| matches!(e, Effect::Api(ApiCall::Prompt { .. }))));
+
+        c.apply_capture_event(CaptureEvent::Stopped {
+            generation: gen,
+            seconds: 1.0,
+            wav: vec![],
+        });
+        c.apply_done(ActionDone {
+            call: ApiCall::VoiceTranscribe {
+                generation: gen,
+                partial: false,
+                wav: vec![],
+            },
+            result: Ok(Done {
+                transcript: Some(key_stop["preview"].as_str().unwrap().into()),
+                ..Done::default()
+            }),
+        });
+        assert_eq!(c.ui.dictation.phase, Phase::Idle);
+        assert_eq!(c.composer_ref().text(), key_stop["result"].as_str().unwrap());
+        assert!(!c
+            .effects
+            .iter()
+            .any(|e| matches!(e, Effect::Api(ApiCall::Prompt { .. }))));
+    }
+
+    // 4. Tab while session is busy stops and keeps without queueing.
+    let mut busy = app();
+    if let Some(s) = busy.state.model.sessions.get_mut(SESSION) {
+        s.status = Some("running".into());
+    }
+    busy.composer().set_text(key_stop["draft"].as_str().unwrap());
+    let gen = busy.ui.dictation.begin(SESSION.to_owned());
+    busy.ui.dictation.phase = Phase::Recording;
+    busy.ui.dictation.anchor = busy.composer_ref().text().len();
+    busy.ui.dictation.preview = key_stop["preview"].as_str().unwrap().into();
+    busy.effects.clear();
+    press(&mut busy, &["tab"]);
+    assert_eq!(busy.ui.dictation.phase, Phase::Idle);
+    assert!(busy
+        .effects
+        .contains(&Effect::Dictation(CaptureCommand::Cancel { generation: gen })));
+    assert!(!busy
+        .effects
+        .iter()
+        .any(|e| matches!(e, Effect::Api(ApiCall::Prompt { .. }))));
+    assert_eq!(busy.composer_ref().text(), key_stop["result"].as_str().unwrap());
+
+    // 5. Key movement while finalizing (Stopping/Transcribing) does not cancel finalization.
+    let mut fin = app();
+    fin.composer().set_text(key_stop["draft"].as_str().unwrap());
+    let gen = fin.ui.dictation.begin(SESSION.to_owned());
+    fin.ui.dictation.phase = Phase::Transcribing;
+    fin.ui.dictation.anchor = fin.composer_ref().text().len();
+    fin.effects.clear();
+    press(&mut fin, &["end"]);
+    assert_eq!(fin.ui.dictation.phase, Phase::Transcribing);
+    assert!(!fin
+        .effects
+        .contains(&Effect::Dictation(CaptureCommand::Cancel { generation: gen })));
+
+    // 6. Printable key before any preview arrives stops gracefully (instead of cancelling),
+    // and further edits while finalizing preserve the final transcript and both typed keys.
+    let mut early = app();
+    early.composer().set_text(key_stop["draft"].as_str().unwrap());
+    let gen = early.ui.dictation.begin(SESSION.to_owned());
+    early.ui.dictation.phase = Phase::Recording;
+    early.ui.dictation.anchor = early.composer_ref().text().len();
+    early.effects.clear();
+    press(&mut early, &["x"]);
+    assert_eq!(early.ui.dictation.phase, Phase::Stopping);
+    assert!(!early.ui.dictation.send_after);
+    assert!(early
+        .effects
+        .contains(&Effect::Dictation(CaptureCommand::Stop { generation: gen })));
+    assert!(!early
+        .effects
+        .iter()
+        .any(|e| matches!(e, Effect::Dictation(CaptureCommand::Cancel { .. }))));
+    press(&mut early, &["y"]);
+    assert_eq!(early.ui.dictation.phase, Phase::Stopping);
+    press(&mut early, &["enter", "esc"]);
+    assert_eq!(early.ui.dictation.phase, Phase::Stopping);
+    assert!(!early.ui.dictation.send_after);
+    early.apply_capture_event(CaptureEvent::Stopped {
+        generation: gen,
+        seconds: 1.0,
+        wav: vec![],
+    });
+    assert_eq!(early.ui.dictation.phase, Phase::Transcribing);
+    early.apply_done(ActionDone {
+        call: ApiCall::VoiceTranscribe {
+            generation: gen,
+            partial: false,
+            wav: vec![],
+        },
+        result: Ok(Done {
+            transcript: Some(key_stop["preview"].as_str().unwrap().into()),
+            ..Done::default()
+        }),
+    });
+    assert_eq!(early.ui.dictation.phase, Phase::Idle);
+    assert_eq!(
+        early.composer_ref().text(),
+        format!("{} xy", key_stop["result"].as_str().unwrap())
+    );
+    assert!(!early
+        .effects
+        .iter()
+        .any(|e| matches!(e, Effect::Api(ApiCall::Prompt { .. }))));
 }
 
 #[test]
@@ -2753,21 +3064,40 @@ fn old_nexus_shortcuts_open_available_actions() {
 }
 
 #[test]
-fn pasted_images_get_distinct_markers_and_removal_clears_the_last() {
+fn backspace_removes_only_the_pasted_image_before_the_caret() {
+    let scenario: serde_json::Value =
+        serde_json::from_str(include_str!("../../interface/scenarios/image-backspace.json")).unwrap();
+    let before = scenario["before"].as_str().unwrap();
+    let between = scenario["between"].as_str().unwrap();
+    let after = scenario["after"].as_str().unwrap();
+    let first = scenario["first"].as_str().unwrap();
+    let second = scenario["second"].as_str().unwrap();
     let mut a = app();
     let image = nexus_tui::images::Image::from_png(
         "clipboard.png".into(),
         include_bytes!("../fixtures/clipboard.png"),
     )
     .unwrap();
+    a.composer().insert_str(before);
     a.apply_image_paste(SESSION.into(), Ok(Some(image.clone())));
-    a.composer().insert_str(" compare with ");
+    a.composer().insert_str(between);
     a.apply_image_paste(SESSION.into(), Ok(Some(image)));
-    assert_eq!(a.composer_ref().text(), "[Image A] compare with [Image B]");
+    a.composer().insert_str(after);
+    assert_eq!(
+        a.composer_ref().text(),
+        format!("{before}{first}{between}{second}{after}")
+    );
     assert_eq!(a.composer_ref().images[1].name, "Image B");
+    for _ in after.chars() {
+        press(&mut a, &["left"]);
+    }
     press(&mut a, &["backspace"]);
-    assert_eq!(a.composer_ref().text(), "[Image A] compare with ");
+    assert_eq!(
+        a.composer_ref().text(),
+        format!("{before}{first}{between}{after}")
+    );
     assert_eq!(a.composer_ref().images.len(), 1);
+    assert_eq!(a.composer_ref().images[0].name, "Image A");
 }
 
 #[test]
@@ -3202,6 +3532,43 @@ fn core_answers_the_starting_context_of_the_current_draft_only() {
         a.draft_context().is_none(),
         "an answer for a draft with a different context is not shown"
     );
+}
+
+#[test]
+fn fresh_draft_uses_the_model_core_resolved_for_the_agent() {
+    let mut a = App::new(
+        nexus_tui::state::AppState::new(),
+        nexus_tui::theme::Theme::new(opts(Mode::Dark, Tier::TrueColor)),
+        (120, 36),
+    );
+    a.state.apply(SyncMsg::Snapshot {
+        snapshot: Box::new(common::snapshot()),
+        cause: nexus_tui::sync::ResyncCause::Initial,
+    });
+    a.state
+        .apply(SyncMsg::Connection(nexus_tui::state::ConnectionState::Live));
+    let scenario: serde_json::Value =
+        serde_json::from_str(include_str!("../../interface/scenarios/model-memory.json")).unwrap();
+    a.state.agents = vec![serde_json::json!({
+        "name": "build", "model": scenario["configured"]["ref"]
+    })];
+    a.state.last_model = scenario["global"]["ref"].as_str().unwrap().into();
+    let request = a.draft_request().expect("a new-session draft");
+    a.tick(std::time::Instant::now());
+    a.apply_sync(SyncMsg::DraftContext {
+        request: request.clone(),
+        data: Ok(serde_json::json!({"model": scenario["remembered"]["ref"], "agent": "build"})),
+    });
+    assert_eq!(
+        a.effective_model(None),
+        scenario["remembered"]["ref"].as_str().unwrap()
+    );
+    a.run_command("session.new");
+    a.effects.clear();
+    a.tick(std::time::Instant::now());
+    assert!(a.effects.iter().any(|effect| matches!(effect,
+        Effect::Sync(nexus_tui::sync::Command::DraftContext(body)) if body == &request
+    )));
 }
 
 #[test]

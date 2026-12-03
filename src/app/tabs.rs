@@ -1255,8 +1255,7 @@ impl App {
             .map(|t| t.id.clone());
         match next {
             Some(next) => self.open_session_live(&next),
-            // The new-session screen has its own tab, as it had in the header.
-            None => self.show_new_session(),
+            None => self.show_new_session_live(),
         }
     }
 

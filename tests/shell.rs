@@ -6259,14 +6259,14 @@ fn a_file_fills_its_group_below_the_strip() {
 
 #[test]
 fn the_markdown_preview_draws_mermaid_diagrams() {
-    let content = "# Plan\n\n```mermaid\ngraph TD\n  A[Org] --> B[Team]\n```\n\nAfter.\n";
+    let content = "# Plan\n\n```mermaid\ngraph LR\n  subgraph Org\n    A[Lead] --> B[Team]\n  end\n```\n\nAfter.\n";
     let mut app = open_named_file_view("plan.md", content);
     press(&mut app, &["ctrl+shift+p"]);
     assert!(app.file_preview());
     let document = app.file_preview_rows(100);
     assert_eq!(document.images.len(), 1, "the diagram is an image");
     let all = joined(&draw(&mut app, 120, 36).1);
-    assert!(!all.contains("graph TD"), "not the source: {all}");
+    assert!(!all.contains("graph LR"), "not the source: {all}");
     assert!(all.contains("After."), "{all}");
 }
 
@@ -7186,7 +7186,7 @@ fn sidebar_sessions_are_flat_recent_and_label_every_worktree() {
     let mut app = with_turn(opts(Mode::Dark, Tier::TrueColor), (120, 36));
     let template = app.state.model.sessions[SESSION].clone();
     app.state.model.sessions.clear();
-    for (id, dir, updated, archived, parent) in [
+    for (id, dir, last_user_message_at, archived, parent) in [
         ("a1", "/work/demo-a", 10.0, false, None),
         ("b1", "/work/demo-b", 9.0, false, None),
         ("main", "/work/demo", 8.0, false, None),
@@ -7200,7 +7200,7 @@ fn sidebar_sessions_are_flat_recent_and_label_every_worktree() {
         s.id = id.into();
         s.title = format!("Title {id}");
         s.directory = dir.into();
-        s.updated = updated;
+        s.last_user_message_at = Some(last_user_message_at);
         s.archived = archived;
         s.parent_id = parent.map(str::to_owned);
         app.state.model.sessions.insert(s.id.clone(), s);

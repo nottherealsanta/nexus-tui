@@ -717,6 +717,10 @@ impl Model {
                             .and_then(|o| o.status.clone())
                             .or_else(|| Some("idle".into()));
                     }
+                    // A metadata update may have been serialized before the latest message.
+                    if let Some(at) = old.and_then(|o| o.last_user_message_at) {
+                        s.last_user_message_at = Some(at.max(s.last_user_message_at.unwrap_or(at)));
+                    }
                     self.sessions.insert(s.id.clone(), s);
                 }
             }
@@ -794,6 +798,13 @@ impl Model {
                 if m.role == "assistant" {
                     self.streaming.remove(&sid);
                     self.partials.remove(&sid);
+                }
+                if m.role == "user" && m.notices.is_empty() {
+                    if let (Some(s), Some(at)) =
+                        (self.sessions.get_mut(&sid), e.data["created"].as_f64())
+                    {
+                        s.last_user_message_at = Some(at.max(s.last_user_message_at.unwrap_or(at)));
+                    }
                 }
                 if let Some(view) = self.view_mut(&sid) {
                     if !view.messages.iter().any(|x| x.id == m.id) {
