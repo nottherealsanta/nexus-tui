@@ -796,6 +796,8 @@ pub struct CompletionState {
     pub index: usize,
     /// The token last seen at the cursor; a different one resets `index`.
     token: String,
+    /// The inline list's argument last seen; a different one resets `index`.
+    inline_token: String,
     /// Esc hid the popup for exactly this token.
     hidden: Option<String>,
     /// Project and session the cache and pool belong to.
@@ -807,6 +809,94 @@ pub struct CompletionState {
     /// Prefixes and the pool already asked for in this scope.
     asked: Vec<String>,
     pool_asked: bool,
+}
+
+/// Which catalog the inline list chooses from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InlineKind {
+    Model,
+    Agent,
+    Effort,
+}
+
+impl InlineKind {
+    pub fn title(self) -> &'static str {
+        match self {
+            InlineKind::Model => "Change model",
+            InlineKind::Agent => "Change agent",
+            InlineKind::Effort => "Reasoning effort",
+        }
+    }
+}
+
+/// An inline list opened by its command: typing edits `query`, never the draft.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InlineOwn {
+    pub kind: InlineKind,
+    pub query: String,
+    /// The draft the list was opened over; another draft or session closes it.
+    pub draft_key: String,
+}
+
+/// One row of the inline list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InlineRow {
+    pub choice: PaletteKind,
+    pub label: String,
+    pub hint: String,
+    /// Secondary lines shown under the list while the row is selected.
+    pub detail: Vec<String>,
+    pub favorite: bool,
+}
+
+/// The inline list as drawn: header, filtered rows, and the mode that decides what accepting removes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InlineList {
+    pub kind: InlineKind,
+    pub argument: bool,
+    pub query: String,
+    pub rows: Vec<InlineRow>,
+}
+
+/// `/model <filter>`, `/agent <filter>`, `/effort <filter>`: the list follows the argument.
+pub fn inline_argument(text: &str) -> Option<(InlineKind, String)> {
+    if text.contains('\n') {
+        return None;
+    }
+    let rest = text.strip_prefix('/')?;
+    let (name, query) = rest.split_once([' ', '\t'])?;
+    let kind = match name {
+        "model" => InlineKind::Model,
+        "agent" => InlineKind::Agent,
+        "effort" => InlineKind::Effort,
+        _ => return None,
+    };
+    Some((kind, query.trim_start_matches([' ', '\t']).to_owned()))
+}
+
+/// Ordered fuzzy match: the query's characters appear in order (an empty query matches all).
+fn inline_matches(query: &str, text: &str) -> bool {
+    let query = query.trim().to_lowercase();
+    let mut chars = query.chars().peekable();
+    for c in text.to_lowercase().chars() {
+        if chars.peek() == Some(&c) {
+            chars.next();
+        }
+    }
+    chars.peek().is_none()
+}
+
+/// `400000` as `400,000`.
+fn grouped(n: u64) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
 }
 
 /// Replies kept per scope.
@@ -929,6 +1019,11 @@ pub struct Ui {
     /// Debug timing marks per session (`NEXUS_TUI_TIMING`).
     pub timing: HashMap<String, Vec<(String, Instant)>>,
     pub completion: CompletionState,
+    /// The composer's inline agent/model/effort list opened by its command (`own`); the
+    /// `/model <filter>` form follows the draft and keeps no state but `inline_hidden`.
+    pub inline_own: Option<InlineOwn>,
+    /// Esc hid the argument list for exactly this draft text.
+    pub inline_hidden: Option<String>,
     pub focus: Focus,
     pub left_open: bool,
     pub last_project_session: HashMap<String, String>,
@@ -1573,6 +1668,8 @@ impl App {
                 turn_rail: true,
                 turn_rail_scrub: false,
                 completion: CompletionState::default(),
+                inline_own: None,
+                inline_hidden: None,
                 drafts: HashMap::new(),
                 image_pasting: HashSet::new(),
                 learn_source: None,
@@ -5368,6 +5465,49 @@ impl App {
         }
     }
 
+    /// Apply a model, agent or effort choice: the same writes whichever list it came from.
+    fn apply_choice(&mut self, choice: PaletteKind) {
+        match choice {
+            PaletteKind::Model {
+                reference: model, ..
+            } => {
+                if let Some(s) = self.viewed() {
+                    let (session, revision) = (s.id.clone(), s.revision);
+                    if self.writable() {
+                        self.api(ApiCall::SwitchCost {
+                            session,
+                            model: Some(model),
+                            agent: None,
+                            revision,
+                        });
+                    } else {
+                        self.toast(Level::Warning, READ_ONLY);
+                    }
+                } else {
+                    self.ui.draft.model = Some(model);
+                }
+            }
+            PaletteKind::Agent(agent) => self.apply_agent(agent),
+            PaletteKind::Effort(effort) => {
+                if let Some(s) = self.viewed() {
+                    let (session, revision) = (s.id.clone(), s.revision);
+                    if self.writable() {
+                        self.api(ApiCall::SetEffort {
+                            session,
+                            effort,
+                            revision,
+                        });
+                    } else {
+                        self.toast(Level::Warning, READ_ONLY);
+                    }
+                } else {
+                    self.ui.draft.effort = Some(effort);
+                }
+            }
+            _ => {}
+        }
+    }
+
     fn favorite_models(&self) -> Vec<String> {
         self.state.config.as_ref().map_or_else(Vec::new, |c| {
             c["values"]["ui"]["favorite_models"]
@@ -5392,11 +5532,14 @@ impl App {
         }) else {
             return;
         };
-        let Some(PaletteKind::Model { reference: r, .. }) =
+        if let Some(PaletteKind::Model { reference: r, .. }) =
             self.palette_items().get(sel).map(|i| i.kind.clone())
-        else {
-            return;
-        };
+        {
+            self.toggle_favorite_ref(r);
+        }
+    }
+
+    fn toggle_favorite_ref(&mut self, r: String) {
         let Some(revision) = self
             .state
             .config
@@ -5500,26 +5643,8 @@ impl App {
                     self.patch_agent_refs(&agent, fallback, refs);
                 }
             }
-            PaletteKind::Model {
-                reference: model, ..
-            } => {
-                if let Some(s) = self.viewed() {
-                    let (session, revision) = (s.id.clone(), s.revision);
-                    if self.writable() {
-                        self.api(ApiCall::SwitchCost {
-                            session,
-                            model: Some(model),
-                            agent: None,
-                            revision,
-                        });
-                    } else {
-                        self.toast(Level::Warning, READ_ONLY);
-                    }
-                } else {
-                    self.ui.draft.model = Some(model);
-                }
-            }
-            PaletteKind::Agent(agent) => self.apply_agent(agent),
+            choice @ PaletteKind::Model { .. } => self.apply_choice(choice),
+            choice @ PaletteKind::Agent(_) => self.apply_choice(choice),
             PaletteKind::Block(i) => self.select_block(i),
             PaletteKind::History(text) => {
                 if self.question_pending() {
@@ -5558,22 +5683,7 @@ impl App {
                     }
                 }
             }
-            PaletteKind::Effort(effort) => {
-                if let Some(s) = self.viewed() {
-                    let (session, revision) = (s.id.clone(), s.revision);
-                    if self.writable() {
-                        self.api(ApiCall::SetEffort {
-                            session,
-                            effort,
-                            revision,
-                        });
-                    } else {
-                        self.toast(Level::Warning, READ_ONLY);
-                    }
-                } else {
-                    self.ui.draft.effort = Some(effort);
-                }
-            }
+            choice @ PaletteKind::Effort(_) => self.apply_choice(choice),
             PaletteKind::AgentEffort {
                 agent,
                 model,
@@ -5639,6 +5749,7 @@ impl App {
             || self.ui.dialog.is_some()
             || self.ui.edit.is_some()
             || self.completion_rows().is_some()
+            || self.inline_list().is_some()
         {
             return;
         }
@@ -5774,14 +5885,6 @@ impl App {
             .filter_map(|m| m["ref"].as_str())
             .find(|r| r.rsplit('/').next() == Some(used.as_str()))
             .map_or(String::new(), str::to_owned)
-    }
-
-    /// Open a picker and ask the supervisor for fresh catalog data.
-    fn open_picker(&mut self, mode: PaletteMode) {
-        let project = self.current_project();
-        self.effects
-            .push(Effect::Sync(SyncCommand::Catalog(project)));
-        self.open_palette(mode);
     }
 
     // ---- actions ----------------------------------------------------------------------
@@ -7999,9 +8102,9 @@ impl App {
                 self.ui.settings_page = None;
                 self.ui.settings_page_row = 0;
             }
-            "model.change" => self.open_picker(PaletteMode::Models),
-            "model.effort" => self.open_picker(PaletteMode::Efforts),
-            "agent.change" => self.open_picker(PaletteMode::Agents),
+            "model.change" => self.open_inline(InlineKind::Model),
+            "model.effort" => self.open_inline(InlineKind::Effort),
+            "agent.change" => self.open_inline(InlineKind::Agent),
             "agent.cycle" => self.cycle_agent(),
             "session.rename" => {
                 if let Some(s) = self.viewed() {
@@ -9709,7 +9812,7 @@ impl App {
             && self.effective_model(None).is_empty()
         {
             self.ui.model_prompted = true;
-            self.open_palette(PaletteMode::Models);
+            self.open_inline(InlineKind::Model);
         }
         if self.state.events_applied > applied_before {
             if finished_root
@@ -12460,7 +12563,7 @@ impl App {
             return;
         }
         // The popup owns Esc, Tab, Enter and the arrows while it is visible.
-        if self.completion_key(&name) {
+        if self.inline_key(&ev, &name) || self.completion_key(&name) {
             return;
         }
         if self.ui.focus == Focus::Composer
@@ -13398,14 +13501,16 @@ impl App {
         if !self.term("has_project").unwrap_or(false) {
             return;
         }
-        self.open_picker(PaletteMode::Efforts);
-        let items = self.palette_items();
-        if !items.is_empty() {
-            let current = items
+        self.effects
+            .push(Effect::Sync(SyncCommand::Catalog(self.current_project())));
+        let rows = self.inline_rows(InlineKind::Effort, "");
+        if !rows.is_empty() {
+            let now = self.current_effort();
+            let current = rows
                 .iter()
-                .position(|item| item.category == "current")
-                .unwrap_or(items.len() - 1);
-            self.palette_activate(Some((current + 1) % items.len()));
+                .position(|row| matches!(&row.choice, PaletteKind::Effort(e) if *e == now))
+                .unwrap_or(rows.len() - 1);
+            self.apply_choice(rows[(current + 1) % rows.len()].choice.clone());
         }
     }
 
@@ -18032,7 +18137,11 @@ impl App {
         match t {
             Target::CompletionRow(i) => {
                 self.ui.completion.index = i;
-                self.completion_accept();
+                if self.inline_list().is_some() {
+                    self.inline_accept();
+                } else {
+                    self.completion_accept();
+                }
             }
             Target::Swallow => {}
             Target::Onboarding(t) => self.onboarding_click(t),
@@ -18582,6 +18691,9 @@ impl App {
     }
 
     pub fn handle_paste(&mut self, text: &str) {
+        if self.ui.inline_own.is_some() && self.inline_list().is_some() {
+            return;
+        }
         if self.terminal_live()
             && self.terminal_focused
             && self.ui.overlay.is_none()
@@ -18683,6 +18795,9 @@ impl App {
     /// The rows of the visible popup, at most ten. `None` when it is hidden.
     pub fn completion_rows(&self) -> Option<Vec<CompletionRow>> {
         let token = self.completion_token()?;
+        if self.inline_list().is_some() {
+            return None;
+        }
         if self.ui.completion.hidden.as_deref() == Some(token.as_str()) {
             return None;
         }
@@ -18757,6 +18872,18 @@ impl App {
     /// After every edit or move: reset the highlight for a new token, drop a
     /// stale hide, and ask Core for the `@` token's candidates once.
     fn completion_sync(&mut self) {
+        if self.ui.inline_own.is_some() && self.inline_list().is_none() {
+            self.ui.inline_own = None;
+        }
+        let argument = inline_argument(&self.composer_ref().text());
+        if argument.is_some() && self.inline_list().is_some() {
+            // The argument list's rows are derived from the draft: a new filter starts at the first row.
+            let key = format!("{argument:?}");
+            if self.ui.completion.inline_token != key {
+                self.ui.completion.inline_token = key;
+                self.ui.completion.index = 0;
+            }
+        }
         let token = self.completion_token();
         let state = &mut self.ui.completion;
         let current = token.clone().unwrap_or_default();
@@ -18889,6 +19016,270 @@ impl App {
         self.composer().replace_before_cursor(&token, &text);
         self.ui.focus = Focus::Composer;
     }
+}
+
+// ---- inline agent / model / effort list ---------------------------------------------
+
+impl App {
+    /// The composer can show the list: a session or draft is in front and nothing else owns the keys.
+    fn inline_available(&self) -> bool {
+        self.ui.focus == Focus::Composer
+            && self.ui.overlay.is_none()
+            && self.ui.dialog.is_none()
+            && self.ui.edit.is_none()
+            && self.ui.view != View::Settings
+            && self.ui.view != View::Onboarding
+            && self.blocking().is_none()
+            && self.ask_current().is_none()
+    }
+
+    /// The list drawn above the composer, if one is open: opened by its command (`own`, typing edits
+    /// its query and the draft stays) or following `/model <filter>` in the draft.
+    pub fn inline_list(&self) -> Option<InlineList> {
+        if !self.inline_available() {
+            return None;
+        }
+        if let Some(own) = &self.ui.inline_own {
+            if own.draft_key != self.draft_key() {
+                return None;
+            }
+            return Some(InlineList {
+                kind: own.kind,
+                argument: false,
+                query: own.query.clone(),
+                rows: self.inline_rows(own.kind, &own.query),
+            });
+        }
+        let text = self.composer_ref().text();
+        if self.ui.inline_hidden.as_deref() == Some(text.as_str()) {
+            return None;
+        }
+        let (kind, query) = inline_argument(&text)?;
+        Some(InlineList {
+            kind,
+            argument: true,
+            rows: self.inline_rows(kind, &query),
+            query,
+        })
+    }
+
+    fn inline_rows(&self, kind: InlineKind, query: &str) -> Vec<InlineRow> {
+        let keep = |row: &InlineRow, id: &str| {
+            inline_matches(query, &row.label)
+                || inline_matches(query, id)
+                || inline_matches(query, &row.hint)
+        };
+        match kind {
+            InlineKind::Model => {
+                let current = self.effective_model(self.viewed());
+                let favorites = self.favorite_models();
+                let child = self.viewed().is_some_and(|s| s.parent_id.is_some());
+                let (mut starred, mut rest) = (Vec::new(), Vec::new());
+                for m in &self.state.models {
+                    // External-worker models run subagents only: a root session or draft never lists them.
+                    if m["zmx"].as_bool() == Some(true) && !child {
+                        continue;
+                    }
+                    let r = m["ref"].as_str().unwrap_or_default();
+                    let label = m["name"]
+                        .as_str()
+                        .map(str::trim)
+                        .filter(|n| !n.is_empty())
+                        .unwrap_or_else(|| r.rsplit('/').next().unwrap_or(r))
+                        .to_owned();
+                    let provider = r.split('/').next().unwrap_or(r);
+                    let context = m["context"]
+                        .as_u64()
+                        .filter(|c| *c > 0)
+                        .map_or("unknown".to_owned(), |c| format!("{} tokens", grouped(c)));
+                    let efforts = m["efforts"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(Value::as_str)
+                        .collect::<Vec<_>>()
+                        .join(" / ");
+                    let favorite = favorites.iter().any(|f| f == r);
+                    let row = InlineRow {
+                        choice: PaletteKind::Model {
+                            reference: r.to_owned(),
+                            favorite,
+                        },
+                        label,
+                        hint: format!("{provider}{}", if r == current { " \u{b7} current" } else { "" }),
+                        detail: vec![
+                            r.to_owned(),
+                            format!("Context: {context}"),
+                            format!(
+                                "Efforts: {}",
+                                if efforts.is_empty() { "none listed" } else { &efforts }
+                            ),
+                        ],
+                        favorite,
+                    };
+                    if keep(&row, r) {
+                        if favorite { &mut starred } else { &mut rest }.push(row);
+                    }
+                }
+                starred.extend(rest);
+                starred
+            }
+            InlineKind::Agent => self
+                .state
+                .agents
+                .iter()
+                .filter(|a| self.agent_eligible(a))
+                .filter_map(|a| {
+                    let name = a["name"].as_str().unwrap_or("");
+                    let unset = self.unset_delegates(a);
+                    let warning = (!unset.is_empty()).then(|| {
+                        self.manifest.ui_text(
+                            "agents.delegates_unset_hint",
+                            &[("agents", &unset.join(", "))],
+                        )
+                    });
+                    let row = InlineRow {
+                        choice: PaletteKind::Agent(name.to_owned()),
+                        label: name.to_owned(),
+                        hint: [a["source"].as_str(), a["mode"].as_str(), warning.as_deref()]
+                            .into_iter()
+                            .flatten()
+                            .filter(|s| !s.is_empty())
+                            .collect::<Vec<_>>()
+                            .join(" \u{b7} "),
+                        detail: Vec::new(),
+                        favorite: false,
+                    };
+                    keep(&row, name).then_some(row)
+                })
+                .collect(),
+            InlineKind::Effort => {
+                let in_use = self.effective_model(self.viewed());
+                let mut levels = self.model_efforts(&in_use);
+                if levels.is_empty() {
+                    levels = ["low", "medium", "high"].map(str::to_owned).to_vec();
+                }
+                levels
+                    .into_iter()
+                    .map(|level| (level.clone(), level, "reasoning effort"))
+                    .chain([(String::new(), "(default)".to_owned(), "follow the agent/provider")])
+                    .filter_map(|(effort, label, hint)| {
+                        let row = InlineRow {
+                            choice: PaletteKind::Effort(effort),
+                            label: label.clone(),
+                            hint: hint.to_owned(),
+                            detail: Vec::new(),
+                            favorite: false,
+                        };
+                        keep(&row, &label).then_some(row)
+                    })
+                    .collect()
+            }
+        }
+    }
+
+    /// Open the list from its command, over the draft as it stands.
+    fn open_inline(&mut self, kind: InlineKind) {
+        let project = self.current_project();
+        self.effects
+            .push(Effect::Sync(SyncCommand::Catalog(project)));
+        self.ui.inline_own = Some(InlineOwn {
+            kind,
+            query: String::new(),
+            draft_key: self.draft_key(),
+        });
+        self.ui.inline_hidden = None;
+        self.ui.completion.index = 0;
+        self.ui.focus = Focus::Composer;
+    }
+
+    /// Keys while the list is up. True when the key was taken.
+    fn inline_key(&mut self, ev: &KeyEvent, name: &str) -> bool {
+        let Some(list) = self.inline_list() else {
+            return false;
+        };
+        let last = list.rows.len().saturating_sub(1);
+        let index = self.ui.completion.index.min(last);
+        let plain = !ev
+            .modifiers
+            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::SUPER);
+        match name {
+            "up" => self.ui.completion.index = index.saturating_sub(1),
+            "down" => self.ui.completion.index = (index + 1).min(last),
+            "esc" => {
+                if list.argument {
+                    self.ui.inline_hidden = Some(self.composer_ref().text());
+                } else {
+                    self.ui.inline_own = None;
+                }
+            }
+            "tab" | "enter" => self.inline_accept(),
+            // The list owns Shift+Tab too: it must not cycle the agent behind it.
+            "shift+tab" => {}
+            "ctrl+f" if list.kind == InlineKind::Model => {
+                if let Some(InlineChoice::Model(r)) = list.rows.get(index).map(|r| match &r.choice {
+                    PaletteKind::Model { reference, .. } => InlineChoice::Model(reference.clone()),
+                    _ => InlineChoice::Other,
+                }) {
+                    self.toggle_favorite_ref(r);
+                }
+            }
+            _ if !list.argument => {
+                // The query is the list's, not the draft's: typing, Backspace and every other key that
+                // would edit the draft are taken here.
+                match ev.code {
+                    KeyCode::Backspace if plain => {
+                        if let Some(own) = self.ui.inline_own.as_mut() {
+                            own.query.pop();
+                        }
+                        self.ui.completion.index = 0;
+                    }
+                    KeyCode::Char(c) if plain => {
+                        if let Some(own) = self.ui.inline_own.as_mut() {
+                            own.query.push(c);
+                        }
+                        self.ui.completion.index = 0;
+                    }
+                    _ if plain => {}
+                    _ if matches!(
+                        name,
+                        "ctrl+u" | "ctrl+w" | "ctrl+k" | "ctrl+d" | "ctrl+h" | "ctrl+j"
+                            | "ctrl+v" | "alt+backspace" | "alt+d" | "alt+delete"
+                    ) => {}
+                    _ => return false,
+                }
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    /// Choose the highlighted row. A `/model <filter>` list removes its command text from the draft.
+    fn inline_accept(&mut self) {
+        let Some(list) = self.inline_list() else {
+            return;
+        };
+        let Some(row) = list
+            .rows
+            .get(self.ui.completion.index.min(list.rows.len().saturating_sub(1)))
+        else {
+            return;
+        };
+        let choice = row.choice.clone();
+        if list.argument {
+            self.composer().set_text("");
+        }
+        self.ui.inline_own = None;
+        self.ui.inline_hidden = None;
+        self.ui.completion.index = 0;
+        self.ui.focus = Focus::Composer;
+        self.apply_choice(choice);
+    }
+}
+
+enum InlineChoice {
+    Model(String),
+    Other,
 }
 
 impl ActionDone {

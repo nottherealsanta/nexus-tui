@@ -433,6 +433,7 @@ fn render_frame(frame: &mut Frame, app: &mut App) {
             draw_jump(&cx, buf, regions.composer, behind, &mut hits);
         }
         if session_focused {
+            draw_inline_list(&cx, buf, &regions, &mut hits);
             draw_completion(&cx, buf, &regions, &mut hits);
         }
         if let Some(rail) = regions.rail {
@@ -7902,6 +7903,159 @@ fn draw_completion(cx: &Cx, buf: &mut Buffer, g: &Regions, hits: &mut HitMap) {
             muted,
             stop.saturating_sub(x),
         );
+    }
+    put(buf, count_x, y, &count, muted, end.saturating_sub(count_x));
+}
+
+/// The inline agent / model / effort list: the completion popup's place, look and footer, with a
+/// header (title, filter, match count) and the selected row's detail lines under the rows.
+fn draw_inline_list(cx: &Cx, buf: &mut Buffer, g: &Regions, hits: &mut HitMap) {
+    let Some(list) = cx.app.inline_list() else {
+        return;
+    };
+    let r = g.composer;
+    if r.height < 7 || r.width < 8 {
+        return;
+    }
+    let bottom = r.y + 1;
+    let room = bottom.saturating_sub(g.centre.y);
+    let total = list.rows.len();
+    let selected = cx.app.ui.completion.index.min(total.saturating_sub(1));
+    let detail: &[String] = list.rows.get(selected).map_or(&[], |row| &row.detail);
+    // Header and footer always; the detail lines go first when the room is short.
+    let detail_rows = (detail.len() as u16).min(room.saturating_sub(3));
+    let list_room = room.saturating_sub(2 + detail_rows);
+    let shown = (total.max(1).min(COMPLETION_ROWS) as u16).min(list_room);
+    if shown == 0 {
+        return;
+    }
+    let height = shown + detail_rows + 2;
+    let area = Rect::new(r.x + 2, bottom - height, r.width.saturating_sub(4), height);
+    clear(buf, area, cx.st(PRIMARY, RAISED));
+    let base = cx.st(PRIMARY, RAISED);
+    let muted = cx.st(MUTED, RAISED);
+    let end = area.right().saturating_sub(2);
+
+    // Header: title, `filter: <query>`, `N matches`.
+    let matches = format!("{total} {}", if total == 1 { "match" } else { "matches" });
+    let matches_x = end.saturating_sub(width(&matches) as u16).max(area.x + 3);
+    let mut x = put(
+        buf,
+        area.x + 3,
+        area.y,
+        list.kind.title(),
+        muted.add_modifier(Modifier::BOLD),
+        matches_x.saturating_sub(area.x + 3),
+    );
+    if !list.query.is_empty() {
+        x = put(
+            buf,
+            x + 2,
+            area.y,
+            &format!("filter: {}", list.query),
+            base,
+            matches_x.saturating_sub(x + 3),
+        );
+    }
+    let _ = x;
+    put(buf, matches_x, area.y, &matches, muted, end.saturating_sub(matches_x));
+
+    let first = (selected + 1).saturating_sub(shown as usize);
+    let first = first.min(total.saturating_sub(shown as usize));
+    let model = list.kind == crate::app::InlineKind::Model;
+    let band = cx.st(PRIMARY, SELECTED).bg.unwrap_or_default();
+    if total == 0 {
+        let note = if list.query.is_empty() {
+            "Nothing to choose from.".to_owned()
+        } else {
+            format!("Nothing matches \u{201c}{}\u{201d}.", list.query)
+        };
+        put(buf, area.x + 3, area.y + 1, &note, muted, area.width.saturating_sub(5));
+    }
+    let name_width = list
+        .rows
+        .iter()
+        .map(|row| width(&row.label))
+        .max()
+        .unwrap_or(0)
+        .min(32);
+    for (offset, (i, row)) in list
+        .rows
+        .iter()
+        .enumerate()
+        .skip(first)
+        .take(shown as usize)
+        .enumerate()
+    {
+        let y = area.y + 1 + offset as u16;
+        let line = Rect::new(area.x, y, area.width, 1);
+        let on = i == selected;
+        let style = if on {
+            base.bg(band)
+        } else {
+            base
+        };
+        clear(buf, line, style);
+        let hint_style = style.patch(cx.t.fg(MUTED));
+        let mut x = area.x + 3;
+        if model {
+            let star = if row.favorite { "\u{2605}" } else { " " };
+            x = put(buf, x, y, star, style, 1) + 1;
+        }
+        let hint_w = width(&row.hint) as u16;
+        let hint_x = end.saturating_sub(hint_w).max(x + 1);
+        let label_room = (name_width as u16).min(hint_x.saturating_sub(x + 1));
+        put(
+            buf,
+            x,
+            y,
+            &truncate(&row.label, label_room as usize, cx.ell()),
+            if on { style.add_modifier(Modifier::BOLD) } else { style },
+            label_room,
+        );
+        let hint_room = end.saturating_sub(hint_x);
+        if hint_room > 0 {
+            put(
+                buf,
+                hint_x,
+                y,
+                &truncate(&row.hint, hint_room as usize, cx.ell()),
+                hint_style,
+                hint_room,
+            );
+        }
+        hits.add(line, Target::CompletionRow(i));
+    }
+    for (n, text) in detail.iter().take(detail_rows as usize).enumerate() {
+        let y = area.y + 1 + shown + n as u16;
+        put(
+            buf,
+            area.x + 3,
+            y,
+            &truncate(text, area.width.saturating_sub(5) as usize, cx.ell()),
+            muted,
+            area.width.saturating_sub(5),
+        );
+    }
+
+    // Footer: hints left, position right.
+    let y = area.bottom() - 1;
+    let key = base.add_modifier(Modifier::BOLD);
+    let count = format!("{} of {}", if total == 0 { 0 } else { selected + 1 }, total);
+    let count_x = end.saturating_sub(width(&count) as u16).max(area.x + 3);
+    let stop = count_x.saturating_sub(1);
+    let mut hints = vec![("\u{2191}\u{2193}", "move"), ("tab/enter", "accept")];
+    if model {
+        hints.push(("ctrl+f", "favorite"));
+    }
+    hints.push(("esc", "close"));
+    let mut x = area.x + 3;
+    for (i, (k, label)) in hints.iter().enumerate() {
+        if i > 0 {
+            x = put(buf, x, y, &cx.sep(), muted, stop.saturating_sub(x));
+        }
+        x = put(buf, x, y, k, key, stop.saturating_sub(x));
+        x = put(buf, x, y, &format!(" {label}"), muted, stop.saturating_sub(x));
     }
     put(buf, count_x, y, &count, muted, end.saturating_sub(count_x));
 }

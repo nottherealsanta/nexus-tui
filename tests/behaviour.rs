@@ -97,22 +97,24 @@ fn model_agent_and_effort_pickers_use_core_catalog_data() {
         providers: vec![],
         problems: vec![],
     });
-    let items = a.palette_items();
+    assert!(a.ui.overlay.is_none(), "the agent list is inline, not a palette");
+    let items = a.inline_list().expect("the inline agent list").rows;
     assert!(items.iter().any(|i| i.label == "build"));
     assert!(items.iter().any(|i| i.label == "custom"));
     assert!(!items.iter().any(|i| i.label == "scout"));
     a.state.model.sessions.get_mut(SESSION).unwrap().parent_id = Some("parent".into());
-    let items = a.palette_items();
+    let items = a.inline_list().unwrap().rows;
     assert!(items.iter().any(|i| i.label == "build"));
     assert!(items.iter().any(|i| i.label == "scout"));
     assert!(!items.iter().any(|i| i.label == "custom"));
     assert_eq!(a.state.agents.len(), 3, "the shared catalog remains intact");
     a.execute("model.change");
-    let items = a.palette_items();
+    assert!(a.ui.overlay.is_none());
+    let items = a.inline_list().expect("the inline model list").rows;
     // the model's name on the left, its provider on the right (nexus-tui README)
     assert!(
         items.iter().any(
-            |i| matches!(&i.kind, PaletteKind::Model { reference, .. } if reference == "codex/gpt-6.1-terra")
+            |i| matches!(&i.choice, PaletteKind::Model { reference, .. } if reference == "codex/gpt-6.1-terra")
                 && i.label == "GPT"
                 && i.hint == "codex"
         ),
@@ -224,13 +226,7 @@ fn shift_tab_does_not_reach_behind_the_completion_popup_or_the_agent_picker() {
 
     a.composer().clear();
     press(&mut a, &["ctrl+g"]);
-    assert!(
-        matches!(
-            a.ui.overlay.as_ref().map(|overlay| &overlay.kind),
-            Some(OverlayKind::Palette(_))
-        ),
-        "the agent picker is open"
-    );
+    assert!(a.inline_list().is_some(), "the agent list is open");
     a.effects.clear();
     press(&mut a, &["shift+tab"]);
     assert!(
@@ -239,13 +235,7 @@ fn shift_tab_does_not_reach_behind_the_completion_popup_or_the_agent_picker() {
             .any(|e| matches!(e, Effect::Api(ApiCall::SwitchCost { .. }))),
         "the picker owns the keys while it is open"
     );
-    assert!(
-        matches!(
-            a.ui.overlay.as_ref().map(|overlay| &overlay.kind),
-            Some(OverlayKind::Palette(_))
-        ),
-        "Shift+Tab leaves the picker open"
-    );
+    assert!(a.inline_list().is_some(), "Shift+Tab leaves the list open");
 }
 
 #[test]
@@ -1117,9 +1107,12 @@ fn orchestrate_warns_while_its_delegates_have_no_model() {
         warnings,
         ["orchestrate hands work to subagents with no model set (scout), so they run on orchestrate's own model. Choose cheaper models for them below."]
     );
+    a.ui.view = View::Session;
     a.execute("agent.change");
     let hints: Vec<(String, String)> = a
-        .palette_items()
+        .inline_list()
+        .unwrap()
+        .rows
         .into_iter()
         .map(|i| (i.label, i.hint))
         .collect();
@@ -2964,10 +2957,9 @@ fn the_model_picker_opens_once_when_no_model_was_ever_chosen() {
         problems: vec![],
     };
     let models_open = |a: &App| {
-        matches!(
-            a.ui.overlay.as_ref().map(|o| &o.kind),
-            Some(OverlayKind::Palette(p)) if p.mode == nexus_tui::ui::PaletteMode::Models
-        )
+        a.ui.overlay.is_none()
+            && a.inline_list()
+                .is_some_and(|l| l.kind == nexus_tui::app::InlineKind::Model)
     };
     let mut a = app();
     a.state.model.select(None);
@@ -3129,10 +3121,7 @@ fn a_collapsed_paste_in_a_user_message_opens_in_a_modal() {
 fn old_nexus_shortcuts_open_available_actions() {
     let mut a = app();
     press(&mut a, &["ctrl+g"]);
-    assert!(matches!(
-        a.ui.overlay.as_ref().map(|o| &o.kind),
-        Some(nexus_tui::ui::OverlayKind::Palette(_))
-    ));
+    assert!(a.inline_list().is_some(), "ctrl+g opens the inline agent list");
     press(&mut a, &["esc", "ctrl+x", "s"]);
     assert_eq!(a.ui.view, View::Settings);
     press(&mut a, &["esc", "ctrl+o"]);

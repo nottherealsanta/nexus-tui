@@ -961,6 +961,27 @@ a `dir/` gets no space so completion continues inside it), Enter on a lone
 popup for that token without reaching the Esc chain. Nothing completes while a
 question, dialog or palette is open.
 
+Choosing the agent, model or reasoning effort opens no palette: the same overlay
+(same place, row look, selection fill, footer and eight-row window that follows the
+selection) shows an inline list, as in NSH. `agent.change` (`Ctrl+G`), `model.change`
+(`Ctrl+M`), `model.effort` and the composer's chips open it in `own` mode: typing and
+Backspace edit the list's query, never the draft, and Esc closes it with the draft
+untouched. Composer text `/model <filter>`, `/agent <filter>` or `/effort <filter>` shows the
+same list filtered by the argument (`argument` mode); accepting removes that command
+text from the draft, and Esc hides the list until the text changes. The header reads
+`Change model`, `Change agent` or `Reasoning effort`, then `filter: <query>` and
+`N matches`. Rows are the label with a hint at the end (models: provider, then `· current`;
+agents: source, mode and the unset-delegates warning; efforts: `reasoning effort`, and
+`(default)` follows the agent/provider); the selected model also shows its ref,
+`Context:` and `Efforts:` under the list. Models list favorites first with a `★`;
+`Ctrl+F` toggles one (models only; `ui.favorite_models`). The filter is an ordered fuzzy
+match on label, id and hint. Up/Down move, Tab or Enter accepts, Esc closes; the footer
+reads `↑↓ move · tab/enter accept · ctrl+f favorite · esc close` (the `ctrl+f` part only for
+models) with `N of M` at the right. Accepting runs the existing actions: the switch-cost check
+and confirmation, revision-aware session writes, draft writes before a session exists, agent
+eligibility (primary or subagent), external-worker models only for child sessions, and the
+catalog's effort levels. Tests: `tests/inline_pickers.rs`.
+
 In the timeline, Up/Down (or j/k) move between blocks, Enter or Space opens or
 closes the selected block (a child card opens the child), Left/Right close or
 open it, PageUp/PageDown scroll, and `[`/`]` jump between turns. F1 lists the
@@ -1045,10 +1066,9 @@ TUI can be driven by hand in a browser.
   inline content; clicking it opens the full text in a modal. A failed send
   restores the marker. Smaller pastes stay inline.
 - The top header omits the busy spinner, working label and elapsed time.
-- The model picker shows favorite stars in a dedicated column to the left of
-  aligned model names, with providers on the right;
-  `m` toggles details below the picker (they follow the selection) and is
-  reserved for that while the picker is open. Explicit model choices on root sessions
+- The inline model list shows favorite stars in a dedicated column to the left of
+  aligned model names, with providers on the right, and the selected model's ref,
+  context and efforts under the list. Explicit model choices on root sessions
   are remembered for future sessions with that agent, across projects.
 - The startup draft shows its estimated starting context under the same Context
   heading as an opened session. Expanded Context uses spaced label-and-count
