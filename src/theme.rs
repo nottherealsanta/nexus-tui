@@ -184,7 +184,16 @@ pub struct AttentionGlyph {
 #[derive(Debug, Clone, Deserialize)]
 pub struct Spinner {
     pub unicode: Vec<String>,
+    pub shell: Vec<String>,
+    pub subagent: Vec<String>,
     pub ascii: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub enum SpinnerKind {
+    Default,
+    Shell,
+    Subagent,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -584,13 +593,21 @@ impl Theme {
 
     /// Spinner frame; the static running glyph under reduced motion.
     pub fn spinner(&self, frame: usize) -> &str {
+        self.spinner_kind(frame, SpinnerKind::Default)
+    }
+
+    pub fn spinner_kind(&self, frame: usize, kind: SpinnerKind) -> &str {
         if self.opts.reduced_motion {
             return self.status("running").0;
         }
         let frames = if self.opts.ascii {
             &self.data.glyphs.spinner.ascii
         } else {
-            &self.data.glyphs.spinner.unicode
+            match kind {
+                SpinnerKind::Default => &self.data.glyphs.spinner.unicode,
+                SpinnerKind::Shell => &self.data.glyphs.spinner.shell,
+                SpinnerKind::Subagent => &self.data.glyphs.spinner.subagent,
+            }
         };
         &frames[frame % frames.len()]
     }
@@ -748,6 +765,38 @@ mod tests {
         });
         assert_eq!(t.spinner(0), t.spinner(5));
         assert_eq!(t.spinner(0), "◐");
+        for kind in [
+            SpinnerKind::Default,
+            SpinnerKind::Shell,
+            SpinnerKind::Subagent,
+        ] {
+            assert_eq!(t.spinner_kind(5, kind), "◐");
+        }
+    }
+
+    #[test]
+    fn spinner_sets_select_expected_frames_and_height() {
+        let t = Theme::new(Options::default());
+        assert_eq!(t.spinner_kind(0, SpinnerKind::Default), "⠋");
+        assert_eq!(t.spinner_kind(0, SpinnerKind::Shell), "⠄");
+        assert_eq!(t.spinner_kind(0, SpinnerKind::Subagent), "⣾");
+        for frames in [&t.data.glyphs.spinner.unicode, &t.data.glyphs.spinner.shell] {
+            for frame in frames {
+                let c = frame.chars().next().unwrap() as u32;
+                assert!((0x2800..=0x28ff).contains(&c) && c & 0xc0 == 0);
+            }
+        }
+        let ascii = Theme::new(Options {
+            ascii: true,
+            ..Options::default()
+        });
+        for kind in [
+            SpinnerKind::Default,
+            SpinnerKind::Shell,
+            SpinnerKind::Subagent,
+        ] {
+            assert_eq!(ascii.spinner_kind(1, kind), "/");
+        }
     }
 
     #[test]

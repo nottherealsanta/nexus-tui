@@ -4236,7 +4236,12 @@ fn browser_settings_show_chromium_state_ask_before_download_and_confirm_clear() 
     a.ui.browser_status = Some(status(serde_json::json!({"state": "missing"})));
     assert_eq!(a.browser_chromium_line(), "Not installed");
     let frame = draw(&mut a, 120, 70).1.join("\n");
-    for label in ["Nexus Chromium", "Always allow your Chrome", "Show browser window", "Clear browser data"] {
+    for label in [
+        "Nexus Chromium",
+        "Always allow your Chrome",
+        "Show browser window",
+        "Clear browser data",
+    ] {
         assert!(frame.contains(label), "{label}: {frame}");
     }
     assert!(!frame.contains("Use my Chrome profile"), "{frame}");
@@ -4246,9 +4251,15 @@ fn browser_settings_show_chromium_state_ask_before_download_and_confirm_clear() 
     press(&mut a, &["enter"]);
     let dialog = a.ui.dialog.as_ref().expect("download asks first");
     assert!(dialog.body.join(" ").contains("200 MB"));
-    assert!(!a.effects.iter().any(|e| matches!(e, Effect::Api(ApiCall::BrowserInstall))));
+    assert!(!a
+        .effects
+        .iter()
+        .any(|e| matches!(e, Effect::Api(ApiCall::BrowserInstall))));
     press(&mut a, &["right", "enter"]);
-    assert!(a.effects.iter().any(|e| matches!(e, Effect::Api(ApiCall::BrowserInstall))));
+    assert!(a
+        .effects
+        .iter()
+        .any(|e| matches!(e, Effect::Api(ApiCall::BrowserInstall))));
 
     a.ui.browser_status = Some(status(
         serde_json::json!({"state": "downloading", "bytes": 90_000_000u64, "total": 200_000_000u64}),
@@ -4270,9 +4281,17 @@ fn browser_settings_show_chromium_state_ask_before_download_and_confirm_clear() 
         serde_json::json!({"state": "broken", "error": "checksum mismatch"}),
     )));
     assert_eq!(a.browser_chromium_line(), "Broken: checksum mismatch");
-    assert!(a.browser_download_reason().is_none(), "Retry is allowed when broken");
-    assert!(a.effects.iter().any(|e| matches!(e, Effect::Api(ApiCall::BrowserStatus))));
-    a.ui.browser_status = Some(status(serde_json::json!({"state": "ready", "version": "158.0.8127.107"})));
+    assert!(
+        a.browser_download_reason().is_none(),
+        "Retry is allowed when broken"
+    );
+    assert!(a
+        .effects
+        .iter()
+        .any(|e| matches!(e, Effect::Api(ApiCall::BrowserStatus))));
+    a.ui.browser_status = Some(status(
+        serde_json::json!({"state": "ready", "version": "158.0.8127.107"}),
+    ));
     assert_eq!(a.browser_chromium_line(), "Installed 158.0.8127.107");
 
     a.ui.settings_row = at(&a, "browser.clear");
@@ -4283,9 +4302,15 @@ fn browser_settings_show_chromium_state_ask_before_download_and_confirm_clear() 
         dialog.body,
         ["Delete the Nexus browser's sign-ins, cookies and history?"]
     );
-    assert!(!a.effects.iter().any(|e| matches!(e, Effect::Api(ApiCall::BrowserClear))));
+    assert!(!a
+        .effects
+        .iter()
+        .any(|e| matches!(e, Effect::Api(ApiCall::BrowserClear))));
     press(&mut a, &["right", "enter"]);
-    assert!(a.effects.iter().any(|e| matches!(e, Effect::Api(ApiCall::BrowserClear))));
+    assert!(a
+        .effects
+        .iter()
+        .any(|e| matches!(e, Effect::Api(ApiCall::BrowserClear))));
 }
 
 #[test]

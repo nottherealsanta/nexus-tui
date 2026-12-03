@@ -628,6 +628,10 @@ means truecolor), `--ascii` (also `NEXUS10_ASCII=1` or a non-UTF-8 locale),
 `--reduced-motion` (also `NEXUS10_REDUCED_MOTION=1`: spinners stay still and an
 idle terminal is never redrawn).
 
+Ordinary running marks use three-row braille, with a separate sequence for Shell;
+subagent cards retain the four-row braille spinner. ASCII mode uses `| / - \`
+for all three, and reduced motion uses the static running mark.
+
 **The loop draws only when the model changed.** One sync message wakes the
 select; up to 64 queued sync messages then join it within an 8 ms soft budget
 (`src/frames.rs`). Ready input, a due tick (125 ms) and image/done/dictation
@@ -1132,7 +1136,10 @@ Delete is permanent and asks for confirmation; a folder's descendant count is
 shown when Core can count it within its safety budget. Open with system app
 (row menu and palette) hands the file to the OS default application on Core's
 machine; opening a file Core cannot show as text (415 `not_text`: binary, not
-UTF-8, over 1 MiB) closes its tab and does the same.
+UTF-8, over 1 MiB) closes its tab and does the same. Open location (row menu)
+shows the row in the system file manager on Core's machine (`?reveal=1`);
+right-clicking the blank area under the rows opens a menu with Open location
+(the workspace root), New file and New folder, created at the root.
 
 Known text terminal types (`TERM=dumb`, `linux`, `vt100`, `ansi`) skip the image
 capability query at launch; other terminals keep automatic protocol detection.

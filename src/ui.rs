@@ -1071,6 +1071,8 @@ pub enum Target {
     /// The archive control on a hovered sidebar session row.
     ArchiveSession(String),
     SessionRowMenu(usize),
+    /// The Files sidebar's empty area below the rows (right-click: Open location, New file, New folder).
+    FilesBlank,
     /// The `×` on a hovered project row: remove it (after confirming).
     RemoveProject(String),
     /// The heading row's compact back control: return to the viewed session's root.

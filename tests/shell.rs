@@ -3439,6 +3439,65 @@ fn right_click_on_a_session_row_opens_its_action_menu() {
 }
 
 #[test]
+fn files_row_menu_and_blank_area_menu_offer_open_location() {
+    use nexus_tui::actions::ApiCall;
+    use nexus_tui::app::Effect;
+    use nexus_tui::sync::SyncMsg;
+    let mut app = with_turn(opts(Mode::Dark, Tier::TrueColor), (120, 36));
+    let project = app.current_project().unwrap();
+    app.execute("sidebar.tab.files");
+    app.apply_sync(SyncMsg::Files {
+        project,
+        session: None,
+        path: String::new(),
+        file: false,
+        data: Ok(serde_json::json!({"entries": [
+            {"name": "folder", "kind": "directory"},
+            {"name": "pic.png", "kind": "file"}
+        ]})),
+    });
+    draw(&mut app, 120, 36);
+    let reveals = |app: &nexus_tui::app::App, want: &str| {
+        app.effects.iter().any(|e| matches!(
+            e,
+            Effect::Api(ApiCall::FileOpenSystem { path, reveal: true, .. }) if path == want
+        ))
+    };
+
+    // A row's menu lists it and reveals that row (a folder too).
+    let row = app.hits.rect_of(&Target::SideRow(1)).expect("a file row");
+    right_click(&mut app, row.x + 2, row.y);
+    let (_, rows) = draw(&mut app, 120, 36);
+    assert!(joined(&rows).contains("Open location"), "{}", joined(&rows));
+    app.effects.clear();
+    press(&mut app, &["down", "down", "enter"]);
+    assert!(reveals(&app, "pic.png"), "{:?}", app.effects);
+    app.effects.clear();
+    press(&mut app, &["up"]);
+    app.execute("files.open_location");
+    assert!(reveals(&app, "folder"), "{:?}", app.effects);
+
+    // The blank area below the rows: Open location, New file, New folder, in that order; root targets.
+    draw(&mut app, 120, 36);
+    let blank = app.hits.rect_of(&Target::FilesBlank).expect("blank area");
+    right_click(&mut app, blank.x + 2, blank.y + 1);
+    let (_, rows) = draw(&mut app, 120, 36);
+    let all = joined(&rows);
+    let at = |label: &str| all.find(label).unwrap_or_else(|| panic!("{label}: {all}"));
+    assert!(at("Open location") < at("New file") && at("New file") < at("New folder"));
+    assert!(!all.contains("Rename file or folder") && !all.contains("Delete file or folder"), "{all}");
+    app.effects.clear();
+    press(&mut app, &["enter"]);
+    assert!(reveals(&app, ""), "{:?}", app.effects);
+    draw(&mut app, 120, 36);
+    right_click(&mut app, blank.x + 2, blank.y + 1);
+    press(&mut app, &["down", "enter"]);
+    typing(&mut app, "root.txt");
+    press(&mut app, &["enter"]);
+    assert!(app.effects.iter().any(|e| matches!(e, Effect::Api(ApiCall::FileMutation { action, path, .. }) if action == "create_file" && path == "root.txt")));
+}
+
+#[test]
 fn projects_can_be_added_and_removed_from_the_sidebar() {
     use nexus_tui::actions::ApiCall;
     use nexus_tui::app::Effect;

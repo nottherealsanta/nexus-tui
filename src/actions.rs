@@ -97,6 +97,8 @@ pub enum ApiCall {
         project: String,
         session: Option<String>,
         path: String,
+        /// Show it in the file manager instead of opening it (an empty path is the root).
+        reveal: bool,
     },
     TerminalControl {
         id: String,
@@ -886,8 +888,12 @@ async fn execute(api: &CoreApi, call: &ApiCall) -> Result<Done, String> {
             project,
             session,
             path,
+            reveal,
         } => {
             let mut query = vec![("path", path.clone())];
+            if *reveal {
+                query.push(("reveal", "1".into()));
+            }
             if let Some(s) = session {
                 query.push(("session", s.clone()));
             }
