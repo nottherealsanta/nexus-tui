@@ -1562,7 +1562,14 @@ impl CoreApi {
     /// Close a browser tab (`DELETE /api/browser/tabs/{id}`, 204).
     pub async fn close_browser_tab(&self, id: &str) -> Result<(), Error> {
         self.http
-            .call(Method::DELETE, &format!("/api/browser/tabs/{id}"), &[], None, None, None)
+            .call(
+                Method::DELETE,
+                &format!("/api/browser/tabs/{id}"),
+                &[],
+                None,
+                None,
+                None,
+            )
             .await?;
         Ok(())
     }
@@ -1570,7 +1577,14 @@ impl CoreApi {
     /// Bring a browser tab to the front (`POST /api/browser/tabs/{id}/front`, 204; 409 while the browser is hidden).
     pub async fn front_browser_tab(&self, id: &str) -> Result<(), Error> {
         self.http
-            .call(Method::POST, &format!("/api/browser/tabs/{id}/front"), &[], None, None, None)
+            .call(
+                Method::POST,
+                &format!("/api/browser/tabs/{id}/front"),
+                &[],
+                None,
+                None,
+                None,
+            )
             .await?;
         Ok(())
     }
@@ -1631,6 +1645,38 @@ impl CoreApi {
             .map(|p| vec![("project", p.to_owned())])
             .unwrap_or_default();
         self.http.get(&format!("/api/agent/{name}"), &query).await
+    }
+
+    /// Copy a built-in agent into the user's agents folder (`custom_path` in the reply).
+    pub async fn customize_agent(&self, name: &str) -> Result<Value, Error> {
+        Ok(self
+            .http
+            .call(
+                Method::POST,
+                &format!("/api/agent/{name}/customize"),
+                &[],
+                None,
+                None,
+                None,
+            )
+            .await?
+            .body)
+    }
+
+    /// Move a customized agent's copy to a backup (`backup` in the reply).
+    pub async fn reset_agent(&self, name: &str) -> Result<Value, Error> {
+        Ok(self
+            .http
+            .call(
+                Method::POST,
+                &format!("/api/agent/{name}/reset"),
+                &[],
+                None,
+                None,
+                None,
+            )
+            .await?
+            .body)
     }
 
     pub async fn set_model_rev(

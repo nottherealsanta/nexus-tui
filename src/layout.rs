@@ -240,7 +240,7 @@ impl Regions {
         // One group fills the centre by default: its strip is the first row.
         let body = group_body(centre);
         let (heading, banner, timeline, waiting, composer) =
-            session_rects(body, heights(body.width));
+            session_rects(body, heights(reading_column(body).width));
 
         // Header: [ toggle ] [ title .... ] [ bell ] [ Manager ] [ recorder ] [ toggle ]
         let toggle_width = if rail.is_some() { RAIL_WIDTH } else { 3 };
@@ -334,6 +334,15 @@ pub fn group_body(group: Rect) -> Rect {
     r(group.x, group.y + strip, group.width, group.height - strip)
 }
 
+/// Widest reading column in cells (NSH caps its column at 946 px).
+pub const READING_COLUMN_MAX_WIDTH: u16 = 120;
+
+/// `body` capped to the reading column and centred; unchanged when narrower.
+pub fn reading_column(body: Rect) -> Rect {
+    let w = body.width.min(READING_COLUMN_MAX_WIDTH);
+    r(body.x + (body.width - w) / 2, body.y, w, body.height)
+}
+
 /// The session page inside `body`: heading, banner, timeline, waiting card and
 /// composer, clamped so the timeline keeps at least three rows.
 pub fn session_rects(body: Rect, mut h: Heights) -> (Rect, Rect, Rect, Rect, Rect) {
@@ -350,18 +359,19 @@ pub fn session_rects(body: Rect, mut h: Heights) -> (Rect, Rect, Rect, Rect, Rec
     }
     let heading = r(body.x, body.y, body.width, h.heading);
     let banner = r(body.x, body.y + h.heading, body.width, h.banner);
+    let col = reading_column(body);
     let composer = r(
-        body.x,
+        col.x,
         body.y + body.height - h.composer,
-        body.width,
+        col.width,
         h.composer,
     );
-    let waiting = r(body.x, composer.y - h.waiting, body.width, h.waiting);
+    let waiting = r(col.x, composer.y - h.waiting, col.width, h.waiting);
     let timeline_y = banner.y + banner.height;
     let timeline = r(
-        body.x,
+        col.x,
         timeline_y,
-        body.width,
+        col.width,
         waiting.y.saturating_sub(timeline_y),
     );
     (heading, banner, timeline, waiting, composer)
@@ -372,7 +382,7 @@ impl Regions {
     /// away (`None`) when the focused group shows a file, diff or terminal.
     pub fn retarget_session(&mut self, body: Option<Rect>, heights: impl Fn(u16) -> Heights) {
         let (heading, banner, timeline, waiting, composer) = match body {
-            Some(b) => session_rects(b, heights(b.width)),
+            Some(b) => session_rects(b, heights(reading_column(b).width)),
             None => {
                 let none = r(self.centre.x, self.centre.y, 0, 0);
                 (none, none, none, none, none)
@@ -494,6 +504,35 @@ mod tests {
         g.retarget_session(None, heights);
         assert_eq!((g.timeline.width, g.timeline.height), (0, 0));
         assert_eq!((g.composer.width, g.composer.height), (0, 0));
+    }
+
+    #[test]
+    fn wide_bodies_get_a_centred_capped_reading_column() {
+        let g = Regions::compute(Rect::new(0, 0, 200, 40), flags(false, false), heights);
+        let body = group_body(g.centre);
+        let want = READING_COLUMN_MAX_WIDTH;
+        for rect in [g.timeline, g.composer] {
+            assert_eq!(rect.width, want);
+            assert_eq!(rect.x, body.x + (body.width - want) / 2);
+            assert!((body.right() - rect.right()).abs_diff(rect.x - body.x) <= 1);
+        }
+        assert_eq!(
+            (g.timeline.x, g.timeline.width),
+            (g.composer.x, g.composer.width)
+        );
+        assert_eq!(g.heading.width, body.width);
+        assert_eq!(g.banner.width, body.width);
+    }
+
+    #[test]
+    fn narrow_bodies_keep_their_full_width() {
+        let body = Rect::new(60, 5, 100, 20);
+        let mut g = Regions::compute(Rect::new(0, 0, 160, 40), flags(true, true), heights);
+        g.retarget_session(Some(body), heights);
+        assert_eq!((g.timeline.x, g.timeline.width), (60, 100));
+        assert_eq!((g.waiting.x, g.composer.width), (60, 100));
+        g.retarget_session(Some(Rect::new(10, 5, 141, 20)), heights);
+        assert_eq!((g.timeline.x, g.timeline.width), (20, 120));
     }
 
     #[test]

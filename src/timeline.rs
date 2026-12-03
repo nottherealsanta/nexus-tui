@@ -3156,9 +3156,16 @@ impl Builder<'_> {
             }
         }
         let start = self.out.len();
-        if self.bw < 18 || rows.first().is_some_and(|spans| {
-            spans.iter().map(|s| width(s.content.as_ref())).sum::<usize>() + 16 > self.bw
-        }) {
+        if self.bw < 18
+            || rows.first().is_some_and(|spans| {
+                spans
+                    .iter()
+                    .map(|s| width(s.content.as_ref()))
+                    .sum::<usize>()
+                    + 16
+                    > self.bw
+            })
+        {
             self.line(vec![Span::raw(" ".repeat(self.bw))]);
             if self.bw < 18 {
                 self.line(vec![Span::raw(" ".repeat(self.bw))]);
@@ -4613,7 +4620,11 @@ impl Builder<'_> {
                     self.blocks.push(Block {
                         key: format!(
                             "{}:{parent_key}:{}",
-                            if fence.kind == BlockKind::Table { "table" } else { "code" },
+                            if fence.kind == BlockKind::Table {
+                                "table"
+                            } else {
+                                "code"
+                            },
                             fence.index
                         ),
                         kind: fence.kind,
@@ -4688,7 +4699,11 @@ impl Builder<'_> {
                 .sum();
             if let Some((index, _)) = &row.table {
                 let row_width = prefix_width
-                    + row.spans.iter().map(|s| crate::text::width(&s.content)).sum::<usize>();
+                    + row
+                        .spans
+                        .iter()
+                        .map(|s| crate::text::width(&s.content))
+                        .sum::<usize>();
                 if !tables.contains_key(index) && row_width + 6 > self.bw {
                     self.line(vec![]);
                     row_start = self.out.len() - 1;
@@ -4723,7 +4738,9 @@ impl Builder<'_> {
                 range.1 = self.out.len();
             }
             if let Some((index, source)) = row.table {
-                let range = tables.entry(index).or_insert((row_start, self.out.len(), source));
+                let range = tables
+                    .entry(index)
+                    .or_insert((row_start, self.out.len(), source));
                 range.1 = self.out.len();
             }
         }

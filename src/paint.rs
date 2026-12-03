@@ -72,8 +72,13 @@ pub fn scrim_by(theme: &Theme, buf: &mut Buffer, area: Rect, percent: u8) {
 /// clamped to fit within 2 cells of every edge of `area` and to at most 70% of
 /// its height, centred. Every modal, including the palette, uses this rule.
 pub fn modal_rect(area: Rect, width: u16, height: u16) -> Rect {
+    modal_rect_capped(area, width, height, 70)
+}
+
+/// `modal_rect` with the height cap at `percent` of the frame (Settings uses 90).
+pub fn modal_rect_capped(area: Rect, width: u16, height: u16, percent: u32) -> Rect {
     let w = width.min(area.width.saturating_sub(4)).max(1);
-    let cap = (u32::from(area.height) * 7 / 10) as u16;
+    let cap = (u32::from(area.height) * percent / 100) as u16;
     let h = height
         .min(cap)
         .min(area.height.saturating_sub(4))

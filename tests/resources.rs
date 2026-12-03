@@ -305,7 +305,10 @@ fn the_strip_counts_this_trees_browser_tabs_and_opens_the_filtered_modal() {
         strip.find("1 shell").unwrap() < strip.find("2 tabs").unwrap(),
         "tabs follow the shell count: {strip:?}"
     );
-    let chip = app.hits.rect_of(&Target::ComposerBrowserTabs).expect("clickable");
+    let chip = app
+        .hits
+        .rect_of(&Target::ComposerBrowserTabs)
+        .expect("clickable");
     click(&mut app, chip.x + 1, chip.y);
     let shown = draw(&mut app, 160, 50).1.join("\n");
     assert!(shown.contains("Browser tabs (2)"), "{shown}");
@@ -327,7 +330,10 @@ fn the_all_modal_lists_browser_tabs_after_kernels_and_shells() {
     let mut app = with_tabs();
     app.execute("session.resources");
     let shown = draw(&mut app, 160, 50).1.join("\n");
-    assert!(shown.contains("Kernels, shells and browser tabs"), "{shown}");
+    assert!(
+        shown.contains("Kernels, shells and browser tabs"),
+        "{shown}"
+    );
     let (k, s, t) = (
         shown.find("Kernels (1)").unwrap(),
         shown.find("Background shells").unwrap(),
@@ -356,11 +362,17 @@ fn browser_tabs_close_and_front_by_key_and_click() {
     press(&mut app, &["s"]);
     assert!(stops(&app).is_empty());
     draw(&mut app, 160, 50);
-    let close = app.hits.rect_of(&Target::ResourceTabClose("tab_2".into())).unwrap();
+    let close = app
+        .hits
+        .rect_of(&Target::ResourceTabClose("tab_2".into()))
+        .unwrap();
     click(&mut app, close.x + 1, close.y);
     assert_eq!(tab_calls(&app), vec!["close tab_2".to_owned()]);
     app.effects.clear();
-    let front = app.hits.rect_of(&Target::ResourceTabFront("tab_2".into())).unwrap();
+    let front = app
+        .hits
+        .rect_of(&Target::ResourceTabFront("tab_2".into()))
+        .unwrap();
     click(&mut app, front.x + 1, front.y);
     assert_eq!(tab_calls(&app), vec!["front tab_2".to_owned()]);
 }
@@ -374,12 +386,9 @@ fn a_refused_bring_to_front_shows_cores_message() {
         call: ApiCall::FrontBrowserTab { id: "tab_2".into() },
         result: Err("the browser is hidden; turn on Show browser window".into()),
     });
-    assert!(app
-        .ui
-        .alerts
-        .toasts
-        .iter()
-        .any(|t| t.text.contains("the browser is hidden; turn on Show browser window")));
+    assert!(app.ui.alerts.toasts.iter().any(|t| t
+        .text
+        .contains("the browser is hidden; turn on Show browser window")));
 }
 
 #[test]
@@ -395,9 +404,16 @@ fn an_expanded_tab_previews_its_screenshot_and_refreshes_only_while_open() {
     app.tick(t0);
     assert!(previews(&app).is_empty());
     press(&mut app, &["enter"]);
-    assert_eq!(previews(&app), vec!["tab_1".to_owned()], "opening asks at once");
+    assert_eq!(
+        previews(&app),
+        vec!["tab_1".to_owned()],
+        "opening asks at once"
+    );
     let shown = draw(&mut app, 160, 50).1.join("\n");
-    assert!(shown.contains("URL: https://www.linkedin.com/feed/"), "{shown}");
+    assert!(
+        shown.contains("URL: https://www.linkedin.com/feed/"),
+        "{shown}"
+    );
     assert!(shown.contains("Browser: your Chrome"), "{shown}");
     assert!(shown.contains("preview: loading"), "{shown}");
     // Every ~2 s while expanded.
@@ -418,7 +434,10 @@ fn an_expanded_tab_previews_its_screenshot_and_refreshes_only_while_open() {
         data: Err("the browser is not running".into()),
     });
     let shown = draw(&mut app, 160, 50).1.join("\n");
-    assert!(shown.contains("preview unavailable: the browser is not running"), "{shown}");
+    assert!(
+        shown.contains("preview unavailable: the browser is not running"),
+        "{shown}"
+    );
     // Collapsing stops it, and so does closing the modal.
     press(&mut app, &["enter"]);
     app.effects.clear();

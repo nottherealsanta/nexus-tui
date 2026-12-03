@@ -155,7 +155,10 @@ fn viewed_session_keeps_its_full_composer_when_terminal_is_focused() {
     app.execute("layout.focus_down");
     let (_, unfocused) = draw(&mut app, 120, 36);
     assert_eq!(app.regions.composer, composer);
-    assert_eq!(unfocused[(composer.bottom() - 3) as usize], focused_controls);
+    assert_eq!(
+        unfocused[(composer.bottom() - 3) as usize],
+        focused_controls
+    );
     assert!(matches!(
         app.hits.at(composer.x + 3, composer.y + 1),
         Some(Target::GroupBody(_))
@@ -3632,6 +3635,77 @@ fn agent_model_lists_show_odds_skip_disconnected_and_edit_the_config() {
     );
     press(&mut app, &["esc"]);
     assert_eq!(app.ui.settings_page, None);
+}
+
+#[test]
+fn builtin_agents_offer_customize_and_reset_and_reload_the_catalog() {
+    use nexus_tui::actions::{ActionDone, Done};
+    let mut app = with_turn(opts(Mode::Dark, Tier::TrueColor), (120, 50));
+    let home = std::env::var("HOME").unwrap_or_default();
+    app.state.agents = vec![
+        serde_json::json!({"name": "orchestrate", "mode": "primary", "source": "builtin",
+            "builtin": true, "customized": false, "outdated": false, "custom_path": null}),
+        serde_json::json!({"name": "build", "mode": "all", "source": "builtin",
+            "builtin": true, "customized": true, "outdated": false,
+            "custom_path": format!("{home}/.nexus/agents/build.md")}),
+        serde_json::json!({"name": "scout", "mode": "subagent", "source": "builtin",
+            "builtin": true, "customized": true, "outdated": true,
+            "custom_path": format!("{home}/.nexus/agents/scout.md")}),
+    ];
+    app.state.config = Some(serde_json::json!({"revision": "r1", "values": {
+        "defaults": {"effort": "", "agent": "", "permission": "allow"},
+        "agents": {}}}));
+    app.execute("app.settings");
+    app.ui.settings_section = "agents".into();
+    app.ui.settings_nav_focus = false;
+    app.ui.settings_page = None;
+    app.ui.settings_page_row = 0;
+    let all = joined(&draw(&mut app, 120, 50).1);
+    for needle in [
+        "BUILT-IN AGENTS",
+        "Customize copies a built-in agent into ~/.nexus/agents",
+        "orchestrate",
+        "built-in \u{b7} Customize",
+        "customized \u{b7} ~/.nexus/agents/build.md \u{b7} Reset to built-in",
+        "customized \u{b7} built-in updated since your copy \u{b7} Reset to built-in",
+    ] {
+        assert!(all.contains(needle), "missing {needle:?}: {all}");
+    }
+    // Items: two manifest rows, build and scout as subagents, then all three built-ins.
+    app.effects.clear();
+    app.ui.settings_page_row = 4;
+    press(&mut app, &["enter"]);
+    assert!(app.effects.iter().any(
+        |e| matches!(e, Effect::Api(ApiCall::CustomizeAgent { name }) if name == "orchestrate")
+    ));
+    app.effects.clear();
+    app.ui.settings_page_row = 6;
+    press(&mut app, &["enter"]);
+    assert!(app
+        .effects
+        .iter()
+        .any(|e| matches!(e, Effect::Api(ApiCall::ResetAgent { name }) if name == "scout")));
+    // The reply's path is the success toast, and the catalog reloads so the page shows the new copy state.
+    app.effects.clear();
+    app.apply_done(ActionDone {
+        call: ApiCall::ResetAgent {
+            name: "scout".into(),
+        },
+        result: Ok(Done {
+            message: Some("Moved your copy to /tmp/backup/scout.md".into()),
+            ..Done::default()
+        }),
+    });
+    assert!(app
+        .ui
+        .alerts
+        .history
+        .iter()
+        .any(|n| n.text == "Moved your copy to /tmp/backup/scout.md"));
+    assert!(app
+        .effects
+        .iter()
+        .any(|e| matches!(e, Effect::Sync(nexus_tui::sync::Command::Catalog(_)))));
 }
 
 #[test]

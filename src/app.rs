@@ -645,6 +645,10 @@ pub enum PageAction {
     },
     /// Open one subagent's page (its models and fallbacks).
     OpenAgent(String),
+    /// Copy a built-in agent into the user's agents folder.
+    CustomizeAgent(String),
+    /// Move a customized agent's copy to a backup.
+    ResetAgent(String),
     /// Ask for a remote MCP server's address (globally, or for this project).
     McpAdd {
         project: Option<String>,
@@ -1661,7 +1665,8 @@ impl App {
         self.ui.pending_turns.contains_key(id)
             || self.directly_busy(id)
             || self.state.model.sessions.values().any(|s| {
-                (s.status.as_deref() == Some("busy") || self.state.model.running.contains_key(&s.id))
+                (s.status.as_deref() == Some("busy")
+                    || self.state.model.running.contains_key(&s.id))
                     && self.is_descendant(&s.id, id)
             })
     }
@@ -6337,6 +6342,7 @@ impl App {
             return;
         };
         let preview = std::mem::take(&mut d.preview);
+        let seconds = d.seconds;
         if !preview.trim().is_empty() {
             // Map the preview's original anchor through this edit. An insertion
             // exactly at the anchor follows the committed preview.
@@ -6344,7 +6350,7 @@ impl App {
             if d.plain {
                 draft.insert_at(at, &preview);
             } else {
-                draft.insert_transcript(at, &preview);
+                draft.insert_transcript(at, &preview, seconds);
             }
         }
         self.cancel_dictation();
@@ -6579,6 +6585,7 @@ impl App {
                 }
             }
             CaptureEvent::Stopped { seconds, wav, .. } => {
+                self.ui.dictation.seconds = seconds;
                 if self.ui.dictation.phase == Phase::Recording {
                     if let Some(phase) = self.ui.dictation.phase.transition(Transition::Stop) {
                         self.ui.dictation.phase = phase;
@@ -8005,10 +8012,7 @@ impl App {
                 }
             }
             "files.open_system" => {
-                let Some(row) = self
-                    .selected_file()
-                    .filter(|row| row.kind == "file")
-                else {
+                let Some(row) = self.selected_file().filter(|row| row.kind == "file") else {
                     self.toast(Level::Info, "Select a file first");
                     return;
                 };
@@ -9309,20 +9313,32 @@ impl App {
                     // except when the first output settles a local pending start.
                     let can_finish = matches!(
                         kind,
-                        "session.status" | "session.created" | "session.updated"
-                            | "session.deleted" | "project.deleted" | "turn.recovered"
+                        "session.status"
+                            | "session.created"
+                            | "session.updated"
+                            | "session.deleted"
+                            | "project.deleted"
+                            | "turn.recovered"
                     ) || (self.ui.pending_turns.contains_key(id)
                         && matches!(
                             kind,
-                            "text_delta" | "reasoning_delta" | "tool_call_started"
-                                | "tool_args_delta" | "part_done" | "turn.summary" | "session.error"
+                            "text_delta"
+                                | "reasoning_delta"
+                                | "tool_call_started"
+                                | "tool_args_delta"
+                                | "part_done"
+                                | "turn.summary"
+                                | "session.error"
                         ));
                     if !can_finish {
                         return None;
                     }
                     self.root_session(id).filter(|root| self.tree_busy(root))
                 });
-                (finished_root, matches!(kind, "permission.asked" | "question.asked"))
+                (
+                    finished_root,
+                    matches!(kind, "permission.asked" | "question.asked"),
+                )
             }
             _ => (None, false),
         };
@@ -9480,10 +9496,12 @@ impl App {
                     }
                     "git.changed" => {
                         if let Some(project) = data["project_id"].as_str() {
-                            self.effects.push(Effect::Sync(SyncCommand::ProjectWorktrees(
-                                project.to_owned(),
-                            )));
-                            if let Some(session) = self.viewed().filter(|s| s.project_id == project) {
+                            self.effects
+                                .push(Effect::Sync(SyncCommand::ProjectWorktrees(
+                                    project.to_owned(),
+                                )));
+                            if let Some(session) = self.viewed().filter(|s| s.project_id == project)
+                            {
                                 self.effects
                                     .push(Effect::Sync(SyncCommand::Worktrees(session.id.clone())));
                             }
@@ -9769,10 +9787,7 @@ impl App {
                 match done.result {
                     Ok(_) => {
                         let name = path.rsplit('/').next().unwrap_or(&path).to_owned();
-                        self.toast(
-                            Level::Info,
-                            format!("Opened {name} with the system app"),
-                        );
+                        self.toast(Level::Info, format!("Opened {name} with the system app"));
                     }
                     Err(error) => self.toast(
                         Level::Error,
@@ -10386,8 +10401,13 @@ impl App {
                 {
                     self.toast(Level::Success, done.call.done_label());
                 }
-                if matches!(done.call, ApiCall::Provider { .. }) {
-                    // connection state and the model list changed
+                if matches!(
+                    done.call,
+                    ApiCall::Provider { .. }
+                        | ApiCall::CustomizeAgent { .. }
+                        | ApiCall::ResetAgent { .. }
+                ) {
+                    // connection state, the agent list or an agent's copy changed
                     self.effects
                         .push(Effect::Sync(SyncCommand::Catalog(self.current_project())));
                 }
@@ -10741,11 +10761,12 @@ impl App {
                 if let Some(text) = done.transcript.filter(|text| !text.trim().is_empty()) {
                     let key = self.ui.dictation.draft_key.clone();
                     let at = self.ui.dictation.anchor;
+                    let seconds = self.ui.dictation.seconds;
                     let draft = self.ui.drafts.entry(key).or_default();
                     if self.ui.dictation.plain {
                         draft.insert_at(at, text.trim());
                     } else {
-                        draft.insert_transcript(at, &text);
+                        draft.insert_transcript(at, &text, seconds);
                     }
                     inserted = true;
                 } else {
@@ -15791,6 +15812,45 @@ impl App {
             .collect()
     }
 
+    /// Every agent Core ships, including primary-only ones such as `orchestrate`, in catalog order.
+    fn builtin_agents(&self) -> Vec<&Value> {
+        self.state
+            .agents
+            .iter()
+            .filter(|a| a["builtin"].as_bool().unwrap_or(false))
+            .collect()
+    }
+
+    /// A built-in agent's copy state and the action its row offers.
+    fn builtin_agent_row(&self, agent: &Value) -> (String, String, Tone, PageAction) {
+        let name = agent["name"].as_str().unwrap_or_default().to_owned();
+        if agent["customized"].as_bool().unwrap_or(false) {
+            let status = if agent["outdated"].as_bool().unwrap_or(false) {
+                self.manifest.ui_text("agents.outdated_status", &[])
+            } else {
+                let path =
+                    crate::render::short_home(agent["custom_path"].as_str().unwrap_or_default());
+                self.manifest
+                    .ui_text("agents.customized_status", &[("path", &path)])
+            };
+            let action = self.manifest.ui_text("agents.reset", &[]);
+            let tone = if agent["outdated"].as_bool().unwrap_or(false) {
+                Tone::Warning
+            } else {
+                Tone::Secondary
+            };
+            return (status, action, tone, PageAction::ResetAgent(name));
+        }
+        let status = self.manifest.ui_text("agents.builtin_status", &[]);
+        let action = self.manifest.ui_text("agents.customize", &[]);
+        (
+            status,
+            action,
+            Tone::Muted,
+            PageAction::CustomizeAgent(name),
+        )
+    }
+
     /// `[agents.models]` (or `[agents.fallbacks]`) for one agent, from the config.
     fn agent_refs(&self, agent: &str, fallback: bool) -> Vec<String> {
         let key = if fallback { "fallbacks" } else { "models" };
@@ -16045,6 +16105,13 @@ impl App {
             PageAction::Ref { .. } | PageAction::Add { .. } => {
                 Some(self.manifest.ui_text("effort.settings_hint", &[]))
             }
+            PageAction::CustomizeAgent(_) => Some(
+                "Enter copies this built-in agent into ~/.nexus/agents, where your copy replaces it."
+                    .into(),
+            ),
+            PageAction::ResetAgent(_) => {
+                Some("Enter moves your copy to a backup, restoring the built-in agent.".into())
+            }
             PageAction::Setting(row) => Some(row.note.clone()).filter(|n| !n.is_empty()),
             PageAction::OpenProvider(_) => {
                 Some("Enter opens this provider's connection and sign-in details.".into())
@@ -16225,6 +16292,26 @@ impl App {
                         value,
                         tone,
                         action: PageAction::OpenAgent(name),
+                    });
+                }
+                out.push(PageLine::Heading(
+                    self.manifest.ui_text("agents.builtin_heading", &[]),
+                ));
+                // Two sentences on their own lines, so a narrow page shows both instead of clipping the note.
+                let note = self.manifest.ui_text("agents.builtin_note", &[]);
+                let (first, rest) = note.split_once(". ").unwrap_or((&note, ""));
+                out.push(PageLine::Text(format!("{first}."), Tone::Muted));
+                if !rest.is_empty() {
+                    out.push(PageLine::Text(rest.to_owned(), Tone::Muted));
+                }
+                for agent in self.builtin_agents() {
+                    let name = agent["name"].as_str().unwrap_or_default().to_owned();
+                    let (status, action_label, tone, action) = self.builtin_agent_row(agent);
+                    out.push(PageLine::Item {
+                        label: name,
+                        value: format!("{status} \u{b7} {action_label}"),
+                        tone,
+                        action,
                     });
                 }
             }
@@ -16750,6 +16837,8 @@ impl App {
                 self.ui.settings_page = Some(format!("agents/{name}"));
                 self.ui.settings_page_row = 0;
             }
+            PageAction::CustomizeAgent(name) => self.api(ApiCall::CustomizeAgent { name }),
+            PageAction::ResetAgent(name) => self.api(ApiCall::ResetAgent { name }),
             PageAction::McpAdd { project } => self.mcp_add(project),
             PageAction::McpOpen(key) => {
                 self.ui.mcp_detail = Some(key);
@@ -17099,12 +17188,18 @@ impl App {
         };
         self.mouse = Some((ev.column, ev.row));
         let over_usage = self.regions.rail.is_some_and(|rail| {
-            crate::render::rail_layout(self, rail).into_iter().any(|(item, band)| {
-                item == crate::render::RailItem::Usage && contains(band, ev.column, ev.row)
-            })
+            crate::render::rail_layout(self, rail)
+                .into_iter()
+                .any(|(item, band)| {
+                    item == crate::render::RailItem::Usage && contains(band, ev.column, ev.row)
+                })
         });
         // Read once per entry while there is no snapshot (a failed read retries on the next entry).
-        if over_usage && !self.ui.usage_hover && !self.ui.usage_requested && self.ui.usage_snapshot.is_none() {
+        if over_usage
+            && !self.ui.usage_hover
+            && !self.ui.usage_requested
+            && self.ui.usage_snapshot.is_none()
+        {
             self.ui.usage_requested = true;
             self.api(ApiCall::UsagePreview);
         }
@@ -17575,7 +17670,20 @@ impl App {
                 let max = self.file_scroll_limit();
                 self.ui.file_scroll = self.ui.file_scroll.saturating_add_signed(step).min(max);
             }
-        } else if contains(self.regions.timeline, x, y) && self.ui.view == View::Session {
+        } else if self.ui.view == View::Session && {
+            // The side margins of the reading column scroll it too.
+            let t = self.regions.timeline;
+            let c = self.regions.centre;
+            let (l, rt) = (t.x.saturating_sub(c.x), c.right().saturating_sub(t.right()));
+            let centred = t.x >= c.x && l.abs_diff(rt) <= 1;
+            let row = Rect::new(
+                t.x - if centred { l } else { 0 },
+                t.y,
+                t.width + if centred { l + rt } else { 0 },
+                t.height,
+            );
+            contains(row, x, y)
+        } {
             self.scroll_timeline(delta);
             let top = self.timeline_top();
             if let Some((selection, _)) = self.timeline_drag.as_mut() {
@@ -17706,7 +17814,11 @@ impl App {
                     let top = crate::render::rail_top(self, shown);
                     let page = crate::render::rail_page(shown);
                     let max = total.saturating_sub(shown);
-                    let next = if dir < 0 { top.saturating_sub(page) } else { (top + page).min(max) };
+                    let next = if dir < 0 {
+                        top.saturating_sub(page)
+                    } else {
+                        (top + page).min(max)
+                    };
                     self.ui.rail_top = Some(next);
                 }
             }
@@ -18482,6 +18594,9 @@ impl ActionDone {
             ApiCall::BrowserStatus => "Browser status failed",
             ApiCall::McpList { .. } => "MCP servers could not be read",
             ApiCall::Mcp { .. } => "MCP server change failed",
+            ApiCall::CustomizeAgent { .. } | ApiCall::ResetAgent { .. } => {
+                "Agent customization failed"
+            }
             ApiCall::SearchServiceStart => "Web search did not start",
             ApiCall::VoiceDownload { .. } => "Voice model download failed",
             ApiCall::VoiceModel { operation, .. } => match operation {
@@ -18515,7 +18630,9 @@ impl ActionDone {
             ApiCall::Prompts { .. } | ApiCall::Search { .. } => "",
             ApiCall::OlderMessages { .. } => "Older messages failed to load",
             ApiCall::SwitchCost { .. } => "",
-            ApiCall::Usage | ApiCall::UsagePreview | ApiCall::RefreshUsage => "Provider usage failed to load",
+            ApiCall::Usage | ApiCall::UsagePreview | ApiCall::RefreshUsage => {
+                "Provider usage failed to load"
+            }
             ApiCall::StopJob { .. } => "Could not stop the shell",
             ApiCall::CloseBrowserTab { .. } => "Could not close the browser tab",
             ApiCall::FrontBrowserTab { .. } => "Could not bring the tab to the front",

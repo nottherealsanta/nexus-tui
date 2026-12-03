@@ -4,6 +4,7 @@ use crate::editor::Editor;
 pub type DisplayRows = Vec<Vec<(String, bool)>>;
 
 pub const VOICE_TRANSCRIPT_NOTICE: &str = "[Voice transcript — may contain errors.]";
+pub const VOICE_TRANSCRIPT_NOTICE_MIN_SECONDS: f64 = 10.0;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Composer {
@@ -143,12 +144,14 @@ impl Composer {
         self.refresh();
     }
     /// Keep the provenance visible in the draft and in the exact text sent to Core.
-    pub fn insert_transcript(&mut self, at: usize, text: &str) {
+    pub fn insert_transcript(&mut self, at: usize, text: &str, seconds: f64) {
         if text.trim().is_empty() {
             return;
         }
         self.insert_at(at, text);
-        if !self.editor.text.starts_with(VOICE_TRANSCRIPT_NOTICE) {
+        if seconds >= VOICE_TRANSCRIPT_NOTICE_MIN_SECONDS
+            && !self.editor.text.starts_with(VOICE_TRANSCRIPT_NOTICE)
+        {
             let prefix = format!("{VOICE_TRANSCRIPT_NOTICE}\n\n");
             self.editor.text.insert_str(0, &prefix);
             self.editor.cursor += prefix.len();

@@ -100,10 +100,10 @@ fn edit_line_ranges() {
     ));
     let mut approval = scenario["approval"].clone();
     approval["session_id"] = SESSION.into();
-    app.state.model.approvals.insert(
-        "apr_1".into(),
-        serde_json::from_value(approval).unwrap(),
-    );
+    app.state
+        .model
+        .approvals
+        .insert("apr_1".into(), serde_json::from_value(approval).unwrap());
     let shown = draw(&mut app, 160, 50).1.join("\n");
     for fact in strings(&scenario["expect_pending"]) {
         assert!(shown.contains(fact), "missing {fact:?} in:\n{shown}");
@@ -173,10 +173,8 @@ fn mermaid() {
         "only the non-simple flowchart should reserve an image row"
     );
     assert!(
-        rows.iter().any(|row| row
-            .spans
-            .iter()
-            .any(|span| span.content.contains("Seed"))),
+        rows.iter()
+            .any(|row| row.spans.iter().any(|span| span.content.contains("Seed"))),
         "the simple flowchart did not render as box art"
     );
     assert!(

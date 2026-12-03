@@ -309,7 +309,10 @@ fn rail_chevrons_page_through_projects_when_they_overflow() {
     save("tui-rail-scroll-80x24-top.txt", &rows.join("\n"));
     // Top of the list: only ▼; the bottom controls stay.
     assert!(app.hits.rect_of(&Target::RailPage(-1)).is_none());
-    let down = app.hits.rect_of(&Target::RailPage(1)).expect("down chevron");
+    let down = app
+        .hits
+        .rect_of(&Target::RailPage(1))
+        .expect("down chevron");
     assert!(rail_column(&rows).contains('▼') && !rail_column(&rows).contains('▲'));
     for target in [Target::RailUsage, Target::AddProject, Target::SettingsEntry] {
         let r = app.hits.rect_of(&target).expect("bottom control");
@@ -345,7 +348,10 @@ fn rail_chevrons_page_through_projects_when_they_overflow() {
     draw(&mut app, 80, 24);
     assert!(visible_projects(&app)[0] < 6);
     // The wheel scrolls too.
-    let band = app.hits.rect_of(&Target::RailProject(visible_projects(&app)[0])).unwrap();
+    let band = app
+        .hits
+        .rect_of(&Target::RailProject(visible_projects(&app)[0]))
+        .unwrap();
     for _ in 0..20 {
         mouse(&mut app, MouseEventKind::ScrollUp, band.x + 1, band.y + 1);
     }
@@ -378,8 +384,16 @@ fn rail_follows_the_active_project_and_clamps_on_resize() {
     app.state.model.sessions.insert(s.id.clone(), s);
     app.open_session("ses_far");
     draw(&mut app, 80, 24);
-    let index = app.rail_project_ids().iter().position(|id| id == "extra5").unwrap();
-    assert!(visible_projects(&app).contains(&index), "{index} {:?}", visible_projects(&app));
+    let index = app
+        .rail_project_ids()
+        .iter()
+        .position(|id| id == "extra5")
+        .unwrap();
+    assert!(
+        visible_projects(&app).contains(&index),
+        "{index} {:?}",
+        visible_projects(&app)
+    );
     // Scroll to the end, then grow the terminal: the offset is clamped and nothing is lost.
     let end = *visible_projects(&app).last().unwrap();
     let _ = end;

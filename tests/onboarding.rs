@@ -445,7 +445,10 @@ fn the_browser_step_shows_core_guidance_and_retry_only_asks_again() {
         }),
     });
     let shown = text(&mut a);
-    assert!(shown.contains("ready") && !shown.contains("not ready"), "{shown}");
+    assert!(
+        shown.contains("ready") && !shown.contains("not ready"),
+        "{shown}"
+    );
     assert!(shown.contains("Google Chrome"), "{shown}");
     press(&mut a, &["right"]);
     assert!(text(&mut a).contains("One timeline"));

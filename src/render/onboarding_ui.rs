@@ -355,7 +355,17 @@ fn draw_browser(
     }
     y += 1;
     if y < limit {
-        button(cx, buf, hits, x, y, &tour.browser_retry, ACCENT, true, T::Retry);
+        button(
+            cx,
+            buf,
+            hits,
+            x,
+            y,
+            &tour.browser_retry,
+            ACCENT,
+            true,
+            T::Retry,
+        );
         y += 1;
     }
     y

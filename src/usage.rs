@@ -180,20 +180,35 @@ impl Preview {
 pub fn preview(usage: &Value, now: f64) -> Vec<Preview> {
     let mut out = Vec::new();
     for p in usage["providers"].as_array().into_iter().flatten() {
-        let label = p["label"].as_str().or(p["id"].as_str()).unwrap_or("provider").to_owned();
+        let label = p["label"]
+            .as_str()
+            .or(p["id"].as_str())
+            .unwrap_or("provider")
+            .to_owned();
         if let Some(error) = p["error"].as_str().filter(|s| !s.is_empty()) {
             let short: String = error.chars().take(40).collect();
-            out.push(Preview { label, before: short, reserve: None, after: String::new(), error: true });
+            out.push(Preview {
+                label,
+                before: short,
+                reserve: None,
+                after: String::new(),
+                error: true,
+            });
             continue;
         }
         let mut parts = Vec::new();
         let (mut weekly, mut reserve) = (None, None);
         for (kind, tag) in [("five_hour", "5h"), ("weekly", "wk"), ("monthly", "mo")] {
             let found = p["windows"].as_array().into_iter().flatten().find(|w| {
-                !hidden_window(w) && w["kind"].as_str() == Some(kind) && w["used_percent"].as_f64().is_some()
+                !hidden_window(w)
+                    && w["kind"].as_str() == Some(kind)
+                    && w["used_percent"].as_f64().is_some()
             });
             let Some(w) = found else { continue };
-            parts.push(format!("{tag} {}", percent_left(w["used_percent"].as_f64())));
+            parts.push(format!(
+                "{tag} {}",
+                percent_left(w["used_percent"].as_f64())
+            ));
             if kind == "weekly" {
                 let value = reserve_value(w, now);
                 if value.is_some() {
@@ -214,8 +229,18 @@ pub fn preview(usage: &Value, now: f64) -> Vec<Preview> {
         }
         let split = weekly.unwrap_or(parts.len());
         let before = parts[..split].join(" · ");
-        let after = if split < parts.len() { format!(" · {}", parts[split..].join(" · ")) } else { String::new() };
-        out.push(Preview { label, before, reserve, after, error: false });
+        let after = if split < parts.len() {
+            format!(" · {}", parts[split..].join(" · "))
+        } else {
+            String::new()
+        };
+        out.push(Preview {
+            label,
+            before,
+            reserve,
+            after,
+            error: false,
+        });
     }
     out
 }
@@ -270,7 +295,9 @@ pub fn rows(usage: &Value, now: f64) -> Vec<Row> {
             .flatten()
             .filter(|w| {
                 let label = w["label"].as_str().unwrap_or_default();
-                !hidden_window(w) && (id != "copilot" || !(label == "Chat (monthly)" || label == "Completions (monthly)"))
+                !hidden_window(w)
+                    && (id != "copilot"
+                        || !(label == "Chat (monthly)" || label == "Completions (monthly)"))
             })
             .collect();
         for w in &windows {

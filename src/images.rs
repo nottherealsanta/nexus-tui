@@ -110,7 +110,11 @@ impl Viewer {
         preview: &'a Preview,
         fetched: &'a HashMap<String, Option<String>>,
     ) -> &'a str {
-        let Some(id) = preview.artifact.as_ref().filter(|_| preview.data_url.is_empty()) else {
+        let Some(id) = preview
+            .artifact
+            .as_ref()
+            .filter(|_| preview.data_url.is_empty())
+        else {
             return &preview.data_url;
         };
         match fetched.get(id) {

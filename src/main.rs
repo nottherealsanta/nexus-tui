@@ -1111,7 +1111,11 @@ async fn dump(cfg: SyncConfig, args: &Args) -> i32 {
             let _ = handle.commands.send(sync::Command::Artifact(id.clone()));
         }
         let deadline = Instant::now() + Duration::from_secs(5);
-        while wanted.iter().any(|id| !app.state.artifacts.contains_key(id)) && Instant::now() < deadline {
+        while wanted
+            .iter()
+            .any(|id| !app.state.artifacts.contains_key(id))
+            && Instant::now() < deadline
+        {
             if let Ok(Some(m)) =
                 tokio::time::timeout(Duration::from_millis(200), handle.messages.recv()).await
             {

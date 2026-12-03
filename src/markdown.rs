@@ -1234,7 +1234,8 @@ mod tests {
         let complex_rows = lines(complex, &palette, 60);
         assert!(complex_rows.iter().any(|row| row.image.is_some()));
 
-        let too_wide = "```mermaid\ngraph TD\n  A[Alpha] --> B[Beta]\n  A --> C[Gamma]\n  A --> D[Delta]\n```";
+        let too_wide =
+            "```mermaid\ngraph TD\n  A[Alpha] --> B[Beta]\n  A --> C[Gamma]\n  A --> D[Delta]\n```";
         let narrow_rows = lines(too_wide, &palette, 20);
         assert!(narrow_rows.iter().any(|row| row.image.is_some()));
 
