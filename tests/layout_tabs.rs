@@ -73,12 +73,13 @@ fn strip_text(app: &App, rows: &[String], group: u32) -> String {
 #[test]
 fn an_empty_new_session_tab_stays_open_and_returning_restores_the_session() {
     let mut app = app_at(160, 48);
+    let blank = Tab::session(String::new());
+    assert!(!app.groups().contains(&blank));
     app.ui.focus = nexus_tui::ui::Focus::Composer;
     typing(&mut app, "existing session draft");
     app.execute("session.new");
     draw(&mut app, 160, 48);
     assert_eq!(app.viewed_id(), None);
-    let blank = Tab::session(String::new());
     assert!(app.groups().contains(&blank));
     let (g, i) = app.groups().find(&Tab::session(SESSION))[0];
     app.click(Target::GroupTab(g, i));
@@ -100,6 +101,19 @@ fn an_empty_new_session_tab_stays_open_and_returning_restores_the_session() {
     let (g, i) = app.groups().find(&blank)[0];
     app.click(Target::GroupTab(g, i));
     draw(&mut app, 160, 48);
+    assert_eq!(app.composer_ref().text(), "new session draft");
+    app.execute("layout.tab_close");
+    draw(&mut app, 160, 48);
+    assert!(!app.groups().contains(&blank));
+    assert_eq!(app.viewed_id(), Some(SESSION));
+    assert_eq!(app.composer_ref().text(), "existing session draft");
+    app.execute("layout.tab_close");
+    draw(&mut app, 160, 48);
+    assert!(!app.groups().contains(&blank));
+    assert_eq!(app.viewed_id(), None);
+    app.execute("session.new");
+    draw(&mut app, 160, 48);
+    assert!(app.groups().contains(&blank));
     assert_eq!(app.composer_ref().text(), "new session draft");
 }
 

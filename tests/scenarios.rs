@@ -37,6 +37,41 @@ fn strings(v: &Value) -> Vec<&str> {
 }
 
 #[test]
+fn session_sidebar_order() {
+    let scenario: Value = serde_json::from_str(include_str!(
+        "../../interface/scenarios/session-sidebar-order.json"
+    ))
+    .unwrap();
+    let mut app = empty(opts(Mode::Dark, Tier::TrueColor), (160, 50));
+    let mut snap = snapshot();
+    snap.watermark.generation = "log_sidebar".into();
+    snap.watermark.head = 0;
+    snap.watermark.head_cursor = "log_sidebar:0".into();
+    snap.projects[0].id = "prj_sidebar".into();
+    snap.projects.truncate(1);
+    snap.sessions = serde_json::from_value(scenario["sessions"].clone()).unwrap();
+    app.apply_sync(SyncMsg::Snapshot {
+        snapshot: Box::new(snap),
+        cause: nexus_tui::sync::ResyncCause::Initial,
+    });
+    let order = |app: &App| {
+        app.side_entries()
+            .into_iter()
+            .map(|entry| entry.id)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(order(&app), strings(&scenario["initial_order"]));
+    for step in scenario["steps"].as_array().unwrap() {
+        let event = &step["event"];
+        let wire = format!("id: {}\ndata: {event}\n\n", event["id"]);
+        let mut parsed = events(&wire);
+        assert_eq!(parsed.len(), 1, "{wire}");
+        app.apply_sync(SyncMsg::Event(parsed.remove(0)));
+        assert_eq!(order(&app), strings(&step["order"]), "{event}");
+    }
+}
+
+#[test]
 fn activity_group() {
     let (scenario, mut app) = open(include_str!(
         "../../interface/scenarios/activity-group.json"
@@ -125,15 +160,24 @@ fn mermaid() {
     for fact in strings(&scenario["absent"]) {
         assert!(!shown.contains(fact), "unexpected {fact:?} in:\n{shown}");
     }
-    // The flowchart is the shared PNG; the pie is the shared text renderer.
+    // The simple flowchart is Unicode box art; the subgraph flowchart is the
+    // shared PNG; the pie is the shared text renderer.
     let text = scenario["messages"][1]["parts"][0]["text"]
         .as_str()
         .unwrap();
     let palette = nexus_tui::markdown::Palette::from_theme(&Theme::new(Options::default()));
     let rows = nexus_tui::markdown::lines(text, &palette, 80);
+    assert_eq!(
+        rows.iter().filter(|row| row.image.is_some()).count(),
+        1,
+        "only the non-simple flowchart should reserve an image row"
+    );
     assert!(
-        rows.iter().any(|row| row.image.is_some()),
-        "the flowchart did not reserve an image row"
+        rows.iter().any(|row| row
+            .spans
+            .iter()
+            .any(|span| span.content.contains("Seed"))),
+        "the simple flowchart did not render as box art"
     );
     assert!(
         rows.iter().any(|row| row
@@ -256,7 +300,7 @@ fn zmx_recovered_turn_says_the_cli_may_still_be_running() {
 /// after the diagram must stay whole.
 #[test]
 fn a_clipped_mermaid_diagram_never_covers_the_text_after_it() {
-    let text = "Intro.\n\n```mermaid\nflowchart TD\n  Client --> Core --> Store\n  Core --> Cache\n```\n\nTAIL-ONE the cache keys on mtime\n\nTAIL-TWO and the test checks the hit.\n";
+    let text = "Intro.\n\n```mermaid\nflowchart TD\n  subgraph Service\n    Client --> Core --> Store\n    Core --> Cache\n  end\n```\n\nTAIL-ONE the cache keys on mtime\n\nTAIL-TWO and the test checks the hit.\n";
     let scenario = serde_json::json!({
         "messages": [
             { "id": "m1", "seq": 1, "created": 1, "role": "user", "parts": [{ "type": "text", "text": "Draw it.\nAnd more." }] },

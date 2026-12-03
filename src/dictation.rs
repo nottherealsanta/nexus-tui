@@ -211,6 +211,9 @@ pub struct DictationUi {
     pub hold: SpaceHold,
     /// A quick edit (Ctrl+Space held): the words go in without the voice-transcript note.
     pub plain: bool,
+    /// An edit during Recording before any preview arrived triggered Stop;
+    /// further edits while finalizing keep mapping `anchor` instead of cancelling.
+    pub keep_final_on_edit: bool,
 }
 
 impl Default for DictationUi {
@@ -232,6 +235,7 @@ impl Default for DictationUi {
             download: None,
             hold: SpaceHold::default(),
             plain: false,
+            keep_final_on_edit: false,
         }
     }
 }
@@ -241,6 +245,7 @@ impl DictationUi {
         self.anchor = 0;
         self.send_after = false;
         self.plain = false;
+        self.keep_final_on_edit = false;
         self.generation = self.generation.wrapping_add(1);
         self.draft_key = draft_key;
         self.preview.clear();
@@ -257,6 +262,7 @@ impl DictationUi {
 
     pub fn cancel(&mut self) -> u64 {
         self.send_after = false;
+        self.keep_final_on_edit = false;
         self.generation = self.generation.wrapping_add(1);
         self.phase = Phase::Idle;
         self.preview.clear();

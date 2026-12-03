@@ -1173,6 +1173,9 @@ pub struct App {
     last_tab_preview_at: Option<Instant>,
     /// First Ctrl+C on an empty composer; a second within two seconds quits.
     ctrl_c: Option<Instant>,
+    /// Dictation was stopped by an Enter-variant press; swallow its immediate key
+    /// repeats so holding Enter cannot submit the retained draft.
+    dictation_enter_guard: Option<String>,
 }
 
 /// Subsequence match of `query` in `text`, preferring the tightest window,
@@ -1613,6 +1616,7 @@ impl App {
             last_resources_at: None,
             last_tab_preview_at: None,
             ctrl_c: None,
+            dictation_enter_guard: None,
         }
     }
 
@@ -3537,15 +3541,20 @@ impl App {
         let m = &self.state.model;
         let cur = self.current_project();
         let mut sessions: Vec<&Session> = m
-            .sessions_recent()
-            .into_iter()
+            .sessions
+            .values()
             .filter(|s| s.parent_id.is_none())
             .filter(|s| self.ui.show_archived || !s.archived)
             .filter(|s| self.automation_run_listed(s))
             .filter(|s| cur.as_deref() == Some(s.project_id.as_str()))
             .collect();
-        // Stable sort keeps the existing recency order within each section.
-        sessions.sort_by_key(|s| s.archived);
+        sessions.sort_by(|a, b| {
+            let recency = |s: &Session| s.last_user_message_at.unwrap_or(s.created);
+            a.archived
+                .cmp(&b.archived)
+                .then_with(|| recency(b).total_cmp(&recency(a)))
+                .then_with(|| a.id.cmp(&b.id))
+        });
         sessions
             .into_iter()
             .map(|s| SideEntry {
@@ -4823,10 +4832,7 @@ impl App {
                 }
             }
             PaletteMode::Models => {
-                let current = self.viewed().map_or_else(
-                    || self.ui.draft.model.clone().unwrap_or_default(),
-                    |s| s.model.clone().unwrap_or_default(),
-                );
+                let current = self.effective_model(self.viewed());
                 let favorites = self.favorite_models();
                 for (i, m) in self.state.models.iter().enumerate() {
                     if m["zmx"].as_bool() == Some(true)
@@ -5591,8 +5597,12 @@ impl App {
         if session.is_none() {
             if let Some(m) = self.ui.draft.model.as_deref().filter(|m| !m.is_empty()) {
                 return m.to_owned();
-            } // What the session will be created with, including the model remembered for this agent.
-            if let Some(m) = self.draft_session_field("model") {
+            }
+            // Core's effective model includes agent memory and the configured model.
+            if let Some(m) = self
+                .draft_plan("model")
+                .or_else(|| self.draft_session_field("model"))
+            {
                 return m;
             }
         }
@@ -6196,6 +6206,26 @@ impl App {
         self.stop_dictation_with(false);
     }
 
+    pub(crate) fn composer_dictation_phase(&self) -> crate::dictation::Phase {
+        if self.ui.dictation.draft_key == self.draft_key() {
+            self.ui.dictation.phase
+        } else {
+            crate::dictation::Phase::Idle
+        }
+    }
+
+    fn send_dictation(&mut self) {
+        use crate::dictation::Phase;
+        if !self.writable() || self.question_pending() {
+            return;
+        }
+        match self.composer_dictation_phase() {
+            Phase::Recording => self.stop_dictation_with(true),
+            Phase::Stopping | Phase::Transcribing => self.ui.dictation.send_after = true,
+            _ => {}
+        }
+    }
+
     /// Ctrl+Space held dictates. Returns whether the key was consumed.
     fn space_hold_key(&mut self) -> bool {
         use crate::dictation::{HoldStep, Phase};
@@ -6273,6 +6303,98 @@ impl App {
             ));
         }
         self.ui.dictation.cancel();
+    }
+
+    fn map_dictation_anchor(anchor: usize, before: &str, edited: &str) -> usize {
+        let start: usize = before
+            .chars()
+            .zip(edited.chars())
+            .take_while(|(a, b)| a == b)
+            .map(|(c, _)| c.len_utf8())
+            .sum();
+        let suffix: usize = before[start..]
+            .chars()
+            .rev()
+            .zip(edited[start..].chars().rev())
+            .take_while(|(a, b)| a == b)
+            .map(|(c, _)| c.len_utf8())
+            .sum();
+        let old_end = before.len() - suffix;
+        let end = edited.len() - suffix;
+        if anchor <= start {
+            anchor
+        } else {
+            end + anchor.saturating_sub(old_end)
+        }
+    }
+
+    fn commit_dictation_preview(&mut self, generation: u64, key: &str, before: &str, edited: &str) {
+        let d = &mut self.ui.dictation;
+        if d.generation != generation {
+            return;
+        }
+        let Some(draft) = self.ui.drafts.get_mut(key) else {
+            return;
+        };
+        let preview = std::mem::take(&mut d.preview);
+        if !preview.trim().is_empty() {
+            // Map the preview's original anchor through this edit. An insertion
+            // exactly at the anchor follows the committed preview.
+            let at = Self::map_dictation_anchor(d.anchor, before, edited);
+            if d.plain {
+                draft.insert_at(at, &preview);
+            } else {
+                draft.insert_transcript(at, &preview);
+            }
+        }
+        self.cancel_dictation();
+    }
+
+    fn finish_dictation_on_edit(&mut self, generation: u64, key: &str, before: &str) {
+        if self.ui.dictation.generation != generation {
+            return;
+        }
+        let Some(edited) = self.ui.drafts.get(key).map(Composer::text) else {
+            return;
+        };
+        if before == edited {
+            return;
+        }
+        if self.ui.dictation.keep_final_on_edit
+            && self.ui.dictation.preview.trim().is_empty()
+            && matches!(
+                self.ui.dictation.phase,
+                crate::dictation::Phase::Stopping | crate::dictation::Phase::Transcribing
+            )
+        {
+            self.ui.dictation.anchor =
+                Self::map_dictation_anchor(self.ui.dictation.anchor, before, &edited);
+            return;
+        }
+        self.commit_dictation_preview(generation, key, before, &edited);
+    }
+
+    fn stop_dictation_on_key(&mut self, generation: u64, key: &str, before: &str) {
+        if self.ui.dictation.generation != generation {
+            return;
+        }
+        let Some(edited) = self.ui.drafts.get(key).map(Composer::text) else {
+            return;
+        };
+        if !self.ui.dictation.preview.trim().is_empty() {
+            self.commit_dictation_preview(generation, key, before, &edited);
+            return;
+        }
+        if self.ui.dictation.phase == crate::dictation::Phase::Recording {
+            if before != edited {
+                self.ui.dictation.anchor =
+                    Self::map_dictation_anchor(self.ui.dictation.anchor, before, &edited);
+            }
+            self.ui.dictation.keep_final_on_edit = true;
+            self.stop_dictation();
+        } else if before != edited {
+            self.cancel_dictation();
+        }
     }
 
     fn maybe_preview(&mut self) {
@@ -6468,6 +6590,7 @@ impl App {
                 if seconds < crate::dictation::MIN_SECONDS {
                     self.ui.dictation.phase = Phase::Idle;
                     self.ui.dictation.preview.clear();
+                    self.ui.dictation.send_after = false;
                     self.toast(Level::Info, "Speak for at least 0.2 seconds to dictate");
                 } else {
                     if let Some(phase) =
@@ -6612,6 +6735,8 @@ impl App {
         self.ui.file_edit = None;
         self.ui.diff_open = None;
         self.ui.draft = Draft::default();
+        self.ui.draft_asked = None;
+        self.state.draft_context = None;
         self.ui.timeline_sel = None;
         self.ui.timeline_sel_key = None;
         self.ui.context_cursor = 0;
@@ -7038,7 +7163,7 @@ impl App {
             OverviewRow::Project(id) | OverviewRow::Empty(id) => {
                 self.close_overlay();
                 self.select_project_quietly(&id);
-                self.show_new_session();
+                self.show_new_session_live();
                 self.after_open();
                 self.ui.tab = Tab::Sessions;
                 self.ui.focus = Focus::Composer;
@@ -7159,7 +7284,7 @@ impl App {
         if let Some(id) = session {
             self.open_session(&id);
         } else {
-            self.show_new_session();
+            self.show_new_session_live();
             self.after_open();
         }
         self.set_tab(Tab::Sessions);
@@ -7741,6 +7866,9 @@ impl App {
                 }
             }
             id if id.starts_with("manager.") => self.manager_execute(id),
+            "voice.dictate" if self.ui.dictation.phase == crate::dictation::Phase::Recording => {
+                self.stop_dictation();
+            }
             "voice.dictate" => self.begin_dictation(),
             "search.start" => self.start_search_service(),
             "voice.download_stt" => self.ask_voice_model_download(VoiceTarget::Stt),
@@ -9254,7 +9382,7 @@ impl App {
                     // Already registered: open it silently, with no add call or toast.
                     Some(id) => {
                         self.select_project_quietly(&id);
-                        self.show_new_session();
+                        self.show_new_session_live();
                     }
                     None => {
                         self.api(ApiCall::AddProject { path });
@@ -10293,6 +10421,12 @@ impl App {
                         if let Some(pending) = self.ui.first_prompts.get_mut(project) {
                             pending.session = Some(id.clone());
                         }
+                        if self.current_project().as_ref() == Some(project) {
+                            self.ui.groups.layout.replace_tab(
+                                &crate::groups::Tab::session(String::new()),
+                                crate::groups::Tab::session(id.clone()),
+                            );
+                        }
                         self.api(ApiCall::Prompt {
                             session: id.clone(),
                             unarchive: None,
@@ -10310,7 +10444,7 @@ impl App {
                     // The success toast already says "Project added".
                     self.select_project_quietly(&id);
                     // A project that was just added opens on its new-session screen.
-                    self.show_new_session();
+                    self.show_new_session_live();
                 }
             }
             Err(e) => {
@@ -10601,6 +10735,7 @@ impl App {
         if self.ui.dictation.phase != Phase::Transcribing {
             return;
         }
+        let mut inserted = false;
         match result {
             Ok(done) => {
                 if let Some(text) = done.transcript.filter(|text| !text.trim().is_empty()) {
@@ -10612,6 +10747,7 @@ impl App {
                     } else {
                         draft.insert_transcript(at, &text);
                     }
+                    inserted = true;
                 } else {
                     self.toast(Level::Info, "No speech was recognized");
                 }
@@ -10621,11 +10757,12 @@ impl App {
         if let Some(phase) = self.ui.dictation.phase.transition(Transition::Finished) {
             self.ui.dictation.phase = phase;
         }
+        self.ui.dictation.keep_final_on_edit = false;
         self.ui.dictation.preview.clear();
         self.ui.dictation.final_wav = None;
         self.ui.dictation.pacer.finish();
         let send = std::mem::take(&mut self.ui.dictation.send_after);
-        if send && self.ui.dictation.draft_key == self.draft_key() {
+        if send && inserted && self.ui.dictation.draft_key == self.draft_key() {
             self.send();
         }
     }
@@ -11703,7 +11840,50 @@ impl App {
     }
 
     pub fn handle_key(&mut self, ev: KeyEvent) {
+        let name = keys::name(&ev);
+        if let Some(guarded) = self.dictation_enter_guard.as_deref() {
+            if name.as_deref() == Some(guarded) && ev.kind == crossterm::event::KeyEventKind::Repeat
+            {
+                return;
+            }
+            self.dictation_enter_guard = None;
+        }
+        let d = &self.ui.dictation;
+        let stop_state = (d.phase != crate::dictation::Phase::Idle).then(|| {
+            let key = d.draft_key.clone();
+            let text = self
+                .ui
+                .drafts
+                .get(&key)
+                .map(Composer::text)
+                .unwrap_or_default();
+            let capturing = matches!(
+                d.phase,
+                crate::dictation::Phase::Starting | crate::dictation::Phase::Recording
+            );
+            let same_draft = key == self.draft_key();
+            let manager_owns = self.ui.manager.focused_call()
+                || self.ui.manager.consent.is_some()
+                || self.ui.manager.context.is_some();
+            let ordinary_composer = self.ui.view == View::Session
+                && self.ui.focus == Focus::Composer
+                && self.ui.overlay.is_none()
+                && self.ui.dialog.is_none()
+                && self.ui.edit.is_none()
+                && !self.terminal_focused
+                && !manager_owns;
+            let is_ctrl_space = name.as_deref() == Some("ctrl+space") && d.hold.active;
+            let stop_on_any = capturing && same_draft && ordinary_composer && !is_ctrl_space;
+            (d.generation, key, text, stop_on_any)
+        });
         self.handle_key_inner(ev);
+        if let Some((generation, key, text, stop_on_any)) = stop_state {
+            if stop_on_any {
+                self.stop_dictation_on_key(generation, &key, &text);
+            } else {
+                self.finish_dictation_on_edit(generation, &key, &text);
+            }
+        }
         let draft = self.composer();
         let text = draft.text();
         draft
@@ -11783,13 +11963,53 @@ impl App {
         if self.ui.dialog.is_none() && self.ui.dictation.phase != crate::dictation::Phase::Idle {
             use crate::dictation::Phase;
             let capturing = matches!(self.ui.dictation.phase, Phase::Starting | Phase::Recording);
+            let composer_owns_key = self.ui.dictation.draft_key == self.draft_key()
+                && self.ui.view == View::Session
+                && self.ui.focus == Focus::Composer
+                && self.ui.overlay.is_none()
+                && self.ui.edit.is_none()
+                && !self.terminal_focused;
+            let composer_capturing = composer_owns_key && capturing;
+            let enter_variant = matches!(
+                name.as_str(),
+                "enter" | "alt+enter" | "ctrl+enter" | "shift+enter"
+            );
+            let busy_tab = name == "tab" && self.viewed_id().is_some_and(|i| self.is_busy(i));
             match name.as_str() {
-                // Enter stops and sends; Esc stops and keeps the words; Esc
-                // while transcribing discards them.
-                "enter" => {
-                    if capturing {
-                        self.stop_dictation_with(true);
+                _ if composer_owns_key
+                    && self.ui.dictation.keep_final_on_edit
+                    && (enter_variant || name == "esc" || busy_tab) =>
+                {
+                    if enter_variant {
+                        self.dictation_enter_guard = Some(name);
                     }
+                    return;
+                }
+                // During active composer capture, Enter variants and Esc only
+                // stop-and-keep (no prompt); Tab when busy also must not queue/send.
+                _ if composer_capturing && (enter_variant || name == "esc") => {
+                    if enter_variant {
+                        self.dictation_enter_guard = Some(name.clone());
+                    }
+                    self.stop_dictation_on_key(
+                        self.ui.dictation.generation,
+                        &self.ui.dictation.draft_key.clone(),
+                        &self.composer_ref().text(),
+                    );
+                    return;
+                }
+                "tab" if composer_capturing && busy_tab => {
+                    self.stop_dictation_on_key(
+                        self.ui.dictation.generation,
+                        &self.ui.dictation.draft_key.clone(),
+                        &self.composer_ref().text(),
+                    );
+                    return;
+                }
+                // Enter while finalizing (Stopping/Transcribing) still arms send_after
+                // when not in active capture; Esc discards.
+                "enter" if !capturing => {
+                    self.send_dictation();
                     return;
                 }
                 "esc" if capturing => {
@@ -11800,8 +12020,6 @@ impl App {
                     self.cancel_dictation();
                     return;
                 }
-                // Typing stops the capture and the key still applies.
-                _ if capturing => self.stop_dictation(),
                 _ => {}
             }
         }
@@ -17675,6 +17893,12 @@ impl App {
             }
             Target::JumpLatest => self.run_command("session.jump_latest"),
             Target::Composer => self.ui.focus = Focus::Composer,
+            Target::DictationStop => {
+                if self.composer_dictation_phase() == crate::dictation::Phase::Recording {
+                    self.stop_dictation();
+                }
+            }
+            Target::DictationSend => self.send_dictation(),
             Target::Command(id) => self.run_command(&id),
             Target::ComposerAgent => self.run_command("agent.change"),
             Target::ComposerModel => self.run_command("model.change"),
@@ -17969,7 +18193,14 @@ impl App {
             return;
         }
         // Pasting into the composer from anywhere is the least surprising place.
+        let key = self.draft_key();
+        let pending = (self.ui.dictation.phase != crate::dictation::Phase::Idle
+            && self.ui.dictation.draft_key == key)
+            .then(|| (self.ui.dictation.generation, self.composer_ref().text()));
         self.composer().paste(text);
+        if let Some((generation, before)) = pending {
+            self.finish_dictation_on_edit(generation, &key, &before);
+        }
         self.ui.focus = Focus::Composer;
         self.completion_sync();
     }

@@ -1148,6 +1148,8 @@ pub enum Target {
     MarkdownLink(String),
     JumpLatest,
     Composer,
+    DictationStop,
+    DictationSend,
     ComposerAgent,
     ComposerModel,
     ComposerEffort,

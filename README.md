@@ -141,7 +141,7 @@ Archiving closes the session's tab and any archived descendant's tab in every
 connected client, whoever archived it (this client, another client, the Manager
 or Core's idle auto-archive); focus moves to the neighbouring tab, or the
 new-session screen when none is left. `/archive` performs the same archive.
-The pinned footer stays put as the list scrolls; sessions are flat across worktrees and ordered by most recent activity within the active and archived sections. Every row shows its checkout branch, or the linked worktree's folder when its branch is unavailable, with no worktree headings. Rows have two lines (mark slot, title, time;
+The pinned footer stays put as the list scrolls; sessions are flat across worktrees and sorted by their latest user message (or creation time before the first message) within the active and archived sections. Agent replies and metadata changes don't move rows. Every row shows its checkout branch, or the linked worktree's folder when its branch is unavailable, with no worktree headings. Rows have two lines (mark slot, title, time;
 `⌥ branch`, `2 ↳`); `Settings` stays at the rail's foot.
 Drag its inner edge to resize it (20–60 columns); dragging below 14 columns closes it.
 Settings → Sidebar switches full / rail. The project
@@ -168,7 +168,8 @@ tree, `app/tabs.rs` the glue and `render/groups_ui.rs` the strips). Middle-click
 confirmations. Each group has a one-row strip of tabs
 (`×`, `+` for a new session, `⋯` for the group menu; `alt+x`, `alt+[`, `alt+]` act on the focused group) in
 one cell width for every tab, so a long title ellipsises, and a gap-free strip scrolls around the active tab with a
-`…`. A group that is not focused still shows its session's own timeline, read-only (its view is pinned and watched
+`…`. **New session** appears as a tab only when requested. Its **×** closes it without discarding the draft;
+an empty workspace can still show the composer without a tab. A group that is not focused still shows its session's own timeline, read-only (its view is pinned and watched
 while drawn); only the focused group has the composer. Session tabs show their status mark, files a `●` when they hold unsaved text, terminals a status dot and diffs
 `±`. A parent remains working in the sidebar, tab and composer activity bar while any subagent runs, even after its own turn ends.
 A group's active tab is bold on the page surface when the group is focused (secondary when not); the others
@@ -370,10 +371,7 @@ footer in `text.muted`, each code line behind a muted `│ ` and drawn in
 a row above itself for `copy`. Lists use `•` and `◦`; block quotes sit behind a
 `│` in `border.strong` with `text.secondary` text; links are `status.info` and
 underlined, followed by `(url)` unless the target is a file path; task items
-show `[✓]` (success) or `[ ]`. Mermaid uses the shared `nexus-mermaid` renderer: pie/Gantt/timeline
-as text rows, other diagrams as the shared PNG through the terminal image protocol (half blocks
-where none is available), and the source as the fallback. The box-art renderer stays here for
-monochrome. In assistant timeline Markdown, clicking a link opens an HTTP(S)
+show `[✓]` (success) or `[ ]`. Mermaid renders pie/Gantt/timeline as shared `nexus-mermaid` text rows, simple flowcharts (`graph`/`flowchart` with `TD`/`TB`/`LR` or omitted direction, plain nodes, and directed arrows, without subgraphs/styles/directives, fitting the available width) as Unicode box-drawing art via `mermaid.rs`, other diagrams as the shared `nexus-mermaid` PNG (with monochrome emoji in labels), and the source as the fallback. The TUI uses half blocks for images clipped by the viewport or when a terminal image protocol is unavailable. The box-art renderer also handles monochrome mode. In assistant timeline Markdown, clicking a link opens an HTTP(S)
 target in the browser or a workspace file target in a file tab. Line fragments
 and `:line` suffixes are removed when opening a file; they do not navigate to
 that line. Links in other Markdown surfaces are not yet clickable.
@@ -555,8 +553,9 @@ fold, including inside an expanded group; ASCII `o Thought`;
 no duration, see Interface notes) and strips raw Markdown emphasis from the
 one-line preview. It stays open with its last ten wrapped lines while it streams,
 with a count of earlier lines hidden. Once finished, opening it shows the full
-text. Named subagents launch in the background by default in new sessions;
-their cards keep spinning after the launch acknowledgement while the child works.
+text. Named subagents launch in the background by default in new sessions.
+Their cards update as the child's details arrive and keep spinning after the
+launch acknowledgement while the child works.
 A finished background subagent is one row, `⣿ Agent · title`
 with `failed` or `interrupted` in the error colour; Enter opens a modal with the
 agent, title, model, duration and the exact notice text the model received, and
@@ -707,11 +706,12 @@ recording, a red `■` blinks left of the agent name (`#` in ASCII; steady under
 reduced motion) and the partial transcript appears inside the composer at the
 cursor where recording began, its changed words resolving over three 125 ms
 ticks. Previews are requested only after at least 0.4 seconds of new audio, with
-one transcription request in flight. Enter stops and sends; Esc stops and keeps
-the words in the draft (Esc again while transcribing discards them); typing any
-key stops the capture and the key still applies. The final transcript replaces
-the preview at the position where recording began, ahead of anything typed
-since. Capture is capped at 120 seconds.
+one transcription request in flight. A keypress in the composer stops recording
+and keeps the transcript in the editable draft. Typed text still applies; Enter
+and Esc stop without sending. The **Send** button finishes transcription and
+submits it; **Stop** finishes it without sending. When dictation finishes normally,
+the final transcript replaces the preview at the position where recording
+began. Capture is capped at 120 seconds.
 
 ## Standalone recorder
 
@@ -995,8 +995,9 @@ TUI can be driven by hand in a browser.
   `xclip`, and a missing tool is named in the error; over SSH the read is
   refused: use the terminal's paste shortcut). An image paste inserts `[Image A]`,
   `[Image B]`, … at the cursor. The composer shows a square thumbnail for each
-  attachment above its input, with the muted name above the thumbnail; deleting
-  a marker removes its attachment. Clicking a thumbnail opens the drawing modal:
+  attachment above its input, with the muted name above the thumbnail. Backspace
+  immediately after a marker deletes the entire marker and its attachment in one press.
+  Clicking a thumbnail opens the drawing modal:
   drag to draw, `1`-`4` or the swatches pick a colour, `u` undoes, `x` clears, `enter`
   or Done merges the marks into the image through `nexus-annotate`, and `esc` cancels.
   Only the marked-up image is sent. Ghostty run directly gets pixel-precise, live
@@ -1022,7 +1023,8 @@ TUI can be driven by hand in a browser.
 - The model picker shows favorite stars in a dedicated column to the left of
   aligned model names, with providers on the right;
   `m` toggles details below the picker (they follow the selection) and is
-  reserved for that while the picker is open.
+  reserved for that while the picker is open. Explicit model choices on root sessions
+  are remembered for future sessions with that agent, across projects.
 - The startup draft shows its estimated starting context under the same Context
   heading as an opened session. Expanded Context uses spaced label-and-count
   rows, with the tool inventory and full prompt contents in the section details;

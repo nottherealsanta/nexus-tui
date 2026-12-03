@@ -2861,7 +2861,11 @@ fn draw_file_view(cx: &Cx, buf: &mut Buffer, r: Rect, back: bool, hits: &mut Hit
                         continue;
                     }
                     let rect = Rect::new(x, y0, w, y1 - y0);
-                    if let Some(state) = viewer.protocol(&image.key, &image.data_url) {
+                    if let Some(state) = viewer.protocol_for_clip(
+                        &image.key,
+                        &image.data_url,
+                        y0 as i64 != virtual_top || y1 as i64 != virtual_top + image.rows as i64,
+                    ) {
                         draw_image_clipped(
                             buf,
                             state,
@@ -4806,7 +4810,11 @@ fn draw_timeline(
                 continue;
             }
             let data_url = viewer.preview_url(preview, &cx.app.state.artifacts);
-            if let Some(state) = viewer.protocol(&preview.key, data_url) {
+            if let Some(state) = viewer.protocol_for_clip(
+                &preview.key,
+                data_url,
+                y0 as i64 != virtual_top || y1 as i64 != virtual_top + preview.rows as i64,
+            ) {
                 draw_image_clipped(
                     buf,
                     state,
@@ -7152,16 +7160,27 @@ fn draw_composer(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
     } else {
         None
     };
+    use crate::dictation::Phase;
+    let dictation = a.composer_dictation_phase();
+    let dictation_actions = matches!(
+        dictation,
+        Phase::Recording | Phase::Stopping | Phase::Transcribing
+    );
+    let stop_label = if dictation == Phase::Recording {
+        "[Stop]"
+    } else {
+        "Finishing…"
+    };
+    let send_label = "[Send]";
+    let dictation_width = width(stop_label) + 1 + width(send_label);
     let mut meter_on = false;
-    let right_width = |meter_on: bool| match action {
-        Some((label, _)) => width(label),
-        None => {
-            width(&summary)
-                + if meter_on {
-                    METER_CELLS as usize + 2
-                } else {
-                    0
-                }
+    let right_width = |meter_on: bool| {
+        if dictation_actions {
+            return dictation_width;
+        }
+        match action {
+            Some((label, _)) => width(label),
+            None => width(&summary) + if meter_on { METER_CELLS as usize + 2 } else { 0 },
         }
     };
     loop {
@@ -7216,7 +7235,25 @@ fn draw_composer(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
     let rw = right_width(meter_on) as u16;
     let right_x = end.saturating_sub(rw);
     let mut context_rect = None;
-    if let Some((label, target)) = action {
+    if dictation_actions {
+        let stop = dictation == Phase::Recording;
+        let send = !a.ui.dictation.send_after;
+        for (x, label, enabled, target) in [
+            (right_x, stop_label, stop, Target::DictationStop),
+            (
+                right_x + width(stop_label) as u16 + 1,
+                send_label,
+                send,
+                Target::DictationSend,
+            ),
+        ] {
+            let w = width(label) as u16;
+            put(buf, x, cy, label, cx.st(if enabled { PRIMARY } else { MUTED }, PANEL), w);
+            if enabled {
+                hits.add(Rect::new(x, cy, w, 1), target);
+            }
+        }
+    } else if let Some((label, target)) = action {
         put(buf, right_x, cy, label, cx.st(MUTED, PANEL), rw);
         hits.add(Rect::new(right_x, cy, rw, 1), target);
     } else {
@@ -11428,7 +11465,11 @@ fn draw_entry_list(
         let y1 = (virtual_top + image.rows as i64).min(m.body.bottom() as i64);
         if w > 0 && y1 > y0 {
             let mut viewer = cx.app.image_viewer.borrow_mut();
-            if let Some(state) = viewer.protocol(&image.key, &image.data_url) {
+            if let Some(state) = viewer.protocol_for_clip(
+                &image.key,
+                &image.data_url,
+                y0 != virtual_top || y1 != virtual_top + image.rows as i64,
+            ) {
                 draw_image_clipped(
                     buf,
                     state,
@@ -12386,6 +12427,39 @@ mod tests {
     use crate::state::{AppState, ConnectionState};
     use crate::sync::SyncMsg;
     use crate::theme::{Mode, Options, Theme, Tier};
+
+    #[test]
+    fn clipped_kitty_image_paints_visible_raster_without_protocol_sequences() {
+        let image = image::DynamicImage::ImageRgb8(image::RgbImage::from_fn(40, 80, |x, y| {
+            image::Rgb([x as u8 * 6, y as u8 * 3, 180])
+        }));
+        let mut png = std::io::Cursor::new(Vec::new());
+        image.write_to(&mut png, image::ImageFormat::Png).unwrap();
+        let url = crate::images::Image::from_png("diagram.png".into(), png.get_ref())
+            .unwrap()
+            .data_url;
+        let mut picker = ratatui_image::picker::Picker::from_fontsize((10, 20));
+        picker.set_protocol_type(ratatui_image::picker::ProtocolType::Kitty);
+        let mut viewer = crate::images::Viewer::default();
+        viewer.set_picker(picker);
+        for (virtual_top, clip) in [(0, Rect::new(0, 0, 4, 2)), (-2, Rect::new(0, 0, 4, 2))] {
+            let mut buf = Buffer::empty(Rect::new(0, 0, 4, 4));
+            let state = viewer.protocol_for_clip("diagram", &url, true).unwrap();
+            draw_image_clipped(&mut buf, state, Rect::new(0, 0, 4, 4), virtual_top, clip);
+            assert!(buf.content.iter().any(|cell| matches!(cell.symbol(), "▀" | "▄")));
+            assert!(buf.content.iter().all(|cell| !cell.symbol().contains('\u{1b}')));
+        }
+        let mut buf = Buffer::empty(Rect::new(0, 0, 4, 4));
+        let state = viewer.protocol_for_clip("diagram", &url, false).unwrap();
+        draw_image_clipped(
+            &mut buf,
+            state,
+            Rect::new(0, 0, 4, 4),
+            0,
+            Rect::new(0, 0, 4, 4),
+        );
+        assert!(buf.content.iter().any(|cell| cell.symbol().contains("\u{1b}_G")));
+    }
 
     #[test]
     fn focused_terminal_uses_its_screen_cursor() {

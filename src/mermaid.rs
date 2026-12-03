@@ -98,6 +98,184 @@ pub(crate) fn render(
     }
 }
 
+/// Conservative classifier for flowcharts that the box-art renderer draws
+/// faithfully in colour mode: `graph`/`flowchart` with `TD`/`TB`/`LR` (or
+/// omitted, defaulting to `TD`), plain nodes (`A`, `A[..]`, `A(..)`, `A{..}`),
+/// and directed arrows with optional labels. Anything else (subgraphs, styles,
+/// `RL`/`BT`, `:::`, directives/frontmatter, unusual shapes or undirected/
+/// non-arrow links) falls back to the shared PNG.
+pub(crate) fn is_simple_flowchart(src: &str) -> bool {
+    if src.trim().is_empty() || has_frontmatter_or_directive(src) {
+        return false;
+    }
+    let mut statements = Vec::new();
+    for raw_line in src.lines() {
+        split_statements(raw_line, &mut statements);
+    }
+    let Some(header) = statements.first() else {
+        return false;
+    };
+    let mut header_tokens = header.split_whitespace();
+    let Some(kind) = header_tokens.next() else {
+        return false;
+    };
+    if !kind.eq_ignore_ascii_case("graph") && !kind.eq_ignore_ascii_case("flowchart") {
+        return false;
+    }
+    match header_tokens.next() {
+        None => {}
+        Some(dir)
+            if dir.eq_ignore_ascii_case("TD")
+                || dir.eq_ignore_ascii_case("TB")
+                || dir.eq_ignore_ascii_case("LR") => {}
+        Some(_) => return false,
+    }
+    if header_tokens.next().is_some() || statements.len() < 2 {
+        return false;
+    }
+    for st in statements.iter().skip(1) {
+        let first_word = st.split_whitespace().next().unwrap_or("");
+        if matches!(
+            first_word.to_ascii_lowercase().as_str(),
+            "subgraph"
+                | "end"
+                | "classdef"
+                | "class"
+                | "style"
+                | "linkstyle"
+                | "click"
+                | "direction"
+                | "acctitle"
+                | "accdescr"
+        ) {
+            return false;
+        }
+        if !is_simple_statement(st) {
+            return false;
+        }
+    }
+    true
+}
+
+fn has_frontmatter_or_directive(src: &str) -> bool {
+    if let Some(first) = src.lines().find(|l| !l.trim().is_empty()) {
+        if first.trim_start().starts_with("---") {
+            return true;
+        }
+    }
+    let mut in_quotes = false;
+    let chars: Vec<char> = src.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        if c == '"' {
+            in_quotes = !in_quotes;
+        } else if !in_quotes
+            && c == '%'
+            && chars.get(i + 1) == Some(&'%')
+            && chars.get(i + 2) == Some(&'{')
+        {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+fn is_simple_statement(st: &str) -> bool {
+    let chars: Vec<char> = st.chars().collect();
+    let Some(mut i) = parse_simple_node_group(&chars, 0) else {
+        return false;
+    };
+    loop {
+        i = skip_spaces(&chars, i);
+        if i >= chars.len() {
+            return true;
+        }
+        let Some((left, right, _line, _label, ni)) = parse_link(&chars, i) else {
+            return false;
+        };
+        if left != Head::None || right != Head::Arrow {
+            return false;
+        }
+        i = skip_spaces(&chars, ni);
+        let Some(ni) = parse_simple_node_group(&chars, i) else {
+            return false;
+        };
+        i = ni;
+    }
+}
+
+fn parse_simple_node_group(chars: &[char], start: usize) -> Option<usize> {
+    let mut i = parse_simple_node(chars, start)?;
+    loop {
+        let j = skip_spaces(chars, i);
+        if chars.get(j) != Some(&'&') {
+            break;
+        }
+        i = parse_simple_node(chars, j + 1)?;
+    }
+    Some(i)
+}
+
+fn parse_simple_node(chars: &[char], start: usize) -> Option<usize> {
+    let mut i = skip_spaces(chars, start);
+    let id_start = i;
+    while chars.get(i).copied().is_some_and(is_id_char) {
+        i += 1;
+    }
+    if i == id_start {
+        return None;
+    }
+    match chars.get(i) {
+        Some('[') => {
+            if matches!(chars.get(i + 1), Some('[' | '(' | '/' | '\\')) {
+                return None;
+            }
+            find_shape_closer(chars, i + 1, ']')
+        }
+        Some('(') => {
+            if matches!(chars.get(i + 1), Some('(' | '[')) {
+                return None;
+            }
+            find_shape_closer(chars, i + 1, ')')
+        }
+        Some('{') => {
+            if chars.get(i + 1) == Some(&'{') {
+                return None;
+            }
+            find_shape_closer(chars, i + 1, '}')
+        }
+        Some('>' | '@' | ':') => None,
+        _ => Some(i),
+    }
+}
+
+fn find_shape_closer(chars: &[char], start: usize, closer: char) -> Option<usize> {
+    let mut i = start;
+    let quoted = {
+        let mut j = start;
+        while matches!(chars.get(j), Some(' ') | Some('\t')) {
+            j += 1;
+        }
+        chars.get(j) == Some(&'"')
+    };
+    let mut in_quotes = false;
+    while i < chars.len() {
+        let c = chars[i];
+        if quoted && c == '"' {
+            in_quotes = !in_quotes;
+            i += 1;
+            continue;
+        }
+        if !in_quotes && c == closer {
+            return Some(i + 1);
+        }
+        i += 1;
+    }
+    None
+}
+
 fn render_graph(
     graph: &Graph,
     styles: &MermaidStyles,
@@ -5566,5 +5744,44 @@ mod tests {
         let out = plain("sequenceDiagram\n Alice->>Bob: hi\n Note over Alice: solo note");
         assert!(!out.contains(CONT), "sentinel leaked:\n{out}");
         assert!(out.contains("solo note"), "{out}");
+    }
+
+    #[test]
+    fn simple_flowchart_classifier_accepts_basic_flowcharts() {
+        assert!(is_simple_flowchart("graph TD\n  A[Start] --> B[Finish]"));
+        assert!(is_simple_flowchart("flowchart TB\n  A(Round) -->|yes| B{Check}"));
+        assert!(is_simple_flowchart("flowchart LR\n  A --> B --> C"));
+        assert!(is_simple_flowchart("graph\n  A --> B"));
+        assert!(is_simple_flowchart(
+            "flowchart TD\n  A[\"🌱 Seed\"] --> B{Rain?}\n  B -->|Yes| C[\"🌿 Sprout\"]"
+        ));
+    }
+
+    #[test]
+    fn simple_flowchart_classifier_rejects_complex_or_other_diagrams() {
+        assert!(!is_simple_flowchart(""));
+        assert!(!is_simple_flowchart("sequenceDiagram\n  A->>B: hi"));
+        assert!(!is_simple_flowchart("graph RL\n  A --> B"));
+        assert!(!is_simple_flowchart("flowchart BT\n  A --> B"));
+        assert!(!is_simple_flowchart(
+            "flowchart TD\n  subgraph G\n    A --> B\n  end"
+        ));
+        assert!(!is_simple_flowchart(
+            "flowchart TD\n  classDef hot fill:#f00\n  A --> B"
+        ));
+        assert!(!is_simple_flowchart("flowchart TD\n  class A hot\n  A --> B"));
+        assert!(!is_simple_flowchart("flowchart TD\n  style A fill:#f00\n  A --> B"));
+        assert!(!is_simple_flowchart("flowchart TD\n  linkStyle 0 stroke:#f00\n  A --> B"));
+        assert!(!is_simple_flowchart("flowchart TD\n  click A \"https://example.test\"\n  A --> B"));
+        assert!(!is_simple_flowchart("flowchart TD\n  A:::hot --> B"));
+        assert!(!is_simple_flowchart("flowchart TD\n  A[[Subroutine]] --> B"));
+        assert!(!is_simple_flowchart("flowchart TD\n  A((Circle)) --> B"));
+        assert!(!is_simple_flowchart("flowchart TD\n  A>Flag] --> B"));
+        assert!(!is_simple_flowchart("flowchart TD\n  A --- B"));
+        assert!(!is_simple_flowchart("flowchart TD\n  A <--> B"));
+        assert!(!is_simple_flowchart("---\ntitle: Foo\n---\nflowchart TD\n  A --> B"));
+        assert!(!is_simple_flowchart(
+            "%%{init: {'theme': 'base'}}%%\nflowchart TD\n  A --> B"
+        ));
     }
 }
