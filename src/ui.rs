@@ -777,6 +777,10 @@ pub enum Confirmed {
     /// Sign out of a provider whose models are listed for subagents.
     Disconnect(String),
     DownloadStt,
+    /// Download Nexus Chromium (Settings › Browser).
+    DownloadBrowser,
+    /// Delete the Nexus browser profile (Settings › Browser).
+    ClearBrowser,
     DownloadVoice(crate::actions::VoiceTarget),
     RemoveVoice {
         target: crate::actions::VoiceTarget,

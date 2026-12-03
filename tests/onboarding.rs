@@ -413,8 +413,8 @@ fn the_browser_step_shows_core_guidance_and_retry_only_asks_again() {
     assert!(api_calls(&a).contains(&ApiCall::BrowserStatus));
     let shown = text(&mut a);
     assert!(shown.contains("Browser"), "{shown}");
-    assert!(shown.contains("doesn't download one"), "{shown}");
-    assert!(shown.contains("Use my Chrome profile"), "{shown}");
+    assert!(shown.contains("only when you choose"), "{shown}");
+    assert!(shown.contains("unless you turn on"), "{shown}");
     assert!(!shown.contains("browser-use install"), "{shown}");
     a.apply_done(ActionDone {
         call: ApiCall::BrowserStatus,

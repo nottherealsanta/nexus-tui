@@ -5465,6 +5465,8 @@ enum WRow {
     Blank,
     Head,
     Sub,
+    /// Why the tool asks, above its arguments (the Chrome approval's reason).
+    Reason(String),
     /// A parameter's label and its first value row; `true` when the value
     /// continues but its continuation rows were shed, so it ends in `…`.
     Table(String, String, bool),
@@ -5564,7 +5566,8 @@ fn approval_parts(app: &App, id: &str) -> ApprovalParts {
     match &args {
         Value::Object(m) => {
             for (k, v) in m {
-                if diff.is_some() && skip.contains(&k.as_str()) {
+                // The reason is the card's summary line, not a parameter row.
+                if k == "reason" || (diff.is_some() && skip.contains(&k.as_str())) {
                     continue;
                 }
                 let text = json_str(v);
@@ -5580,6 +5583,34 @@ fn approval_parts(app: &App, id: &str) -> ApprovalParts {
     (p.tool.clone(), table, diff)
 }
 
+/// The card's heading: Core's `title` when it supplied one, else `Allow {tool}?`.
+fn approval_title(app: &App, id: &str) -> String {
+    let Some(p) = app.state.model.approvals.get(id) else {
+        return String::new();
+    };
+    p.title
+        .as_deref()
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .map(str::to_owned)
+        .unwrap_or_else(|| format!("Allow {}?", p.tool))
+}
+
+/// Why the approval asks: Core's `reason`, or the `reason` argument when a caller put it there.
+fn approval_reason(app: &App, id: &str) -> Option<String> {
+    let p = app.state.model.approvals.get(id)?;
+    let from_args = match &p.args {
+        Value::String(s) => serde_json::from_str::<Value>(s).ok(),
+        other => Some(other.clone()),
+    }
+    .and_then(|v| v["reason"].as_str().map(str::to_owned));
+    p.reason
+        .clone()
+        .or(from_args)
+        .map(|r| r.trim().to_owned())
+        .filter(|r| !r.is_empty())
+}
+
 /// The rows of the focused waiting card for a region `w` cells wide, fitted to
 /// `limit` rows (`usize::MAX` for the natural height).
 fn wait_rows(app: &App, w: u16, limit: usize, ell: &str) -> Vec<WRow> {
@@ -5593,6 +5624,12 @@ fn wait_rows(app: &App, w: u16, limit: usize, ell: &str) -> Vec<WRow> {
     match item.kind {
         WaitKind::Approval => {
             let (_, table, diff) = approval_parts(app, &item.id);
+            if let Some(reason) = approval_reason(app, &item.id) {
+                for line in text::wrap(&reason.replace('\n', " "), inner) {
+                    rows.push(WRow::Reason(line));
+                }
+                rows.push(WRow::Blank);
+            }
             // The value's column: `draw_waiting` puts it after the label column
             // and a two-cell gap, and caps the label column at 14 cells.
             let table_w = table
@@ -5624,7 +5661,7 @@ fn wait_rows(app: &App, w: u16, limit: usize, ell: &str) -> Vec<WRow> {
                 }
             }
             rows.push(WRow::Blank);
-            rows.extend((0..4).map(WRow::Choice));
+            rows.extend((0..app.wait_choices().len()).map(WRow::Choice));
             rows.push(WRow::Blank);
         }
         WaitKind::Question => {
@@ -5881,11 +5918,6 @@ fn draw_waiting(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
     } else {
         wt
     };
-    let tool = if w.kind == WaitKind::Approval {
-        approval_parts(a, &w.id).0
-    } else {
-        String::new()
-    };
     let marker = if cx.t.opts.ascii { ">" } else { "\u{25b8}" };
     let table_w = rows
         .iter()
@@ -5913,7 +5945,7 @@ fn draw_waiting(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
             WRow::Pad | WRow::Blank => {}
             WRow::Head => {
                 let title = match w.kind {
-                    WaitKind::Approval => format!("Allow {tool}?"),
+                    WaitKind::Approval => approval_title(a, &w.id),
                     WaitKind::Question => "Nexus asks".to_owned(),
                 };
                 let tx = put(buf, x, y, wg, cx.st(head, PANEL), 2);
@@ -5980,6 +6012,9 @@ fn draw_waiting(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
                     inner_w,
                 );
             }
+            WRow::Reason(reason) => {
+                put(buf, x, y, reason, cx.st(PRIMARY, PANEL), inner_w);
+            }
             WRow::Table(k, v, clipped) => {
                 put(
                     buf,
@@ -6024,7 +6059,7 @@ fn draw_waiting(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
                     x,
                     y,
                     &truncate(q, inner_w as usize, cx.ell()),
-                    cx.st(PRIMARY, PANEL).add_modifier(Modifier::BOLD),
+                    cx.st(PRIMARY, PANEL),
                     inner_w,
                 );
             }
@@ -6159,30 +6194,20 @@ fn draw_waiting(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
                 }
             }
             WRow::Choice(n) => {
-                let defs: [(&str, &str, Option<WaitButton>, &str); 4] = [
-                    (
-                        "Allow once",
-                        "waiting.allow_once",
-                        Some(WaitButton::Allow),
-                        "",
-                    ),
-                    (
-                        "Allow for session",
-                        "waiting.allow_session",
-                        Some(WaitButton::AllowSession),
-                        "",
-                    ),
-                    ("Deny", "waiting.deny", Some(WaitButton::Deny), ""),
-                    (
-                        "Deny with a note",
-                        "waiting.deny_note",
-                        Some(WaitButton::DenyNote),
-                        "",
-                    ),
-                ];
-                let (label, cmd, target, why) = defs[*n];
-                let offered = target.is_some();
-                let enabled = offered && writable;
+                let choices = a.wait_choices();
+                let Some(choice) = choices.get(*n) else {
+                    continue;
+                };
+                let label = choice.label;
+                let cmd = choice.command;
+                let target = match cmd {
+                    "waiting.allow_once" => Some(WaitButton::Allow),
+                    "waiting.allow_session" => Some(WaitButton::AllowSession),
+                    "waiting.deny" => Some(WaitButton::Deny),
+                    "waiting.deny_note" => Some(WaitButton::DenyNote),
+                    _ => None,
+                };
+                let enabled = writable;
                 let selected = enabled && a.ui.wait_choice == *n;
                 let bg = if selected {
                     band_row(buf, y, PRIMARY);
@@ -6213,13 +6238,7 @@ fn draw_waiting(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
                     label_style = label_style.add_modifier(Modifier::BOLD);
                 }
                 let lend = put(buf, lx, y, label, label_style, end.saturating_sub(lx));
-                let reason = if !offered {
-                    why
-                } else if !writable {
-                    READ_ONLY_CARD
-                } else {
-                    ""
-                };
+                let reason = if !writable { READ_ONLY_CARD } else { "" };
                 if !reason.is_empty() {
                     let rx = lend + 2;
                     put(
@@ -6786,7 +6805,11 @@ fn draw_composer(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
                     }
                 })
                 .unwrap_or_else(|| "[image]".to_owned());
-            let text = text.lines().next().unwrap_or("");
+            let first_line = text.lines().next().unwrap_or("");
+            let label = match crate::timeline::origin_tag(item["origin"].as_str()) {
+                Some(origin) => format!("{origin}{}{first_line}", cx.sep()),
+                None => first_line.to_owned(),
+            };
             let queued_row = item["mode"] == "queue";
             let mode = if queued_row { "Q" } else { "S" };
             let selected = cx.app.ui.pending_selected == Some(idx);
@@ -6813,7 +6836,7 @@ fn draw_composer(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
                 buf,
                 input_x,
                 y,
-                text,
+                &label,
                 cx.st(if selected || hot { PRIMARY } else { MUTED }, PANEL),
                 text_end.saturating_sub(input_x),
             );
@@ -8054,6 +8077,8 @@ fn settings_value(cx: &Cx, row: &crate::manifest::Row) -> (String, bool) {
         }
         "tools.search_status" => a.search_status_lines().into_iter().next(),
         "browser.status" => a.browser_status_lines().into_iter().next(),
+        "browser.chromium" => Some(a.browser_chromium_line()),
+        "browser.download" | "browser.clear" => Some("enter".into()),
         "tools.search_start" => Some("enter".into()),
         "manager.enabled" | "manager.mode" | "manager.model" | "manager.proactive" => {
             a.manager_setting_value(&row.id)
@@ -8114,11 +8139,11 @@ fn settings_value(cx: &Cx, row: &crate::manifest::Row) -> (String, bool) {
             .as_ref()
             .and_then(|c| c["values"]["mcp"]["full_definitions"].as_bool())
             .map(on_off),
-        "browser.use_my_chrome" => a
+        "browser.always_allow_chrome" => a
             .state
             .config
             .as_ref()
-            .and_then(|c| c["values"]["browser"]["use_my_chrome"].as_bool())
+            .and_then(|c| c["values"]["browser"]["always_allow_chrome"].as_bool())
             .map(on_off),
         "browser.show_window" => a
             .state

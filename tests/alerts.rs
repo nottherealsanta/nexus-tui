@@ -64,6 +64,44 @@ fn approval_card_height_is_header_table_choices_and_hint() {
 }
 
 #[test]
+fn a_titled_approval_shows_its_title_and_reason_above_the_args() {
+    let mut app = session_app((140, 40));
+    send(
+        &mut app,
+        "permission.asked",
+        serde_json::json!({
+            "id": "per_9", "session_id": SESSION, "tool": "browser_exec",
+            "call_id": "call_9",
+            "args": {"reason": "find the cheapest flight", "browser": "chrome", "code": "open united.com"},
+            "title": "Use your Chrome", "reason": "find the cheapest flight",
+            "browser": "chrome", "grant": "browser:chrome"
+        }),
+    );
+    let (_, rows) = draw(&mut app, 140, 40);
+    let all = joined(&rows);
+    assert!(all.contains("Use your Chrome"), "{all}");
+    assert!(all.contains("find the cheapest flight"), "{all}");
+    assert!(!all.contains("Allow browser_exec?"), "{all}");
+    // The reason is the summary line above the table, and not repeated as a row.
+    let reason_at = rows
+        .iter()
+        .position(|r| r.contains("find the cheapest flight"))
+        .expect("the reason line");
+    let args_at = rows
+        .iter()
+        .position(|r| r.contains("browser") && r.contains("chrome"))
+        .expect("the browser argument row");
+    assert!(reason_at < args_at, "{all}");
+    assert_eq!(
+        rows.iter()
+            .filter(|r| r.contains("find the cheapest flight"))
+            .count(),
+        1,
+        "{all}"
+    );
+}
+
+#[test]
 fn a_long_parameter_value_wraps_instead_of_clipping_to_one_row() {
     // The ACP `execute` shape: one long single-line command.
     let command = "cd /private/tmp/acp-parity/ws && npm run build -- --mode production && ./scripts/verify-artifacts --fail-on-warning --output dist/report.json";
@@ -165,6 +203,73 @@ fn all_four_choices_are_targets_and_the_cursor_walks_them() {
             nexus_tui::actions::ApiCall::Reply { allow: false, .. }
         ))
     ));
+}
+
+#[test]
+fn a_hand_back_card_hides_the_session_allow_and_labels_both_ends() {
+    let mut app = session_app((120, 36));
+    send(
+        &mut app,
+        "permission.asked",
+        serde_json::json!({
+            "id": "per_control", "session_id": SESSION, "tool": "browser_exec",
+            "call_id": "call_control",
+            "args": {"browser": "nexus", "reason": "Build wants to continue in Flights"},
+            "title": "Hand the browser back?", "reason": "Build wants to continue in Flights",
+            "browser": "nexus", "grant": "browser:control", "grantable": false,
+            "control": {"target": "tab_1", "tab": "Flights"}
+        }),
+    );
+    let (_, rows) = draw(&mut app, 120, 36);
+    let all = joined(&rows);
+    assert!(all.contains("Hand the browser back?"), "{all}");
+    assert!(all.contains("Build wants to continue in Flights"), "{all}");
+    assert!(all.contains("Hand back"), "{all}");
+    assert!(all.contains("Keep control"), "{all}");
+    assert!(all.contains("Keep control with a note"), "{all}");
+    assert!(!all.contains("Allow for session"), "{all}");
+
+    // Enter on the first choice hands back: allow once, never a session scope.
+    app.effects.clear();
+    press(&mut app, &["alt+w", "enter"]);
+    assert!(
+        app.effects.iter().any(|e| matches!(
+            e,
+            nexus_tui::app::Effect::Api(nexus_tui::actions::ApiCall::Reply {
+                allow: true,
+                scope_session: false,
+                ..
+            })
+        )),
+        "{:?}",
+        app.effects
+    );
+
+    // The manifest's session key cannot send a scope Core refuses.
+    let mut app = session_app((120, 36));
+    send(
+        &mut app,
+        "permission.asked",
+        serde_json::json!({
+            "id": "per_control", "session_id": SESSION, "tool": "browser_exec",
+            "call_id": "call_control", "args": {},
+            "title": "Hand the browser back?", "grantable": false,
+            "control": {"target": "tab_1"}
+        }),
+    );
+    app.effects.clear();
+    press(&mut app, &["alt+w", "s"]);
+    assert!(
+        !app.effects.iter().any(|e| matches!(
+            e,
+            nexus_tui::app::Effect::Api(nexus_tui::actions::ApiCall::Reply {
+                scope_session: true,
+                ..
+            })
+        )),
+        "{:?}",
+        app.effects
+    );
 }
 
 #[test]
@@ -502,6 +607,22 @@ fn shots() {
         send(&mut a, "question.asked", q);
         a.ui.focus = Focus::Waiting;
         write(&format!("question-120x36-{tag}"), &mut a, (120, 36), light);
+
+        let mut a = mk((120, 36));
+        send(
+            &mut a,
+            "permission.asked",
+            serde_json::json!({
+                "id": "per_control", "session_id": SESSION, "tool": "browser_exec",
+                "call_id": "call_control",
+                "args": {"browser": "nexus", "reason": "Build wants to continue in Flights"},
+                "title": "Hand the browser back?", "reason": "Build wants to continue in Flights",
+                "browser": "nexus", "grant": "browser:control", "grantable": false,
+                "control": {"target": "tab_1", "tab": "Flights"}
+            }),
+        );
+        a.ui.focus = Focus::Waiting;
+        write(&format!("handback-120x36-{tag}"), &mut a, (120, 36), light);
 
         let mut a = with_turn(opts(mode, Tier::TrueColor), (120, 36));
         a.toast(Level::Error, format!("Turn failed\n{LONG}"));

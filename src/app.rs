@@ -231,6 +231,8 @@ pub const WIRED: &[&str] = &[
     "recorder.delete",
     "voice.dictate",
     "search.start",
+    "browser.download",
+    "browser.clear",
     "voice.download_stt",
     "voice.remove_stt",
     "voice.download_tts",
@@ -317,6 +319,8 @@ const MUTATING: &[&str] = &[
     "session.btw",
     "voice.dictate",
     "search.start",
+    "browser.download",
+    "browser.clear",
     "voice.download_stt",
     "voice.remove_stt",
     "voice.download_tts",
@@ -540,6 +544,15 @@ pub struct WaitItem {
     pub session_id: String,
     /// The title of the sub agent it waits in, when not the viewed one.
     pub child: Option<String>,
+}
+
+/// One offered choice on an approval card, in card order. A non-grantable card (the hand-back
+/// card) omits "Allow for session"; a browser take-control card labels the ends Hand back and
+/// Keep control.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WaitChoice {
+    pub command: &'static str,
+    pub label: &'static str,
 }
 
 pub struct SideEntry {
@@ -2723,6 +2736,39 @@ impl App {
         items
             .get(self.ui.wait_idx.min(items.len().saturating_sub(1)))
             .cloned()
+    }
+
+    /// The approval choices currently offered, in card order. Empty for a question.
+    pub fn wait_choices(&self) -> Vec<WaitChoice> {
+        let Some(w) = self.wait_focused().filter(|w| w.kind == WaitKind::Approval) else {
+            return Vec::new();
+        };
+        let approval = self.state.model.approvals.get(&w.id);
+        let control = approval.is_some_and(|a| a.control.is_some());
+        let grantable = approval.is_none_or(|a| a.grantable != Some(false));
+        let mut choices = vec![WaitChoice {
+            command: "waiting.allow_once",
+            label: if control { "Hand back" } else { "Allow once" },
+        }];
+        if grantable {
+            choices.push(WaitChoice {
+                command: "waiting.allow_session",
+                label: "Allow for session",
+            });
+        }
+        choices.push(WaitChoice {
+            command: "waiting.deny",
+            label: if control { "Keep control" } else { "Deny" },
+        });
+        choices.push(WaitChoice {
+            command: "waiting.deny_note",
+            label: if control {
+                "Keep control with a note"
+            } else {
+                "Deny with a note"
+            },
+        });
+        choices
     }
 
     /// The waiting card in view is a question. Its keys own the composer, which
@@ -5858,6 +5904,9 @@ impl App {
         if command == "search.start" {
             return self.search_start_reason();
         }
+        if command == "browser.download" {
+            return self.browser_download_reason();
+        }
         self.voice_action_reason(command)
     }
 
@@ -5867,6 +5916,116 @@ impl App {
 
     pub(crate) fn refresh_browser_status(&mut self) {
         self.api(ApiCall::BrowserStatus);
+    }
+
+    /// The Nexus Chromium row's value. NSH's `browserChromiumLine` says the same.
+    pub fn browser_chromium_line(&self) -> String {
+        let Some(install) = self.ui.browser_status.as_ref().map(|s| &s["install"]) else {
+            return if self.ui.browser_status_error.is_some() {
+                "status unavailable".into()
+            } else {
+                "loading status…".into()
+            };
+        };
+        let megabytes = |bytes: u64| (bytes as f64 / 1_000_000.0).round() as u64;
+        match install["state"].as_str() {
+            Some("downloading") => {
+                let bytes = install["bytes"].as_u64().unwrap_or(0);
+                let total = install["total"].as_u64().unwrap_or(0);
+                match bytes.saturating_mul(100).checked_div(total) {
+                    Some(percent) => format!(
+                        "Downloading {}% · {} of {} MB",
+                        percent.min(100),
+                        megabytes(bytes),
+                        megabytes(total)
+                    ),
+                    None => format!("Downloading · {} MB", megabytes(bytes)),
+                }
+            }
+            Some("ready") => format!(
+                "Installed {}",
+                install["version"].as_str().unwrap_or_default()
+            )
+            .trim()
+            .to_owned(),
+            Some("broken") => format!(
+                "Broken: {}",
+                install["error"]
+                    .as_str()
+                    .filter(|e| !e.is_empty())
+                    .unwrap_or("unknown error")
+            ),
+            _ => "Not installed".into(),
+        }
+    }
+
+    /// Why Download cannot be used now, or None.
+    pub fn browser_download_reason(&self) -> Option<String> {
+        match self
+            .ui
+            .browser_status
+            .as_ref()
+            .and_then(|s| s["install"]["state"].as_str())
+        {
+            None => Some("Browser status is loading.".into()),
+            Some("downloading") => Some("A Nexus Chromium download is already running.".into()),
+            Some("ready") => Some("Nexus Chromium is already installed.".into()),
+            _ => None,
+        }
+    }
+
+    fn ask_browser_download(&mut self) {
+        if let Some(reason) = self.browser_download_reason() {
+            self.toast(Level::Info, reason);
+            return;
+        }
+        self.ui.dialog = Some(Dialog {
+            title: "Download Nexus Chromium?".into(),
+            body: vec![
+                "Size: about 200 MB".into(),
+                "Source: Chrome for Testing".into(),
+                "Destination: Core's machine".into(),
+                String::new(),
+                "Nexus Chromium is downloaded only after you confirm.".into(),
+            ],
+            cancel: "Cancel".into(),
+            confirm: "Download".into(),
+            danger: false,
+            action: Confirmed::DownloadBrowser,
+            button: 0,
+            restore: self.restore_point(),
+        });
+    }
+
+    fn ask_browser_clear(&mut self) {
+        self.ui.dialog = Some(Dialog {
+            title: "Clear browser data?".into(),
+            body: vec!["Delete the Nexus browser's sign-ins, cookies and history?".into()],
+            cancel: "Cancel".into(),
+            confirm: "Clear".into(),
+            danger: true,
+            action: Confirmed::ClearBrowser,
+            button: 0,
+            restore: self.restore_point(),
+        });
+    }
+
+    /// A `browser.install` event: fold the progress into the status, and refresh when it ends.
+    fn apply_browser_install(&mut self, data: &Value) {
+        let state = data["state"].as_str().unwrap_or("downloading");
+        if let Some(status) = self.ui.browser_status.as_mut() {
+            if !status["install"].is_object() {
+                status["install"] = json!({});
+            }
+            let install = &mut status["install"];
+            install["state"] = json!(state);
+            install["bytes"] = data["bytes"].clone();
+            install["total"] = data["total"].clone();
+            install["error"] = data["error"].clone();
+        }
+        if state != "downloading" {
+            self.refresh_browser_status();
+        }
     }
 
     /// Lines for the browser status row: ready or not, the browser and profile, each gap with its fix, the note.
@@ -7878,6 +8037,8 @@ impl App {
             }
             "voice.dictate" => self.begin_dictation(),
             "search.start" => self.start_search_service(),
+            "browser.download" => self.ask_browser_download(),
+            "browser.clear" => self.ask_browser_clear(),
             "voice.download_stt" => self.ask_voice_model_download(VoiceTarget::Stt),
             "voice.download_tts" => self.ask_voice_model_download(VoiceTarget::Tts),
             "voice.remove_stt" => self.ask_voice_model_remove(VoiceTarget::Stt),
@@ -8123,6 +8284,17 @@ impl App {
             | "waiting.deny"
             | "waiting.deny_note" => {
                 if let Some(w) = self.wait_focused().filter(|w| w.kind == WaitKind::Approval) {
+                    if id == "waiting.allow_session"
+                        && self
+                            .state
+                            .model
+                            .approvals
+                            .get(&w.id)
+                            .is_some_and(|a| a.grantable == Some(false))
+                    {
+                        self.toast(Level::Info, "This card cannot be allowed for the session");
+                        return;
+                    }
                     let allow = id.starts_with("waiting.allow");
                     let mut note = None;
                     if id == "waiting.deny_note" {
@@ -8577,6 +8749,8 @@ impl App {
                         }
                     }
                 }
+                Confirmed::DownloadBrowser => self.api(ApiCall::BrowserInstall),
+                Confirmed::ClearBrowser => self.api(ApiCall::BrowserClear),
                 Confirmed::DownloadVoice(target) => {
                     self.api(ApiCall::VoiceModel {
                         target,
@@ -9117,15 +9291,10 @@ impl App {
                 options.reduced_motion = reduced;
                 self.theme = self.theme.with(options);
             }
-            // The browser status depends on the mode; ask again once Core has the new setting.
-            let mine = config["values"]["browser"]["use_my_chrome"]
-                .as_bool()
-                .unwrap_or(false);
-            if self
-                .ui
-                .browser_status
-                .as_ref()
-                .is_some_and(|status| (status["mode"].as_str() == Some("chrome")) != mine)
+            // The browser status depends on this setting; ask again once Core has the new value.
+            let allow = |c: &Value| c["values"]["browser"]["always_allow_chrome"].as_bool();
+            if self.ui.browser_status.is_some()
+                && self.state.config.as_ref().map(allow) != Some(allow(config))
             {
                 self.refresh_browser_status();
             }
@@ -9546,6 +9715,7 @@ impl App {
                         ),
                     ),
                     "voice.progress" => self.apply_voice_progress(&data),
+                    "browser.install" => self.apply_browser_install(&data),
                     "recorder.state" | "recorder.segment" | "recorder.deleted" => {
                         self.recorder_event(&kind, &data);
                     }
@@ -10019,6 +10189,19 @@ impl App {
             call @ (ApiCall::McpList { .. } | ApiCall::Mcp { .. }) => {
                 self.mcp_done(&call, done.result);
                 return;
+            }
+            ApiCall::BrowserInstall => {
+                if let Ok(result) = &done.result {
+                    if let (Some(status), Some(install)) =
+                        (self.ui.browser_status.as_mut(), result.browser_status.clone())
+                    {
+                        status["install"] = install;
+                    }
+                }
+                self.refresh_browser_status();
+                if done.result.is_ok() {
+                    return;
+                }
             }
             ApiCall::BrowserStatus => {
                 match done.result {
@@ -14547,19 +14730,19 @@ impl App {
             .wait_focused()
             .is_some_and(|w| w.kind == WaitKind::Approval)
         {
+            let choices = self.wait_choices();
+            if choices.is_empty() {
+                return;
+            }
+            let len = choices.len();
             match name {
                 "up" | "down" => {
-                    let step = if name == "down" { 1 } else { 3 };
-                    self.ui.wait_choice = (self.ui.wait_choice + step) % 4;
+                    let step = if name == "down" { 1 } else { len - 1 };
+                    self.ui.wait_choice = (self.ui.wait_choice.min(len - 1) + step) % len;
                     return;
                 }
                 "enter" => {
-                    let id = match self.ui.wait_choice {
-                        1 => "waiting.allow_session",
-                        2 => "waiting.deny",
-                        3 => "waiting.deny_note",
-                        _ => "waiting.allow_once",
-                    };
+                    let id = choices[self.ui.wait_choice.min(len - 1)].command;
                     return self.run_command(id);
                 }
                 _ => {}
@@ -15053,8 +15236,11 @@ impl App {
                 | "appearance.session_scope"
                 | "appearance.show_archived"
                 | "appearance.show_automation_runs"
-                | "browser.use_my_chrome"
+                | "browser.always_allow_chrome"
                 | "browser.show_window"
+                | "browser.chromium"
+                | "browser.download"
+                | "browser.clear"
                 | "mcp.full_definitions"
                 | "mcp.max_listed_tools"
                 | "workers.antigravity"
@@ -15174,11 +15360,11 @@ impl App {
                         .unwrap_or(false),
                 ),
             ),
-            "browser.use_my_chrome" => pair(
+            "browser.always_allow_chrome" => pair(
                 &["off", "on"],
                 on_off(
                     values
-                        .and_then(|v| v["browser"]["use_my_chrome"].as_bool())
+                        .and_then(|v| v["browser"]["always_allow_chrome"].as_bool())
                         .unwrap_or(false),
                 ),
             ),
@@ -15326,8 +15512,8 @@ impl App {
             "mcp.full_definitions" => {
                 self.patch_config_value("mcp.full_definitions", json!(chosen == "on"))
             }
-            "browser.use_my_chrome" => {
-                self.patch_config_value("browser.use_my_chrome", json!(chosen == "on"))
+            "browser.always_allow_chrome" => {
+                self.patch_config_value("browser.always_allow_chrome", json!(chosen == "on"))
             }
             "browser.show_window" => {
                 self.patch_config_value("browser.show_window", json!(chosen == "on"))
@@ -15398,6 +15584,9 @@ impl App {
         if row.id == "tools.search_start" {
             return self.search_start_reason();
         }
+        if row.id == "browser.download" {
+            return self.browser_download_reason();
+        }
         self.voice_action_reason(&row.id)
     }
 
@@ -15415,6 +15604,9 @@ impl App {
             "tools.defaults" => self.tools_grid_lines(),
             "tools.search_status" => self.search_status_lines(),
             "browser.status" => self.browser_status_lines(),
+            "browser.chromium" | "browser.download" | "browser.clear" => {
+                vec![row.note.clone()]
+            }
             "tools.search_start" => vec![
                 "Starts the local SearXNG that web_search uses (Apple container, else Docker)."
                     .into(),
@@ -15523,7 +15715,7 @@ impl App {
             }
             "manager.model" => self.manager_edit_model(),
             "manager.privacy" => {}
-            "mcp.full_definitions" | "browser.use_my_chrome" | "browser.show_window" => {
+            "mcp.full_definitions" | "browser.always_allow_chrome" | "browser.show_window" => {
                 let (section, key) = row.id.split_once('.').unwrap_or_default();
                 if let Some(config) = &self.state.config {
                     if let Some(revision) = config["revision"].as_str() {
@@ -15591,7 +15783,10 @@ impl App {
             "dictation.stt_download"
             | "dictation.stt_remove"
             | "dictation.tts_download"
-            | "dictation.tts_remove" => {}
+            | "dictation.tts_remove"
+            | "browser.chromium"
+            | "browser.download"
+            | "browser.clear" => {}
             "appearance.timeline_detail" => self.set_detail(self.ui.detail.step(step)),
             "appearance.sidebar" => {
                 let _ = step;
@@ -15727,7 +15922,7 @@ impl App {
             | "appearance.scrollbar"
             | "appearance.turn_rail" => self.settings_change_row(row, 1),
             "mcp.full_definitions"
-            | "browser.use_my_chrome"
+            | "browser.always_allow_chrome"
             | "browser.show_window"
             | "mcp.max_listed_tools"
             | "context.handoff_percent"
@@ -15738,6 +15933,8 @@ impl App {
             }
             "manager.model" => self.manager_edit_model(),
             "tools.search_start" => self.run_command("search.start"),
+            "browser.download" => self.run_command("browser.download"),
+            "browser.clear" => self.run_command("browser.clear"),
             "dictation.stt_download" => self.run_command("voice.download_stt"),
             "dictation.stt_remove" => self.run_command("voice.remove_stt"),
             "dictation.tts_download" => self.run_command("voice.download_tts"),
@@ -18592,6 +18789,8 @@ impl ActionDone {
             ApiCall::VoiceSettingsStatus { .. } => "Voice status failed",
             ApiCall::SearchServiceStatus => "Search status failed",
             ApiCall::BrowserStatus => "Browser status failed",
+            ApiCall::BrowserInstall => "Nexus Chromium download failed",
+            ApiCall::BrowserClear => "Browser data could not be cleared",
             ApiCall::McpList { .. } => "MCP servers could not be read",
             ApiCall::Mcp { .. } => "MCP server change failed",
             ApiCall::CustomizeAgent { .. } | ApiCall::ResetAgent { .. } => {
