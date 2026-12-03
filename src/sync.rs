@@ -70,6 +70,10 @@ pub enum SyncMsg {
         info: Info,
         compat: Compat,
     },
+    /// Whether Core's running code still matches the checkout (`/api/info`).
+    CoreStale {
+        stale: bool,
+    },
     Snapshot {
         snapshot: Box<Snapshot>,
         cause: ResyncCause,
@@ -1227,6 +1231,8 @@ pub async fn run(
     let recorder_client_id = client_id.clone();
     let (recorder, recorder_commands) = mpsc::unbounded_channel();
     let recorder_out = out.clone();
+    let stale_out = out.clone();
+    let stale_home = home.clone();
     let mut cx = Ctx {
         cfg,
         out,
@@ -1270,6 +1276,30 @@ pub async fn run(
         recorder_commands,
         recorder_client_id,
     ));
+    // `/api/info` decides staleness; the handshake alone would only notice on a
+    // reconnect, so ask again now and then while this client runs.
+    tokio::spawn(async move {
+        // The handshake just read it; the first extra read is one interval away.
+        let mut tick = tokio::time::interval_at(
+            tokio::time::Instant::now() + Duration::from_secs(10),
+            Duration::from_secs(10),
+        );
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            tick.tick().await;
+            let Some(api) = crate::actions::api_for(&stale_home) else {
+                continue;
+            };
+            if let Ok(info) = api.info().await {
+                if stale_out
+                    .send(SyncMsg::CoreStale { stale: info.stale })
+                    .is_err()
+                {
+                    return;
+                }
+            }
+        }
+    });
     let mut backoff = cx.cfg.backoff.clone();
     let mut identity: Option<Identity> = None;
     let mut had_live = false;

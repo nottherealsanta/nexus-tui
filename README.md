@@ -833,6 +833,11 @@ shapes from the docs.
 - **Discovery.** Read `<home>/daemon.json` (`url`, `pid`, `token`), trust it only
   after `GET /api/info` answers with that token. If absent or stale, run
   `nexus daemon start` once per outage, then rediscover.
+- **Running code.** `/api/info` also carries `stale` (`code` differs from
+  `code_disk`). A live session shows a "Core is running old code" banner with
+  Restart; the supervisor re-reads `/api/info` every 10 s so it appears without a
+  reconnect. Restart asks first when a turn is running, then calls
+  `POST /api/restart` with `force`; the client reconnects and resyncs by itself.
 - **Handshake.** `/api/info` `api_version` (`"1.2"`, `"1"` or `{major, minor}`):
   same major goes; newer Core minor gives a banner; a different major halts in
   `Incompatible` naming which side to update, and no other request is sent until

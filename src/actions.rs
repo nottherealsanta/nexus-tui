@@ -428,6 +428,11 @@ pub enum ApiCall {
     UsagePreview,
     /// Refresh the stored provider usage snapshot.
     RefreshUsage,
+    /// Replace Core with the checkout's code (`POST /api/restart`); `force`
+    /// accepts interrupting the turns that run now.
+    RestartCore {
+        force: bool,
+    },
     /// One page of the native inspector (`GET …/inspect`, API v2). `query` carries
     /// view, limit, before, session and the filters; `generation` orders responses.
     Inspector {
@@ -605,7 +610,8 @@ impl ApiCall {
             | ApiCall::Inspector { .. }
             | ApiCall::InspectorHead { .. }
             | ApiCall::InspectorRecord { .. }
-            | ApiCall::RefreshUsage => "",
+            | ApiCall::RefreshUsage
+            | ApiCall::RestartCore { .. } => "",
             ApiCall::SaveFile { .. } => "Saved",
         }
     }
@@ -1158,6 +1164,20 @@ async fn execute(api: &CoreApi, call: &ApiCall) -> Result<Done, String> {
                     .map_err(e)?
                     .body,
             );
+        }
+        ApiCall::RestartCore { force } => {
+            let body = json!({ "force": force });
+            api.http
+                .call(
+                    reqwest::Method::POST,
+                    "/api/restart",
+                    &[],
+                    Some(&body),
+                    None,
+                    None,
+                )
+                .await
+                .map_err(e)?;
         }
         ApiCall::SwitchCost {
             session,

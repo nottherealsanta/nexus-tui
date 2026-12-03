@@ -786,6 +786,8 @@ pub enum Confirmed {
         target: crate::actions::VoiceTarget,
         repo: String,
     },
+    /// Replace Core with the code on disk, interrupting the running turns.
+    RestartCore,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
