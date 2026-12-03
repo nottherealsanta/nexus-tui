@@ -366,6 +366,18 @@ pub struct Approval {
     pub call_id: String,
     #[serde(default)]
     pub args: Value,
+    /// A card heading supplied by Core (for example `Use your Chrome`), instead of `Allow {tool}?`.
+    #[serde(default)]
+    pub title: Option<String>,
+    /// Why the tool asks, shown above its arguments (for example the Chrome reason).
+    #[serde(default)]
+    pub reason: Option<String>,
+    /// Whether "for the session" can be granted; Core refuses a scope for some cards (plan 62.6).
+    #[serde(default)]
+    pub grantable: Option<bool>,
+    /// A browser take-control card: `{target, tab}` (plan 62.6).
+    #[serde(default)]
+    pub control: Option<Value>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]

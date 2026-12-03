@@ -3603,3 +3603,59 @@ fn a_network_wait_reads_waiting_for_network_with_the_backoff() {
     assert!(!text.contains("provider retry"), "{text}");
     assert_eq!(tone, "warning");
 }
+
+#[test]
+fn any_message_origin_is_labelled_via_its_name() {
+    use nexus_tui::timeline::{build, origin_tag};
+    assert_eq!(origin_tag(Some("manager")).as_deref(), Some("via Manager"));
+    assert_eq!(
+        origin_tag(Some("automation")).as_deref(),
+        Some("via Automation")
+    );
+    assert_eq!(origin_tag(Some("browser")).as_deref(), Some("via Browser"));
+    assert_eq!(
+        origin_tag(Some("somewhere")).as_deref(),
+        Some("via Somewhere")
+    );
+    assert_eq!(origin_tag(Some("")), None);
+    assert_eq!(origin_tag(None), None);
+
+    let mut a = app();
+    let user = a
+        .state
+        .model
+        .selected
+        .as_mut()
+        .unwrap()
+        .messages
+        .iter_mut()
+        .find(|m| m.role == "user")
+        .unwrap();
+    user.origin = Some("browser".into());
+    let t = build(&a, &a.theme, 0, 100);
+    let all = t
+        .lines
+        .iter()
+        .flat_map(|line| line.spans.iter())
+        .map(|span| span.content.as_ref())
+        .collect::<String>();
+    assert!(all.contains("via Browser"), "{all}");
+}
+
+#[test]
+fn a_queued_input_from_the_browser_shows_its_origin() {
+    let mut a = with_turn(opts(Mode::Dark, Tier::TrueColor), (120, 36));
+    a.state.inputs.insert(
+        SESSION.into(),
+        serde_json::json!({"held": false, "inputs": [
+            {"id": "in_1", "mode": "queue", "origin": "browser",
+             "parts": [{"type": "text", "text": "Browser comment on https://example.test"}]}
+        ]}),
+    );
+    let (_, rows) = draw(&mut a, 120, 36);
+    let all = rows.join("\n");
+    assert!(
+        all.contains("Q via Browser · Browser comment on https://example"),
+        "{all}"
+    );
+}

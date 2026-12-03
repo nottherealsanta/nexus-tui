@@ -4173,11 +4173,11 @@ fn workers_settings_show_core_s_unavailable_reason_and_change_nothing() {
 }
 
 #[test]
-fn browser_chrome_profile_setting_is_off_by_default_and_patches_core() {
+fn browser_always_allow_chrome_setting_is_off_by_default_and_patches_core() {
     let mut a = app();
     a.state.config = Some(serde_json::json!({
         "revision": "cfg-1",
-        "values": {"browser": {"use_my_chrome": false}}
+        "values": {"browser": {"always_allow_chrome": false}}
     }));
     a.execute("app.settings");
     a.ui.settings_section = "browser".into();
@@ -4187,9 +4187,9 @@ fn browser_chrome_profile_setting_is_off_by_default_and_patches_core() {
     let at = rows
         .iter()
         .position(|at| {
-            matches!(&items[*at], SettingsItem::Row { row, .. } if row.id == "browser.use_my_chrome")
+            matches!(&items[*at], SettingsItem::Row { row, .. } if row.id == "browser.always_allow_chrome")
         })
-        .expect("Browser > Use my Chrome profile");
+        .expect("Browser > Always allow your Chrome");
     a.ui.settings_row = at;
     a.effects.clear();
     press(&mut a, &["right"]);
@@ -4204,15 +4204,88 @@ fn browser_chrome_profile_setting_is_off_by_default_and_patches_core() {
     assert!(matches!(
         a.effects.last(),
         Some(Effect::Sync(nexus_tui::sync::Command::PatchConfig { revision, path, value }))
-            if revision == "cfg-1" && path == "browser.use_my_chrome" && value == &serde_json::json!(true)
+            if revision == "cfg-1" && path == "browser.always_allow_chrome" && value == &serde_json::json!(true)
     ));
     a.effects.clear();
     press(&mut a, &["enter"]);
     assert!(matches!(
         a.effects.last(),
         Some(Effect::Sync(nexus_tui::sync::Command::PatchConfig { path, value, .. }))
-            if path == "browser.use_my_chrome" && value == &serde_json::json!(true)
+            if path == "browser.always_allow_chrome" && value == &serde_json::json!(true)
     ));
+}
+
+#[test]
+fn browser_settings_show_chromium_state_ask_before_download_and_confirm_clear() {
+    let mut a = app();
+    a.state.config = Some(serde_json::json!({"revision": "cfg-1", "values": {"browser": {}}}));
+    a.execute("app.settings");
+    a.ui.settings_section = "browser".into();
+    a.ui.settings_nav_focus = false;
+    let at = |a: &App, id: &str| {
+        let rows = a.settings_rows();
+        let items = a.settings_items();
+        rows.iter()
+            .position(|at| matches!(&items[*at], SettingsItem::Row { row, .. } if row.id == id))
+            .unwrap_or_else(|| panic!("missing Settings row {id}"))
+    };
+    let status = |install: serde_json::Value| {
+        serde_json::json!({"ok": true, "mode": "own", "uvx": "/u", "browser": null, "chrome": null,
+            "problems": [], "note": "", "install": install, "window": "stopped", "profile": "/p", "extension": false})
+    };
+    a.ui.browser_status = Some(status(serde_json::json!({"state": "missing"})));
+    assert_eq!(a.browser_chromium_line(), "Not installed");
+    let frame = draw(&mut a, 120, 70).1.join("\n");
+    for label in ["Nexus Chromium", "Always allow your Chrome", "Show browser window", "Clear browser data"] {
+        assert!(frame.contains(label), "{label}: {frame}");
+    }
+    assert!(!frame.contains("Use my Chrome profile"), "{frame}");
+
+    a.ui.settings_row = at(&a, "browser.download");
+    a.effects.clear();
+    press(&mut a, &["enter"]);
+    let dialog = a.ui.dialog.as_ref().expect("download asks first");
+    assert!(dialog.body.join(" ").contains("200 MB"));
+    assert!(!a.effects.iter().any(|e| matches!(e, Effect::Api(ApiCall::BrowserInstall))));
+    press(&mut a, &["right", "enter"]);
+    assert!(a.effects.iter().any(|e| matches!(e, Effect::Api(ApiCall::BrowserInstall))));
+
+    a.ui.browser_status = Some(status(
+        serde_json::json!({"state": "downloading", "bytes": 90_000_000u64, "total": 200_000_000u64}),
+    ));
+    assert_eq!(a.browser_chromium_line(), "Downloading 45% · 90 of 200 MB");
+    assert!(a.browser_download_reason().is_some());
+    a.effects.clear();
+    a.apply_sync(SyncMsg::Event(global_event(
+        &a,
+        80_010,
+        "browser.install",
+        serde_json::json!({"state": "downloading", "bytes": 100_000_000u64, "total": 200_000_000u64}),
+    )));
+    assert_eq!(a.browser_chromium_line(), "Downloading 50% · 100 of 200 MB");
+    a.apply_sync(SyncMsg::Event(global_event(
+        &a,
+        80_011,
+        "browser.install",
+        serde_json::json!({"state": "broken", "error": "checksum mismatch"}),
+    )));
+    assert_eq!(a.browser_chromium_line(), "Broken: checksum mismatch");
+    assert!(a.browser_download_reason().is_none(), "Retry is allowed when broken");
+    assert!(a.effects.iter().any(|e| matches!(e, Effect::Api(ApiCall::BrowserStatus))));
+    a.ui.browser_status = Some(status(serde_json::json!({"state": "ready", "version": "158.0.8127.107"})));
+    assert_eq!(a.browser_chromium_line(), "Installed 158.0.8127.107");
+
+    a.ui.settings_row = at(&a, "browser.clear");
+    a.effects.clear();
+    press(&mut a, &["enter"]);
+    let dialog = a.ui.dialog.as_ref().expect("clear asks first");
+    assert_eq!(
+        dialog.body,
+        ["Delete the Nexus browser's sign-ins, cookies and history?"]
+    );
+    assert!(!a.effects.iter().any(|e| matches!(e, Effect::Api(ApiCall::BrowserClear))));
+    press(&mut a, &["right", "enter"]);
+    assert!(a.effects.iter().any(|e| matches!(e, Effect::Api(ApiCall::BrowserClear))));
 }
 
 #[test]
@@ -4237,9 +4310,12 @@ fn browser_show_window_setting_is_off_by_default_and_patches_core() {
     assert_eq!(
         ids,
         [
-            "browser.use_my_chrome",
+            "browser.chromium",
+            "browser.download",
+            "browser.status",
+            "browser.always_allow_chrome",
             "browser.show_window",
-            "browser.status"
+            "browser.clear"
         ]
     );
     let at = rows
@@ -4295,7 +4371,7 @@ fn browser_status_row_says_what_is_missing_and_asks_again_when_the_mode_changes(
     );
     a.effects.clear();
     a.apply_sync(SyncMsg::Config(Ok(serde_json::json!({
-        "revision": "cfg-2", "values": {"browser": {"use_my_chrome": true}}
+        "revision": "cfg-2", "values": {"browser": {"always_allow_chrome": true}}
     }))));
     assert!(a
         .effects
@@ -4308,7 +4384,7 @@ fn settings_row_app(section: &str, id: &str) -> nexus_tui::app::App {
     let mut a = app();
     a.state.config = Some(serde_json::json!({
         "revision": "cfg-1",
-        "values": {"browser": {"use_my_chrome": false}, "defaults": {"permission": "allow"}}
+        "values": {"browser": {"always_allow_chrome": false}, "defaults": {"permission": "allow"}}
     }));
     a.execute("app.settings");
     a.ui.settings_section = section.into();
@@ -4360,7 +4436,7 @@ fn arrows_on_a_row_never_change_config() {
 #[test]
 fn enter_and_space_flip_a_switch() {
     for key in ["enter", "space"] {
-        let mut a = settings_row_app("browser", "browser.use_my_chrome");
+        let mut a = settings_row_app("browser", "browser.always_allow_chrome");
         press(&mut a, &[key]);
         assert!(
             a.ui.settings_edit.is_none(),
@@ -4369,7 +4445,7 @@ fn enter_and_space_flip_a_switch() {
         assert!(matches!(
             a.effects.last(),
             Some(Effect::Sync(nexus_tui::sync::Command::PatchConfig { path, value, .. }))
-                if path == "browser.use_my_chrome" && value == &serde_json::json!(true)
+                if path == "browser.always_allow_chrome" && value == &serde_json::json!(true)
         ));
     }
 }

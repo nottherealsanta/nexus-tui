@@ -253,6 +253,10 @@ pub enum ApiCall {
     SearchServiceStart,
     /// What the browser tools need on Core's machine (Settings › Browser).
     BrowserStatus,
+    /// Consented Nexus Chromium download (Settings › Browser); the answer is the install status.
+    BrowserInstall,
+    /// Delete the Nexus browser profile (Settings › Browser).
+    BrowserClear,
     /// The MCP servers Settings lists: the global ones and, with a project, that project's.
     McpList {
         project: Option<String>,
@@ -534,6 +538,7 @@ impl ApiCall {
             | ApiCall::Seen { .. } => "",
             ApiCall::SearchServiceStatus
             | ApiCall::BrowserStatus
+            | ApiCall::BrowserInstall
             | ApiCall::McpList { .. }
             | ApiCall::CustomizeAgent { .. }
             | ApiCall::ResetAgent { .. } => "",
@@ -546,6 +551,7 @@ impl ApiCall {
                 McpOp::SignOut { .. } => "Signed out",
             },
             ApiCall::SearchServiceStart => "Web search is running",
+            ApiCall::BrowserClear => "Browser data cleared",
             ApiCall::VoiceDownload { .. } => "Voice model download started",
             ApiCall::VoiceModel {
                 operation: VoiceOperation::Download,
@@ -1431,6 +1437,35 @@ async fn execute(api: &CoreApi, call: &ApiCall) -> Result<Done, String> {
         }
         ApiCall::BrowserStatus => {
             done.browser_status = Some(api.http.get("/api/browser", &[]).await.map_err(e)?);
+        }
+        ApiCall::BrowserInstall => {
+            done.browser_status = Some(
+                api.http
+                    .call(
+                        reqwest::Method::POST,
+                        "/api/browser/install",
+                        &[],
+                        None,
+                        None,
+                        None,
+                    )
+                    .await
+                    .map_err(e)?
+                    .body,
+            );
+        }
+        ApiCall::BrowserClear => {
+            api.http
+                .call(
+                    reqwest::Method::POST,
+                    "/api/browser/clear",
+                    &[],
+                    None,
+                    None,
+                    None,
+                )
+                .await
+                .map_err(e)?;
         }
         ApiCall::CustomizeAgent { name } => {
             let reply = api.customize_agent(name).await.map_err(e)?;

@@ -156,7 +156,8 @@ control row, the bottom edge and the strip. The control row sheds effort, then
 the provider, then the meter as the column narrows; while busy its right side
 reads `esc stop` instead of the meter. The focus bar at the card's left edge is
 drawn only in ANSI-16 and mono. Pending inputs appear in a padded card above the
-composer; their text starts where the input starts, with a primary-colour,
+composer; their text starts where the input starts (after a `via Browser` label when the extension queued it),
+with a primary-colour,
 normal-weight `Q` for a queued message or `S` for a steer one cell to its left. Alt+Enter (`ESC CR` in Ghostty, a modified Enter with the kitty protocol) while busy cancels the turn and sends the draft first (`composer.interrupt_send`); the busy placeholder lists `Enter steer · Tab queue · Alt+Enter interrupt`. A held queue says `held`
 after the message. Hovering or selecting a **queued** row right-aligns `✎ ↑ ↓ ×`
 (ASCII `e ^ v x`): edit restores it to the composer, up and down move it within
@@ -195,6 +196,8 @@ Skills stay inline through 12 entries; above 12 only the clickable `Skills [N]` 
 The heading opens the Skills list at any count. Tools, Skills, MCP and Kernels and shells share one list modal: each entry is a switch (where the list has switches), a fold chevron, its name and facts, and one description line cut off with an ellipsis. ↑/↓ move, Enter or a click opens the entry's details under it (schema, `SKILL.md`, server facts, or a kernel's variables / a shell's full command, session, directory, output and timeout) and closes them again, Space flips the switch, and Esc closes the list. For a skill the details are
 
 The `/resources` command ("Kernels, shells and browser tabs") also lists **Browser tabs** the agent opened in the viewed session tree (`GET /api/browser/tabs`, filtered like kernels and shells; the `browser.tabs` event reloads the list). The location strip shows `N tabs` after the shell count (absent at zero) and a click opens the modal filtered to them. Each entry shows its title and URL; Enter or a click expands the URL, session and browser plus a screenshot preview (`GET /api/browser/tabs/{id}/screenshot`, half-block cells, or the terminal's image protocol), refreshed about every 2 s only while it is expanded and the modal is open. `x` closes the selected tab and `f` brings it to the front; Core refuses the front call while its own browser is hidden and its message ("turn on Show browser window") is shown as is.
+
+Settings > Browser shows **Nexus Chromium** (Not installed / Downloading 45% · 90 of 200 MB / Installed <version> / Broken: <error>) with a Download Nexus Chromium row that asks first (about 200 MB, `POST /api/browser/install`, live progress from the `browser.install` event), the Browser tools status, **Always allow your Chrome** (`browser.always_allow_chrome`), Show browser window (restore the window at launch) and **Clear browser data** (confirms, then `POST /api/browser/clear`; a 409 while a browser call runs is shown). Desktop only: the phone Settings has none of these rows.
 the full description, complete `SKILL.md` and names of other files and folders; inline skill
 names open the list with that skill open. The marker and name have separate mouse targets.
 Locked session rows are dimmed and say `new session`; in the new-session preview a locked row
@@ -442,8 +445,10 @@ lists sessions whose user messages match (Core's `/api/search`) after the title 
 the snippet in the hint column. `/search` opens the same switcher with the search field focused and
 empty, or prefilled by `/search <text>`; typing filters immediately. A
 session opens with its newest 200 messages; Enter on `older messages are not loaded` (or the
-palette's Load older turns) reads the page before the oldest, with the turns covering it. A running session loads every older page on its own, and pages already read stay cached across snapshot resyncs. The approval card offers `y` allow
+palette's Load older turns) reads the page before the oldest, with the turns covering it. A running session loads every older page on its own, and pages already read stay cached across snapshot resyncs. An approval that carries a Core `title` (the Chrome call's `Use your Chrome`) uses it as the card heading instead of `Allow <tool>?`, and its `reason` is the summary line above the arguments (left out of the parameter table). The approval card offers `y` allow
 once, `a` allow for the session, `n` deny, `d` deny with the composer's text as the note.
+A card with `grantable: false` offers no allow-for-session row, and its key is refused; the browser hand-back card
+uses the same rows with `y` **Hand back**, `n` **Keep control** and `d` **Keep control with a note**.
 Choosing a model or agent for an existing session first asks `…/switch-cost` and confirms when
 the cache would be lost. `/usage` shows provider usage (`GET /api/usage`): every connected provider, with plan
 windows where it reports them, in a table of ten-cell used gauge, percent left, reserve and expiry. Reserve is
@@ -499,8 +504,9 @@ reading `not reported` where Core gives nothing (PLAN.md Step 12a).
 Timeline rhythm (DESIGN_PLAN.md D04-D07): the user message is a band across the
 whole page width on the raised surface (rail `▌` at its edge, muted or the focus
 colour, the fold marker inside, `#n · time` at the right, `copy` on hover or
-focus; only its left edge folds it, and a click on the text just selects). When
-its text has scrolled off the top, `sticky.rs` pins a copy under
+focus; only its left edge folds it, and a click on the text just selects). A message Core recorded with an origin
+says `via Manager`, `via Browser` or `via <Origin>` in its meta, before `#n`. When its text has scrolled off the top,
+`sticky.rs` pins a copy under
 the header (three rows at most, a `░` shade row with `↑ N lines of this turn
 above`); the next band pushes it up and a click scrolls back. The timeline keeps one
 scroll per session and adopts it after a sync-driven selection, so a root's pinned

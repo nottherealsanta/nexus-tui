@@ -1119,8 +1119,8 @@ pub(crate) fn fmt_duration(secs: f64) -> String {
 
 /// The right block of a user band: tags (`steer`, `queued`, `via voice`,
 /// `from parent`) before `#n`, then the local time.
-fn band_meta(tags: &[&str], n: usize, clock: Option<&str>, sep: &str) -> String {
-    let mut parts: Vec<String> = tags.iter().map(|t| (*t).to_owned()).collect();
+fn band_meta<T: AsRef<str>>(tags: &[T], n: usize, clock: Option<&str>, sep: &str) -> String {
+    let mut parts: Vec<String> = tags.iter().map(|t| t.as_ref().to_owned()).collect();
     parts.push(format!("#{}", n + 1));
     parts.extend(clock.map(str::to_owned));
     parts.join(sep)
@@ -1147,20 +1147,34 @@ pub(crate) fn handoff_parts(text: &str) -> (String, String) {
     }
 }
 
+/// Who sent a message that the user did not type, as a `via <Origin>` tag. `manager` and `automation`
+/// are Core's named origins; `browser` is an extension point-and-comment; an unknown origin keeps its
+/// own word with the first letter capitalised.
+pub fn origin_tag(origin: Option<&str>) -> Option<String> {
+    let origin = origin?.trim();
+    if origin.is_empty() {
+        return None;
+    }
+    let mut chars = origin.chars();
+    let first = chars.next()?;
+    let rest = chars.as_str();
+    Some(format!(
+        "via {}{rest}",
+        first.to_uppercase().collect::<String>()
+    ))
+}
+
 /// Delivery labels distinguish steering from the start of a queued turn.
-fn user_tags(message: &crate::api::Message) -> Vec<&'static str> {
+fn user_tags(message: &crate::api::Message) -> Vec<String> {
     let mut tags = match message.delivery.as_deref() {
-        Some("steer") => vec!["steer"],
-        Some("queued") => vec!["queued"],
+        Some("steer") => vec!["steer".to_owned()],
+        Some("queued") => vec!["queued".to_owned()],
         _ => vec![],
     };
-    // A message the Manager sent on the user's words says so (docs/manager-design.md 9).
-    if message.origin.as_deref() == Some("manager") {
-        tags.push("via Manager");
-    }
-    // An automation's run opens with the message the automation sent (docs/automations.md).
-    if message.origin.as_deref() == Some("automation") {
-        tags.push("via Automation");
+    // A message the Manager sent on the user's words, an automation's opening message, or a
+    // browser extension point-and-comment says so.
+    if let Some(tag) = origin_tag(message.origin.as_deref()) {
+        tags.push(tag);
     }
     tags
 }
@@ -5381,7 +5395,10 @@ mod tests {
     #[test]
     fn tags_go_before_the_turn_number_and_time() {
         let sep = " · ";
-        assert_eq!(band_meta(&[], 1, Some("3:44 PM"), sep), "#2 · 3:44 PM");
+        assert_eq!(
+            band_meta::<&str>(&[], 1, Some("3:44 PM"), sep),
+            "#2 · 3:44 PM"
+        );
         assert_eq!(
             band_meta(&["steer"], 2, Some("3:46 PM"), sep),
             "steer · #3 · 3:46 PM"
