@@ -2554,6 +2554,10 @@ fn draw_files(cx: &Cx, buf: &mut Buffer, r: Rect, focused: bool, hits: &mut HitM
             cx.st(MUTED, SIDEBAR),
             r.width.saturating_sub(1),
         );
+        hits.add(
+            Rect::new(r.x, top + 1, r.width, r.bottom().saturating_sub(top + 1)),
+            Target::FilesBlank,
+        );
         return;
     }
     let cursor = a.cursor(Tab::Files);
@@ -2633,6 +2637,11 @@ fn draw_files(cx: &Cx, buf: &mut Buffer, r: Rect, focused: bool, hits: &mut HitM
         }
         hits.add(row, Target::SideRow(index));
     }
+    let used = top + rows.len().min(visible) as u16;
+    hits.add(
+        Rect::new(r.x, used, r.width, r.bottom().saturating_sub(used)),
+        Target::FilesBlank,
+    );
 }
 
 /// A compact Git marker for a porcelain status code.
@@ -9440,9 +9449,10 @@ fn draw_overlay(cx: &Cx, buf: &mut Buffer, area: Rect, o: &Overlay, hits: &mut H
         OverlayKind::Recorder => draw_recorder(cx, buf, area, hits),
         OverlayKind::Palette(p) => {
             let anchor = match p.mode {
-                PaletteMode::RowMenu => {
-                    hits.rect_of(&Target::SideRow(cx.app.cursor(cx.app.ui.tab)))
-                }
+                PaletteMode::RowMenu => match cx.app.ui.files_blank_menu {
+                    Some((x, y)) => Some(Rect::new(x, y.saturating_sub(1), 5, 1)),
+                    None => hits.rect_of(&Target::SideRow(cx.app.cursor(cx.app.ui.tab))),
+                },
                 PaletteMode::GroupMenu => {
                     hits.rect_of(&Target::GroupMenu(cx.app.ui.groups.layout.focused))
                 }

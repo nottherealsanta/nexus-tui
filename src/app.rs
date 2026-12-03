@@ -150,6 +150,7 @@ pub const WIRED: &[&str] = &[
     "copy.file_path",
     "file.open_external",
     "files.open_system",
+    "files.open_location",
     "file.insert_mention",
     "sidebar.tab.git",
     "git.discard",
@@ -968,6 +969,8 @@ pub struct Ui {
     /// whether to browse the project checkout instead of the session directory.
     pub files_expanded: std::collections::BTreeSet<String>,
     pub files_hide_ignored: bool,
+    /// Where the Files sidebar's blank-area menu was opened (its anchor), while that menu is the row menu.
+    pub files_blank_menu: Option<(u16, u16)>,
     pub files_project_root: bool,
     pub composer_drag: Option<(usize, usize)>,
     pub scope_all: bool,
@@ -1503,6 +1506,7 @@ impl App {
                 file_search: None,
                 files_expanded: std::collections::BTreeSet::new(),
                 files_hide_ignored: false,
+                files_blank_menu: None,
                 files_project_root: true,
                 composer_drag: None,
                 scope_all: false,
@@ -4600,6 +4604,21 @@ impl App {
             project,
             session,
             path,
+            reveal: false,
+        });
+    }
+
+    /// Show a file or folder of the explorer's root (empty: the root itself) in the system file manager.
+    fn reveal_location(&mut self, path: String) {
+        let Some(project) = self.current_project() else {
+            return;
+        };
+        let session = self.files_session();
+        self.api(ApiCall::FileOpenSystem {
+            project,
+            session,
+            path,
+            reveal: true,
         });
     }
 
@@ -4621,6 +4640,7 @@ impl App {
             project,
             session,
             path,
+            reveal: false,
         });
     }
 
@@ -4726,6 +4746,30 @@ impl App {
                             hint: c.tui_key().unwrap_or("").to_owned(),
                             category: c.category.clone(),
                             reason,
+                        },
+                    ));
+                }
+            }
+            PaletteMode::RowMenu if self.ui.files_blank_menu.is_some() => {
+                for (i, id) in ["files.open_location", "files.new_file", "files.new_folder"]
+                    .iter()
+                    .enumerate()
+                {
+                    let Some(c) = self.manifest.command(id) else {
+                        continue;
+                    };
+                    let Some(score) = fuzzy(&q, &c.title) else {
+                        continue;
+                    };
+                    scored.push((
+                        score,
+                        i,
+                        PaletteItem {
+                            kind: PaletteKind::Command(c.id.clone()),
+                            label: c.title.clone(),
+                            hint: c.tui_key().unwrap_or("").to_owned(),
+                            category: c.category.clone(),
+                            reason: self.availability(c).err(),
                         },
                     ));
                 }
@@ -5405,7 +5449,13 @@ impl App {
         }
         self.close_overlay();
         match item.kind {
-            PaletteKind::Command(id) => self.execute(&id),
+            PaletteKind::Command(id) => {
+                if self.ui.files_blank_menu.take().is_some() && id == "files.open_location" {
+                    self.reveal_location(String::new());
+                } else {
+                    self.execute(&id);
+                }
+            }
             PaletteKind::Provider(id, sign_out) => {
                 if id == "opencode" && !sign_out {
                     let restore = self.restore_point();
@@ -7934,6 +7984,7 @@ impl App {
             }
             "project.overview" => self.open_projects_overview(),
             "sidebar.row_menu" => {
+                self.ui.files_blank_menu = None;
                 self.open_palette(PaletteMode::RowMenu);
             }
             "session.switch" => self.open_palette(PaletteMode::Sessions),
@@ -8192,6 +8243,14 @@ impl App {
                     return;
                 };
                 self.open_with_system(row.path);
+            }
+            "files.open_location" => {
+                let path = self
+                    .selected_file()
+                    .filter(|row| row.kind != "error")
+                    .map(|row| row.path)
+                    .unwrap_or_default();
+                self.reveal_location(path);
             }
             "files.new_file" | "files.new_folder" | "files.rename" | "files.delete" => {
                 let Some(project) = self.current_project() else {
@@ -10005,12 +10064,30 @@ impl App {
                 }
                 return;
             }
-            ApiCall::FileOpenSystem { path, .. } => {
+            ApiCall::FileOpenSystem { path, reveal, .. } => {
                 match done.result {
+                    Ok(_) if reveal => {
+                        let name = path.rsplit('/').next().unwrap_or(&path).to_owned();
+                        self.toast(
+                            Level::Info,
+                            format!(
+                                "Showed {} in the file manager",
+                                if name.is_empty() {
+                                    "the workspace"
+                                } else {
+                                    &name
+                                }
+                            ),
+                        );
+                    }
                     Ok(_) => {
                         let name = path.rsplit('/').next().unwrap_or(&path).to_owned();
                         self.toast(Level::Info, format!("Opened {name} with the system app"));
                     }
+                    Err(error) if reveal => self.toast(
+                        Level::Error,
+                        format!("Could not open the file manager: {error}"),
+                    ),
                     Err(error) => self.toast(
                         Level::Error,
                         format!("Could not open with the system app: {error}"),
@@ -10244,9 +10321,10 @@ impl App {
             }
             ApiCall::BrowserInstall => {
                 if let Ok(result) = &done.result {
-                    if let (Some(status), Some(install)) =
-                        (self.ui.browser_status.as_mut(), result.browser_status.clone())
-                    {
+                    if let (Some(status), Some(install)) = (
+                        self.ui.browser_status.as_mut(),
+                        result.browser_status.clone(),
+                    ) {
                         status["install"] = install;
                     }
                 }
@@ -17666,6 +17744,10 @@ impl App {
                         self.sidebar_activate(i);
                     }
                     self.execute("sidebar.row_menu");
+                } else if let Some(Target::FilesBlank) = self.hits.at(ev.column, ev.row).cloned() {
+                    self.ui.focus = Focus::Sidebar;
+                    self.open_palette(PaletteMode::RowMenu);
+                    self.ui.files_blank_menu = Some((ev.column, ev.row));
                 }
             }
             MouseEventKind::Drag(MouseButton::Left) if self.ui.rail_drag.is_some() => {
@@ -18303,6 +18385,7 @@ impl App {
             Target::TerminalAttach => self.execute("terminal.attach"),
             Target::TerminalTakeControl => self.execute("terminal.acquire"),
             Target::FilesRoot => self.run_command("files.root_toggle"),
+            Target::FilesBlank => {}
             Target::PanelBack => self.close_panel(),
             Target::FilePreview => self.run_command("editor.preview"),
             Target::FileEdit => self.run_command("editor.edit"),

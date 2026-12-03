@@ -3944,7 +3944,15 @@ impl Builder<'_> {
                 if !b.t.opts.reduced_motion {
                     b.animated.set(true);
                 }
-                (b.t.spinner(b.frame).to_owned(), b.st(PRIMARY, CANVAS))
+                let kind = if name == "bash" {
+                    crate::theme::SpinnerKind::Shell
+                } else {
+                    crate::theme::SpinnerKind::Default
+                };
+                (
+                    b.t.spinner_kind(b.frame, kind).to_owned(),
+                    b.st(PRIMARY, CANVAS),
+                )
             } else {
                 (crate::paint::verb_glyph(&name, ascii).to_owned(), b.meta())
             };
@@ -4407,7 +4415,11 @@ impl Builder<'_> {
                     if !b.t.opts.reduced_motion {
                         b.animated.set(true);
                     }
-                    spans[1] = Span::styled(b.t.spinner(b.frame).to_owned(), agent_style);
+                    spans[1] = Span::styled(
+                        b.t.spinner_kind(b.frame, crate::theme::SpinnerKind::Subagent)
+                            .to_owned(),
+                        agent_style,
+                    );
                 } else if done.is_some() {
                     // Finished: every dot on, no animation.
                     spans[1] = Span::styled(b.t.dots_full().to_owned(), agent_style);
