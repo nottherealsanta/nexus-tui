@@ -608,7 +608,7 @@ fn shots() {
         a.ui.focus = Focus::Waiting;
         write(&format!("question-120x36-{tag}"), &mut a, (120, 36), light);
 
-        let mut a = mk((120, 36));
+        let mut a = with_turn(opts(mode, Tier::TrueColor), (120, 36));
         send(
             &mut a,
             "permission.asked",
