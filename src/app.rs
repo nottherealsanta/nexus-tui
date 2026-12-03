@@ -131,6 +131,7 @@ pub const WIRED: &[&str] = &[
     "onboarding.back",
     "app.theme",
     "app.reconnect",
+    "app.restart_core",
     "notifications.open",
     "notifications.mark_all_read",
     "alert.dismiss",
@@ -3878,6 +3879,9 @@ impl App {
             "connection.no_daemon" => {
                 matches!(self.state.connection, ConnectionState::Offline { .. })
             }
+            "core.stale" => {
+                self.state.stale && matches!(self.state.connection, ConnectionState::Live)
+            }
             "provider.signed_in" => false,
             "has_notifications" => !self.ui.alerts.history.is_empty(),
             "text_edit.active" => self.ui.edit.is_some(),
@@ -3975,6 +3979,15 @@ impl App {
                 hide: None,
             }),
             ConnectionState::Live | ConnectionState::Incompatible { .. } => {}
+        }
+        if self.state.stale && matches!(c, ConnectionState::Live) {
+            v.push(BannerItem {
+                level: Level::Warning,
+                loading: false,
+                text: "Core is running old code · restart to load the changes on disk".into(),
+                action: Some(("".into(), "Restart".into(), "app.restart_core".into())),
+                hide: None,
+            });
         }
         for (i, b) in self.state.banners.iter().enumerate() {
             let (level, text) = match b {
@@ -7678,6 +7691,7 @@ impl App {
                 self.theme = self.theme.with(o);
             }
             "app.reconnect" => self.effects.push(Effect::Sync(SyncCommand::Resync)),
+            "app.restart_core" => self.ask_restart_core(),
             "notifications.open" => {
                 self.ui.alerts.mark_all_read();
                 self.open_overlay(OverlayKind::Notifications { selected: 0 });
@@ -8537,6 +8551,43 @@ impl App {
         });
     }
 
+    fn ask_restart_core(&mut self) {
+        let running = self.state.model.running.len();
+        if running == 0 {
+            self.restart_core(false);
+            return;
+        }
+        let restore = self.restore_point();
+        self.ui.dialog = Some(Dialog {
+            title: "Restart Core".into(),
+            body: vec![
+                "Core is running old code.".into(),
+                format!(
+                    "Restarting interrupts {running} running turn{}. They will not resume automatically.",
+                    if running == 1 { "" } else { "s" }
+                ),
+            ],
+            cancel: "Cancel".into(),
+            confirm: "Restart".into(),
+            danger: true,
+            action: Confirmed::RestartCore,
+            button: 0,
+            restore,
+        });
+    }
+
+    fn restart_core(&mut self, force: bool) {
+        self.api(ApiCall::RestartCore { force });
+        self.toast(
+            Level::Info,
+            if force {
+                "Restarting Core; running turns are interrupted"
+            } else {
+                "Restarting Core"
+            },
+        );
+    }
+
     fn do_switch(&mut self, switch: Confirmed) {
         if let Confirmed::Switch {
             session,
@@ -8728,6 +8779,7 @@ impl App {
                     project,
                     op: crate::actions::McpOp::Remove { name },
                 }),
+                Confirmed::RestartCore => self.restart_core(true),
                 Confirmed::Disconnect(id) => self.api(ApiCall::Provider {
                     id,
                     sign_out: true,
@@ -18832,6 +18884,7 @@ impl ActionDone {
             ApiCall::Usage | ApiCall::UsagePreview | ApiCall::RefreshUsage => {
                 "Provider usage failed to load"
             }
+            ApiCall::RestartCore { .. } => "Core restart failed",
             ApiCall::StopJob { .. } => "Could not stop the shell",
             ApiCall::CloseBrowserTab { .. } => "Could not close the browser tab",
             ApiCall::FrontBrowserTab { .. } => "Could not bring the tab to the front",

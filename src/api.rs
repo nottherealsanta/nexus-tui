@@ -116,6 +116,8 @@ pub struct LogInfo {
 pub struct Info {
     pub name: String,
     pub version: String,
+    /// Core runs code other than the checkout's current fingerprint.
+    pub stale: bool,
     pub pid: i64,
     pub home: String,
     pub url: String,
@@ -141,6 +143,7 @@ impl Info {
         Ok(Self {
             name: s("name"),
             version: s("version"),
+            stale: v.get("stale").and_then(Value::as_bool).unwrap_or(false),
             pid: v.get("pid").and_then(Value::as_i64).unwrap_or(0),
             home: s("home"),
             url: s("url"),

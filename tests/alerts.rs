@@ -653,3 +653,77 @@ fn shots() {
         write(&format!("jump-120x36-{tag}"), &mut p, (120, 36), light);
     }
 }
+
+#[test]
+fn stale_core_banner_offers_restart_and_asks_before_interrupting_turns() {
+    use nexus_tui::actions::ApiCall;
+    use nexus_tui::api::{Compat, Info};
+    use nexus_tui::app::Effect;
+    use nexus_tui::sync::SyncMsg;
+    use ratatui::style::Modifier;
+
+    let mut app = session_app((120, 36));
+    app.apply_sync(SyncMsg::Handshake {
+        info: Info {
+            stale: true,
+            ..Default::default()
+        },
+        compat: Compat::Compatible,
+    });
+    let (buf, rows) = draw(&mut app, 120, 36);
+    let banner = app.regions.banner;
+    assert_eq!(banner.height, 1);
+    let row = &rows[banner.y as usize];
+    let notice = "Core is running old code";
+    let start = (0..banner.right())
+        .find(|x| {
+            x + notice.len() as u16 <= banner.right()
+                && (0..notice.len() as u16)
+                    .all(|i| buf[(x + i, banner.y)].symbol() == &notice[i as usize..i as usize + 1])
+        })
+        .expect("full notice");
+    // The whole message carries the warning colour and weight, not just its first four words.
+    let styled = &buf[(start, banner.y)];
+    assert!(styled.modifier.contains(Modifier::BOLD), "{row:?}");
+    for x in start..start + notice.len() as u16 {
+        assert_eq!(buf[(x, banner.y)].fg, styled.fg, "column {x}: {row:?}");
+        assert!(
+            buf[(x, banner.y)].modifier.contains(Modifier::BOLD),
+            "column {x}: {row:?}"
+        );
+    }
+    assert!(row.contains("Restart"), "{rows:?}");
+
+    app.run_command("app.restart_core");
+    assert!(matches!(
+        app.effects.last(),
+        Some(Effect::Api(ApiCall::RestartCore { force: false }))
+    ));
+
+    // A running turn is never interrupted without the confirmation.
+    app.effects.clear();
+    app.state
+        .model
+        .running
+        .insert("ses_other".into(), "trn_running".into());
+    app.run_command("app.restart_core");
+    assert!(app.effects.is_empty(), "nothing is sent before the answer");
+    let dialog = app.ui.dialog.as_ref().expect("restart asks first");
+    assert_eq!(dialog.title, "Restart Core");
+    assert!(
+        dialog.body.join(" ").contains("interrupts 1 running turn"),
+        "{:?}",
+        dialog.body
+    );
+    assert_eq!(dialog.button, 0, "Cancel is the default selection");
+    press(&mut app, &["right", "enter"]);
+    assert!(matches!(
+        app.effects.last(),
+        Some(Effect::Api(ApiCall::RestartCore { force: true }))
+    ));
+
+    // A fresh Core clears the notice.
+    app.apply_sync(SyncMsg::CoreStale { stale: false });
+    let (_, rows) = draw(&mut app, 120, 36);
+    assert!(!joined(&rows).contains("Core is running old code"));
+}

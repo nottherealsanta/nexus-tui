@@ -440,6 +440,7 @@ fn the_header_has_a_manager_button_left_of_the_right_toggle_that_opens_the_conte
     a.state.core = Some(nexus_tui::api::Info {
         name: "nexus".into(),
         version: "0".into(),
+        stale: false,
         pid: 1,
         home: "/nonexistent-home".into(),
         url: "http://127.0.0.1:4747".into(),
@@ -550,6 +551,7 @@ fn palette_context_modal_closes_before_the_dropdown() {
     a.state.core = Some(nexus_tui::api::Info {
         name: "nexus".into(),
         version: "0".into(),
+        stale: false,
         pid: 1,
         home: "/nonexistent-home".into(),
         url: "http://127.0.0.1:4747".into(),

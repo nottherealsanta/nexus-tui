@@ -109,6 +109,8 @@ pub struct AppState {
     pub model: Model,
     pub connection: ConnectionState,
     pub core: Option<Info>,
+    /// Core runs code other than the checkout's current fingerprint.
+    pub stale: bool,
     pub banners: Vec<Banner>,
     /// Set by the reducer when it cannot continue; the app asks the supervisor
     /// for a resync.
@@ -165,6 +167,7 @@ impl Default for AppState {
             model: Model::new(),
             connection: ConnectionState::Connecting,
             core: None,
+            stale: false,
             banners: Vec::new(),
             resync_wanted: None,
             snapshots_applied: 0,
@@ -230,8 +233,10 @@ impl AppState {
                     Compat::Unreported => self.banners.push(Banner::ApiUnreported),
                     Compat::Compatible | Compat::Incompatible { .. } => {}
                 }
+                self.stale = info.stale;
                 self.core = Some(info);
             }
+            SyncMsg::CoreStale { stale } => self.stale = stale,
             SyncMsg::Snapshot { snapshot, cause } => {
                 self.model.apply_snapshot(*snapshot);
                 self.snapshots_applied += 1;
