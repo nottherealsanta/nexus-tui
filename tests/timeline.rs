@@ -192,7 +192,9 @@ fn footer_copy_actions_and_table_copy_preserve_the_turn() {
         serde_json::json!({"id": 71, "type": "message.added", "session_id": SESSION, "cursor": "log_c915bfc9b6d826c4:71", "data": {"id":"copy_result", "session_id":SESSION, "seq":71, "created":1793113411.0, "role":"tool", "parts":[{"type":"tool_result","call_id":"copy_1","output":"contents"}]}}),
         serde_json::json!({"id": 72, "type": "message.added", "session_id": SESSION, "cursor": "log_c915bfc9b6d826c4:72", "data": {"id":"copy_reply", "session_id":SESSION, "seq":72, "created":1793113412.0, "role":"assistant", "parts":[{"type":"text","text":"**Done**\n\n| **Name** | Value |\n| --- | --- |\n| [Link](https://example.test) | `x` |"}]}}),
     ] {
-        if let Ok(nexus_tui::api::Frame::Event(e)) = nexus_tui::api::Frame::from_value("message.added", None, &v) {
+        if let Ok(nexus_tui::api::Frame::Event(e)) =
+            nexus_tui::api::Frame::from_value("message.added", None, &v)
+        {
             a.apply_sync(nexus_tui::sync::SyncMsg::Event(e));
         }
     }
@@ -200,25 +202,49 @@ fn footer_copy_actions_and_table_copy_preserve_the_turn() {
     a.ui.focus = Focus::Timeline;
     a.ui.timeline_sel = a.blocks().iter().position(|b| b.kind == BlockKind::Footer);
     let drawn = rows(&mut a);
-    let (y, row) = drawn.iter().enumerate().find(|(_, row)| row.contains("copy all")).expect("focused footer actions");
+    let (y, row) = drawn
+        .iter()
+        .enumerate()
+        .find(|(_, row)| row.contains("copy all"))
+        .expect("focused footer actions");
     let x = row[..row.find("copy all").unwrap()].chars().count() as u16;
     click(&mut a, x, y as u16);
-    let all = a.effects.iter().find_map(|e| match e { Effect::Copy(s) => Some(s), _ => None }).unwrap();
+    let all = a
+        .effects
+        .iter()
+        .find_map(|e| match e {
+            Effect::Copy(s) => Some(s),
+            _ => None,
+        })
+        .unwrap();
     assert_eq!(all, "## User\n\nhi\n\n## Assistant\n\nHello\n\n## Assistant\n\nBefore\n\n## Tool: read\n\n### Arguments\n\n```\n{\"path\":\"a\"}\n```\n\n### Output\n\n```\ncontents\n```\n\n## Assistant\n\n**Done**\n\n| **Name** | Value |\n| --- | --- |\n| [Link](https://example.test) | `x` |");
     a.effects.clear();
     rows(&mut a);
     let x = row[..row.find("copy").unwrap()].chars().count() as u16;
     click(&mut a, x, y as u16);
-    assert!(a.effects.contains(&Effect::Copy("**Done**\n\n| **Name** | Value |\n| --- | --- |\n| [Link](https://example.test) | `x` |".into())));
+    assert!(a.effects.contains(&Effect::Copy(
+        "**Done**\n\n| **Name** | Value |\n| --- | --- |\n| [Link](https://example.test) | `x` |"
+            .into()
+    )));
     a.effects.clear();
     a.mouse = None;
     a.ui.focus = Focus::Timeline;
     a.ui.timeline_sel = a.blocks().iter().position(|b| b.kind == BlockKind::Table);
     a.ui.timeline_sel_key = a.ui.timeline_sel.map(|i| a.blocks()[i].key.clone());
     let drawn = rows(&mut a);
-    let (y, row) = drawn.iter().enumerate().find(|(_, row)| row.contains("copy") && row.contains('┌')).unwrap_or_else(|| panic!("focused table copy: {}", drawn.join("\n")));
-    click(&mut a, row[..row.find("copy").unwrap()].chars().count() as u16, y as u16);
-    assert!(a.effects.contains(&Effect::Copy("Name\tValue\nLink\tx".into())));
+    let (y, row) = drawn
+        .iter()
+        .enumerate()
+        .find(|(_, row)| row.contains("copy") && row.contains('┌'))
+        .unwrap_or_else(|| panic!("focused table copy: {}", drawn.join("\n")));
+    click(
+        &mut a,
+        row[..row.find("copy").unwrap()].chars().count() as u16,
+        y as u16,
+    );
+    assert!(a
+        .effects
+        .contains(&Effect::Copy("Name\tValue\nLink\tx".into())));
     if let Ok(path) = std::env::var("NEUTRAL_PANEL_SHOT") {
         a.theme = nexus_tui::theme::Theme::new(opts(Mode::Light, Tier::TrueColor));
         let (buffer, _) = draw(&mut a, 120, 36);
@@ -238,40 +264,75 @@ fn narrow_footer_and_table_keep_copy_controls_on_separate_rows() {
         "cursor": "log_c915bfc9b6d826c4:72", "data": {"id":"narrow_table", "session_id":SESSION,
         "seq":72, "created":1793113412.0, "role":"assistant", "parts":[{"type":"text",
         "text":"| **Long header name** | Value |\n| --- | --- |\n| [Link](https://example.test) | `x` |"}]}});
-    if let Ok(nexus_tui::api::Frame::Event(e)) = nexus_tui::api::Frame::from_value("message.added", None, &event) {
+    if let Ok(nexus_tui::api::Frame::Event(e)) =
+        nexus_tui::api::Frame::from_value("message.added", None, &event)
+    {
         a.apply_sync(nexus_tui::sync::SyncMsg::Event(e));
     }
     rich_footer(&mut a);
     draw(&mut a, 36, 45);
-    let footer = a.blocks().iter().position(|b| b.kind == BlockKind::Footer).unwrap();
+    let footer = a
+        .blocks()
+        .iter()
+        .position(|b| b.kind == BlockKind::Footer)
+        .unwrap();
     a.ui.focus = Focus::Timeline;
     a.ui.timeline_sel = Some(footer);
     a.ui.timeline_sel_key = Some(a.blocks()[footer].key.clone());
     let (_, screen) = draw(&mut a, 36, 45);
-    let copy = a.hits.rect_of(&Target::CopyTurn(footer, false)).expect("copy");
-    let all = a.hits.rect_of(&Target::CopyTurn(footer, true)).expect("copy all");
+    let copy = a
+        .hits
+        .rect_of(&Target::CopyTurn(footer, false))
+        .expect("copy");
+    let all = a
+        .hits
+        .rect_of(&Target::CopyTurn(footer, true))
+        .expect("copy all");
     assert_eq!(copy.y, all.y);
     assert!(screen[copy.y as usize].contains("copy  copy all"));
-    assert!(screen[copy.y as usize + 1].contains("GPT-5"), "{}", screen.join("\n"));
+    assert!(
+        screen[copy.y as usize + 1].contains("GPT-5"),
+        "{}",
+        screen.join("\n")
+    );
     click(&mut a, all.x, all.y);
-    assert!(a.effects.iter().any(|e| matches!(e, Effect::Copy(s) if s.contains("## User"))));
+    assert!(a
+        .effects
+        .iter()
+        .any(|e| matches!(e, Effect::Copy(s) if s.contains("## User"))));
     a.effects.clear();
     draw(&mut a, 36, 45);
     click(&mut a, copy.x, copy.y);
-    assert!(a.effects.iter().any(|e| matches!(e, Effect::Copy(s) if s.contains("**Long header name**"))));
+    assert!(a
+        .effects
+        .iter()
+        .any(|e| matches!(e, Effect::Copy(s) if s.contains("**Long header name**"))));
 
     a.effects.clear();
     a.mouse = None;
     a.ui.focus = Focus::Timeline;
-    let table = a.blocks().iter().position(|b| b.kind == BlockKind::Table).unwrap();
+    let table = a
+        .blocks()
+        .iter()
+        .position(|b| b.kind == BlockKind::Table)
+        .unwrap();
     a.ui.timeline_sel = Some(table);
     a.ui.timeline_sel_key = Some(a.blocks()[table].key.clone());
     let (_, screen) = draw(&mut a, 36, 45);
-    let copy = a.hits.rect_of(&Target::CopyBlock(table)).expect("table copy");
+    let copy = a
+        .hits
+        .rect_of(&Target::CopyBlock(table))
+        .expect("table copy");
     assert!(screen[copy.y as usize].contains("copy"));
-    assert!(screen[copy.y as usize + 1].contains('┌'), "{}", screen.join("\n"));
+    assert!(
+        screen[copy.y as usize + 1].contains('┌'),
+        "{}",
+        screen.join("\n")
+    );
     click(&mut a, copy.x, copy.y);
-    assert!(a.effects.contains(&Effect::Copy("Long header name\tValue\nLink\tx".into())));
+    assert!(a
+        .effects
+        .contains(&Effect::Copy("Long header name\tValue\nLink\tx".into())));
 }
 
 #[test]
@@ -2381,10 +2442,7 @@ fn background_shell_completion_is_a_notice_without_a_user_turn() {
         .messages
         .push(message);
     let text = rows(&mut a).join("\n");
-    assert!(
-        text.contains("$ Background Shell Done"),
-        "{text}"
-    );
+    assert!(text.contains("$ Background Shell Done"), "{text}");
     assert!(!text.contains("exit code 0"));
     assert!(!text.contains("make test"));
     assert!(!text.contains("show full output"));
@@ -2486,20 +2544,35 @@ fn a_stored_image_is_fetched_once_and_drawn_from_its_artifact() {
         "type": "image", "name": "Image A", "artifact": "art_1", "mime": "image/png"
     }));
     // Not fetched yet: the frame is reserved and the image asked for, once.
-    let half_blocks =
-        |rows: &[String]| rows.iter().map(|row| row.matches(['▀', '▄']).count()).sum::<usize>();
+    let half_blocks = |rows: &[String]| {
+        rows.iter()
+            .map(|row| row.matches(['▀', '▄']).count())
+            .sum::<usize>()
+    };
     let (_, rows) = draw(&mut a, 120, 36);
-    assert!(rows.iter().any(|row| row.contains('┌')), "the thumbnail frame is drawn");
+    assert!(
+        rows.iter().any(|row| row.contains('┌')),
+        "the thumbnail frame is drawn"
+    );
     let empty = half_blocks(&rows);
-    assert_eq!(a.image_viewer.borrow_mut().take_wanted(), vec!["art_1".to_owned()]);
+    assert_eq!(
+        a.image_viewer.borrow_mut().take_wanted(),
+        vec!["art_1".to_owned()]
+    );
     draw(&mut a, 120, 36);
-    assert!(a.image_viewer.borrow_mut().take_wanted().is_empty(), "asked for once");
+    assert!(
+        a.image_viewer.borrow_mut().take_wanted().is_empty(),
+        "asked for once"
+    );
     // Fetched: drawn from its bytes, with no further request.
     a.state
         .artifacts
         .insert("art_1".into(), Some(image.data_url.clone()));
     let (_, rows) = draw(&mut a, 120, 36);
-    assert!(half_blocks(&rows) > empty, "the image is drawn once fetched");
+    assert!(
+        half_blocks(&rows) > empty,
+        "the image is drawn once fetched"
+    );
     assert!(a.image_viewer.borrow_mut().take_wanted().is_empty());
 }
 
@@ -3294,14 +3367,25 @@ fn a_default_background_child_keeps_spinning_after_its_start_result() {
     let view = a.state.model.selected.as_mut().unwrap();
     view.messages = serde_json::from_value(messages).unwrap();
     view.scratch.clear();
-    let mut child: nexus_tui::api::Session = serde_json::from_value(scenario["child"].clone()).unwrap();
+    let mut child: nexus_tui::api::Session =
+        serde_json::from_value(scenario["child"].clone()).unwrap();
     child.parent_id = Some(SESSION.into());
     a.state.model.sessions.insert(child.id.clone(), child);
     let t = build(&a, &a.theme, 0, 100);
-    let card = t.blocks.iter().find(|b| b.kind == BlockKind::Child).unwrap();
+    let card = t
+        .blocks
+        .iter()
+        .find(|b| b.kind == BlockKind::Child)
+        .unwrap();
     let head = line_text(&t.lines[card.start]);
-    assert!(head.contains("Scout Research") && head.contains("Background"), "{head}");
-    assert!(head.contains(a.theme.spinner(0)) && !head.contains(a.theme.dots_full()), "{head}");
+    assert!(
+        head.contains("Scout Research") && head.contains("Background"),
+        "{head}"
+    );
+    assert!(
+        head.contains(a.theme.spinner(0)) && !head.contains(a.theme.dots_full()),
+        "{head}"
+    );
 }
 
 #[test]

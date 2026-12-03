@@ -153,8 +153,13 @@ impl SpaceHold {
             self.last = Some(now);
             return HoldStep::Held;
         }
-        let within = |gap: Duration| self.last.is_some_and(|l| now.saturating_duration_since(l) <= gap);
-        self.count = if (self.count == 1 && within(HOLD_FIRST_REPEAT)) || (self.count >= 2 && within(HOLD_REPEAT)) {
+        let within = |gap: Duration| {
+            self.last
+                .is_some_and(|l| now.saturating_duration_since(l) <= gap)
+        };
+        self.count = if (self.count == 1 && within(HOLD_FIRST_REPEAT))
+            || (self.count >= 2 && within(HOLD_REPEAT))
+        {
             self.count + 1
         } else {
             1
@@ -170,7 +175,10 @@ impl SpaceHold {
 
     /// The repeats stopped: the key is up.
     pub fn released(&self, now: Instant) -> bool {
-        self.active && self.last.is_some_and(|l| now.saturating_duration_since(l) >= HOLD_RELEASE)
+        self.active
+            && self
+                .last
+                .is_some_and(|l| now.saturating_duration_since(l) >= HOLD_RELEASE)
     }
 
     pub fn reset(&mut self) {

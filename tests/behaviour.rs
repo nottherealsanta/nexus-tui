@@ -564,11 +564,17 @@ fn draft_worktree_switch_follows_the_inventory_and_goes_in_the_create_fields() {
         std::fs::write(path, nexus_tui::svg::to_svg(&buffer, fg, bg)).unwrap();
     }
     let screen = screen.join("\n");
-    assert!(screen.contains("Worktree \u{25cf} ~190  \u{203a}"), "{screen}");
+    assert!(
+        screen.contains("Worktree \u{25cf} ~190  \u{203a}"),
+        "{screen}"
+    );
     assert!(screen.find("Worktree").unwrap() < screen.find("total  ").unwrap());
     let rows: Vec<_> = screen.lines().collect();
     let worktree_row = rows.iter().find(|row| row.contains("Worktree")).unwrap();
-    let system_row = rows.iter().find(|row| row.contains("System prompt")).unwrap();
+    let system_row = rows
+        .iter()
+        .find(|row| row.contains("System prompt"))
+        .unwrap();
     assert_eq!(
         nexus_tui::text::width(&worktree_row[..worktree_row.find("Worktree").unwrap()]),
         nexus_tui::text::width(&system_row[..system_row.find("System prompt").unwrap()]),
@@ -1124,7 +1130,10 @@ fn orchestrate_warns_while_its_delegates_have_no_model() {
         )),
         "{hints:?}"
     );
-    assert!(hints.contains(&("build".into(), "builtin \u{b7} all".into())), "{hints:?}");
+    assert!(
+        hints.contains(&("build".into(), "builtin \u{b7} all".into())),
+        "{hints:?}"
+    );
     // Once every delegate has a model the warning goes.
     a.state.config = Some(serde_json::json!({"revision": "cfg-2",
         "values": {"agents": {"models": {"build": ["codex/big"], "scout": ["codex/small"]}, "fallbacks": {}}}}));
@@ -1677,9 +1686,13 @@ fn send_control_finishes_dictation_before_sending_the_final_words() {
     let mut a = app();
     let generation = a.ui.dictation.begin(SESSION.to_owned());
     a.ui.dictation.phase = Phase::Recording;
+    a.ui.dictation.seconds = scenario["minSeconds"].as_f64().unwrap();
     a.ui.dictation.preview = voice["preview"].as_str().unwrap().into();
     let (buf, rows) = draw(&mut a, 120, 36);
-    let first = rows.iter().position(|row| row.contains("First line")).unwrap();
+    let first = rows
+        .iter()
+        .position(|row| row.contains("First line"))
+        .unwrap();
     assert!(rows[first + 2].contains("Second line"));
     assert!(rows[first + 3].contains("Third line"));
     let (y, row) = rows
@@ -1696,13 +1709,18 @@ fn send_control_finishes_dictation_before_sending_the_final_words() {
     a.effects.clear();
     click(&mut a, x as u16, y as u16);
     assert!(a.ui.dictation.send_after);
-    assert!(a.effects.contains(&Effect::Dictation(CaptureCommand::Stop { generation })));
+    assert!(a
+        .effects
+        .contains(&Effect::Dictation(CaptureCommand::Stop { generation })));
     a.apply_capture_event(CaptureEvent::Stopped {
         generation,
-        seconds: 1.0,
+        seconds: scenario["minSeconds"].as_f64().unwrap(),
         wav: vec![],
     });
-    assert!(!a.effects.iter().any(|e| matches!(e, Effect::Api(ApiCall::Prompt { .. }))));
+    assert!(!a
+        .effects
+        .iter()
+        .any(|e| matches!(e, Effect::Api(ApiCall::Prompt { .. }))));
     a.apply_done(ActionDone {
         call: ApiCall::VoiceTranscribe {
             generation,
@@ -1714,7 +1732,10 @@ fn send_control_finishes_dictation_before_sending_the_final_words() {
             ..Done::default()
         }),
     });
-    assert!(a.effects.iter().any(|e| matches!(e, Effect::Api(ApiCall::Prompt { text, .. })
+    assert!(a
+        .effects
+        .iter()
+        .any(|e| matches!(e, Effect::Api(ApiCall::Prompt { text, .. })
         if text == voice["message"].as_str().unwrap())));
 }
 
@@ -1729,6 +1750,7 @@ fn typing_takes_over_from_live_dictation_and_ignores_late_results() {
     a.composer().set_text(takeover["draft"].as_str().unwrap());
     let generation = a.ui.dictation.begin(SESSION.to_owned());
     a.ui.dictation.phase = Phase::Recording;
+    a.ui.dictation.seconds = scenario["minSeconds"].as_f64().unwrap();
     a.ui.dictation.anchor = a.composer_ref().text().len();
     a.ui.dictation.preview = takeover["preview"].as_str().unwrap().into();
     press(&mut a, &[takeover["typed"].as_str().unwrap()]);
@@ -1737,7 +1759,10 @@ fn typing_takes_over_from_live_dictation_and_ignores_late_results() {
     assert!(a
         .effects
         .contains(&Effect::Dictation(CaptureCommand::Cancel { generation })));
-    assert_eq!(a.composer_ref().text(), takeover["result"].as_str().unwrap());
+    assert_eq!(
+        a.composer_ref().text(),
+        takeover["result"].as_str().unwrap()
+    );
 
     if let Ok(path) = std::env::var("NEXUS_DICTATION_TYPING_SCREENSHOT") {
         let (buf, _) = draw(&mut a, 120, 36);
@@ -1797,6 +1822,7 @@ fn non_editing_key_and_enter_variants_stop_dictation_and_keep_draft() {
     a.composer().set_text(key_stop["draft"].as_str().unwrap());
     let generation = a.ui.dictation.begin(SESSION.to_owned());
     a.ui.dictation.phase = Phase::Recording;
+    a.ui.dictation.seconds = scenario["minSeconds"].as_f64().unwrap();
     a.ui.dictation.anchor = a.composer_ref().text().len();
     a.ui.dictation.preview = key_stop["preview"].as_str().unwrap().into();
     a.effects.clear();
@@ -1810,7 +1836,10 @@ fn non_editing_key_and_enter_variants_stop_dictation_and_keep_draft() {
         .effects
         .iter()
         .any(|e| matches!(e, Effect::Api(ApiCall::Prompt { .. }))));
-    assert_eq!(a.composer_ref().text(), key_stop["result"].as_str().unwrap());
+    assert_eq!(
+        a.composer_ref().text(),
+        key_stop["result"].as_str().unwrap()
+    );
     if let Ok(path) = std::env::var("NEXUS_DICTATION_KEY_STOP_SCREENSHOT") {
         let (buf, _) = draw(&mut a, 120, 36);
         let (fg, bg) = nexus_tui::svg::page_colors(false);
@@ -1828,6 +1857,7 @@ fn non_editing_key_and_enter_variants_stop_dictation_and_keep_draft() {
         b.composer().set_text(key_stop["draft"].as_str().unwrap());
         let gen = b.ui.dictation.begin(SESSION.to_owned());
         b.ui.dictation.phase = Phase::Recording;
+        b.ui.dictation.seconds = scenario["minSeconds"].as_f64().unwrap();
         b.ui.dictation.anchor = b.composer_ref().text().len();
         b.ui.dictation.preview = key_stop["preview"].as_str().unwrap().into();
         b.effects.clear();
@@ -1836,12 +1866,17 @@ fn non_editing_key_and_enter_variants_stop_dictation_and_keep_draft() {
         assert!(!b.ui.dictation.send_after);
         assert!(b
             .effects
-            .contains(&Effect::Dictation(CaptureCommand::Cancel { generation: gen })));
+            .contains(&Effect::Dictation(CaptureCommand::Cancel {
+                generation: gen
+            })));
         assert!(!b
             .effects
             .iter()
             .any(|e| matches!(e, Effect::Api(ApiCall::Prompt { .. }))));
-        assert_eq!(b.composer_ref().text(), key_stop["result"].as_str().unwrap());
+        assert_eq!(
+            b.composer_ref().text(),
+            key_stop["result"].as_str().unwrap()
+        );
         let mut repeat = variant;
         repeat.kind = KeyEventKind::Repeat;
         b.handle_key(repeat);
@@ -1872,7 +1907,7 @@ fn non_editing_key_and_enter_variants_stop_dictation_and_keep_draft() {
 
         c.apply_capture_event(CaptureEvent::Stopped {
             generation: gen,
-            seconds: 1.0,
+            seconds: scenario["minSeconds"].as_f64().unwrap(),
             wav: vec![],
         });
         c.apply_done(ActionDone {
@@ -1887,7 +1922,10 @@ fn non_editing_key_and_enter_variants_stop_dictation_and_keep_draft() {
             }),
         });
         assert_eq!(c.ui.dictation.phase, Phase::Idle);
-        assert_eq!(c.composer_ref().text(), key_stop["result"].as_str().unwrap());
+        assert_eq!(
+            c.composer_ref().text(),
+            key_stop["result"].as_str().unwrap()
+        );
         assert!(!c
             .effects
             .iter()
@@ -1899,9 +1937,11 @@ fn non_editing_key_and_enter_variants_stop_dictation_and_keep_draft() {
     if let Some(s) = busy.state.model.sessions.get_mut(SESSION) {
         s.status = Some("running".into());
     }
-    busy.composer().set_text(key_stop["draft"].as_str().unwrap());
+    busy.composer()
+        .set_text(key_stop["draft"].as_str().unwrap());
     let gen = busy.ui.dictation.begin(SESSION.to_owned());
     busy.ui.dictation.phase = Phase::Recording;
+    busy.ui.dictation.seconds = scenario["minSeconds"].as_f64().unwrap();
     busy.ui.dictation.anchor = busy.composer_ref().text().len();
     busy.ui.dictation.preview = key_stop["preview"].as_str().unwrap().into();
     busy.effects.clear();
@@ -1909,12 +1949,17 @@ fn non_editing_key_and_enter_variants_stop_dictation_and_keep_draft() {
     assert_eq!(busy.ui.dictation.phase, Phase::Idle);
     assert!(busy
         .effects
-        .contains(&Effect::Dictation(CaptureCommand::Cancel { generation: gen })));
+        .contains(&Effect::Dictation(CaptureCommand::Cancel {
+            generation: gen
+        })));
     assert!(!busy
         .effects
         .iter()
         .any(|e| matches!(e, Effect::Api(ApiCall::Prompt { .. }))));
-    assert_eq!(busy.composer_ref().text(), key_stop["result"].as_str().unwrap());
+    assert_eq!(
+        busy.composer_ref().text(),
+        key_stop["result"].as_str().unwrap()
+    );
 
     // 5. Key movement while finalizing (Stopping/Transcribing) does not cancel finalization.
     let mut fin = app();
@@ -1927,12 +1972,16 @@ fn non_editing_key_and_enter_variants_stop_dictation_and_keep_draft() {
     assert_eq!(fin.ui.dictation.phase, Phase::Transcribing);
     assert!(!fin
         .effects
-        .contains(&Effect::Dictation(CaptureCommand::Cancel { generation: gen })));
+        .contains(&Effect::Dictation(CaptureCommand::Cancel {
+            generation: gen
+        })));
 
     // 6. Printable key before any preview arrives stops gracefully (instead of cancelling),
     // and further edits while finalizing preserve the final transcript and both typed keys.
     let mut early = app();
-    early.composer().set_text(key_stop["draft"].as_str().unwrap());
+    early
+        .composer()
+        .set_text(key_stop["draft"].as_str().unwrap());
     let gen = early.ui.dictation.begin(SESSION.to_owned());
     early.ui.dictation.phase = Phase::Recording;
     early.ui.dictation.anchor = early.composer_ref().text().len();
@@ -1954,7 +2003,7 @@ fn non_editing_key_and_enter_variants_stop_dictation_and_keep_draft() {
     assert!(!early.ui.dictation.send_after);
     early.apply_capture_event(CaptureEvent::Stopped {
         generation: gen,
-        seconds: 1.0,
+        seconds: scenario["minSeconds"].as_f64().unwrap(),
         wav: vec![],
     });
     assert_eq!(early.ui.dictation.phase, Phase::Transcribing);
@@ -2174,6 +2223,33 @@ fn every_vocabulary_term_is_known_to_this_client() {
     let a = app();
     for t in &a.manifest.vocabulary.terms {
         assert!(a.term(t).is_some(), "term {t} not implemented");
+    }
+}
+
+#[test]
+fn settings_shows_every_row_note_under_its_label_in_a_bigger_modal() {
+    let mut a = app();
+    press(&mut a, &["ctrl+,"]);
+    let (_, rows) = draw(&mut a, 160, 48);
+    let widest = rows
+        .iter()
+        .filter_map(|r| r.find("Settings").map(|_| r.trim_end().chars().count()))
+        .max()
+        .unwrap_or(0);
+    assert!(widest > 88, "Settings is wider than the old 88 columns");
+    let section = a.settings_section().expect("a section");
+    let text = rows.join("\n");
+    assert!(text.contains(&section.label));
+    for row in section.row.iter().filter(|r| r.for_tui()) {
+        let first = row.note.split_whitespace().next().unwrap_or("");
+        assert!(!first.is_empty(), "row {} has a note", row.id);
+        let at = rows.iter().position(|r| r.contains(&row.label));
+        let Some(at) = at else { continue };
+        assert!(
+            rows[at + 1].contains(first),
+            "note of {} sits under its label",
+            row.id
+        );
     }
 }
 
@@ -3065,8 +3141,10 @@ fn old_nexus_shortcuts_open_available_actions() {
 
 #[test]
 fn backspace_removes_only_the_pasted_image_before_the_caret() {
-    let scenario: serde_json::Value =
-        serde_json::from_str(include_str!("../../interface/scenarios/image-backspace.json")).unwrap();
+    let scenario: serde_json::Value = serde_json::from_str(include_str!(
+        "../../interface/scenarios/image-backspace.json"
+    ))
+    .unwrap();
     let before = scenario["before"].as_str().unwrap();
     let between = scenario["between"].as_str().unwrap();
     let after = scenario["after"].as_str().unwrap();
@@ -3857,7 +3935,10 @@ fn only_the_finished_root_tree_and_every_wait_play_their_cue() {
     let mut unrelated = a.state.model.sessions[SESSION].clone();
     unrelated.id = "ses_unrelated".into();
     unrelated.status = Some("busy".into());
-    a.state.model.sessions.insert(unrelated.id.clone(), unrelated);
+    a.state
+        .model
+        .sessions
+        .insert(unrelated.id.clone(), unrelated);
     for index in 0..375 {
         let mut archived = a.state.model.sessions["ses_child"].clone();
         archived.id = format!("ses_archived_{index}");
@@ -3878,7 +3959,12 @@ fn only_the_finished_root_tree_and_every_wait_play_their_cue() {
         "a running grandchild prevents completion"
     );
     for id in 106..1106 {
-        a.apply_sync(event(id, "wire_event", "ses_grandchild", serde_json::json!({})));
+        a.apply_sync(event(
+            id,
+            "wire_event",
+            "ses_grandchild",
+            serde_json::json!({}),
+        ));
     }
     assert!(cues(&a).is_empty());
     assert!(a.is_busy(SESSION));
@@ -4150,7 +4236,11 @@ fn browser_show_window_setting_is_off_by_default_and_patches_core() {
         .collect();
     assert_eq!(
         ids,
-        ["browser.use_my_chrome", "browser.show_window", "browser.status"]
+        [
+            "browser.use_my_chrome",
+            "browser.show_window",
+            "browser.status"
+        ]
     );
     let at = rows
         .iter()
@@ -4399,9 +4489,14 @@ fn usage_hides_codex_notes_and_breakdown_and_links_reset_credits() {
     assert!(!text.contains("Breakdown"), "{text}");
     assert!(text.contains("Other xAI note"));
     let url = "https://chatgpt.com/codex/settings/usage";
-    assert!(all.iter().any(|r| matches!(r, Row::Provider { url: u, .. } if u == url)));
-    assert!(all.iter().any(|r| matches!(r, Row::Resets { text, url: u }
-        if u == url && text == "Limit resets   2 available · expires 3d 4h +1")), "{text}");
+    assert!(all
+        .iter()
+        .any(|r| matches!(r, Row::Provider { url: u, .. } if u == url)));
+    assert!(
+        all.iter().any(|r| matches!(r, Row::Resets { text, url: u }
+        if u == url && text == "Limit resets   2 available · expires 3d 4h +1")),
+        "{text}"
+    );
     let none = serde_json::json!({"providers": [{"id": "codex", "label": "C", "windows": [], "reset_credits": {"available": 0, "expires_at": []}}]});
     assert!(!format!("{:?}", rows(&none, 1.0)).contains("Resets"));
 }
@@ -4431,9 +4526,15 @@ fn usage_reserve_levels_use_four_shared_thresholds() {
         })
         .collect();
     for level in [Level::Green, Level::Gray, Level::Orange, Level::Red] {
-        assert!(levels.iter().any(|(_, l)| *l == level), "{level:?} {levels:?}");
+        assert!(
+            levels.iter().any(|(_, l)| *l == level),
+            "{level:?} {levels:?}"
+        );
     }
-    assert!(levels.contains(&("+26%".into(), Level::Green)), "{levels:?}");
+    assert!(
+        levels.contains(&("+26%".into(), Level::Green)),
+        "{levels:?}"
+    );
 }
 
 #[test]
@@ -4445,15 +4546,24 @@ fn usage_modal_links_open_the_dashboard_url() {
     usage_done(&mut app, ApiCall::Usage);
     let (_, rows) = draw(&mut app, 120, 40);
     let text = rows.join("\n");
-    assert!(text.contains("Limit resets   2 available · expires"), "{text}");
+    assert!(
+        text.contains("Limit resets   2 available · expires"),
+        "{text}"
+    );
     assert!(text.contains("+26%") && text.contains("-25%"), "{text}");
     assert!(!text.contains("expires now"), "{text}");
     shot("tui-usage-modal.txt", &text);
     let url = "https://chatgpt.com/codex/settings/usage".to_string();
-    let rect = app.hits.rect_of(&Target::OpenUrl(url.clone())).expect("link");
+    let rect = app
+        .hits
+        .rect_of(&Target::OpenUrl(url.clone()))
+        .expect("link");
     app.effects.clear();
     click(&mut app, rect.x, rect.y);
-    assert!(app.effects.iter().any(|e| matches!(e, Effect::OpenUrl(u) if *u == url)));
+    assert!(app
+        .effects
+        .iter()
+        .any(|e| matches!(e, Effect::OpenUrl(u) if *u == url)));
 }
 
 #[test]
@@ -4468,7 +4578,10 @@ fn rail_usage_button_sits_above_add_previews_on_hover_and_opens_the_modal() {
     assert_eq!(usage.bottom(), add.y);
     app.effects.clear();
     mouse_to(&mut app, usage.x, usage.y + 1);
-    assert!(app.effects.iter().any(|e| matches!(e, Effect::Api(ApiCall::UsagePreview))));
+    assert!(app
+        .effects
+        .iter()
+        .any(|e| matches!(e, Effect::Api(ApiCall::UsagePreview))));
     usage_done(&mut app, ApiCall::UsagePreview);
     assert!(app.ui.overlay.is_none());
     let (_, rows) = draw(&mut app, 120, 36);

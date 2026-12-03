@@ -262,6 +262,14 @@ pub enum ApiCall {
         project: Option<String>,
         op: McpOp,
     },
+    /// Copy a built-in agent into the user's agents folder, where it replaces the built-in.
+    CustomizeAgent {
+        name: String,
+    },
+    /// Move a customized agent's copy to a backup, restoring the built-in.
+    ResetAgent {
+        name: String,
+    },
     VoiceModel {
         target: VoiceTarget,
         operation: VoiceOperation,
@@ -524,7 +532,11 @@ impl ApiCall {
             | ApiCall::ManagerLive { .. }
             | ApiCall::ManagerSpeakStop
             | ApiCall::Seen { .. } => "",
-            ApiCall::SearchServiceStatus | ApiCall::BrowserStatus | ApiCall::McpList { .. } => "",
+            ApiCall::SearchServiceStatus
+            | ApiCall::BrowserStatus
+            | ApiCall::McpList { .. }
+            | ApiCall::CustomizeAgent { .. }
+            | ApiCall::ResetAgent { .. } => "",
             ApiCall::Mcp { op, .. } => match op {
                 McpOp::Add { .. } => "Server added",
                 McpOp::Patch { .. } => "Server updated",
@@ -1419,6 +1431,20 @@ async fn execute(api: &CoreApi, call: &ApiCall) -> Result<Done, String> {
         }
         ApiCall::BrowserStatus => {
             done.browser_status = Some(api.http.get("/api/browser", &[]).await.map_err(e)?);
+        }
+        ApiCall::CustomizeAgent { name } => {
+            let reply = api.customize_agent(name).await.map_err(e)?;
+            done.message = Some(format!(
+                "Copied to {}",
+                reply["custom_path"].as_str().unwrap_or_default()
+            ));
+        }
+        ApiCall::ResetAgent { name } => {
+            let reply = api.reset_agent(name).await.map_err(e)?;
+            done.message = Some(format!(
+                "Moved your copy to {}",
+                reply["backup"].as_str().unwrap_or_default()
+            ));
         }
         ApiCall::McpList { project } => {
             let global = api.http.get("/api/mcp", &[]).await.map_err(e)?;

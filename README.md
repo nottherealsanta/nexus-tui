@@ -14,7 +14,7 @@ the frozen agent instructions follow unchanged, matching NSH.
 
 This client is also the visual reference for `nexus nsh tui`, which runs the shared
 NSH TSX app rather than this Rust implementation. NSH uses the shared Unicode
-sidebar/fold/tool glyphs and compact full-width reading gutters. Its interface and
+sidebar/fold/tool glyphs and compact reading gutters and a centred session column of at most 120 cells (NSH: 946 px). Its interface and
 prose use proportional text, while the TUI uses the terminal's monospace font;
 code and commands remain monospace in both.
 
@@ -87,8 +87,10 @@ restores it in the created session. Creation opens the tab before prompt submiss
 
 Final dictation adds the editable note `[Voice transcript — may contain errors.]`
 at the top of the composer, once per message (including mixed typed/dictated
-drafts). The same note stays in the sent context and model input. Empty or
-cancelled dictation does not mark a draft; OS keyboard dictation cannot be
+drafts), when the recording lasted at least 10 seconds. A shorter recording
+inserts its words as plain text with no note; a later recording of 10 seconds or
+more adds it then. The same note stays in the sent context and model input. Empty
+or cancelled dictation does not mark a draft; OS keyboard dictation cannot be
 identified automatically. See [Voice](../docs/voice.md#transcript-provenance).
 
 **Status (PLAN.md Steps 12.3 and most of 12.4):** the keyboard-first shell is
@@ -272,8 +274,12 @@ inside its picker above the footer. Long confirmations retain the existing heigh
 fallback until their bodies can scroll. See `interface/design-language.md` for the
 shared rules.
 
-Settings is that modal, 88 cells wide, with a grouped section rail and the actual selected page
-on the right. ↑/↓ moves within the focused pane, Enter or → focuses the settings, Tab swaps
+Settings is that modal, 120 cells wide and up to 90% of the terminal's height (other modals keep
+the 70% cap), with a grouped section rail (a blank line between groups) and the actual selected page
+on the right. The page opens with the section's title and its note; each row is a block with the label
+and its value on one line, the row's note always shown beneath in muted text, and a blank line between
+rows. The selection covers the whole block, and the footer shows only extra detail (status, disabled
+reasons), never the note again. ↑/↓ moves within the focused pane, Enter or → focuses the settings, Tab swaps
 panes and Esc steps back to the rail and then closes. Press `/` to search settings by name,
 description or available value. ↑/↓ selects a result; Enter jumps to its row without changing it,
 and Esc or **Clear** returns to the prior browse position. Choice and switch rows retain the
@@ -287,7 +293,11 @@ delegates (scout, quick, build) have no model and so would run on its model (the
 then one line per subagent; Enter opens its pane with its Models (and their odds) and Fallbacks,
 where Enter on `+ add …` picks a model, `d` removes one, `K`/`J` move a
 fallback, Enter on a model opens its effort picker, and Right cycles its effort. The picker offers catalog-listed
-levels and the effective agent or model default; a model without listed levels has no control unless an override can be cleared. Tools shows one permission choice and one tool grid; Right chooses a tool
+levels and the effective agent or model default; a model without listed levels has no control unless an override can be cleared.
+After the subagents, `Built-in agents` lists every agent Core ships, primary-only ones such as `orchestrate` included:
+each row shows `built-in` with `Customize`, or `customized` with the copy's `~`-shortened path (or
+`customized · built-in updated since your copy`) and `Reset to built-in`. Enter calls Core's customize or reset
+endpoint, shows `Copied to <path>` or `Moved your copy to <backup>`, and reloads the catalog. Tools shows one permission choice and one tool grid; Right chooses a tool
 and Enter toggles it.
 Session outcomes appear in a non-dismissible strip immediately above the composer, not in the timeline or
 footer. The latest error/interruption, retry or recovery wins, with a count of additional diagnostics. The strip

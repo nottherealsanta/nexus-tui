@@ -94,7 +94,7 @@ fn json_str(v: &Value) -> String {
 }
 
 /// `$HOME` shortened to `~` for paths shown to the user.
-fn short_home(path: &str) -> String {
+pub(crate) fn short_home(path: &str) -> String {
     let home = std::env::var("HOME").ok();
     home.as_deref()
         .filter(|home| {
@@ -1931,7 +1931,10 @@ pub(crate) fn rail_layout(a: &App, r: Rect) -> Vec<(RailItem, Rect)> {
             out.push((RailItem::ScrollUp, Rect::new(r.x, r.y, r.width, 1)));
         }
         if top + shown < entries.len() {
-            out.push((RailItem::ScrollDown, Rect::new(r.x, r.bottom() - 10, r.width, 1)));
+            out.push((
+                RailItem::ScrollDown,
+                Rect::new(r.x, r.bottom() - 10, r.width, 1),
+            ));
         }
     }
     let mut y = r.y.saturating_add(1);
@@ -2297,22 +2300,54 @@ fn draw_usage_preview(cx: &Cx, buf: &mut Buffer, r: Rect, limit: Rect, band: Rec
         w - 3,
     );
     if lines.is_empty() {
-        put(buf, pop.x + 2, pop.y + 2, &truncate(empty, (w - 3) as usize, cx.ell()), cx.st(MUTED, bg), w - 3);
+        put(
+            buf,
+            pop.x + 2,
+            pop.y + 2,
+            &truncate(empty, (w - 3) as usize, cx.ell()),
+            cx.st(MUTED, bg),
+            w - 3,
+        );
     }
-    for (i, line) in lines.iter().enumerate().take(pop.height.saturating_sub(3) as usize) {
+    for (i, line) in lines
+        .iter()
+        .enumerate()
+        .take(pop.height.saturating_sub(3) as usize)
+    {
         let y = pop.y + 2 + i as u16;
         let x = put(buf, pop.x + 2, y, &line.label, cx.st(PRIMARY, bg), w - 3);
         let x = pop.x + 2 + (label_w as u16 + 2).max(x - pop.x - 2);
         let room = (pop.right()).saturating_sub(x + 1);
         let base = cx.st(if line.error { MUTED } else { PRIMARY }, bg);
-        let x = put(buf, x, y, &truncate(&line.before, room as usize, cx.ell()), base, room);
+        let x = put(
+            buf,
+            x,
+            y,
+            &truncate(&line.before, room as usize, cx.ell()),
+            base,
+            room,
+        );
         let room = (pop.right()).saturating_sub(x + 1);
         let x = match &line.reserve {
-            Some((text, level)) => put(buf, x, y, &truncate(text, room as usize, cx.ell()), cx.st(level_token(*level), bg), room),
+            Some((text, level)) => put(
+                buf,
+                x,
+                y,
+                &truncate(text, room as usize, cx.ell()),
+                cx.st(level_token(*level), bg),
+                room,
+            ),
             None => x,
         };
         let room = (pop.right()).saturating_sub(x + 1);
-        put(buf, x, y, &truncate(&line.after, room as usize, cx.ell()), base, room);
+        put(
+            buf,
+            x,
+            y,
+            &truncate(&line.after, room as usize, cx.ell()),
+            base,
+            room,
+        );
     }
 }
 
@@ -4894,8 +4929,7 @@ fn draw_timeline(
         if matches!(
             b.kind,
             crate::timeline::BlockKind::Code | crate::timeline::BlockKind::Table
-        )
-            && b.start >= top
+        ) && b.start >= top
             && inner.width >= 8
             && (cx.hovered(rect)
                 || (a.ui.focus == Focus::Timeline && a.ui.timeline_sel == Some(bi)))
@@ -4953,7 +4987,14 @@ fn draw_timeline(
                 && (second.x..second.right()).all(|x| buf[(x, second.y)].symbol() == " ")
             {
                 put(buf, first.x, y, "copy", cx.st(MUTED, CANVAS), first.width);
-                put(buf, second.x, second.y, "copy all", cx.st(MUTED, CANVAS), second.width);
+                put(
+                    buf,
+                    second.x,
+                    second.y,
+                    "copy all",
+                    cx.st(MUTED, CANVAS),
+                    second.width,
+                );
                 hits.add(first, Target::CopyTurn(bi, false));
                 hits.add(second, Target::CopyTurn(bi, true));
             }
@@ -7180,7 +7221,14 @@ fn draw_composer(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
         }
         match action {
             Some((label, _)) => width(label),
-            None => width(&summary) + if meter_on { METER_CELLS as usize + 2 } else { 0 },
+            None => {
+                width(&summary)
+                    + if meter_on {
+                        METER_CELLS as usize + 2
+                    } else {
+                        0
+                    }
+            }
         }
     };
     loop {
@@ -7248,7 +7296,14 @@ fn draw_composer(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
             ),
         ] {
             let w = width(label) as u16;
-            put(buf, x, cy, label, cx.st(if enabled { PRIMARY } else { MUTED }, PANEL), w);
+            put(
+                buf,
+                x,
+                cy,
+                label,
+                cx.st(if enabled { PRIMARY } else { MUTED }, PANEL),
+                w,
+            );
             if enabled {
                 hits.add(Rect::new(x, cy, w, 1), target);
             }
@@ -8328,7 +8383,8 @@ fn draw_settings(cx: &Cx, buf: &mut Buffer, area: Rect, hits: &mut HitMap) {
     let page_lines = page.as_deref().map(|_| a.settings_page_lines());
     let page_items = page.as_deref().map(|_| a.settings_page_items());
 
-    // The selected row's note (or the page's detail) sits above the key hints.
+    // Every row shows its own note beneath its label; only extra runtime detail
+    // for the selected row (a disabled reason, status) sits above the key hints.
     let details: Vec<String> = match (&page, &page_lines) {
         (Some(_), Some(_)) => a
             .settings_page_detail()
@@ -8344,7 +8400,12 @@ fn draw_settings(cx: &Cx, buf: &mut Buffer, area: Rect, hits: &mut HitMap) {
                     SettingsItem::Row {
                         row,
                         section_reason,
-                    } => Some(a.settings_details(row, section_reason.as_deref())),
+                    } => Some(
+                        a.settings_details(row, section_reason.as_deref())
+                            .into_iter()
+                            .filter(|line| line.trim() != row.note.trim())
+                            .collect(),
+                    ),
                     SettingsItem::Heading(_) | SettingsItem::Note(_) => None,
                 })
                 .unwrap_or_default()
@@ -8379,6 +8440,9 @@ fn draw_settings(cx: &Cx, buf: &mut Buffer, area: Rect, hits: &mut HitMap) {
         if members.is_empty() {
             continue;
         }
+        if !rail.is_empty() {
+            rail.push((None, String::new()));
+        }
         if !group.label.is_empty() {
             rail.push((None, group.label.to_uppercase()));
         }
@@ -8398,9 +8462,9 @@ fn draw_settings(cx: &Cx, buf: &mut Buffer, area: Rect, hits: &mut HitMap) {
             }
             Some(i) if *i == nav_sel => (2, cx.st(PRIMARY, RAISED).add_modifier(Modifier::BOLD)),
             Some(_) => (2, cx.st(SECONDARY, RAISED)),
-            None => (0, cx.st(MUTED, RAISED).add_modifier(Modifier::BOLD)),
+            None => (1, cx.st(MUTED, RAISED).add_modifier(Modifier::BOLD)),
         };
-        let room = nav_w.saturating_sub(indent);
+        let room = nav_w.saturating_sub(indent + 1);
         put(
             buf,
             x + indent,
@@ -8426,7 +8490,39 @@ fn draw_settings(cx: &Cx, buf: &mut Buffer, area: Rect, hits: &mut HitMap) {
         );
     }
 
-    // Right: the selected section or page.
+    // Right: the section title and note, then the selected section or page.
+    let section = a.settings_section();
+    let mut header: Vec<(String, &str, bool)> = Vec::new();
+    if let Some(section) = section.as_ref() {
+        header.push((section.label.clone(), PRIMARY, true));
+        if !section.note.trim().is_empty() {
+            let wrapped = text::wrap(section.note.trim(), content_w as usize);
+            header.extend(wrapped.into_iter().take(3).map(|l| (l, MUTED, false)));
+        }
+        header.push((String::new(), MUTED, false));
+    }
+    let header_h = (header.len() as u16).min(list.height.saturating_sub(3));
+    for (n, (line, token, bold)) in header.iter().take(header_h as usize).enumerate() {
+        let mut style = cx.st(token, RAISED);
+        if *bold {
+            style = style.add_modifier(Modifier::BOLD);
+        }
+        put(
+            buf,
+            content_x,
+            list.y + n as u16,
+            &truncate(line, content_w as usize, cx.ell()),
+            style,
+            content_w,
+        );
+    }
+    let list = Rect::new(
+        list.x,
+        list.y + header_h,
+        list.width,
+        list.height - header_h,
+    );
+    let list_h = list.height as usize;
     if let (Some(_), Some(lines), Some(items)) = (&page, &page_lines, &page_items) {
         let sel = items
             .get(a.ui.settings_page_row.min(items.len().saturating_sub(1)))
@@ -8614,17 +8710,40 @@ fn draw_settings(cx: &Cx, buf: &mut Buffer, area: Rect, hits: &mut HitMap) {
         let rows = a.settings_rows();
         let sel = a.ui.settings_row.min(rows.len().saturating_sub(1));
         let sel_item = rows.get(sel).copied();
-        let mut display: Vec<Option<usize>> = Vec::new();
+        let section_label = section.as_ref().map(|s| s.label.as_str());
+        let note_w = content_w.saturating_sub(2) as usize;
+        // Lay every item out as a block of lines first, so scrolling can keep
+        // the whole selected block (label + note) visible.
+        let mut blocks: Vec<(usize, usize, usize)> = Vec::new(); // (item, top, height)
+        let mut notes: Vec<Vec<String>> = Vec::new();
+        let mut at = 0usize;
         for (i, item) in items.iter().enumerate() {
-            if matches!(item, SettingsItem::Heading(_)) && i > 0 {
-                display.push(None);
-            }
-            display.push(Some(i));
+            let (lines, gap) = match item {
+                SettingsItem::Heading(label) if Some(label.as_str()) == section_label => {
+                    notes.push(Vec::new());
+                    continue;
+                }
+                SettingsItem::Heading(_) => (1, 1),
+                SettingsItem::Note(_) => (1, 0),
+                SettingsItem::Row { row, .. } => {
+                    let wrapped = if row.note.trim().is_empty() {
+                        Vec::new()
+                    } else {
+                        text::wrap(row.note.trim(), note_w)
+                    };
+                    let n = 1 + wrapped.len();
+                    notes.push(wrapped);
+                    blocks.push((i, at, n));
+                    at += n + 1;
+                    continue;
+                }
+            };
+            notes.push(Vec::new());
+            blocks.push((i, at, lines));
+            at += lines + gap;
         }
-        let sel_row = sel_item
-            .and_then(|i| display.iter().position(|l| *l == Some(i)))
-            .unwrap_or(0);
-        let top = (sel_row + 1).saturating_sub(list_h);
+        let sel_block = sel_item.and_then(|i| blocks.iter().find(|b| b.0 == i).copied());
+        let top = sel_block.map_or(0, |(_, t, h)| (t + h).saturating_sub(list_h));
         if items.is_empty() {
             put(
                 buf,
@@ -8639,57 +8758,83 @@ fn draw_settings(cx: &Cx, buf: &mut Buffer, area: Rect, hits: &mut HitMap) {
                 content_w,
             );
         }
-        for (li, line) in display.iter().enumerate().skip(top).take(list_h) {
-            let y = list.y + (li - top) as u16;
-            let Some(i) = line else { continue };
-            match &items[*i] {
+        let (view_top, view_end) = (top, top + list_h);
+        for (i, btop, bh) in blocks.iter().copied() {
+            if btop + bh <= view_top || btop >= view_end {
+                continue;
+            }
+            // Screen row of line `n` of this block, if it is on screen.
+            let line_y = |n: usize| -> Option<u16> {
+                let l = btop + n;
+                (l >= view_top && l < view_end).then(|| list.y + (l - view_top) as u16)
+            };
+            match &items[i] {
                 SettingsItem::Heading(label) => {
-                    put(
-                        buf,
-                        content_x,
-                        y,
-                        &truncate(&label.to_uppercase(), content_w as usize, cx.ell()),
-                        cx.st(MUTED, RAISED).add_modifier(Modifier::BOLD),
-                        content_w,
-                    );
+                    if let Some(y) = line_y(0) {
+                        put(
+                            buf,
+                            content_x,
+                            y,
+                            &truncate(label, content_w as usize, cx.ell()),
+                            cx.st(PRIMARY, RAISED).add_modifier(Modifier::BOLD),
+                            content_w,
+                        );
+                    }
                 }
                 SettingsItem::Note(text) => {
-                    put(
-                        buf,
-                        content_x,
-                        y,
-                        &truncate(text, content_w as usize, cx.ell()),
-                        cx.st("status.warning", RAISED),
-                        content_w,
-                    );
+                    if let Some(y) = line_y(0) {
+                        put(
+                            buf,
+                            content_x,
+                            y,
+                            &truncate(text, content_w as usize, cx.ell()),
+                            cx.st("status.warning", RAISED),
+                            content_w,
+                        );
+                    }
                 }
                 SettingsItem::Row {
                     row,
                     section_reason,
                 } => {
-                    let position = rows.iter().position(|p| p == i).unwrap_or(0);
-                    let selected = !a.ui.settings_nav_focus && Some(*i) == sel_item;
+                    let position = rows.iter().position(|p| p == &i).unwrap_or(0);
+                    let selected = !a.ui.settings_nav_focus && Some(i) == sel_item;
                     let disabled = a.settings_reason(row, section_reason.as_deref()).is_some();
                     let (value, wired) = settings_value(cx, row);
                     let token = if disabled || !wired { MUTED } else { PRIMARY };
-                    let style = if selected {
-                        row_band(
-                            cx,
-                            buf,
-                            Rect::new(content_x, y, content_w, 1),
-                            token,
-                            !a.ui.settings_nav_focus,
-                        )
+                    let bg = if selected {
+                        "interactive.row_selected"
                     } else {
-                        cx.st(token, RAISED)
+                        RAISED
                     };
+                    let mut style = cx.st(token, RAISED);
+                    for n in 0..bh {
+                        let Some(y) = line_y(n) else { continue };
+                        let rect = Rect::new(content_x, y, content_w, 1);
+                        if selected {
+                            let band = row_band(cx, buf, rect, token, true);
+                            if n == 0 {
+                                style = band;
+                            }
+                        }
+                        // The whole block takes a click; segments drawn
+                        // after the label line win over their own cells.
+                        hits.add(rect, Target::SettingsRow(position));
+                    }
+                    for (n, line) in notes[i].iter().enumerate() {
+                        if let Some(y) = line_y(n + 1) {
+                            put(
+                                buf,
+                                content_x + 2,
+                                y,
+                                &truncate(line, note_w, cx.ell()),
+                                cx.st(if selected { SECONDARY } else { MUTED }, bg),
+                                note_w as u16,
+                            );
+                        }
+                    }
+                    let Some(y) = line_y(0) else { continue };
                     let lw = content_w.saturating_sub(2);
-                    // The whole row takes a click first; a segment drawn after
-                    // it wins over its own cells.
-                    hits.add(
-                        Rect::new(content_x, y, content_w, 1),
-                        Target::SettingsRow(position),
-                    );
                     let segments = if disabled {
                         None
                     } else {
@@ -8715,14 +8860,8 @@ fn draw_settings(cx: &Cx, buf: &mut Buffer, area: Rect, hits: &mut HitMap) {
                             hits,
                         );
                     } else {
-                        let mut vstyle = cx.st(
-                            if wired && !disabled { SECONDARY } else { MUTED },
-                            if selected {
-                                "interactive.row_selected"
-                            } else {
-                                RAISED
-                            },
-                        );
+                        let mut vstyle =
+                            cx.st(if wired && !disabled { SECONDARY } else { MUTED }, bg);
                         if selected {
                             vstyle = vstyle.add_modifier(Modifier::BOLD);
                         }
@@ -9258,7 +9397,7 @@ fn modal_box(area: Rect, width: u16, height: u16) -> Rect {
 }
 
 pub(crate) fn settings_box(area: Rect) -> Rect {
-    modal_box(area, MODAL_LARGE, 40)
+    paint::modal_rect_capped(area, 120, 100, 90)
 }
 
 fn palette_box(area: Rect) -> Rect {
@@ -9655,7 +9794,14 @@ fn draw_usage(
             }
             Row::Resets { text, url } => {
                 let shown = truncate(text, m.w.saturating_sub(2) as usize, cx.ell());
-                let x = put(buf, m.x + 2, y, &shown, cx.st("status.success", RAISED), m.w);
+                let x = put(
+                    buf,
+                    m.x + 2,
+                    y,
+                    &shown,
+                    cx.st("status.success", RAISED),
+                    m.w,
+                );
                 if !url.is_empty() {
                     let arrow = if cx.t.opts.ascii { " ->" } else { " ↗" };
                     let end = put(buf, x, y, arrow, cx.st(ACCENT, RAISED), 3);
@@ -11713,7 +11859,10 @@ fn draw_resources(
         for (index, tab) in tabs.iter().enumerate() {
             let id = tab["id"].as_str().unwrap_or("tab");
             let url = tab["url"].as_str().unwrap_or("");
-            let title = tab["title"].as_str().filter(|t| !t.is_empty()).unwrap_or(url);
+            let title = tab["title"]
+                .as_str()
+                .filter(|t| !t.is_empty())
+                .unwrap_or(url);
             blocks.push(ListBlock::Entry(ListEntry {
                 marker: None,
                 toggle: None,
@@ -12446,8 +12595,14 @@ mod tests {
             let mut buf = Buffer::empty(Rect::new(0, 0, 4, 4));
             let state = viewer.protocol_for_clip("diagram", &url, true).unwrap();
             draw_image_clipped(&mut buf, state, Rect::new(0, 0, 4, 4), virtual_top, clip);
-            assert!(buf.content.iter().any(|cell| matches!(cell.symbol(), "▀" | "▄")));
-            assert!(buf.content.iter().all(|cell| !cell.symbol().contains('\u{1b}')));
+            assert!(buf
+                .content
+                .iter()
+                .any(|cell| matches!(cell.symbol(), "▀" | "▄")));
+            assert!(buf
+                .content
+                .iter()
+                .all(|cell| !cell.symbol().contains('\u{1b}')));
         }
         let mut buf = Buffer::empty(Rect::new(0, 0, 4, 4));
         let state = viewer.protocol_for_clip("diagram", &url, false).unwrap();
@@ -12458,7 +12613,10 @@ mod tests {
             0,
             Rect::new(0, 0, 4, 4),
         );
-        assert!(buf.content.iter().any(|cell| cell.symbol().contains("\u{1b}_G")));
+        assert!(buf
+            .content
+            .iter()
+            .any(|cell| cell.symbol().contains("\u{1b}_G")));
     }
 
     #[test]

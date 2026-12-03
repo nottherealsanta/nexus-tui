@@ -5749,7 +5749,9 @@ mod tests {
     #[test]
     fn simple_flowchart_classifier_accepts_basic_flowcharts() {
         assert!(is_simple_flowchart("graph TD\n  A[Start] --> B[Finish]"));
-        assert!(is_simple_flowchart("flowchart TB\n  A(Round) -->|yes| B{Check}"));
+        assert!(is_simple_flowchart(
+            "flowchart TB\n  A(Round) -->|yes| B{Check}"
+        ));
         assert!(is_simple_flowchart("flowchart LR\n  A --> B --> C"));
         assert!(is_simple_flowchart("graph\n  A --> B"));
         assert!(is_simple_flowchart(
@@ -5769,17 +5771,29 @@ mod tests {
         assert!(!is_simple_flowchart(
             "flowchart TD\n  classDef hot fill:#f00\n  A --> B"
         ));
-        assert!(!is_simple_flowchart("flowchart TD\n  class A hot\n  A --> B"));
-        assert!(!is_simple_flowchart("flowchart TD\n  style A fill:#f00\n  A --> B"));
-        assert!(!is_simple_flowchart("flowchart TD\n  linkStyle 0 stroke:#f00\n  A --> B"));
-        assert!(!is_simple_flowchart("flowchart TD\n  click A \"https://example.test\"\n  A --> B"));
+        assert!(!is_simple_flowchart(
+            "flowchart TD\n  class A hot\n  A --> B"
+        ));
+        assert!(!is_simple_flowchart(
+            "flowchart TD\n  style A fill:#f00\n  A --> B"
+        ));
+        assert!(!is_simple_flowchart(
+            "flowchart TD\n  linkStyle 0 stroke:#f00\n  A --> B"
+        ));
+        assert!(!is_simple_flowchart(
+            "flowchart TD\n  click A \"https://example.test\"\n  A --> B"
+        ));
         assert!(!is_simple_flowchart("flowchart TD\n  A:::hot --> B"));
-        assert!(!is_simple_flowchart("flowchart TD\n  A[[Subroutine]] --> B"));
+        assert!(!is_simple_flowchart(
+            "flowchart TD\n  A[[Subroutine]] --> B"
+        ));
         assert!(!is_simple_flowchart("flowchart TD\n  A((Circle)) --> B"));
         assert!(!is_simple_flowchart("flowchart TD\n  A>Flag] --> B"));
         assert!(!is_simple_flowchart("flowchart TD\n  A --- B"));
         assert!(!is_simple_flowchart("flowchart TD\n  A <--> B"));
-        assert!(!is_simple_flowchart("---\ntitle: Foo\n---\nflowchart TD\n  A --> B"));
+        assert!(!is_simple_flowchart(
+            "---\ntitle: Foo\n---\nflowchart TD\n  A --> B"
+        ));
         assert!(!is_simple_flowchart(
             "%%{init: {'theme': 'base'}}%%\nflowchart TD\n  A --> B"
         ));

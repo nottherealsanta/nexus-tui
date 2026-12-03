@@ -1502,7 +1502,10 @@ fn spawn_slow_reads(cx: &mut Ctx, api: &CoreApi) {
     for id in std::mem::take(&mut cx.tab_previews) {
         let (api, out) = (api.clone(), cx.out.clone());
         tokio::spawn(async move {
-            let data = api.browser_tab_screenshot(&id).await.map_err(|e| e.to_string());
+            let data = api
+                .browser_tab_screenshot(&id)
+                .await
+                .map_err(|e| e.to_string());
             let _ = out.send(SyncMsg::TabPreview { id, data });
         });
     }

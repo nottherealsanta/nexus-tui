@@ -640,7 +640,11 @@ mod tests {
             .collect();
         assert_eq!(
             headers,
-            ["replace lines 120–180", "insert before line 300", "delete lines 5–9"]
+            [
+                "replace lines 120–180",
+                "insert before line 300",
+                "delete lines 5–9"
+            ]
         );
         assert_eq!(diff.counts(), (3, 0));
         assert!(Diff::from_lines(&serde_json::json!(null)).is_none());
