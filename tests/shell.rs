@@ -3243,7 +3243,8 @@ fn enter_on_a_standalone_command_runs_the_highlighted_one() {
     draw(&mut app, 120, 36);
     press(&mut app, &["enter"]);
     assert!(app.composer_ref().is_empty());
-    assert!(app.ui.overlay.is_some(), "/model opened its picker");
+    assert!(app.ui.overlay.is_none(), "/model opens no palette");
+    assert!(app.inline_list().is_some(), "/model opened its inline list");
 }
 
 #[test]
@@ -6707,8 +6708,8 @@ fn the_model_picker_aligns_favorite_and_unstarred_names() {
     app.run_command("model.change");
 
     let (buf, _) = draw(&mut app, 120, 36);
-    let favorite = app.hits.rect_of(&Target::PaletteItem(0)).unwrap();
-    let other = app.hits.rect_of(&Target::PaletteItem(1)).unwrap();
+    let favorite = app.hits.rect_of(&Target::CompletionRow(0)).unwrap();
+    let other = app.hits.rect_of(&Target::CompletionRow(1)).unwrap();
     let row = |y| -> String {
         (favorite.x..favorite.right())
             .map(|x| buf[(x, y)].symbol())
