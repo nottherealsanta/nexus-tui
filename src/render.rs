@@ -4931,7 +4931,7 @@ fn draw_timeline(
     // Every visible block is clickable; a click selects it and (except for a
     // user band's body) toggles it.
     for (bi, b) in timeline.blocks.iter().enumerate() {
-        if b.end <= top || b.start >= top + h {
+        if b.end <= top || b.start >= top + h || b.key.starts_with("chip:") {
             continue;
         }
         let y0 = r.y + (b.start.saturating_sub(top)) as u16;
