@@ -452,7 +452,9 @@ the snippet in the hint column. `/search` opens the same switcher with the searc
 empty, or prefilled by `/search <text>`; typing filters immediately. A
 session opens with its newest 200 messages; Enter on `older messages are not loaded` (or the
 palette's Load older turns) reads the page before the oldest, with the turns covering it. A running session loads every older page on its own, and pages already read stay cached across snapshot resyncs. An approval that carries a Core `title` (the Chrome call's `Use your Chrome`) uses it as the card heading instead of `Allow <tool>?`, and its `reason` is the summary line above the arguments (left out of the parameter table). The approval card offers `y` allow
-once, `a` allow for the session, `n` deny, `d` deny with the composer's text as the note.
+once, `a` allow for the session, `n` deny, `d` deny with the composer's text as the note. A newly shown approval
+gets keyboard focus (unless a dialog or editor is open), as does an already-waiting card when its session opens;
+arrows and Enter choose a row. The composer draft is retained.
 A card with `grantable: false` offers no allow-for-session row, and its key is refused; the browser hand-back card
 uses the same rows with `y` **Hand back**, `n` **Keep control** and `d` **Keep control with a note**.
 Choosing a model or agent for an existing session first asks `…/switch-cost` and confirms when

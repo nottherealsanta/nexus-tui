@@ -37,6 +37,60 @@ fn approving(tool: &str, args: serde_json::Value, size: (u16, u16)) -> App {
     app
 }
 
+#[test]
+fn approval_takes_keyboard_focus_and_keeps_the_composer_draft() {
+    let mut app = session_app((120, 36));
+    typing(&mut app, "draft");
+    send(
+        &mut app,
+        "permission.asked",
+        serde_json::json!({
+            "id": "per_9", "session_id": SESSION, "tool": "browser_exec",
+            "call_id": "call_9", "args": {"browser": "chrome"}, "title": "Use your Chrome"
+        }),
+    );
+    assert_eq!(app.ui.focus, Focus::Waiting);
+    press(&mut app, &["y"]);
+    assert!(matches!(
+        app.effects.last(),
+        Some(nexus_tui::app::Effect::Api(
+            nexus_tui::actions::ApiCall::Reply {
+                allow: true,
+                scope_session: false,
+                ..
+            }
+        ))
+    ));
+    assert_eq!(app.composer_ref().text(), "draft");
+    let event = serde_json::json!({"id": 51, "seq": 51, "time": 2.0, "type": "permission.replied",
+        "session_id": SESSION, "data": {"id": "per_9"}, "cursor": "log_c915bfc9b6d826c4:51"});
+    if let Ok(nexus_tui::api::Frame::Event(e)) =
+        nexus_tui::api::Frame::from_value("permission.replied", None, &event)
+    {
+        app.apply_sync(nexus_tui::sync::SyncMsg::Event(e));
+    }
+    assert_eq!(app.ui.focus, Focus::Composer);
+    assert_eq!(app.composer_ref().text(), "draft");
+}
+
+#[test]
+fn approval_arrows_and_enter_work_on_arrival_and_when_reopened() {
+    let mut app = approving(
+        "browser_exec",
+        serde_json::json!({"browser": "chrome"}),
+        (120, 36),
+    );
+    app.open_session(SESSION);
+    assert_eq!(app.ui.focus, Focus::Waiting);
+    press(&mut app, &["down", "down", "enter"]);
+    assert!(matches!(
+        app.effects.last(),
+        Some(nexus_tui::app::Effect::Api(
+            nexus_tui::actions::ApiCall::Reply { allow: false, .. }
+        ))
+    ));
+}
+
 fn long_patch() -> serde_json::Value {
     let old: Vec<String> = (0..30).map(|n| format!("old line {n}")).collect();
     let new: Vec<String> = (0..30).map(|n| format!("new line {n}")).collect();
