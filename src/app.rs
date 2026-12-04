@@ -2966,6 +2966,19 @@ impl App {
         }
     }
 
+    fn focus_new_approval(&mut self, id: &str) {
+        if self.ui.overlay.is_none()
+            && self.ui.dialog.is_none()
+            && self.ui.edit.is_none()
+            && self.ui.view == View::Session
+            && self
+                .wait_focused()
+                .is_some_and(|w| w.kind == WaitKind::Approval && w.id == id)
+        {
+            self.ui.focus = Focus::Waiting;
+        }
+    }
+
     /// A question was answered or cancelled: forget its draft and give the
     /// composer back when nothing else is waiting.
     fn question_closed(&mut self, id: &str) {
@@ -7243,8 +7256,8 @@ impl App {
     fn after_open(&mut self) {
         self.ui.drawer = None;
         self.prepare_questions();
-        self.ui.focus = if self.ask_current().is_some() {
-            // A question owns the composer's keys until it is answered.
+        self.ui.focus = if self.wait_focused().is_some() {
+            // A waiting card gets the keys when its session opens.
             Focus::Waiting
         } else {
             Focus::Composer
@@ -9690,6 +9703,10 @@ impl App {
             .as_ref()
             .filter(|(kind, _)| kind == "question.replied")
             .and_then(|(_, data)| data["id"].as_str().map(str::to_owned));
+        let approval_replied = global_event
+            .as_ref()
+            .filter(|(kind, _)| kind == "permission.replied")
+            .and_then(|(_, data)| data["id"].as_str().map(str::to_owned));
         let archive_event = global_event
             .as_ref()
             .is_some_and(|(kind, _)| kind == "session.archived");
@@ -9796,6 +9813,13 @@ impl App {
             self.close_tabs(&doomed);
         }
         if self.state.events_applied > applied_before {
+            if let Some(id) = global_event
+                .as_ref()
+                .filter(|(kind, _)| kind == "permission.asked")
+                .and_then(|(_, data)| data["id"].as_str())
+            {
+                self.focus_new_approval(id);
+            }
             if question_asked {
                 if let Some((_, data)) = global_event
                     .as_ref()
@@ -9808,6 +9832,9 @@ impl App {
                 self.focus_question_card();
             }
             if let Some(id) = question_replied {
+                self.question_closed(&id);
+            }
+            if let Some(id) = approval_replied {
                 self.question_closed(&id);
             }
         }
