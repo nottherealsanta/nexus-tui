@@ -7619,3 +7619,22 @@ fn normally_opened_editor_mouse_drag_copies_the_selected_source() {
     press(&mut app, &["ctrl+c"]);
     assert_eq!(copied_text(&app), Some("alpha one\nbeta two"));
 }
+
+#[test]
+fn reload_window_drops_core_state_and_asks_for_a_fresh_resync() {
+    use nexus_tui::sync::Command;
+    let mut app = with_turn(opts(Mode::Dark, Tier::TrueColor), (120, 36));
+    assert!(!app.state.model.sessions.is_empty());
+    assert!(app.state.snapshots_applied > 0);
+    app.run_command("app.reload_window");
+    assert!(app.state.model.sessions.is_empty(), "the Core view is dropped");
+    assert_eq!(app.state.snapshots_applied, 0);
+    assert_eq!(
+        app.state.model.selected.as_ref().map(|v| v.session_id.as_str()),
+        Some(SESSION),
+        "the selection survives as an empty view until the snapshot fills it"
+    );
+    assert!(app.effects.iter().any(|e| matches!(e, Effect::Sync(Command::Resync))));
+    assert!(app.effects.iter().any(|e| matches!(e, Effect::Sync(Command::Select(Some(id))) if id == SESSION)));
+    assert!(app.effects.iter().any(|e| matches!(e, Effect::Redraw)));
+}

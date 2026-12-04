@@ -310,6 +310,11 @@ impl Interactive {
                     nexus_tui::program_status::emit(self.program_status.reconcile(&self.app.state));
                     dirty = true;
                 }
+                Effect::Redraw => {
+                    self.app.annotate_live.borrow_mut().forget();
+                    self.terminal.clear()?;
+                    dirty = true;
+                }
                 Effect::OpenEditor(path) => {
                     let editor = std::env::var("VISUAL")
                         .ok()
