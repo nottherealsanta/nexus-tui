@@ -2931,6 +2931,32 @@ fn terminal_notifications_setting_has_its_default_and_cycles() {
 }
 
 #[test]
+fn sending_without_a_model_keeps_the_draft_and_opens_the_picker() {
+    let mut a = app();
+    a.state.model.select(None);
+    a.state.last_model.clear();
+    a.state.agents.clear();
+    a.ui.draft.model = None;
+    a.composer().set_text("keep this draft");
+    a.effects.clear();
+    press(&mut a, &["enter"]);
+    assert_eq!(a.composer_ref().text(), "keep this draft");
+    assert!(!a
+        .effects
+        .iter()
+        .any(|e| matches!(e, Effect::Api(ApiCall::NewAndPrompt { .. }))));
+    assert!(a
+        .inline_list()
+        .is_some_and(|l| l.kind == nexus_tui::app::InlineKind::Model));
+    assert!(a
+        .ui
+        .alerts
+        .toasts
+        .iter()
+        .any(|t| t.text == "Pick a model first"));
+}
+
+#[test]
 fn agent_and_model_chosen_before_a_session_exists_go_into_its_creation() {
     use nexus_tui::actions::ApiCall;
     let mut a = app();

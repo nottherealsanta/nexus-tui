@@ -71,9 +71,24 @@ fn effort_app() -> App {
 }
 
 fn open_scout_model_picker(a: &mut App) {
-    press(a, &["right", "right", "down", "enter"]);
+    press(a, &["right", "right", "down", "down", "enter"]);
     typing(a, "luna");
     press(a, &["enter"]);
+}
+
+#[test]
+fn session_model_is_first_and_opens_effort_after_selection() {
+    let mut a = effort_app();
+    press(&mut a, &["right", "right"]);
+    assert!(text(&mut a).contains("Session model"));
+    press(&mut a, &["enter"]);
+    typing(&mut a, "luna");
+    press(&mut a, &["enter"]);
+    assert_eq!(a.effective_model(None), "codex/gpt-6-luna");
+    assert!(a.effects.iter().any(|e| matches!(e, Effect::Api(ApiCall::RememberModel { model, .. }) if model == "codex/gpt-6-luna")));
+    assert!(
+        matches!(a.ui.overlay.as_ref().map(|o| &o.kind), Some(OverlayKind::Palette(p)) if p.mode == PaletteMode::Efforts)
+    );
 }
 
 #[test]
@@ -128,8 +143,8 @@ fn an_agent_row_writes_its_model_and_skip_marks_it_done() {
     press(&mut a, &["right", "right"]);
     let shown = text(&mut a);
     assert!(shown.contains("luna, haiku or hydrogen"), "{shown}");
-    // Rows: default agent, scout, quick, plan, build.
-    press(&mut a, &["down", "enter"]);
+    // Rows: session model, default agent, scout, quick, build.
+    press(&mut a, &["down", "down", "enter"]);
     assert!(matches!(
         a.ui.overlay.as_ref().map(|o| &o.kind),
         Some(OverlayKind::Palette(_))
@@ -198,12 +213,12 @@ fn the_onboarding_effort_line_opens_the_picker_when_tapped() {
     let mut a = effort_app();
     a.state.config.as_mut().unwrap()["values"]["agents"]["models"]["scout"] =
         json!(["codex/gpt-6-luna"]);
-    press(&mut a, &["right", "right"]);
+    press(&mut a, &["right", "right", "down", "down"]);
     draw(&mut a, 120, 36);
     let effort = a
         .hits
         .rect_of(&Target::Onboarding(
-            nexus_tui::ui::OnboardingTarget::Effort(1),
+            nexus_tui::ui::OnboardingTarget::Effort(2),
         ))
         .expect("the scout effort line");
     click(&mut a, effort.x, effort.y);
@@ -218,7 +233,7 @@ fn e_on_an_onboarding_model_row_opens_the_same_picker() {
     let mut a = effort_app();
     a.state.config.as_mut().unwrap()["values"]["agents"]["models"]["scout"] =
         json!(["codex/gpt-6-luna"]);
-    press(&mut a, &["right", "right", "down", "e"]);
+    press(&mut a, &["right", "right", "down", "down", "e"]);
     let Some(OverlayKind::Palette(palette)) = a.ui.overlay.as_ref().map(|o| &o.kind) else {
         panic!("e should open the effort picker");
     };
@@ -231,7 +246,7 @@ fn e_on_an_onboarding_model_row_opens_the_same_picker() {
 fn the_default_agent_row_cycles_and_writes_defaults_agent() {
     let mut a = app();
     a.apply_sync(config(false));
-    press(&mut a, &["right", "right", "enter"]);
+    press(&mut a, &["right", "right", "down", "enter"]);
     assert!(patches(&a)
         .iter()
         .any(|(p, v)| p == "defaults.agent" && *v == json!("orchestrate")));
@@ -245,7 +260,7 @@ fn with_no_provider_connected_the_model_rows_say_why() {
     let shown = text(&mut a);
     assert!(shown.contains("No provider is connected yet"), "{shown}");
     a.effects.clear();
-    press(&mut a, &["down", "enter"]);
+    press(&mut a, &["enter"]);
     assert!(a.ui.overlay.is_none(), "no picker without a provider");
     assert!(a
         .ui

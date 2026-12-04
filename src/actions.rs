@@ -172,6 +172,11 @@ pub enum ApiCall {
         method: String,
         key: Option<Secret>,
     },
+    RememberModel {
+        agent: String,
+        model: String,
+        effort: Option<String>,
+    },
     /// Send a prompt to an existing idle session.
     Prompt {
         session: String,
@@ -527,6 +532,7 @@ impl ApiCall {
             ApiCall::Input { .. } => "Pending input updated",
             ApiCall::Provider { sign_out: true, .. } => "Signed out",
             ApiCall::Provider { .. } => "Sign-in started",
+            ApiCall::RememberModel { .. } => "",
             ApiCall::Prompt { .. } | ApiCall::NewAndPrompt { .. } => "Sent",
             ApiCall::Continue { .. } => "Continuing",
             ApiCall::Speak { .. } => "Finished speaking",
@@ -1314,6 +1320,27 @@ async fn execute(api: &CoreApi, call: &ApiCall) -> Result<Done, String> {
             if action == "remove" {
                 done.input_parts = reply.body["parts"].as_array().cloned();
             }
+        }
+        ApiCall::RememberModel {
+            agent,
+            model,
+            effort,
+        } => {
+            let mut body = json!({"agent": agent, "model": model});
+            if let Some(effort) = effort {
+                body["effort"] = json!(effort);
+            }
+            api.http
+                .call(
+                    reqwest::Method::POST,
+                    "/api/model/last",
+                    &[],
+                    Some(&body),
+                    None,
+                    None,
+                )
+                .await
+                .map_err(e)?;
         }
         ApiCall::NewAndPrompt {
             project, fields, ..

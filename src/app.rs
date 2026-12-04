@@ -5149,7 +5149,9 @@ impl App {
             PaletteMode::OnboardingModels => {
                 // First while the filter is empty; while typing it ranks like any other row.
                 let none_label = "Use the session's model";
-                if let Some(score) = fuzzy(&q, none_label) {
+                if let Some(score) = fuzzy(&q, none_label)
+                    .filter(|_| self.ui.onboarding_pick.as_deref() != Some("session"))
+                {
                     scored.push((
                         if q.is_empty() { i32::MAX } else { score },
                         0,
@@ -5164,7 +5166,10 @@ impl App {
                 }
                 for (i, m) in self.state.models.iter().enumerate() {
                     let r = m["ref"].as_str().unwrap_or_default();
-                    if r.is_empty() {
+                    if r.is_empty()
+                        || (self.ui.onboarding_pick.as_deref() == Some("session")
+                            && m["zmx"].as_bool() == Some(true))
+                    {
                         continue;
                     }
                     let Some(score) =
@@ -5406,7 +5411,11 @@ impl App {
             }
             PaletteMode::Efforts => {
                 let mut opts: Vec<String> = Vec::new();
-                let in_use = self.effective_model(self.viewed());
+                let in_use = self.effective_model(if self.ui.view == View::Onboarding {
+                    None
+                } else {
+                    self.viewed()
+                });
                 if let Some(m) = self
                     .state
                     .models
@@ -5540,7 +5549,22 @@ impl App {
             }
             PaletteKind::Agent(agent) => self.apply_agent(agent),
             PaletteKind::Effort(effort) => {
-                if let Some(s) = self.viewed() {
+                if self.ui.view == View::Onboarding {
+                    let model = self.effective_model(None);
+                    let agent = self
+                        .state
+                        .config
+                        .as_ref()
+                        .and_then(|c| c["values"]["defaults"]["agent"].as_str())
+                        .unwrap_or("build")
+                        .to_owned();
+                    self.ui.draft.effort = Some(effort.clone());
+                    self.api(ApiCall::RememberModel {
+                        agent,
+                        model,
+                        effort: Some(effort),
+                    });
+                } else if let Some(s) = self.viewed() {
                     let (session, revision) = (s.id.clone(), s.revision);
                     if self.writable() {
                         self.api(ApiCall::SetEffort {
@@ -5951,7 +5975,7 @@ impl App {
         }
     }
 
-    fn api(&mut self, call: ApiCall) {
+    pub(crate) fn api(&mut self, call: ApiCall) {
         self.effects.push(Effect::Api(call));
     }
 
@@ -9235,6 +9259,11 @@ impl App {
             }
             None => match self.current_project() {
                 Some(project) => {
+                    if self.effective_model(None).is_empty() {
+                        self.toast(Level::Warning, "Pick a model first");
+                        self.open_inline(InlineKind::Model);
+                        return;
+                    }
                     if self
                         .ui
                         .first_prompts
@@ -19566,6 +19595,7 @@ impl ActionDone {
             | ApiCall::TerminalResize { .. } => "Terminal failed",
             ApiCall::Input { .. } => "Pending input failed",
             ApiCall::Provider { .. } => "Provider sign-in failed",
+            ApiCall::RememberModel { .. } => "Model selection could not be saved",
             ApiCall::Prompt { .. } | ApiCall::NewAndPrompt { .. } => "Send failed",
             ApiCall::Continue { .. } => "Continue failed",
             ApiCall::Speak { .. } => "Speak failed",
