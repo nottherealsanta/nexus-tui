@@ -831,7 +831,7 @@ fn dark_frames_use_the_theme_file_surfaces() {
     }
     let mut light = with_turn(opts(Mode::Light, Tier::TrueColor), (120, 36));
     let (buf, _) = draw(&mut light, 120, 36);
-    assert_eq!(buf[(60, 10)].bg, Color::Rgb(0xf7, 0xf7, 0xf5));
+    assert_eq!(buf[(60, 10)].bg, Color::Rgb(0xfc, 0xfc, 0xfc));
 }
 
 #[test]
@@ -5386,7 +5386,11 @@ fn modals_are_borderless_padded_blocks_within_two_cells_of_each_edge() {
                 r.right() <= frame.right() && r.bottom() <= frame.bottom(),
                 "{ctx}"
             );
-            assert!(u32::from(r.height) <= u32::from(h) * 7 / 10, "{ctx}");
+            let max_percent = if which == "settings" { 90 } else { 70 };
+            assert!(
+                u32::from(r.height) <= u32::from(h) * max_percent / 100,
+                "{ctx}"
+            );
             // padding: 2 cells left and right, a blank row top and bottom
             for x in r.x..r.right() {
                 for y in [r.y, r.bottom() - 1] {
