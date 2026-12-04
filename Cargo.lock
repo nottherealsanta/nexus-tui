@@ -251,7 +251,7 @@ dependencies = [
 [[package]]
 name = "compiler"
 version = "0.0.0"
-source = "git+https://github.com/wevm/ondine?rev=b19aa90e2c76ce8e0d3b718d61c05c70e2b23a3d#b19aa90e2c76ce8e0d3b718d61c05c70e2b23a3d"
+source = "git+https://github.com/wevm/ondine?rev=51ba8db369fd8b355ba30fe517ce9e345c427a21#51ba8db369fd8b355ba30fe517ce9e345c427a21"
 
 [[package]]
 name = "const-oid"
