@@ -130,6 +130,7 @@ type Tokens = BTreeMap<String, BTreeMap<String, String>>;
 pub struct ThemeData {
     pub dark: Tokens,
     pub light: Tokens,
+    pub diagram: Tokens,
     pub roles: BTreeMap<String, RoleDef>,
     pub agent_pins: BTreeMap<String, String>,
     pub fallback256: Fallback<u8>,
@@ -390,6 +391,20 @@ impl Theme {
     pub fn raw(&self, token: &str) -> Option<&str> {
         let (group, name) = token.split_once('.')?;
         self.tokens().get(group)?.get(name).map(String::as_str)
+    }
+
+    /// The Ondine raster palette entry (`[diagram.<mode>]`) for the current
+    /// mode. These are renderer inputs, not UI tokens.
+    pub fn raw_diagram(&self, name: &str) -> Option<&str> {
+        let mode = match self.opts.mode {
+            Mode::Dark => "dark",
+            Mode::Light => "light",
+        };
+        self.data
+            .diagram
+            .get(mode)?
+            .get(name)
+            .map(String::as_str)
     }
 
     /// The colour of a token such as `text.primary`, or `None` when the tier has

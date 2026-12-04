@@ -47,6 +47,7 @@ pub struct TLine {
     pub context_items: Vec<(usize, usize, usize, usize)>,
     /// The whole line is a collapsed paste's marker: clicking it opens the text.
     pub paste: Option<Rc<PasteText>>,
+    pub chips: Vec<(usize, usize, Rc<PasteText>)>,
     /// Cells the whole row (band, rail and spans) is drawn in from the page's
     /// left edge: a fork's expanded inherited messages sit inside their block.
     pub indent: u16,
@@ -58,6 +59,7 @@ pub struct TLine {
 pub struct PasteText {
     pub marker: String,
     pub text: String,
+    pub label: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1461,6 +1463,7 @@ impl Builder<'_> {
             context_section: None,
             context_items: Vec::new(),
             paste: None,
+            chips: Vec::new(),
             indent: 0,
             links: Vec::new(),
         }));
@@ -2744,6 +2747,8 @@ impl Builder<'_> {
             band_meta(&tags, n, clock.as_deref(), &sep)
         };
         let mut toggle_row = None;
+        let mut chip_rows = Vec::new();
+        let labelled = message.parts.iter().any(|p| p["type"] == "text" && p["collapsed"] == true && p["label"].is_string());
         self.block(key, BlockKind::Turn, Some(n), true, |b| {
             let pad = || TLine {
                 spans: vec![Span::styled(" ", bg)],
@@ -2753,12 +2758,17 @@ impl Builder<'_> {
                 context_section: None,
                 context_items: Vec::new(),
                 paste: None,
+                chips: Vec::new(),
                 indent: 0,
                 links: Vec::new(),
             };
             b.out.push(Rc::new(pad()));
             let available = b.bw.saturating_sub(3);
+            let mut deferred_images = Vec::new();
+            let mut deferred_previews = Vec::new();
             if !folded {
+                let image_start = b.out.len();
+                let preview_start = b.previews.len();
                 let images: Vec<_> = message
                     .parts
                     .iter()
@@ -2790,6 +2800,7 @@ impl Builder<'_> {
                         context_section: None,
                         context_items: Vec::new(),
                         paste: None,
+                        chips: Vec::new(),
                         indent: 0,
                         links: Vec::new(),
                     };
@@ -2830,6 +2841,7 @@ impl Builder<'_> {
                             context_section: None,
                             context_items: Vec::new(),
                             paste: None,
+                            chips: Vec::new(),
                             indent: 0,
                             links: Vec::new(),
                         }));
@@ -2852,6 +2864,17 @@ impl Builder<'_> {
                         });
                     }
                 }
+                if message
+                    .parts
+                    .iter()
+                    .any(|part| part["collapsed"] == true && part["label"].is_string())
+                {
+                    deferred_images = b.out.split_off(image_start);
+                    deferred_previews = b.previews.split_off(preview_start);
+                    for preview in &mut deferred_previews {
+                        preview.start -= image_start;
+                    }
+                }
                 for paste in pastes {
                     b.out.push(Rc::new(TLine {
                         spans: vec![
@@ -2866,6 +2889,7 @@ impl Builder<'_> {
                         context_section: None,
                         context_items: Vec::new(),
                         paste: Some(Rc::clone(paste)),
+                        chips: Vec::new(),
                         indent: 0,
                         links: Vec::new(),
                     }));
@@ -2873,24 +2897,65 @@ impl Builder<'_> {
             }
             let meta_width = width(&metadata);
             let body_width = available.saturating_sub(meta_width + 2).max(1);
-            let mut rows = if folded {
-                vec![truncate(&body, body_width, b.ell())]
+            let mut rows: Vec<Vec<(String, Option<(usize, Rc<PasteText>)>)>> = vec![Vec::new()];
+            if labelled && !folded {
+                let mut used = 0;
+                for (index, part) in message.parts.iter().enumerate() {
+                    if part["type"] != "text" { continue; }
+                    if part["collapsed"] == true {
+                        let Some(label) = part["label"].as_str() else { continue };
+                        let marker = format!("[{label}]");
+                        let visible = truncate(&marker, body_width, b.ell());
+                        let w = width(&visible);
+                        if used > 0 && used + w > body_width {
+                            rows.push(Vec::new());
+                            used = 0;
+                        }
+                        rows.last_mut().unwrap().push((visible, Some((index, Rc::new(PasteText {
+                            marker, text: part["text"].as_str().unwrap_or_default().to_owned(), label: Some(label.to_owned()),
+                        })))));
+                        used += w;
+                    } else {
+                        for c in part["text"].as_str().unwrap_or_default().chars() {
+                            if c == '\n' { rows.push(Vec::new()); used = 0; continue; }
+                            let w = crate::text::cw(c);
+                            if used > 0 && used + w > body_width { rows.push(Vec::new()); used = 0; }
+                            let row = rows.last_mut().unwrap();
+                            if let Some((text, None)) = row.last_mut() { text.push(c); }
+                            else { row.push((c.to_string(), None)); }
+                            used += w;
+                        }
+                    }
+                }
             } else {
-                b.wrap_text(&body, body_width)
-            };
+                let plain = if folded { vec![truncate(&body, body_width, b.ell())] } else { b.wrap_text(&body, body_width) };
+                rows = plain.into_iter().map(|s| vec![(s, None)]).collect();
+            }
             if big && !full && !folded {
                 rows.truncate(6);
             }
             if rows.is_empty() {
-                rows.push(String::new());
+                rows.push(Vec::new());
             }
             for (i, row) in rows.iter().enumerate() {
                 // The band carries no fold marker; the text keeps its 2-cell inset.
                 let mut spans = vec![Span::styled(" ", bg), Span::styled(" ", gutter)];
                 spans.push(Span::styled(" ", bg));
-                spans.push(Span::styled(row.to_owned(), bg));
+                let mut column = 3;
+                let mut row_chips = Vec::new();
+                for (text, chip) in row {
+                    let start = column;
+                    column += width(text);
+                    if let Some((index, chip)) = chip {
+                        let selected = b.app.ui.timeline_sel_key.as_deref() == Some(format!("chip:{}:{index}", message.id).as_str());
+                        let style = if selected { b.st("interactive.focus", "surface.panel").add_modifier(Modifier::BOLD) } else { b.st(PRIMARY, "surface.panel") };
+                        spans.push(Span::styled(text.clone(), style));
+                        row_chips.push((start, column, Rc::clone(chip)));
+                        chip_rows.push((*index, b.out.len(), Rc::clone(chip)));
+                    } else { spans.push(Span::styled(text.clone(), bg)); }
+                }
                 if i == 0 && meta_width + 3 < b.bw {
-                    let padding = b.bw.saturating_sub(3 + width(row) + meta_width).max(1);
+                    let padding = b.bw.saturating_sub(column + meta_width).max(1);
                     spans.push(Span::styled(" ".repeat(padding), bg));
                     spans.push(Span::styled(metadata.clone(), b.st(MUTED, raised)));
                 }
@@ -2902,10 +2967,16 @@ impl Builder<'_> {
                     context_section: None,
                     context_items: Vec::new(),
                     paste: None,
+                    chips: row_chips,
                     indent: 0,
                     links: Vec::new(),
                 }));
             }
+            for mut preview in deferred_previews {
+                preview.start += b.out.len();
+                b.previews.push(preview);
+            }
+            b.out.extend(deferred_images);
             if big && !folded {
                 let label = if full {
                     "collapse message"
@@ -2924,6 +2995,7 @@ impl Builder<'_> {
                     context_section: None,
                     context_items: Vec::new(),
                     paste: None,
+                    chips: Vec::new(),
                     indent: 0,
                     links: Vec::new(),
                 }));
@@ -2932,6 +3004,21 @@ impl Builder<'_> {
         });
         if let Some(block) = self.blocks.last_mut() {
             block.target = Some(message.id.clone());
+        }
+        for (index, row, chip) in chip_rows {
+            self.blocks.push(Block {
+                key: format!("chip:{}:{index}", message.id),
+                kind: BlockKind::User,
+                start: row,
+                end: row + 1,
+                turn: Some(n),
+                focusable: true,
+                toggle: false,
+                default_open: None,
+                target: Some(chip.text.clone()),
+                clipped: false,
+                subagent: None,
+            });
         }
         if let Some(row) = toggle_row {
             // The control sits in the band's last row but stays its own block:
@@ -3336,6 +3423,7 @@ impl Builder<'_> {
                         context_section: None,
                         context_items: Vec::new(),
                         paste: None,
+                        chips: Vec::new(),
                         indent: 0,
                         links: Vec::new(),
                     }));
@@ -4400,6 +4488,7 @@ impl Builder<'_> {
             context_section: None,
             context_items: Vec::new(),
             paste: None,
+            chips: Vec::new(),
             indent: 0,
             links: Vec::new(),
         };
@@ -4432,6 +4521,7 @@ impl Builder<'_> {
                     context_section: None,
                     context_items: Vec::new(),
                     paste: None,
+                    chips: Vec::new(),
                     indent: 0,
                     links: Vec::new(),
                 }));
@@ -4995,19 +5085,26 @@ fn user_text(m: &crate::api::Message) -> (String, Vec<Rc<PasteText>>) {
             && part.ends_with(']');
         if m.role == "user"
             && label
+            && !m
+                .parts
+                .iter()
+                .any(|part| part["collapsed"] == true && part["label"].is_string())
             && m.parts
                 .get(i + 1)
                 .is_some_and(|next| next["type"] == "image")
         {
             continue;
         }
-        if p["collapsed"] == true {
+        if p["collapsed"] == true && p["label"].is_string() {
+            text.push(format!("[{}]", p["label"].as_str().unwrap_or("")));
+        } else if p["collapsed"] == true {
             pastes.push(Rc::new(PasteText {
                 marker: paste_marker(part),
                 text: part.to_owned(),
+                label: None,
             }));
         } else {
-            text.push(part);
+            text.push(part.to_owned());
         }
     }
     (text.join(""), pastes)

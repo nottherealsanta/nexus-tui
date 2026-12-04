@@ -40,6 +40,7 @@ impl Palette {
     pub fn from_theme(theme: &Theme) -> Self {
         let color = |name| theme.color(name).unwrap_or(Color::Reset);
         let raw = |name| theme.raw(name).unwrap_or_default().to_owned();
+        let diagram = |name| theme.raw_diagram(name).unwrap_or_default().to_owned();
         Self {
             text: color("text.primary"),
             quiet: color("text.muted"),
@@ -54,15 +55,15 @@ impl Palette {
             ascii: theme.opts.ascii,
             mono: theme.mono(),
             diagram: nexus_mermaid::svg::Theme {
-                background: raw("surface.canvas"),
-                foreground: raw("text.primary"),
-                muted: raw("text.muted"),
-                line: raw("border.strong"),
-                border: raw("border.strong"),
-                surface: raw("surface.panel"),
-                surface_alt: raw("surface.raised"),
-                accent: raw("interactive.accent"),
-                critical: raw("status.error"),
+                background: diagram("background"),
+                foreground: diagram("foreground"),
+                muted: diagram("muted"),
+                line: diagram("line"),
+                border: diagram("border"),
+                surface: diagram("surface"),
+                surface_alt: diagram("surface_alt"),
+                accent: diagram("accent"),
+                critical: diagram("critical"),
                 font: "Monaspace Argon".into(),
                 stroke: "2".into(),
                 radius: "0".into(),
@@ -851,6 +852,9 @@ fn diagram_cached(body: &str, p: &Palette, width: usize) -> Option<Diagram> {
         &nexus_mermaid::raster::RasterOptions {
             width: pixel_width,
             max_height: (columns as u32 * DIAGRAM_CELL_H * 2).clamp(16, 4096),
+            // Terminal cells are commonly 2 device pixels per point on retina
+            // displays; the protocol downsamples on a 1x terminal.
+            pixel_ratio: 2.0,
             min_scale: 0.5,
         },
     )

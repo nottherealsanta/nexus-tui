@@ -12339,7 +12339,10 @@ impl App {
                 && !self.terminal_focused
                 && !manager_owns;
             let is_ctrl_space = name.as_deref() == Some("ctrl+space") && d.hold.active;
-            let stop_on_any = capturing && same_draft && ordinary_composer && !is_ctrl_space;
+            let sending = name.as_deref() == Some("enter")
+                && d.phase == crate::dictation::Phase::Recording;
+            let stop_on_any = capturing && same_draft && ordinary_composer && !is_ctrl_space
+                && !sending;
             (d.generation, key, text, stop_on_any)
         });
         self.handle_key_inner(ev);
@@ -12442,6 +12445,11 @@ impl App {
             );
             let busy_tab = name == "tab" && self.viewed_id().is_some_and(|i| self.is_busy(i));
             match name.as_str() {
+                "enter" if composer_owns_key && self.ui.dictation.phase != Phase::Starting => {
+                    self.dictation_enter_guard = Some(name);
+                    self.send_dictation();
+                    return;
+                }
                 _ if composer_owns_key
                     && self.ui.dictation.keep_final_on_edit
                     && (enter_variant || name == "esc" || busy_tab) =>
@@ -12451,7 +12459,7 @@ impl App {
                     }
                     return;
                 }
-                // During active composer capture, Enter variants and Esc only
+                // During active composer capture, modified Enter and Esc only
                 // stop-and-keep (no prompt); Tab when busy also must not queue/send.
                 _ if composer_capturing && (enter_variant || name == "esc") => {
                     if enter_variant {
@@ -14000,6 +14008,18 @@ impl App {
         else {
             return;
         };
+        if b.key.starts_with("chip:") {
+            let title = b.key.strip_prefix("chip:").and_then(|key| key.rsplit_once(':'))
+                .and_then(|(id, index)| self.message_by_prefix(id).and_then(|message| {
+                    index.parse::<usize>().ok().and_then(|i| message.parts.get(i)?.get("label")?.as_str().map(str::to_owned))
+                })).unwrap_or_default();
+            self.open_overlay(OverlayKind::ContextDetail {
+                title,
+                text: b.target.unwrap_or_default(),
+                top: 0,
+            });
+            return;
+        }
         if b.kind == crate::timeline::BlockKind::Older && b.key == "older-messages" {
             return self.run_command("turn.load_older");
         }
@@ -18568,7 +18588,7 @@ impl App {
             Target::AnnotateDone => self.annotate_done(),
             Target::TimelinePaste(paste) => {
                 self.open_overlay(OverlayKind::ContextDetail {
-                    title: "Pasted text".into(),
+                    title: paste.label.clone().unwrap_or_else(|| "Pasted text".into()),
                     text: paste.text.clone(),
                     top: 0,
                 });
@@ -19263,13 +19283,20 @@ impl App {
                             favorite,
                         },
                         label,
-                        hint: format!("{provider}{}", if r == current { " \u{b7} current" } else { "" }),
+                        hint: format!(
+                            "{provider}{}",
+                            if r == current { " \u{b7} current" } else { "" }
+                        ),
                         detail: vec![
                             r.to_owned(),
                             format!("Context: {context}"),
                             format!(
                                 "Efforts: {}",
-                                if efforts.is_empty() { "none listed" } else { &efforts }
+                                if efforts.is_empty() {
+                                    "none listed"
+                                } else {
+                                    &efforts
+                                }
                             ),
                         ],
                         favorite,
@@ -19319,7 +19346,11 @@ impl App {
                 levels
                     .into_iter()
                     .map(|level| (level.clone(), level, "reasoning effort"))
-                    .chain([(String::new(), "(default)".to_owned(), "follow the agent/provider")])
+                    .chain([(
+                        String::new(),
+                        "(default)".to_owned(),
+                        "follow the agent/provider",
+                    )])
                     .filter_map(|(effort, label, hint)| {
                         let row = InlineRow {
                             choice: PaletteKind::Effort(effort),
@@ -19374,10 +19405,14 @@ impl App {
             // The list owns Shift+Tab too: it must not cycle the agent behind it.
             "shift+tab" => {}
             "ctrl+f" if list.kind == InlineKind::Model => {
-                if let Some(InlineChoice::Model(r)) = list.rows.get(index).map(|r| match &r.choice {
-                    PaletteKind::Model { reference, .. } => InlineChoice::Model(reference.clone()),
-                    _ => InlineChoice::Other,
-                }) {
+                if let Some(InlineChoice::Model(r)) =
+                    list.rows.get(index).map(|r| match &r.choice {
+                        PaletteKind::Model { reference, .. } => {
+                            InlineChoice::Model(reference.clone())
+                        }
+                        _ => InlineChoice::Other,
+                    })
+                {
                     self.toggle_favorite_ref(r);
                 }
             }
@@ -19400,8 +19435,16 @@ impl App {
                     _ if plain => {}
                     _ if matches!(
                         name,
-                        "ctrl+u" | "ctrl+w" | "ctrl+k" | "ctrl+d" | "ctrl+h" | "ctrl+j"
-                            | "ctrl+v" | "alt+backspace" | "alt+d" | "alt+delete"
+                        "ctrl+u"
+                            | "ctrl+w"
+                            | "ctrl+k"
+                            | "ctrl+d"
+                            | "ctrl+h"
+                            | "ctrl+j"
+                            | "ctrl+v"
+                            | "alt+backspace"
+                            | "alt+d"
+                            | "alt+delete"
                     ) => {}
                     _ => return false,
                 }
@@ -19416,10 +19459,12 @@ impl App {
         let Some(list) = self.inline_list() else {
             return;
         };
-        let Some(row) = list
-            .rows
-            .get(self.ui.completion.index.min(list.rows.len().saturating_sub(1)))
-        else {
+        let Some(row) = list.rows.get(
+            self.ui
+                .completion
+                .index
+                .min(list.rows.len().saturating_sub(1)),
+        ) else {
             return;
         };
         let choice = row.choice.clone();

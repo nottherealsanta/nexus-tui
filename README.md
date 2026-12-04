@@ -133,8 +133,7 @@ the project already open toggles its Sessions sidebar. On first
 selection it falls back to its newest unarchived root session or an empty new-session
 view. New-session composer text and images are kept separately per project, for the
 client process. The left sidebar (D03) lists the current project only (`ctrl+k` opens
-the switcher). Its three actions are pinned above the session list (`+ New session`, then `Search sessions`,
-then `Show archived`), with a rule under them, also when the list is empty; the archive control lists archived sessions after the active ones, with a rule between the two.
+the switcher). `+ New session` and `Search sessions` are pinned above the session list, while `Show archived` is pinned at the bottom, even when the list is empty. The archive control lists archived sessions after the active ones, with a rule between the two.
 You can type and send in an archived session: **Resume archived session** warns
 that a large uncached context may be slower and cost more, and that code kernels
 restart fresh. Cancel keeps the draft; Resume unarchives the whole tree before
@@ -734,8 +733,8 @@ reduced motion) and the partial transcript appears inside the composer at the
 cursor where recording began, its changed words resolving over three 125 ms
 ticks. Previews are requested only after at least 0.4 seconds of new audio, with
 one transcription request in flight. A keypress in the composer stops recording
-and keeps the transcript in the editable draft. Typed text still applies; Enter
-and Esc stop without sending. The **Send** button finishes transcription and
+and keeps the transcript in the editable draft. Typed text still applies; Esc stops
+without sending. Enter and the **Send** button finish transcription and
 submits it; **Stop** finishes it without sending. When dictation finishes normally,
 the final transcript replaces the preview at the position where recording
 began. Capture is capped at 120 seconds.

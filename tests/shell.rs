@@ -13,32 +13,39 @@ use ratatui::style::Color;
 const SIZES: [(u16, u16); 3] = [(80, 24), (120, 36), (160, 48)];
 
 #[test]
-fn session_sidebar_pins_new_search_and_archive_above_the_list() {
-    let mut app = with_turn(opts(Mode::Dark, Tier::TrueColor), (120, 36));
-    let (_, rows) = draw(&mut app, 120, 36);
-    let new_session = app
-        .hits
-        .rect_of(&Target::NewSession)
-        .expect("new session hit");
-    let search = app.hits.rect_of(&Target::RailSearch).expect("search hit");
-    let session = app
-        .hits
-        .rect_of(&Target::SideRow(0))
-        .expect("session row hit");
-    let archive = app
-        .hits
-        .rect_of(&Target::ArchivedFilter)
-        .expect("archive hit");
-    assert_eq!(new_session.y + 1, search.y);
-    assert_eq!(search.y + 1, archive.y);
-    assert!(
-        session.y > archive.y + 1,
-        "the rule sits between the actions and the list"
-    );
-    let text = rows.join("\n");
-    assert!(text.contains("New session"), "{text}");
-    assert!(text.contains("Search sessions"), "{text}");
-    assert!(text.contains("Show archived"), "{text}");
+fn session_sidebar_pins_actions_around_the_list() {
+    for height in [24, 36, 48] {
+        let mut app = with_turn(opts(Mode::Dark, Tier::TrueColor), (120, height));
+        let (_, rows) = draw(&mut app, 120, height);
+        let new_session = app
+            .hits
+            .rect_of(&Target::NewSession)
+            .expect("new session hit");
+        let search = app.hits.rect_of(&Target::RailSearch).expect("search hit");
+        let session = app
+            .hits
+            .rect_of(&Target::SideRow(0))
+            .expect("session row hit");
+        let archive = app
+            .hits
+            .rect_of(&Target::ArchivedFilter)
+            .expect("archive hit");
+        assert_eq!(new_session.y + 1, search.y);
+        assert!(
+            session.y > search.y + 1 && session.y < archive.y,
+            "the list sits between the top actions and archive"
+        );
+        let sidebar = app.regions.left.expect("sidebar");
+        assert_eq!(archive.bottom(), sidebar.bottom() - 1);
+        let text = rows.join("\n");
+        assert!(text.contains("New session"), "{text}");
+        assert!(text.contains("Search sessions"), "{text}");
+        assert!(text.contains("Show archived"), "{text}");
+
+        app.state.model.sessions.clear();
+        draw(&mut app, 120, height);
+        assert_eq!(app.hits.rect_of(&Target::ArchivedFilter), Some(archive));
+    }
 }
 
 #[test]
@@ -5025,7 +5032,7 @@ fn session_rows_follow_d03_at_sidebar_widths_22_28_and_34() {
             .iter()
             .position(|l| l.contains("⌕"))
             .expect("search row");
-        // New / Search / Show archived are pinned at the top, then a rule, then the list.
+        // New / Search are above the list; Show archived is at the bottom.
         let key = col_of(&text[first], "ctrl+k");
         assert_eq!(
             text[first].find('⌕').map(|_| col_of(&text[first], "⌕")),
@@ -5043,13 +5050,16 @@ fn session_rows_follow_d03_at_sidebar_widths_22_28_and_34() {
         let title = &text[title_y];
         let detail = &text[title_y + 1];
         assert!(text[title_y + 2].trim().is_empty(), "spacer {w}");
-        assert!(title_y > first + 2, "list follows the actions {w}");
+        assert!(title_y > first + 1, "list follows the actions {w}");
         assert!(text[first - 1].contains("+ New session"), "{w}");
-        assert!(text[first + 1].contains("Show archived"), "{w}");
         assert!(
-            text[first + 2].starts_with('─') || text[first + 2].contains("───"),
+            text[side.bottom() as usize - 2].contains("Show archived"),
+            "{w}"
+        );
+        assert!(
+            text[first + 1].starts_with('─') || text[first + 1].contains("───"),
             "rule {w}: {:?}",
-            text[first + 2]
+            text[first + 1]
         );
         // The open session's active bar at x=0, the mark slot at x=1, title at x=3, time
         // right-aligned with a margin of 1.

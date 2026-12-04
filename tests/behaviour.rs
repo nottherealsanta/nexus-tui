@@ -97,7 +97,10 @@ fn model_agent_and_effort_pickers_use_core_catalog_data() {
         providers: vec![],
         problems: vec![],
     });
-    assert!(a.ui.overlay.is_none(), "the agent list is inline, not a palette");
+    assert!(
+        a.ui.overlay.is_none(),
+        "the agent list is inline, not a palette"
+    );
     let items = a.inline_list().expect("the inline agent list").rows;
     assert!(items.iter().any(|i| i.label == "build"));
     assert!(items.iter().any(|i| i.label == "custom"));
@@ -1633,7 +1636,7 @@ fn dictation_shortcuts_check_status_before_starting_capture() {
 }
 
 #[test]
-fn enter_and_escape_stop_and_keep_without_sending() {
+fn enter_sends_and_escape_stops_and_keeps() {
     let mut kept_enter = app();
     kept_enter.composer().set_text("typed already");
     let generation = kept_enter.ui.dictation.begin(SESSION.to_owned());
@@ -1641,7 +1644,7 @@ fn enter_and_escape_stop_and_keep_without_sending() {
     kept_enter.effects.clear();
     press(&mut kept_enter, &["enter"]);
     assert_eq!(kept_enter.ui.dictation.phase, Phase::Stopping);
-    assert!(!kept_enter.ui.dictation.send_after);
+    assert!(kept_enter.ui.dictation.send_after);
     assert!(kept_enter
         .effects
         .contains(&Effect::Dictation(CaptureCommand::Stop { generation })));
@@ -1730,6 +1733,42 @@ fn send_control_finishes_dictation_before_sending_the_final_words() {
         .iter()
         .any(|e| matches!(e, Effect::Api(ApiCall::Prompt { text, .. })
         if text == voice["message"].as_str().unwrap())));
+}
+
+#[test]
+fn enter_during_dictation_sends_final_not_preview() {
+    use nexus_tui::dictation::CaptureEvent;
+    let scenario: serde_json::Value = serde_json::from_str(include_str!(
+        "../../interface/scenarios/voice-transcript.json"
+    ))
+    .unwrap();
+    let voice = &scenario["sendWhileRecording"];
+    for preview in ["", voice["preview"].as_str().unwrap()] {
+        let mut a = app();
+        let generation = a.ui.dictation.begin(SESSION.to_owned());
+        a.ui.dictation.phase = Phase::Recording;
+        a.ui.dictation.seconds = scenario["minSeconds"].as_f64().unwrap();
+        a.ui.dictation.preview = preview.into();
+        a.effects.clear();
+        press(&mut a, &["enter"]);
+        assert!(a.ui.dictation.send_after);
+        assert!(a.effects.contains(&Effect::Dictation(CaptureCommand::Stop { generation })));
+        assert!(!a.effects.iter().any(|e| matches!(e, Effect::Api(ApiCall::Prompt { .. }))));
+        a.apply_capture_event(CaptureEvent::Stopped {
+            generation,
+            seconds: scenario["minSeconds"].as_f64().unwrap(),
+            wav: vec![],
+        });
+        a.apply_done(ActionDone {
+            call: ApiCall::VoiceTranscribe { generation, partial: false, wav: vec![] },
+            result: Ok(Done { transcript: Some(voice["transcript"].as_str().unwrap().into()), ..Done::default() }),
+        });
+        let prompts: Vec<_> = a.effects.iter().filter_map(|e| match e {
+            Effect::Api(ApiCall::Prompt { text, .. }) => Some(text.as_str()),
+            _ => None,
+        }).collect();
+        assert_eq!(prompts, vec![voice["message"].as_str().unwrap()]);
+    }
 }
 
 #[test]
@@ -1839,9 +1878,8 @@ fn non_editing_key_and_enter_variants_stop_dictation_and_keep_draft() {
         std::fs::write(path, nexus_tui::svg::to_svg(&buf, fg, bg)).unwrap();
     }
 
-    // 2. Enter (and its repeat) while preview exists: stops and keeps, never submits, and repeat while idle does not send.
+    // 2. Modified Enter (and its repeat) stops and keeps the preview.
     for variant in [
-        KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
         KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT),
         KeyEvent::new(KeyCode::Enter, KeyModifiers::CONTROL),
         KeyEvent::new(KeyCode::Enter, KeyModifiers::SHIFT),
@@ -1879,8 +1917,8 @@ fn non_editing_key_and_enter_variants_stop_dictation_and_keep_draft() {
             .any(|e| matches!(e, Effect::Api(ApiCall::Prompt { .. }))));
     }
 
-    // 3. Before any preview arrives: non-editing key (End) and Enter stop normally so final transcript arrives, without sending.
-    for key in ["end", "enter"] {
+    // 3. Before any preview arrives: End stops so the final transcript arrives, without sending.
+    for key in ["end"] {
         let mut c = app();
         c.composer().set_text(key_stop["draft"].as_str().unwrap());
         let gen = c.ui.dictation.begin(SESSION.to_owned());
@@ -1991,7 +2029,7 @@ fn non_editing_key_and_enter_variants_stop_dictation_and_keep_draft() {
         .any(|e| matches!(e, Effect::Dictation(CaptureCommand::Cancel { .. }))));
     press(&mut early, &["y"]);
     assert_eq!(early.ui.dictation.phase, Phase::Stopping);
-    press(&mut early, &["enter", "esc"]);
+    press(&mut early, &["esc"]);
     assert_eq!(early.ui.dictation.phase, Phase::Stopping);
     assert!(!early.ui.dictation.send_after);
     early.apply_capture_event(CaptureEvent::Stopped {
@@ -3071,6 +3109,80 @@ fn big_pastes_collapse_into_a_marker_and_send_their_text() {
 }
 
 #[test]
+fn labelled_collapsed_parts_are_inline_and_open_their_text() {
+    let mut a = app();
+    a.state.model.selected.as_mut().unwrap().messages.push(nexus_tui::api::Message {
+        id: "m_browser_chip".into(), session_id: SESSION.into(), seq: 999, created: 1.0,
+        role: "user".into(),
+        parts: vec![
+            serde_json::json!({"type":"text", "text":"1. what is this? "}),
+            serde_json::json!({"type":"text", "text":"selector: p#mwWg\nouterHTML: <p>Hello</p>", "collapsed":true, "label":"element: p#mwWg"}),
+            serde_json::json!({"type":"text", "text":"\n2. make this bigger "}),
+            serde_json::json!({"type":"text", "text":"box: 412,90 300×120", "collapsed":true, "label":"region 412,90 300×120"}),
+        ],
+        delivery: None, origin: Some("browser".into()), notices: Vec::new(),
+    });
+    let (_, rows) = draw(&mut a, 180, 40);
+    let row = rows
+        .iter()
+        .position(|r| r.contains("1. what is this? [element: p#mwWg]"))
+        .unwrap_or_else(|| panic!("first chip is inline: {}", rows.join("\n")));
+    assert!(rows
+        .iter()
+        .any(|r| r.contains("2. make this bigger [region 412,90 300×120]")));
+    assert!(!rows.join("\n").contains("outerHTML"));
+    let column = rows[row].find("[element:").unwrap();
+    click(&mut a, column as u16 + 1, row as u16);
+    assert!(
+        matches!(a.ui.overlay.as_ref().map(|o| &o.kind), Some(OverlayKind::ContextDetail { title, text, .. }) if title == "element: p#mwWg" && text == "selector: p#mwWg\nouterHTML: <p>Hello</p>")
+    );
+    press(&mut a, &["esc"]);
+    let index =
+        a.ui.timeline_blocks
+            .iter()
+            .position(|b| b.key == "chip:m_browser_chip:3")
+            .expect("second chip is selectable");
+    a.ui.timeline_sel = Some(index);
+    a.ui.focus = nexus_tui::ui::Focus::Timeline;
+    press(&mut a, &["enter"]);
+    assert!(
+        matches!(a.ui.overlay.as_ref().map(|o| &o.kind), Some(OverlayKind::ContextDetail { title, text, .. }) if title == "region 412,90 300×120" && text == "box: 412,90 300×120")
+    );
+    press(&mut a, &["esc"]);
+    draw(&mut a, 120, 40);
+    assert!(a.ui.timeline_blocks.iter().any(|b| b.key == "chip:m_browser_chip:1"));
+    assert!(a.ui.timeline_blocks.iter().any(|b| b.key == "chip:m_browser_chip:3"));
+}
+
+#[test]
+fn labelled_chip_identity_and_narrow_truncation() {
+    let mut a = app();
+    a.state.model.selected.as_mut().unwrap().messages.push(nexus_tui::api::Message {
+        id: "m_identity".into(), session_id: SESSION.into(), seq: 999, created: 1.0,
+        role: "user".into(), parts: vec![
+            serde_json::json!({"type":"text", "text":"ordinary [same] "}),
+            serde_json::json!({"type":"text", "text":"first secret", "collapsed":true, "label":"same"}),
+            serde_json::json!({"type":"text", "text":"\nnext "}),
+            serde_json::json!({"type":"text", "text":"long secret", "collapsed":true, "label":"a very long label that cannot possibly fit in this narrow message body"}),
+        ], delivery: None, origin: Some("browser".into()), notices: Vec::new(),
+    });
+    let (_, rows) = draw(&mut a, 120, 40);
+    let shown = rows.join("\n");
+    assert!(shown.contains("ordinary [same]"), "{shown}");
+    assert!(shown.contains('…'), "long chip truncates: {shown}");
+    assert!(a.ui.timeline_blocks.iter().any(|b| b.key == "chip:m_identity:3" && b.target.as_deref() == Some("long secret")));
+    let row = rows.iter().position(|r| r.contains("ordinary [same]")).unwrap();
+    let column = rows[row].find("[same]").unwrap();
+    click(&mut a, column as u16 + 1, row as u16);
+    assert!(!matches!(a.ui.overlay.as_ref().map(|o| &o.kind), Some(OverlayKind::ContextDetail { text, .. }) if text == "first secret"));
+    let index = a.ui.timeline_blocks.iter().position(|b| b.key == "chip:m_identity:3").unwrap();
+    a.ui.timeline_sel = Some(index);
+    a.ui.focus = nexus_tui::ui::Focus::Timeline;
+    press(&mut a, &["enter"]);
+    assert!(matches!(a.ui.overlay.as_ref().map(|o| &o.kind), Some(OverlayKind::ContextDetail { text, .. }) if text == "long secret"));
+}
+
+#[test]
 fn a_collapsed_paste_in_a_user_message_opens_in_a_modal() {
     let big = (1..=8)
         .map(|i| format!("row {i}: {}", "x".repeat(70)))
@@ -3111,7 +3223,7 @@ fn a_collapsed_paste_in_a_user_message_opens_in_a_modal() {
     assert!(
         matches!(
             a.ui.overlay.as_ref().map(|overlay| &overlay.kind),
-            Some(OverlayKind::ContextDetail { text, .. }) if text == &big
+            Some(OverlayKind::ContextDetail { title, text, .. }) if title == "Pasted text" && text == &big
         ),
         "clicking the marker opens the full text"
     );
@@ -3121,7 +3233,10 @@ fn a_collapsed_paste_in_a_user_message_opens_in_a_modal() {
 fn old_nexus_shortcuts_open_available_actions() {
     let mut a = app();
     press(&mut a, &["ctrl+g"]);
-    assert!(a.inline_list().is_some(), "ctrl+g opens the inline agent list");
+    assert!(
+        a.inline_list().is_some(),
+        "ctrl+g opens the inline agent list"
+    );
     press(&mut a, &["esc", "ctrl+x", "s"]);
     assert_eq!(a.ui.view, View::Settings);
     press(&mut a, &["esc", "ctrl+o"]);

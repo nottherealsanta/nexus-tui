@@ -3391,7 +3391,7 @@ fn draw_sessions(cx: &Cx, buf: &mut Buffer, r: Rect, focused: bool, hits: &mut H
     );
     put(buf, kx, search.y, key, style, kw);
     hits.add(search, Target::RailSearch);
-    let archive_y = r.y + 2;
+    let archive_y = r.bottom() - 1;
     let archive = Rect::new(r.x, archive_y, r.width, 1);
     let archive_style = if a.ui.show_archived {
         cx.st(MULTI, SIDEBAR).add_modifier(Modifier::BOLD)
@@ -3421,7 +3421,7 @@ fn draw_sessions(cx: &Cx, buf: &mut Buffer, r: Rect, focused: bool, hits: &mut H
     if r.height <= 4 {
         return;
     }
-    let rule = Rect::new(r.x, r.y + 3, r.width, 1);
+    let rule = Rect::new(r.x, r.y + 2, r.width, 1);
     put(
         buf,
         rule.x,
@@ -3430,7 +3430,16 @@ fn draw_sessions(cx: &Cx, buf: &mut Buffer, r: Rect, focused: bool, hits: &mut H
         cx.st("border.default", SIDEBAR),
         rule.width,
     );
-    let list = Rect::new(r.x, r.y + 4, r.width, r.height - 4);
+    let bottom_rule = Rect::new(r.x, archive_y - 1, r.width, 1);
+    put(
+        buf,
+        bottom_rule.x,
+        bottom_rule.y,
+        &cx.t.structure("rule").repeat(bottom_rule.width as usize),
+        cx.st("border.default", SIDEBAR),
+        bottom_rule.width,
+    );
+    let list = Rect::new(r.x, r.y + 3, r.width, r.height - 5);
     let entries = a.side_entries();
     if entries.is_empty() {
         let msg = if a.state.model.projects.is_empty() {
@@ -4824,6 +4833,22 @@ fn draw_timeline(
             );
             paste_hits.push((rect, Target::TimelinePaste(std::rc::Rc::clone(paste))));
         }
+        for (start, end, chip) in &line.chips {
+            let x = inner
+                .x
+                .saturating_add(line.indent)
+                .saturating_add(*start as u16)
+                .min(inner.right());
+            let right = inner
+                .x
+                .saturating_add(line.indent)
+                .saturating_add(*end as u16)
+                .min(inner.right());
+            paste_hits.push((
+                Rect::new(x, r.y + i as u16, right.saturating_sub(x), 1),
+                Target::TimelinePaste(std::rc::Rc::clone(chip)),
+            ));
+        }
         for &(index, start, _, end) in &line.context_items {
             let start = inner.x.saturating_add(start as u16).min(inner.right());
             let end = inner.x.saturating_add((end + 2) as u16).min(inner.right());
@@ -5440,6 +5465,7 @@ fn draw_sticky(
                 context_section: None,
                 context_items: Vec::new(),
                 paste: timeline.lines[pin.first + k].paste.clone(),
+                chips: Vec::new(),
                 indent: timeline.lines[pin.first + k].indent,
                 links: Vec::new(),
             };
@@ -7984,7 +8010,14 @@ fn draw_inline_list(cx: &Cx, buf: &mut Buffer, g: &Regions, hits: &mut HitMap) {
         );
     }
     let _ = x;
-    put(buf, matches_x, area.y, &matches, muted, end.saturating_sub(matches_x));
+    put(
+        buf,
+        matches_x,
+        area.y,
+        &matches,
+        muted,
+        end.saturating_sub(matches_x),
+    );
 
     let first = (selected + 1).saturating_sub(shown as usize);
     let first = first.min(total.saturating_sub(shown as usize));
@@ -7996,7 +8029,14 @@ fn draw_inline_list(cx: &Cx, buf: &mut Buffer, g: &Regions, hits: &mut HitMap) {
         } else {
             format!("Nothing matches \u{201c}{}\u{201d}.", list.query)
         };
-        put(buf, area.x + 3, area.y + 1, &note, muted, area.width.saturating_sub(5));
+        put(
+            buf,
+            area.x + 3,
+            area.y + 1,
+            &note,
+            muted,
+            area.width.saturating_sub(5),
+        );
     }
     let name_width = list
         .rows
@@ -8016,11 +8056,7 @@ fn draw_inline_list(cx: &Cx, buf: &mut Buffer, g: &Regions, hits: &mut HitMap) {
         let y = area.y + 1 + offset as u16;
         let line = Rect::new(area.x, y, area.width, 1);
         let on = i == selected;
-        let style = if on {
-            base.bg(band)
-        } else {
-            base
-        };
+        let style = if on { base.bg(band) } else { base };
         clear(buf, line, style);
         let hint_style = style.patch(cx.t.fg(MUTED));
         let mut x = area.x + 3;
@@ -8036,7 +8072,11 @@ fn draw_inline_list(cx: &Cx, buf: &mut Buffer, g: &Regions, hits: &mut HitMap) {
             x,
             y,
             &truncate(&row.label, label_room as usize, cx.ell()),
-            if on { style.add_modifier(Modifier::BOLD) } else { style },
+            if on {
+                style.add_modifier(Modifier::BOLD)
+            } else {
+                style
+            },
             label_room,
         );
         let hint_room = end.saturating_sub(hint_x);
@@ -8081,7 +8121,14 @@ fn draw_inline_list(cx: &Cx, buf: &mut Buffer, g: &Regions, hits: &mut HitMap) {
             x = put(buf, x, y, &cx.sep(), muted, stop.saturating_sub(x));
         }
         x = put(buf, x, y, k, key, stop.saturating_sub(x));
-        x = put(buf, x, y, &format!(" {label}"), muted, stop.saturating_sub(x));
+        x = put(
+            buf,
+            x,
+            y,
+            &format!(" {label}"),
+            muted,
+            stop.saturating_sub(x),
+        );
     }
     put(buf, count_x, y, &count, muted, end.saturating_sub(count_x));
 }
