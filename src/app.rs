@@ -1217,8 +1217,6 @@ pub struct Ui {
     pub inventories: HashMap<String, ProjectInventory>,
     /// The last draft-context request sent to Core; a changed draft asks again.
     pub draft_asked: Option<Value>,
-    /// The model picker was opened unprompted because no model was ever chosen; once per launch.
-    pub model_prompted: bool,
     /// A `/learn` install is in flight, so its early `skills.changed` event is quiet.
     pub learn_install_pending: bool,
     /// Ignore the matching `skills.changed` event after this client's successful install.
@@ -1702,7 +1700,6 @@ impl App {
                 launch_dir: None,
                 inventories: HashMap::new(),
                 draft_asked: None,
-                model_prompted: false,
                 learn_install_pending: false,
                 learn_suppress_until: None,
                 last_skills_changed_toast: None,
@@ -9745,7 +9742,6 @@ impl App {
             _ => None,
         };
         let turn_closed = matches!(&msg, SyncMsg::Event(e) if e.kind == "turn.summary");
-        let catalog = matches!(&msg, SyncMsg::Catalog { .. });
         let file_read = matches!(&msg, SyncMsg::Files { file: true, .. });
         let (finished_root, input_cue) = match &msg {
             SyncMsg::Event(event) if self.ui.sound => {
@@ -9870,18 +9866,6 @@ impl App {
         if snapshot && self.state.models.is_empty() && self.state.last_model.is_empty() {
             self.effects
                 .push(Effect::Sync(SyncCommand::Catalog(self.current_project())));
-        }
-        // Nothing was ever chosen (Core refuses a draft without a model): ask first.
-        if catalog
-            && !self.ui.model_prompted
-            && self.ui.overlay.is_none()
-            && self.ui.view == View::Session
-            && self.viewed().is_none()
-            && !self.state.models.is_empty()
-            && self.effective_model(None).is_empty()
-        {
-            self.ui.model_prompted = true;
-            self.open_inline(InlineKind::Model);
         }
         if self.state.events_applied > applied_before {
             if finished_root

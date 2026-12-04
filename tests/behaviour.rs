@@ -3001,7 +3001,7 @@ fn a_created_session_has_its_tab_before_its_event_arrives() {
 }
 
 #[test]
-fn the_model_picker_opens_once_when_no_model_was_ever_chosen() {
+fn the_model_picker_does_not_open_when_the_catalog_arrives() {
     let catalog = |last_model: &str| nexus_tui::sync::SyncMsg::Catalog {
         models: vec![serde_json::json!({"ref": "codex/gpt-5", "name": "GPT-5"})],
         agents: vec![serde_json::json!({"name": "build", "source": "builtin"})],
@@ -3018,10 +3018,9 @@ fn the_model_picker_opens_once_when_no_model_was_ever_chosen() {
     let mut a = app();
     a.state.model.select(None);
     a.apply_sync(catalog(""));
-    assert!(models_open(&a), "asks for a model first");
-    press(&mut a, &["esc"]);
+    assert!(!models_open(&a), "does not prompt at launch");
     a.apply_sync(catalog(""));
-    assert!(!models_open(&a), "a dismissed prompt does not come back");
+    assert!(!models_open(&a), "a later catalog does not prompt either");
 
     let mut a = app();
     a.state.model.select(None);
