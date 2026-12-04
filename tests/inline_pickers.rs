@@ -36,7 +36,12 @@ fn app() -> App {
 }
 
 fn labels(a: &App) -> Vec<String> {
-    a.inline_list().unwrap().rows.into_iter().map(|r| r.label).collect()
+    a.inline_list()
+        .unwrap()
+        .rows
+        .into_iter()
+        .map(|r| r.label)
+        .collect()
 }
 
 #[test]
@@ -48,7 +53,9 @@ fn commands_and_keys_open_the_inline_list_without_a_palette() {
         let mut a = app();
         press(&mut a, &[key]);
         assert!(a.ui.overlay.is_none(), "{key}: no palette");
-        let list = a.inline_list().unwrap_or_else(|| panic!("{key} opens the list"));
+        let list = a
+            .inline_list()
+            .unwrap_or_else(|| panic!("{key} opens the list"));
         assert_eq!((list.kind, list.kind.title()), (kind, title));
         assert!(!list.argument);
     }
@@ -101,7 +108,10 @@ fn the_model_header_rows_and_footer_are_drawn_above_the_composer() {
     press(&mut a, &["esc", "ctrl+g"]);
     let (_, screen) = draw(&mut a, 200, 40);
     let text = screen.join("\n");
-    assert!(text.contains("Change agent") && !text.contains("favorite"), "{text}");
+    assert!(
+        text.contains("Change agent") && !text.contains("favorite"),
+        "{text}"
+    );
 }
 
 #[test]
@@ -173,7 +183,11 @@ fn model_argument_completion_filters_and_accepting_removes_the_command_text() {
     assert_eq!(labels(&a), ["plan"], "a new filter shows it again");
     a.composer().set_text("/effort hi");
     typing(&mut a, "");
-    assert_eq!(labels(&a), ["high", "(default)"], "the hint is fuzzy-matched too");
+    assert_eq!(
+        labels(&a),
+        ["high", "(default)"],
+        "the hint is fuzzy-matched too"
+    );
 }
 
 #[test]
@@ -191,15 +205,26 @@ fn ctrl_f_toggles_the_favourite_and_stars_float_to_the_top() {
             _ => None,
         })
         .expect("a config patch");
-    assert_eq!(patch, ("ui.favorite_models".into(), serde_json::json!(["claude/sonnet"])));
+    assert_eq!(
+        patch,
+        (
+            "ui.favorite_models".into(),
+            serde_json::json!(["claude/sonnet"])
+        )
+    );
     a.state.config = Some(serde_json::json!({"revision": "cfg-2",
         "values": {"ui": {"favorite_models": ["claude/sonnet"]}}}));
     let rows = a.inline_list().unwrap().rows;
     assert_eq!((rows[0].label.as_str(), rows[0].favorite), ("Sonnet", true));
     let (_, screen) = draw(&mut a, 120, 36);
-    assert!(screen.iter().any(|r| r.contains('\u{2605}') && r.contains("Sonnet")));
+    assert!(screen
+        .iter()
+        .any(|r| r.contains('\u{2605}') && r.contains("Sonnet")));
     // Ctrl+F does nothing in the agent list.
     a.effects.clear();
     press(&mut a, &["esc", "ctrl+g", "ctrl+f"]);
-    assert!(a.effects.iter().all(|e| !matches!(e, Effect::Sync(nexus_tui::sync::Command::PatchConfig { .. }))));
+    assert!(a.effects.iter().all(|e| !matches!(
+        e,
+        Effect::Sync(nexus_tui::sync::Command::PatchConfig { .. })
+    )));
 }

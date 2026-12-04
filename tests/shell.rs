@@ -3479,10 +3479,12 @@ fn files_row_menu_and_blank_area_menu_offer_open_location() {
     });
     draw(&mut app, 120, 36);
     let reveals = |app: &nexus_tui::app::App, want: &str| {
-        app.effects.iter().any(|e| matches!(
-            e,
-            Effect::Api(ApiCall::FileOpenSystem { path, reveal: true, .. }) if path == want
-        ))
+        app.effects.iter().any(|e| {
+            matches!(
+                e,
+                Effect::Api(ApiCall::FileOpenSystem { path, reveal: true, .. }) if path == want
+            )
+        })
     };
 
     // A row's menu lists it and reveals that row (a folder too).
@@ -3506,7 +3508,10 @@ fn files_row_menu_and_blank_area_menu_offer_open_location() {
     let all = joined(&rows);
     let at = |label: &str| all.find(label).unwrap_or_else(|| panic!("{label}: {all}"));
     assert!(at("Open location") < at("New file") && at("New file") < at("New folder"));
-    assert!(!all.contains("Rename file or folder") && !all.contains("Delete file or folder"), "{all}");
+    assert!(
+        !all.contains("Rename file or folder") && !all.contains("Delete file or folder"),
+        "{all}"
+    );
     app.effects.clear();
     press(&mut app, &["enter"]);
     assert!(reveals(&app, ""), "{:?}", app.effects);
@@ -7627,14 +7632,27 @@ fn reload_window_drops_core_state_and_asks_for_a_fresh_resync() {
     assert!(!app.state.model.sessions.is_empty());
     assert!(app.state.snapshots_applied > 0);
     app.run_command("app.reload_window");
-    assert!(app.state.model.sessions.is_empty(), "the Core view is dropped");
+    assert!(
+        app.state.model.sessions.is_empty(),
+        "the Core view is dropped"
+    );
     assert_eq!(app.state.snapshots_applied, 0);
     assert_eq!(
-        app.state.model.selected.as_ref().map(|v| v.session_id.as_str()),
+        app.state
+            .model
+            .selected
+            .as_ref()
+            .map(|v| v.session_id.as_str()),
         Some(SESSION),
         "the selection survives as an empty view until the snapshot fills it"
     );
-    assert!(app.effects.iter().any(|e| matches!(e, Effect::Sync(Command::Resync))));
-    assert!(app.effects.iter().any(|e| matches!(e, Effect::Sync(Command::Select(Some(id))) if id == SESSION)));
+    assert!(app
+        .effects
+        .iter()
+        .any(|e| matches!(e, Effect::Sync(Command::Resync))));
+    assert!(app
+        .effects
+        .iter()
+        .any(|e| matches!(e, Effect::Sync(Command::Select(Some(id))) if id == SESSION)));
     assert!(app.effects.iter().any(|e| matches!(e, Effect::Redraw)));
 }

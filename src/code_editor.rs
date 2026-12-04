@@ -597,10 +597,9 @@ mod tests {
             theme.color("text.muted"),
             "line numbers are muted"
         );
-        let (Some(Color::Rgb(r, g, b)), Some(Color::Rgb(br, bg, bb))) = (
-            theme.color("text.highlight"),
-            theme.color("surface.canvas"),
-        ) else {
+        let (Some(Color::Rgb(r, g, b)), Some(Color::Rgb(br, bg, bb))) =
+            (theme.color("text.highlight"), theme.color("surface.canvas"))
+        else {
             panic!("the default theme has RGB highlight and canvas colours");
         };
         let alpha = crate::theme::text_selection_opacity();

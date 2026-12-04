@@ -4383,7 +4383,8 @@ impl App {
         self.effects
             .push(Effect::Sync(SyncCommand::Catalog(self.current_project())));
         if let Some(id) = selected {
-            self.effects.push(Effect::Sync(SyncCommand::Select(Some(id))));
+            self.effects
+                .push(Effect::Sync(SyncCommand::Select(Some(id))));
         }
         self.refresh_history();
         self.effects.push(Effect::Redraw);
@@ -12402,10 +12403,10 @@ impl App {
                 && !self.terminal_focused
                 && !manager_owns;
             let is_ctrl_space = name.as_deref() == Some("ctrl+space") && d.hold.active;
-            let sending = name.as_deref() == Some("enter")
-                && d.phase == crate::dictation::Phase::Recording;
-            let stop_on_any = capturing && same_draft && ordinary_composer && !is_ctrl_space
-                && !sending;
+            let sending =
+                name.as_deref() == Some("enter") && d.phase == crate::dictation::Phase::Recording;
+            let stop_on_any =
+                capturing && same_draft && ordinary_composer && !is_ctrl_space && !sending;
             (d.generation, key, text, stop_on_any)
         });
         self.handle_key_inner(ev);
@@ -14072,10 +14073,23 @@ impl App {
             return;
         };
         if b.key.starts_with("chip:") {
-            let title = b.key.strip_prefix("chip:").and_then(|key| key.rsplit_once(':'))
-                .and_then(|(id, index)| self.message_by_prefix(id).and_then(|message| {
-                    index.parse::<usize>().ok().and_then(|i| message.parts.get(i)?.get("label")?.as_str().map(str::to_owned))
-                })).unwrap_or_default();
+            let title = b
+                .key
+                .strip_prefix("chip:")
+                .and_then(|key| key.rsplit_once(':'))
+                .and_then(|(id, index)| {
+                    self.message_by_prefix(id).and_then(|message| {
+                        index.parse::<usize>().ok().and_then(|i| {
+                            message
+                                .parts
+                                .get(i)?
+                                .get("label")?
+                                .as_str()
+                                .map(str::to_owned)
+                        })
+                    })
+                })
+                .unwrap_or_default();
             self.open_overlay(OverlayKind::ContextDetail {
                 title,
                 text: b.target.unwrap_or_default(),

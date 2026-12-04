@@ -1752,21 +1752,37 @@ fn enter_during_dictation_sends_final_not_preview() {
         a.effects.clear();
         press(&mut a, &["enter"]);
         assert!(a.ui.dictation.send_after);
-        assert!(a.effects.contains(&Effect::Dictation(CaptureCommand::Stop { generation })));
-        assert!(!a.effects.iter().any(|e| matches!(e, Effect::Api(ApiCall::Prompt { .. }))));
+        assert!(a
+            .effects
+            .contains(&Effect::Dictation(CaptureCommand::Stop { generation })));
+        assert!(!a
+            .effects
+            .iter()
+            .any(|e| matches!(e, Effect::Api(ApiCall::Prompt { .. }))));
         a.apply_capture_event(CaptureEvent::Stopped {
             generation,
             seconds: scenario["minSeconds"].as_f64().unwrap(),
             wav: vec![],
         });
         a.apply_done(ActionDone {
-            call: ApiCall::VoiceTranscribe { generation, partial: false, wav: vec![] },
-            result: Ok(Done { transcript: Some(voice["transcript"].as_str().unwrap().into()), ..Done::default() }),
+            call: ApiCall::VoiceTranscribe {
+                generation,
+                partial: false,
+                wav: vec![],
+            },
+            result: Ok(Done {
+                transcript: Some(voice["transcript"].as_str().unwrap().into()),
+                ..Done::default()
+            }),
         });
-        let prompts: Vec<_> = a.effects.iter().filter_map(|e| match e {
-            Effect::Api(ApiCall::Prompt { text, .. }) => Some(text.as_str()),
-            _ => None,
-        }).collect();
+        let prompts: Vec<_> = a
+            .effects
+            .iter()
+            .filter_map(|e| match e {
+                Effect::Api(ApiCall::Prompt { text, .. }) => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
         assert_eq!(prompts, vec![voice["message"].as_str().unwrap()]);
     }
 }
@@ -3150,8 +3166,16 @@ fn labelled_collapsed_parts_are_inline_and_open_their_text() {
     );
     press(&mut a, &["esc"]);
     draw(&mut a, 120, 40);
-    assert!(a.ui.timeline_blocks.iter().any(|b| b.key == "chip:m_browser_chip:1"));
-    assert!(a.ui.timeline_blocks.iter().any(|b| b.key == "chip:m_browser_chip:3"));
+    assert!(a
+        .ui
+        .timeline_blocks
+        .iter()
+        .any(|b| b.key == "chip:m_browser_chip:1"));
+    assert!(a
+        .ui
+        .timeline_blocks
+        .iter()
+        .any(|b| b.key == "chip:m_browser_chip:3"));
 }
 
 #[test]
@@ -3170,16 +3194,31 @@ fn labelled_chip_identity_and_narrow_truncation() {
     let shown = rows.join("\n");
     assert!(shown.contains("ordinary [same]"), "{shown}");
     assert!(shown.contains('…'), "long chip truncates: {shown}");
-    assert!(a.ui.timeline_blocks.iter().any(|b| b.key == "chip:m_identity:3" && b.target.as_deref() == Some("long secret")));
-    let row = rows.iter().position(|r| r.contains("ordinary [same]")).unwrap();
+    assert!(a
+        .ui
+        .timeline_blocks
+        .iter()
+        .any(|b| b.key == "chip:m_identity:3" && b.target.as_deref() == Some("long secret")));
+    let row = rows
+        .iter()
+        .position(|r| r.contains("ordinary [same]"))
+        .unwrap();
     let column = rows[row].find("[same]").unwrap();
     click(&mut a, column as u16 + 1, row as u16);
-    assert!(!matches!(a.ui.overlay.as_ref().map(|o| &o.kind), Some(OverlayKind::ContextDetail { text, .. }) if text == "first secret"));
-    let index = a.ui.timeline_blocks.iter().position(|b| b.key == "chip:m_identity:3").unwrap();
+    assert!(
+        !matches!(a.ui.overlay.as_ref().map(|o| &o.kind), Some(OverlayKind::ContextDetail { text, .. }) if text == "first secret")
+    );
+    let index =
+        a.ui.timeline_blocks
+            .iter()
+            .position(|b| b.key == "chip:m_identity:3")
+            .unwrap();
     a.ui.timeline_sel = Some(index);
     a.ui.focus = nexus_tui::ui::Focus::Timeline;
     press(&mut a, &["enter"]);
-    assert!(matches!(a.ui.overlay.as_ref().map(|o| &o.kind), Some(OverlayKind::ContextDetail { text, .. }) if text == "long secret"));
+    assert!(
+        matches!(a.ui.overlay.as_ref().map(|o| &o.kind), Some(OverlayKind::ContextDetail { text, .. }) if text == "long secret")
+    );
 }
 
 #[test]
