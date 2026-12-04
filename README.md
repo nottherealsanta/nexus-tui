@@ -520,6 +520,7 @@ band never appears over a child. A new session stays at the top of its timeline 
 `interactive.scrollbar` bar shows in the timeline's right gutter and fades out after
 about a second; Settings → Appearance → Scroll bar turns it off. It never takes
 content space or shifts the layout.
+The latest control appears only when timeline content extends below the viewport; scrolling back to the end resumes following.
 
 **Message rail.** Once a session has two of your messages, the timeline's right edge becomes a rail of the
 whole conversation: every message is a mark where it falls (accent while it is on screen, muted otherwise),

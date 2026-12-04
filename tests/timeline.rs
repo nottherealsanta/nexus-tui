@@ -1769,6 +1769,7 @@ fn following_anchors_and_jump_to_latest_hold_at_every_size() {
         }
         let drawn = draw(&mut a, w, h).1.join("\n");
         assert!(a.ui.scroll.follow, "{w}x{h}: follows the bottom");
+        assert!(a.hits.rect_of(&nexus_tui::ui::Target::JumpLatest).is_none());
         assert!(
             drawn.contains("paragraph number 59"),
             "{w}x{h}: newest visible"
@@ -1809,6 +1810,14 @@ fn following_anchors_and_jump_to_latest_hold_at_every_size() {
         let drawn = draw(&mut a, w, h).1.join("\n");
         assert!(a.ui.scroll.follow, "{w}x{h}");
         assert!(drawn.contains("paragraph number 60"), "{w}x{h}: {drawn}");
+        assert!(a.hits.rect_of(&nexus_tui::ui::Target::JumpLatest).is_none());
+        a.scroll_timeline(-10);
+        draw(&mut a, w, h);
+        assert!(a.hits.rect_of(&nexus_tui::ui::Target::JumpLatest).is_some());
+        a.scroll_timeline(10000);
+        draw(&mut a, w, h);
+        assert!(a.ui.scroll.follow);
+        assert!(a.hits.rect_of(&nexus_tui::ui::Target::JumpLatest).is_none());
     }
 }
 
