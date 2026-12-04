@@ -715,7 +715,7 @@ NEXUS_TUI_CORE_CMD="uv run --project ../nexus-core nexus" cargo run
 
 ## Prompt history search
 
-`Ctrl+R` (`composer.history_search`, the same command and key as NSH) opens the palette in a prompt-history mode: this project's earlier prompts from Core (the list Up/Down recall walks), newest first and each once, filtered as you type. Enter replaces the draft with the chosen prompt and focuses the composer; Esc leaves the draft alone. Reconnect to Core is on its leader key (`Ctrl+X` then `r`), the banner button and the palette; `Ctrl+R` no longer reconnects. Images appear as `[N images]` text, as they do in Up/Down recall.
+`Ctrl+R` (`composer.history_search`, the same command and key as NSH) opens the palette in a prompt-history mode: this project's earlier prompts from Core (the list Up/Down recall walks), newest first and each once, filtered as you type. Enter replaces the draft with the chosen prompt and focuses the composer; Esc leaves the draft alone. Reconnect to Core is on its leader key (`Ctrl+X` then `r`), the banner button and the palette; `Ctrl+R` no longer reconnects. Images appear as `[N images]` text, as they do in Up/Down recall. Reload window (`app.reload_window`, slash `/reload`, palette; `Cmd+Shift+R` in NSH, `Ctrl+Shift+R` in the TUI) throws away what the client learned from Core (model, caches, timelines, pending UI state), fetches `/api/info`, the snapshot, the selected and watched history again on a new event stream, and repaints. The selection, open tabs, layout, preferences and unsent drafts survive. `Ctrl+Shift+R` needs a terminal with the kitty keyboard protocol (a legacy terminal sends plain `Ctrl+R`, history search); the palette and `/reload` always work.
 
 ## Voice dictation
 

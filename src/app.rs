@@ -44,6 +44,8 @@ pub enum Effect {
     TerminalStop(u64),
     Quit,
     Suspend,
+    /// Clear the terminal and repaint every cell (Reload window).
+    Redraw,
     Sync(SyncCommand),
     Api(ApiCall),
     Dictation(crate::dictation::CaptureCommand),
@@ -131,6 +133,7 @@ pub const WIRED: &[&str] = &[
     "onboarding.back",
     "app.theme",
     "app.reconnect",
+    "app.reload_window",
     "app.restart_core",
     "notifications.open",
     "notifications.mark_all_read",
@@ -4341,6 +4344,38 @@ impl App {
         self.ask_search();
     }
 
+    /// Reload window: drop everything learned from Core, ask the supervisor for a fresh `/api/info`,
+    /// snapshot, history and event stream, and repaint. The selection, open tabs, layout, preferences
+    /// and unsent drafts are UI state and stay.
+    pub fn reload_window(&mut self) {
+        let selected = self
+            .state
+            .model
+            .selected
+            .as_ref()
+            .map(|v| v.session_id.clone());
+        let pinned = self.state.model.pinned.clone();
+        self.state = AppState::new();
+        self.state.model.select(selected.as_deref());
+        self.state.model.pinned = pinned;
+        self.ui.overlay = None;
+        self.ui.pending_turns.clear();
+        self.ui.pending_failed.clear();
+        self.ui.timing.clear();
+        self.ui.alerts.toasts.clear();
+        self.timeline_revision
+            .set(self.timeline_revision.get().wrapping_add(1));
+        self.effects.push(Effect::Sync(SyncCommand::Resync));
+        self.effects.push(Effect::Sync(SyncCommand::Config));
+        self.effects
+            .push(Effect::Sync(SyncCommand::Catalog(self.current_project())));
+        if let Some(id) = selected {
+            self.effects.push(Effect::Sync(SyncCommand::Select(Some(id))));
+        }
+        self.refresh_history();
+        self.effects.push(Effect::Redraw);
+    }
+
     fn close_overlay(&mut self) {
         if matches!(
             self.ui.overlay.as_ref().map(|o| &o.kind),
@@ -7849,6 +7884,7 @@ impl App {
                 self.theme = self.theme.with(o);
             }
             "app.reconnect" => self.effects.push(Effect::Sync(SyncCommand::Resync)),
+            "app.reload_window" => self.reload_window(),
             "app.restart_core" => self.ask_restart_core(),
             "notifications.open" => {
                 self.ui.alerts.mark_all_read();
