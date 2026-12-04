@@ -3237,6 +3237,19 @@ fn slash_completion_ranks_commands_and_tab_accepts_the_highlighted_one() {
 }
 
 #[test]
+fn slash_completion_shows_the_full_command_name() {
+    let mut app = with_turn(opts(Mode::Dark, Tier::TrueColor), (120, 36));
+    typing(&mut app, "/cop");
+    let (_, screen) = draw(&mut app, 120, 36);
+    assert!(
+        screen
+            .iter()
+            .any(|row| row.contains("/copy-session-id") && row.contains("Copy session id")),
+        "{screen:?}"
+    );
+}
+
+#[test]
 fn enter_on_a_standalone_command_runs_the_highlighted_one() {
     let mut app = with_turn(opts(Mode::Dark, Tier::TrueColor), (120, 36));
     typing(&mut app, "/mod");
