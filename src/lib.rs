@@ -22,6 +22,7 @@ pub mod dictation;
 pub mod diff;
 pub mod discovery;
 pub mod editor;
+pub mod file_view;
 pub mod frames;
 pub mod groups;
 pub mod images;

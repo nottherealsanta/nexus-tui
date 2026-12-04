@@ -430,7 +430,9 @@ to its file rows, which keep stage/unstage/discard and open the diff. With nothi
 There is no branch list (switch from the worktree picker). Line counts come from Core's per-change `added`/`removed`.
 
 **Editor (K10).** The cursor starts at the top; `ctrl+s` saves and `ctrl+z`/`ctrl+y` undo and
-redo. `ctrl+f` opens Find/Replace: Enter/Shift+Enter cycle matches, Tab switches between the
+redo. Drag selects text, `ctrl+a` selects the whole file and `ctrl+c` copies the selection
+through OSC 52; the bottom row hints at both keys while Find is closed. `ctrl+f` opens
+Find/Replace: Enter/Shift+Enter cycle matches, Tab switches between the
 query and replacement, `alt+c` toggles case sensitivity, `ctrl+r` replaces one match and
 `ctrl+shift+r` replaces all. Matches are highlighted. Esc ends Find first, then closes
 the file, asking before discarding unsaved changes; Back and outside clicks use the same guard.
@@ -438,6 +440,11 @@ Save is `PUT …/file` with the revision the file was read at; a stale write kee
 `editor.reload` (palette) re-reads, asking first when dirty; `files.changed` reloads a clean
 editor and warns a dirty one. Opening another session or a Git diff is refused while the text
 is unsaved. See [development.md](../docs/development.md#vendored-crates) for the editor crate.
+
+The read-only file source (no editor buffer attached) selects file text, never the line numbers
+or gutter: drag with the left button, or `ctrl+a` for the whole file, and `ctrl+c` copies the
+exact source through OSC 52. Esc or a click clears the selection. The bottom row hints at the
+keys. NSH keeps browser-native text selection, so this is TUI-only.
 
 **K5-K11 client parts.** The session switcher (`ctrl+k`) leads each session with the same status
 glyph as its tab (running spinner, attention/error dot or idle dot), then the title and age, and also
@@ -628,8 +635,8 @@ means truecolor), `--ascii` (also `NEXUS10_ASCII=1` or a non-UTF-8 locale),
 `--reduced-motion` (also `NEXUS10_REDUCED_MOTION=1`: spinners stay still and an
 idle terminal is never redrawn).
 
-Ordinary running marks use three-row braille, with a separate sequence for Shell;
-subagent cards retain the four-row braille spinner. ASCII mode uses `| / - \`
+Running marks use four-row braille: a clockwise perimeter snake for ordinary activity,
+a back-and-forth snake for Shell, and a separate sequence for session sidebar and tab marks and subagent cards. ASCII mode uses `| / - \`
 for all three, and reduced motion uses the static running mark.
 
 **The loop draws only when the model changed.** One sync message wakes the

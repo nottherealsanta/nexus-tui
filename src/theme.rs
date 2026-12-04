@@ -193,6 +193,7 @@ pub struct Spinner {
 pub enum SpinnerKind {
     Default,
     Shell,
+    Session,
     Subagent,
 }
 
@@ -606,7 +607,7 @@ impl Theme {
             match kind {
                 SpinnerKind::Default => &self.data.glyphs.spinner.unicode,
                 SpinnerKind::Shell => &self.data.glyphs.spinner.shell,
-                SpinnerKind::Subagent => &self.data.glyphs.spinner.subagent,
+                SpinnerKind::Session | SpinnerKind::Subagent => &self.data.glyphs.spinner.subagent,
             }
         };
         &frames[frame % frames.len()]
@@ -768,6 +769,7 @@ mod tests {
         for kind in [
             SpinnerKind::Default,
             SpinnerKind::Shell,
+            SpinnerKind::Session,
             SpinnerKind::Subagent,
         ] {
             assert_eq!(t.spinner_kind(5, kind), "◐");
@@ -775,16 +777,19 @@ mod tests {
     }
 
     #[test]
-    fn spinner_sets_select_expected_frames_and_height() {
+    fn spinner_sets_select_expected_frames() {
         let t = Theme::new(Options::default());
-        assert_eq!(t.spinner_kind(0, SpinnerKind::Default), "⠋");
-        assert_eq!(t.spinner_kind(0, SpinnerKind::Shell), "⠄");
-        assert_eq!(t.spinner_kind(0, SpinnerKind::Subagent), "⣾");
-        for frames in [&t.data.glyphs.spinner.unicode, &t.data.glyphs.spinner.shell] {
-            for frame in frames {
-                let c = frame.chars().next().unwrap() as u32;
-                assert!((0x2800..=0x28ff).contains(&c) && c & 0xc0 == 0);
+        for (kind, expected) in [
+            (SpinnerKind::Default, "⠙⠸⢰⣠⣄⡆⠇⠋"),
+            (SpinnerKind::Shell, "⡀⡄⡆⠇⠋⠙⠸⢰⣠⢠⢀⢠⣠⢰⠸⠙⠋⠇⡆⡄"),
+            (SpinnerKind::Session, "⣾⣽⣻⢿⡿⣟⣯⣷"),
+            (SpinnerKind::Subagent, "⣾⣽⣻⢿⡿⣟⣯⣷"),
+        ] {
+            let frames: Vec<_> = expected.chars().map(|c| c.to_string()).collect();
+            for (frame, expected) in frames.iter().enumerate() {
+                assert_eq!(t.spinner_kind(frame, kind), expected);
             }
+            assert_eq!(t.spinner_kind(frames.len(), kind), frames[0]);
         }
         let ascii = Theme::new(Options {
             ascii: true,
@@ -793,6 +798,7 @@ mod tests {
         for kind in [
             SpinnerKind::Default,
             SpinnerKind::Shell,
+            SpinnerKind::Session,
             SpinnerKind::Subagent,
         ] {
             assert_eq!(ascii.spinner_kind(1, kind), "/");

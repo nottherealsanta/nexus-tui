@@ -71,8 +71,20 @@ pub fn styles_from_theme(theme: &Theme) -> HashMap<String, Style> {
     styles.insert("diff_added_word".into(), bg("diff.add_bg"));
     styles.insert("diff_deleted".into(), bg("diff.del_bg"));
     styles.insert("diff_deleted_word".into(), bg("diff.del_bg"));
-    styles.insert("word_highlight".into(), bg("interactive.selection"));
-    styles.insert("selection".into(), bg("interactive.selection"));
+    // Match the read-only source's highlight: the theme's highlight ink mixed
+    // over the page, so a selection is visible in dark mode too.
+    let selection = match (theme.color("text.highlight"), theme.color("surface.canvas")) {
+        (Some(Color::Rgb(r, g, b)), Some(Color::Rgb(br, bg, bb))) => {
+            let alpha = crate::theme::text_selection_opacity().clamp(0.0, 1.0);
+            let mix = |base: u8, ink: u8| {
+                (f32::from(base) * (1.0 - alpha) + f32::from(ink) * alpha).round() as u8
+            };
+            Color::Rgb(mix(br, r), mix(bg, g), mix(bb, b))
+        }
+        _ => theme.color("interactive.selection").unwrap_or(Color::Reset),
+    };
+    styles.insert("word_highlight".into(), Style::default().bg(selection));
+    styles.insert("selection".into(), Style::default().bg(selection));
     styles
 }
 
@@ -585,7 +597,21 @@ mod tests {
             theme.color("text.muted"),
             "line numbers are muted"
         );
-        assert_eq!(styles["selection"].bg, theme.color("interactive.selection"));
+        let (Some(Color::Rgb(r, g, b)), Some(Color::Rgb(br, bg, bb))) = (
+            theme.color("text.highlight"),
+            theme.color("surface.canvas"),
+        ) else {
+            panic!("the default theme has RGB highlight and canvas colours");
+        };
+        let alpha = crate::theme::text_selection_opacity();
+        let mix = |base: u8, ink: u8| {
+            (f32::from(base) * (1.0 - alpha) + f32::from(ink) * alpha).round() as u8
+        };
+        assert_eq!(
+            styles["selection"].bg,
+            Some(Color::Rgb(mix(br, r), mix(bg, g), mix(bb, b))),
+            "the editor matches the read-only selection highlight"
+        );
         assert_eq!(styles["diff_added"].bg, theme.color("diff.add_bg"));
     }
 }

@@ -727,6 +727,19 @@ fn draw_file_edit(cx: &Cx, buf: &mut Buffer, r: Rect, edit: &FileEdit, hits: &mu
     let finding = cx.app.ui.file_search.as_ref();
     edit.buf
         .render(buf, file_editor_area(r, finding.is_some()), cx.t);
+    if finding.is_none() && r.height >= 3 {
+        // The editor leaves its bottom row for the same selection hint the
+        // read-only source shows; Find owns that row while it is open.
+        let hint = format!("ctrl+a select all{}ctrl+c copy", cx.sep());
+        put(
+            buf,
+            r.x + 1,
+            r.bottom() - 1,
+            &hint,
+            cx.st(MUTED, CANVAS),
+            r.width.saturating_sub(1),
+        );
+    }
     if let Some(search) = finding {
         let count = edit.buf.find(&search.query, search.case_sensitive).len();
         let y = r.bottom().saturating_sub(2);
@@ -1303,14 +1316,17 @@ fn draw_crumb(cx: &Cx, buf: &mut Buffer, tr: Rect) {
     );
 }
 
-fn session_glyph(cx: &Cx, id: &str, bg: &str) -> (String, Style) {
+fn session_glyph(cx: &Cx, id: &str, bg: &str, kind: crate::theme::SpinnerKind) -> (String, Style) {
     let a = cx.app;
     let ascii = cx.t.opts.ascii;
     if a.session_waiting(id) {
         let (g, tok) = cx.t.attention("waiting");
         (g.to_owned(), cx.st(tok, bg))
     } else if a.is_busy(id) {
-        (cx.t.spinner(a.frame).to_owned(), cx.st(PRIMARY, bg))
+        (
+            cx.t.spinner_kind(a.frame, kind).to_owned(),
+            cx.st(PRIMARY, bg),
+        )
     } else if a.ui.failed_sessions.contains(id) {
         (
             if ascii { "o" } else { "\u{25cf}" }.to_owned(),
@@ -2945,83 +2961,89 @@ fn draw_file_view(cx: &Cx, buf: &mut Buffer, r: Rect, back: bool, hits: &mut Hit
                 .and_then(|hit| matches.get(hit).copied());
             // line numbers right-aligned in a gutter of at least 3 digits
             let digits = total.to_string().len().max(3);
-            let top = r.y + if r.height >= 8 { 2 } else { 1 };
+            let top = r.y + paint::file_text_top(r.height);
             let gutter = format!("{} ", cx.t.structure("rail"));
-            let base_x = r.x + 1 + digits as u16 + 1 + width(&gutter) as u16;
-            let mut drawn = 0usize;
-            'lines: for (i, line) in content.lines().enumerate().skip(scroll) {
-                let lower = line.to_ascii_lowercase();
-                let found: Vec<usize> = query
-                    .as_ref()
-                    .map(|query| {
-                        lower
-                            .match_indices(query.as_str())
-                            .map(|(at, _)| at)
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                for (row, range) in paint::wrap_ranges(line, text_room).into_iter().enumerate() {
-                    if drawn >= page {
-                        break 'lines;
-                    }
-                    let y = top + drawn as u16;
-                    drawn += 1;
-                    // The number marks a line's first row; its other rows keep the rail.
-                    let number = if row == 0 {
-                        format!("{:>digits$} ", i + 1)
-                    } else {
-                        " ".repeat(digits + 1)
-                    };
-                    let nx = put(
-                        buf,
-                        r.x + 1,
-                        y,
-                        &number,
-                        cx.st(MUTED, CANVAS),
-                        r.width.saturating_sub(1),
-                    );
-                    let tx = put(
-                        buf,
-                        nx,
-                        y,
-                        &gutter,
-                        cx.st("border.default", CANVAS),
-                        r.right().saturating_sub(nx),
-                    );
-                    debug_assert_eq!(tx, base_x);
-                    put(
-                        buf,
-                        base_x,
-                        y,
-                        &line[range.clone()],
-                        cx.st(PRIMARY, CANVAS),
-                        text_room as u16,
-                    );
-                    if let Some(query) = &query {
-                        for (k, &at) in found.iter().enumerate() {
-                            // The part of this match on this row.
-                            let from = at.max(range.start);
-                            let to = (at + query.len()).min(range.end);
-                            if from >= to
-                                || !line.is_char_boundary(from)
-                                || !line.is_char_boundary(to)
-                            {
-                                continue;
-                            }
-                            let x = base_x + width(&line[range.start..from]) as u16;
-                            if x >= r.right() {
-                                continue;
-                            }
-                            let len = (width(&line[from..to]) as u16).min(r.right() - x);
-                            let mut style = Style::default().add_modifier(Modifier::UNDERLINED);
-                            // the current match (the first on its line) is reversed
-                            if current == Some(i) && k == 0 {
-                                style = style.add_modifier(Modifier::REVERSED);
-                            }
-                            buf.set_style(Rect::new(x, y, len, 1), style);
+            let base_x = cx.app.file_source_text_x(r);
+            let layout = crate::file_view::Layout::new(content, scroll, text_room, page);
+            for (row_index, row) in layout.rows.iter().enumerate() {
+                let y = top + row_index as u16;
+                let line_range = layout.line(row.line);
+                let line = &content[line_range.clone()];
+                // The number marks a line's first row; its other rows keep the rail.
+                let number = if row.first {
+                    format!("{:>digits$} ", row.line + 1)
+                } else {
+                    " ".repeat(digits + 1)
+                };
+                let nx = put(
+                    buf,
+                    r.x + 1,
+                    y,
+                    &number,
+                    cx.st(MUTED, CANVAS),
+                    r.width.saturating_sub(1),
+                );
+                let tx = put(
+                    buf,
+                    nx,
+                    y,
+                    &gutter,
+                    cx.st("border.default", CANVAS),
+                    r.right().saturating_sub(nx),
+                );
+                debug_assert_eq!(tx, base_x);
+                put(
+                    buf,
+                    base_x,
+                    y,
+                    &content[row.start..row.end],
+                    cx.st(PRIMARY, CANVAS),
+                    text_room as u16,
+                );
+                if let Some(query) = &query {
+                    let lower = line.to_ascii_lowercase();
+                    let found: Vec<usize> = lower
+                        .match_indices(query.as_str())
+                        .map(|(at, _)| at)
+                        .collect();
+                    for (k, &at) in found.iter().enumerate() {
+                        // The part of this match on this wrapped row.
+                        let from = (line_range.start + at).max(row.start);
+                        let to = (line_range.start + at + query.len()).min(row.end);
+                        if from >= to
+                            || !content.is_char_boundary(from)
+                            || !content.is_char_boundary(to)
+                        {
+                            continue;
                         }
+                        let x = base_x + width(&content[row.start..from]) as u16;
+                        if x >= r.right() {
+                            continue;
+                        }
+                        let len = (width(&content[from..to]) as u16).min(r.right() - x);
+                        let mut style = Style::default().add_modifier(Modifier::UNDERLINED);
+                        // the current match (the first on its line) is reversed
+                        if current == Some(row.line) && k == 0 {
+                            style = style.add_modifier(Modifier::REVERSED);
+                        }
+                        buf.set_style(Rect::new(x, y, len, 1), style);
                     }
                 }
+            }
+            if let Some(selection) = cx.app.ui.file_select {
+                selection.highlight(buf, content, &layout, base_x, top, cx.t);
+            }
+            // The read-only source's keys share the bottom row with Find.
+            if cx.app.ui.file_search.is_none() && r.height >= 3 {
+                let hint = format!("ctrl+a select all{}ctrl+c copy", cx.sep());
+                put(
+                    buf,
+                    r.x + 1,
+                    r.bottom() - 1,
+                    &hint,
+                    cx.st(MUTED, CANVAS),
+                    r.width.saturating_sub(1),
+                );
             }
             // `/ query  3 of 12   n next · N prev · esc end` on the bottom row.
             if let (Some(search), true) = (&cx.app.ui.file_search, r.height >= 3) {
@@ -3632,7 +3654,11 @@ fn draw_sessions(cx: &Cx, buf: &mut Buffer, r: Rect, focused: bool, hits: &mut H
 fn session_mark<'t>(cx: &Cx<'t>, id: &str) -> Option<(String, &'t str)> {
     let a = cx.app;
     match a.session_mark(id)? {
-        "running" => Some((cx.t.spinner(a.frame).to_owned(), PRIMARY)),
+        "running" => Some((
+            cx.t.spinner_kind(a.frame, crate::theme::SpinnerKind::Session)
+                .to_owned(),
+            PRIMARY,
+        )),
         name => {
             let (glyph, token) = cx.t.attention(name);
             Some((glyph.to_owned(), token))
@@ -10310,7 +10336,12 @@ fn draw_palette(cx: &Cx, buf: &mut Buffer, area: Rect, p: &Palette, hits: &mut H
             clear(buf, rr, style);
         }
         let mark = match &it.kind {
-            PaletteKind::Session(id) => Some(session_glyph(cx, id, RAISED)),
+            PaletteKind::Session(id) => Some(session_glyph(
+                cx,
+                id,
+                RAISED,
+                crate::theme::SpinnerKind::Default,
+            )),
             PaletteKind::Model { favorite, .. } => {
                 Some((if *favorite { "★" } else { " " }.into(), style))
             }
