@@ -496,8 +496,11 @@ fn draw_agents(
     // Each row is its line, up to two detail lines and a gap; start at the first row from which the selected one fits.
     let height = |agent: &crate::onboarding::AgentRow| {
         let detail = format!("{} \u{2014} {}", agent.role, agent.hint);
-        let effort =
-            !agent.is_root() && !agent_models(a.state.config.as_ref(), &agent.name).is_empty();
+        let effort = if agent.is_session() {
+            !a.effective_model(None).is_empty()
+        } else {
+            !agent.is_root() && !agent_models(a.state.config.as_ref(), &agent.name).is_empty()
+        };
         1 + usize::from(effort)
             + crate::text::wrap(&detail, w.saturating_sub(2) as usize)
                 .len()
@@ -522,12 +525,36 @@ fn draw_agents(
         }
         let selected = i == a.ui.onboarding.row;
         let style = row_style(cx, buf, x, y, w, selected);
-        let name = if agent.is_root() {
+        let name = if agent.is_session() {
+            "Session model"
+        } else if agent.is_root() {
             "Default agent"
         } else {
             agent.name.as_str()
         };
-        let (value, effort) = if agent.is_root() {
+        let (value, effort) = if agent.is_session() {
+            let model = a.effective_model(None);
+            let effort = (!model.is_empty()).then(|| {
+                let value =
+                    a.ui.draft
+                        .effort
+                        .as_deref()
+                        .filter(|e| !e.is_empty())
+                        .unwrap_or("(default)");
+                (
+                    a.manifest.ui_text("effort.row", &[("value", value)]),
+                    !a.model_efforts(&model).is_empty(),
+                )
+            });
+            (
+                if model.is_empty() {
+                    "Select a model".into()
+                } else {
+                    model
+                },
+                effort,
+            )
+        } else if agent.is_root() {
             (root_agent(a.state.config.as_ref(), &agent.options), None)
         } else {
             let models = agent_models(a.state.config.as_ref(), &agent.name);
@@ -557,7 +584,8 @@ fn draw_agents(
             style,
             lw,
         );
-        let unset = !agent.is_root() && value == "the session's model";
+        let unset =
+            !agent.is_root() && (value == "the session's model" || value == "Select a model");
         let mut vstyle = cx.st(
             if unset { MUTED } else { "status.success" },
             if selected {

@@ -53,6 +53,9 @@ impl AgentRow {
     pub fn is_root(&self) -> bool {
         self.kind == "root"
     }
+    pub fn is_session(&self) -> bool {
+        self.kind == "session"
+    }
 }
 
 /// Where the user is in the tour.
@@ -354,6 +357,28 @@ impl App {
         let Some(agent) = self.ui.onboarding_pick.take() else {
             return;
         };
+        if agent == "session" {
+            if let Some(model) = model {
+                let root = self
+                    .state
+                    .config
+                    .as_ref()
+                    .and_then(|c| c["values"]["defaults"]["agent"].as_str())
+                    .unwrap_or("build")
+                    .to_owned();
+                self.ui.draft.model = Some(model.clone());
+                self.state.last_model = model.clone();
+                self.api(crate::actions::ApiCall::RememberModel {
+                    agent: root,
+                    model: model.clone(),
+                    effort: None,
+                });
+                if !self.model_efforts(&model).is_empty() {
+                    self.open_palette(PaletteMode::Efforts);
+                }
+            }
+            return;
+        }
         let patch = agent_models_patch(self.state.config.as_ref(), &agent, model.as_deref());
         self.patch_config_value("agents.models", patch);
         if let Some(model) = model.filter(|m| !self.model_efforts(m).is_empty()) {
@@ -368,6 +393,14 @@ impl App {
             return;
         };
         if agent.is_root() || tour.current(&self.ui.onboarding).kind != "agents" {
+            return;
+        }
+        if agent.is_session() {
+            if self.effective_model(None).is_empty() {
+                self.toast(Level::Warning, "Pick a model first");
+            } else {
+                self.open_palette(PaletteMode::Efforts);
+            }
             return;
         }
         let models = agent_models(self.state.config.as_ref(), &agent.name);
