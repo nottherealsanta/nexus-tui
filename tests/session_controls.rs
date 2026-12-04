@@ -150,7 +150,9 @@ fn child_work_keeps_finished_parent_indicators_working() {
     app.frame = 0;
     let (first, rows) = draw(&mut app, 120, 36);
     assert!(joined(&rows).contains("Working ·"));
-    let spinner = app.theme.spinner_kind(0, nexus_tui::theme::SpinnerKind::Session);
+    let spinner = app
+        .theme
+        .spinner_kind(0, nexus_tui::theme::SpinnerKind::Session);
     assert!(
         joined(&rows).matches(spinner).count() >= 2,
         "sidebar and tab: {rows:?}"

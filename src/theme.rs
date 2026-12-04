@@ -400,11 +400,7 @@ impl Theme {
             Mode::Dark => "dark",
             Mode::Light => "light",
         };
-        self.data
-            .diagram
-            .get(mode)?
-            .get(name)
-            .map(String::as_str)
+        self.data.diagram.get(mode)?.get(name).map(String::as_str)
     }
 
     /// The colour of a token such as `text.primary`, or `None` when the tier has

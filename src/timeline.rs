@@ -2748,7 +2748,10 @@ impl Builder<'_> {
         };
         let mut toggle_row = None;
         let mut chip_rows = Vec::new();
-        let labelled = message.parts.iter().any(|p| p["type"] == "text" && p["collapsed"] == true && p["label"].is_string());
+        let labelled = message
+            .parts
+            .iter()
+            .any(|p| p["type"] == "text" && p["collapsed"] == true && p["label"].is_string());
         self.block(key, BlockKind::Turn, Some(n), true, |b| {
             let pad = || TLine {
                 spans: vec![Span::styled(" ", bg)],
@@ -2901,9 +2904,13 @@ impl Builder<'_> {
             if labelled && !folded {
                 let mut used = 0;
                 for (index, part) in message.parts.iter().enumerate() {
-                    if part["type"] != "text" { continue; }
+                    if part["type"] != "text" {
+                        continue;
+                    }
                     if part["collapsed"] == true {
-                        let Some(label) = part["label"].as_str() else { continue };
+                        let Some(label) = part["label"].as_str() else {
+                            continue;
+                        };
                         let marker = format!("[{label}]");
                         let visible = truncate(&marker, body_width, b.ell());
                         let w = width(&visible);
@@ -2911,24 +2918,46 @@ impl Builder<'_> {
                             rows.push(Vec::new());
                             used = 0;
                         }
-                        rows.last_mut().unwrap().push((visible, Some((index, Rc::new(PasteText {
-                            marker, text: part["text"].as_str().unwrap_or_default().to_owned(), label: Some(label.to_owned()),
-                        })))));
+                        rows.last_mut().unwrap().push((
+                            visible,
+                            Some((
+                                index,
+                                Rc::new(PasteText {
+                                    marker,
+                                    text: part["text"].as_str().unwrap_or_default().to_owned(),
+                                    label: Some(label.to_owned()),
+                                }),
+                            )),
+                        ));
                         used += w;
                     } else {
                         for c in part["text"].as_str().unwrap_or_default().chars() {
-                            if c == '\n' { rows.push(Vec::new()); used = 0; continue; }
+                            if c == '\n' {
+                                rows.push(Vec::new());
+                                used = 0;
+                                continue;
+                            }
                             let w = crate::text::cw(c);
-                            if used > 0 && used + w > body_width { rows.push(Vec::new()); used = 0; }
+                            if used > 0 && used + w > body_width {
+                                rows.push(Vec::new());
+                                used = 0;
+                            }
                             let row = rows.last_mut().unwrap();
-                            if let Some((text, None)) = row.last_mut() { text.push(c); }
-                            else { row.push((c.to_string(), None)); }
+                            if let Some((text, None)) = row.last_mut() {
+                                text.push(c);
+                            } else {
+                                row.push((c.to_string(), None));
+                            }
                             used += w;
                         }
                     }
                 }
             } else {
-                let plain = if folded { vec![truncate(&body, body_width, b.ell())] } else { b.wrap_text(&body, body_width) };
+                let plain = if folded {
+                    vec![truncate(&body, body_width, b.ell())]
+                } else {
+                    b.wrap_text(&body, body_width)
+                };
                 rows = plain.into_iter().map(|s| vec![(s, None)]).collect();
             }
             if big && !full && !folded {
@@ -2947,12 +2976,20 @@ impl Builder<'_> {
                     let start = column;
                     column += width(text);
                     if let Some((index, chip)) = chip {
-                        let selected = b.app.ui.timeline_sel_key.as_deref() == Some(format!("chip:{}:{index}", message.id).as_str());
-                        let style = if selected { b.st("interactive.focus", "surface.panel").add_modifier(Modifier::BOLD) } else { b.st(PRIMARY, "surface.panel") };
+                        let selected = b.app.ui.timeline_sel_key.as_deref()
+                            == Some(format!("chip:{}:{index}", message.id).as_str());
+                        let style = if selected {
+                            b.st("interactive.focus", "surface.panel")
+                                .add_modifier(Modifier::BOLD)
+                        } else {
+                            b.st(PRIMARY, "surface.panel")
+                        };
                         spans.push(Span::styled(text.clone(), style));
                         row_chips.push((start, column, Rc::clone(chip)));
                         chip_rows.push((*index, b.out.len(), Rc::clone(chip)));
-                    } else { spans.push(Span::styled(text.clone(), bg)); }
+                    } else {
+                        spans.push(Span::styled(text.clone(), bg));
+                    }
                 }
                 if i == 0 && meta_width + 3 < b.bw {
                     let padding = b.bw.saturating_sub(column + meta_width).max(1);
