@@ -1361,6 +1361,8 @@ fn an_approval_in_front_keeps_the_composer_for_a_deny_note() {
     assert!(!app.question_pending());
     let all = joined(&draw(&mut app, 120, 36).1);
     assert!(all.contains("Type a message"), "{all}");
+    let composer = app.hits.rect_of(&Target::Composer).unwrap();
+    click(&mut app, composer.x + 1, composer.y);
     typing(&mut app, "do not remove the build cache");
     assert_eq!(
         app.composer_ref().expanded_text(),
