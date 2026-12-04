@@ -965,6 +965,8 @@ pub struct Ui {
     pub diff_scroll: usize,
     /// Cursor among the right sidebar's changed-file rows.
     pub file_search: Option<FileSearch>,
+    /// A text selection in the read-only file source (none while editing or previewing).
+    pub file_select: Option<crate::file_view::FileSelection>,
     /// Files tree: expanded relative directories, ignored visibility, and
     /// whether to browse the project checkout instead of the session directory.
     pub files_expanded: std::collections::BTreeSet<String>,
@@ -1504,6 +1506,7 @@ impl App {
                 diff_open: None,
                 diff_scroll: 0,
                 file_search: None,
+                file_select: None,
                 files_expanded: std::collections::BTreeSet::new(),
                 files_hide_ignored: false,
                 files_blank_menu: None,
@@ -4653,6 +4656,7 @@ impl App {
         self.ui.file_scroll = 0;
         self.ui.file_source = false;
         self.ui.file_search = None;
+        self.ui.file_select = None;
         self.groups_note_open(crate::groups::Tab::file(path.clone()));
         self.request_files(path, true);
         self.ui.focus = Focus::Timeline;
@@ -4682,6 +4686,7 @@ impl App {
         self.ui.file_open = false;
         self.ui.file_edit = None;
         self.ui.file_scroll = 0;
+        self.ui.file_select = None;
         self.ui.diff_open = None;
         self.ui.cursor.insert(Tab::Files, 0);
         if self.ui.tab == Tab::Files {
@@ -11703,14 +11708,34 @@ impl App {
         }
     }
 
-    /// Number of lines in the open file (0 while it loads or fails).
-    pub fn file_line_count(&self) -> usize {
+    /// The open file's source, or "" while it loads or fails.
+    pub fn file_content(&self) -> &str {
         self.state
             .file
             .as_ref()
             .and_then(|(_, _, _, data)| data.as_ref().ok())
             .and_then(|data| data["content"].as_str())
-            .map_or(0, |content| content.lines().count())
+            .unwrap_or("")
+    }
+
+    /// Number of lines in the open file (0 while it loads or fails).
+    pub fn file_line_count(&self) -> usize {
+        self.file_content().lines().count()
+    }
+
+    /// The source is on screen without an editor buffer (not Markdown prose).
+    pub fn file_readonly(&self) -> bool {
+        self.ui.file_open && self.ui.file_edit.is_none() && !self.file_preview()
+    }
+
+    /// The x where the read-only source's text starts, after the number column
+    /// and the gutter.
+    pub(crate) fn file_source_text_x(&self, panel: ratatui::layout::Rect) -> u16 {
+        let digits = self.file_line_count().to_string().len().max(3);
+        let gutter = crate::text::width(&format!("{} ", self.theme.structure("rail")));
+        panel
+            .x
+            .saturating_add(1 + digits as u16 + 1 + gutter as u16)
     }
 
     /// The open file is Markdown, so it can be read as prose.
@@ -11828,6 +11853,7 @@ impl App {
         if self.ui.file_edit.is_some() {
             return;
         }
+        self.ui.file_select = None;
         let Some((_, _, path, data)) = self.open_file_ref() else {
             self.toast(Level::Warning, "The file is not loaded");
             return;
@@ -12061,6 +12087,7 @@ impl App {
                 // Search reads the source, so a preview steps aside.
                 self.ui.file_source = true;
                 self.ui.file_scroll = 0;
+                self.ui.file_select = None;
                 self.ui.file_search = Some(FileSearch {
                     typing: true,
                     ..FileSearch::default()
@@ -12127,6 +12154,7 @@ impl App {
         }
         self.ui.file_source = !self.ui.file_source;
         self.ui.file_scroll = 0;
+        self.ui.file_select = None;
         if !self.ui.file_source {
             self.ui.file_search = None;
         }
@@ -12141,6 +12169,7 @@ impl App {
             self.ui.file_source = true;
             self.ui.file_scroll = 0;
         }
+        self.ui.file_select = None;
         self.ui.file_search = Some(FileSearch {
             typing: true,
             ..FileSearch::default()
@@ -12383,6 +12412,38 @@ impl App {
             }
             return;
         }
+        // The read-only source view selects file text, not the shell's page.
+        // Ctrl+A and Ctrl+C are free here: no manifest command claims them and
+        // the global Ctrl+C only copies a composer selection or arms quit.
+        if self.file_readonly()
+            && self.ui.overlay.is_none()
+            && self.ui.dialog.is_none()
+            && self.ui.edit.is_none()
+        {
+            match name.as_str() {
+                "ctrl+a" => {
+                    let len = self.file_content().len();
+                    self.ui.file_select = Some(crate::file_view::FileSelection {
+                        anchor: 0,
+                        cursor: len,
+                        dragging: false,
+                    });
+                    return;
+                }
+                "ctrl+c" if self.ui.file_select.is_some() => {
+                    let text = self
+                        .ui
+                        .file_select
+                        .map(|selection| selection.text(self.file_content()).to_owned())
+                        .unwrap_or_default();
+                    if !text.is_empty() {
+                        self.copy_selection(text);
+                    }
+                    return;
+                }
+                _ => {}
+            }
+        }
         match name.as_str() {
             "ctrl+z"
                 if self.ui.focus == Focus::Composer
@@ -12469,6 +12530,16 @@ impl App {
             && self.ui.edit.is_none()
             && self.pending_key(&name)
         {
+            return;
+        }
+        if name == "esc"
+            && self.file_readonly()
+            && self.ui.file_select.is_some()
+            && self.ui.overlay.is_none()
+            && self.ui.dialog.is_none()
+            && self.ui.edit.is_none()
+        {
+            self.ui.file_select = None;
             return;
         }
         if name == "esc" && self.recorder_modal() {
@@ -17533,6 +17604,7 @@ impl App {
         self.ui.usage_hover = over_usage;
         if ev.kind == MouseEventKind::Down(MouseButton::Left) {
             self.timeline_selection = None;
+            self.ui.file_select = None;
         }
         if self.annotate_mouse(&ev, pixel) {
             return;
@@ -17575,6 +17647,9 @@ impl App {
             }
         }
         if self.file_edit_mouse(&ev) {
+            return;
+        }
+        if self.file_readonly_mouse(&ev) {
             return;
         }
         match ev.kind {
@@ -17904,6 +17979,88 @@ impl App {
             MouseEventKind::ScrollUp => self.wheel(ev.column, ev.row, -3),
             MouseEventKind::ScrollDown => self.wheel(ev.column, ev.row, 3),
             _ => {}
+        }
+    }
+
+    /// A click or drag in the read-only source selects file text only. Pressing
+    /// in the number column or gutter clears the old selection but starts none.
+    fn file_readonly_mouse(&mut self, ev: &MouseEvent) -> bool {
+        if !self.file_readonly()
+            || self.ui.diff_open.is_some()
+            || self.ui.overlay.is_some()
+            || self.ui.dialog.is_some()
+            || self.blocking().is_some()
+        {
+            return false;
+        }
+        let Some(panel) = self.regions.panel else {
+            return false;
+        };
+        let page = crate::paint::file_page(panel.height);
+        let room = crate::paint::file_text_room(panel.width, self.file_line_count());
+        let text_x = self.file_source_text_x(panel);
+        let top = panel
+            .y
+            .saturating_add(crate::paint::file_text_top(panel.height));
+        let layout =
+            crate::file_view::Layout::new(self.file_content(), self.ui.file_scroll, room, page);
+        let row_at = |row: u16| {
+            if layout.rows.is_empty() {
+                None
+            } else {
+                let last = top.saturating_add(layout.rows.len() as u16 - 1);
+                Some(usize::from(row.clamp(top, last).saturating_sub(top)))
+            }
+        };
+        match ev.kind {
+            MouseEventKind::Down(MouseButton::Left)
+                if contains(panel, ev.column, ev.row)
+                    && ev.row >= top
+                    && ev.row < top.saturating_add(layout.rows.len() as u16)
+                    && ev.column >= text_x =>
+            {
+                let Some(row) = row_at(ev.row) else {
+                    return false;
+                };
+                let at = layout.offset_at(self.file_content(), row, ev.column, text_x);
+                self.ui.file_select = Some(crate::file_view::FileSelection::new(at));
+                true
+            }
+            MouseEventKind::Drag(MouseButton::Left)
+                if self
+                    .ui
+                    .file_select
+                    .as_ref()
+                    .is_some_and(|selection| selection.dragging) =>
+            {
+                if let Some(row) = row_at(ev.row) {
+                    let x = ev.column.clamp(text_x, panel.right().saturating_sub(1));
+                    let at = layout.offset_at(self.file_content(), row, x, text_x);
+                    if let Some(selection) = self.ui.file_select.as_mut() {
+                        selection.cursor = at;
+                    }
+                }
+                true
+            }
+            MouseEventKind::Up(MouseButton::Left)
+                if self
+                    .ui
+                    .file_select
+                    .as_ref()
+                    .is_some_and(|selection| selection.dragging) =>
+            {
+                let clear = if let Some(selection) = self.ui.file_select.as_mut() {
+                    selection.dragging = false;
+                    !selection.dragged()
+                } else {
+                    false
+                };
+                if clear {
+                    self.ui.file_select = None;
+                }
+                true
+            }
+            _ => false,
         }
     }
 

@@ -5132,6 +5132,19 @@ fn a_focused_session_row_has_no_bar_and_worktree_labels_are_on_rows() {
 }
 
 #[test]
+fn running_session_sidebar_and_tab_use_the_four_row_spinner() {
+    let mut app = with_turn(opts(Mode::Dark, Tier::TrueColor), (120, 36));
+    app.theme.opts.reduced_motion = false;
+    busy(&mut app);
+    app.frame = 0;
+    let (_, rows) = draw(&mut app, 120, 36);
+    assert!(
+        rows.iter().filter(|row| row.contains('⣾')).count() >= 2,
+        "{rows:#?}"
+    );
+}
+
+#[test]
 fn the_mark_slot_follows_attention_precedence() {
     // waiting > running > error > unread.
     let mut app = with_turn(opts(Mode::Dark, Tier::TrueColor), (120, 36));
@@ -7368,4 +7381,217 @@ fn sidebar_sessions_are_flat_recent_and_label_every_worktree() {
         ["a1", "b1", "main", "detached", "a2", "old-a", "old-b"]
     );
     assert!(entries.iter().all(|e| e.tree.is_none()));
+}
+
+/// The read-only source view: no editor buffer, drawn as numbered source.
+fn read_only_file(app: &mut App, w: u16, h: u16) -> Vec<String> {
+    app.ui.file_edit = None;
+    app.ui.file_select = None;
+    draw(app, w, h).1
+}
+
+fn copied_text(app: &App) -> Option<&str> {
+    app.effects.iter().find_map(|effect| match effect {
+        Effect::Copy(text) => Some(text.as_str()),
+        _ => None,
+    })
+}
+
+#[test]
+fn read_only_file_view_select_all_and_copy_keeps_the_exact_source() {
+    let content = "first\n  two\t日本\nlast\n";
+    let mut app = open_file_view(content);
+    let rows = read_only_file(&mut app, 120, 36);
+    let all = joined(&rows);
+    assert!(
+        all.contains("ctrl+a select all") && all.contains("ctrl+c copy"),
+        "the view hints at its selection keys: {all}"
+    );
+    app.effects.clear();
+    press(&mut app, &["ctrl+a", "ctrl+c"]);
+    assert_eq!(
+        copied_text(&app),
+        Some(content),
+        "line numbers, the gutter, wrapping and padding stay out"
+    );
+    assert!(app.ui.file_select.is_some());
+    let (buf, rows) = draw(&mut app, 120, 36);
+    let y = rows.iter().position(|row| row.contains("first")).unwrap();
+    let x = col_of(&rows[y], "first") as u16;
+    assert_ne!(
+        buf[(x, y as u16)].bg,
+        buf[(app.regions.panel.unwrap().x + 1, y as u16)].bg,
+        "selected text has a visible background; the number gutter does not"
+    );
+    press(&mut app, &["esc"]);
+    assert!(
+        app.ui.file_select.is_none() && app.ui.file_open,
+        "Esc clears the selection without closing the file"
+    );
+}
+
+#[test]
+fn read_only_file_view_mouse_drag_copies_the_selected_source() {
+    use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+    let content = "alpha one\nbeta two\nlast line\n";
+    let mut app = open_file_view(content);
+    let rows = read_only_file(&mut app, 120, 36);
+    let alpha_y = rows
+        .iter()
+        .position(|row| row.contains("alpha one"))
+        .unwrap();
+    let beta_y = rows
+        .iter()
+        .position(|row| row.contains("beta two"))
+        .unwrap();
+    let start = col_of(&rows[alpha_y], "alpha") as u16;
+    let end = col_of(&rows[beta_y], "beta two") as u16 + nexus_tui::text::width("beta two") as u16;
+    let mouse = |app: &mut App, kind, column, row| {
+        app.handle_mouse(MouseEvent {
+            kind,
+            column,
+            row: row as u16,
+            modifiers: KeyModifiers::NONE,
+        });
+    };
+    mouse(
+        &mut app,
+        MouseEventKind::Down(MouseButton::Left),
+        start,
+        alpha_y,
+    );
+    mouse(
+        &mut app,
+        MouseEventKind::Drag(MouseButton::Left),
+        end,
+        beta_y,
+    );
+    mouse(&mut app, MouseEventKind::Up(MouseButton::Left), end, beta_y);
+    app.effects.clear();
+    press(&mut app, &["ctrl+c"]);
+    assert_eq!(copied_text(&app), Some("alpha one\nbeta two"));
+    assert!(app.ui.file_select.is_some());
+    // A click without a drag clears the selection.
+    mouse(
+        &mut app,
+        MouseEventKind::Down(MouseButton::Left),
+        start,
+        alpha_y,
+    );
+    mouse(
+        &mut app,
+        MouseEventKind::Up(MouseButton::Left),
+        start,
+        alpha_y,
+    );
+    assert!(app.ui.file_select.is_none());
+}
+
+#[test]
+fn read_only_file_view_selects_on_scrolled_rows() {
+    use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+    let content: String = (1..=80).map(|n| format!("line {n}\n")).collect();
+    let mut app = open_file_view(&content);
+    app.ui.file_edit = None;
+    app.ui.file_scroll = 40;
+    let rows = draw(&mut app, 120, 36).1;
+    let y = rows.iter().position(|row| row.contains("line 43")).unwrap();
+    let start = col_of(&rows[y], "line 43") as u16;
+    let end = start + nexus_tui::text::width("line 43") as u16;
+    let mouse = |app: &mut App, kind, column| {
+        app.handle_mouse(MouseEvent {
+            kind,
+            column,
+            row: y as u16,
+            modifiers: KeyModifiers::NONE,
+        });
+    };
+    mouse(&mut app, MouseEventKind::Down(MouseButton::Left), start);
+    mouse(&mut app, MouseEventKind::Drag(MouseButton::Left), end);
+    mouse(&mut app, MouseEventKind::Up(MouseButton::Left), end);
+    app.effects.clear();
+    press(&mut app, &["ctrl+c"]);
+    assert_eq!(
+        copied_text(&app),
+        Some("line 43"),
+        "selection follows the scrolled source, not screen row numbers"
+    );
+}
+
+#[test]
+fn normally_opened_editor_select_all_and_copy_keeps_the_exact_source() {
+    let content = "first\n  two\t日本\nlast\n";
+    let mut app = open_file_view(content);
+    assert!(
+        app.ui.file_edit.is_some(),
+        "files normally open in the editor"
+    );
+    app.effects.clear();
+    press(&mut app, &["ctrl+a"]);
+    assert_eq!(
+        app.ui.file_edit.as_ref().unwrap().buf.selection(),
+        Some(content.to_owned()),
+        "Ctrl+A reaches the editor's selection, not a shell shortcut"
+    );
+    let (buf, rows) = draw(&mut app, 120, 36);
+    let all = joined(&rows);
+    assert!(
+        all.contains("ctrl+a select all") && all.contains("ctrl+c copy"),
+        "the editor hints at its selection keys: {all}"
+    );
+    let y = rows.iter().position(|row| row.contains("first")).unwrap();
+    let x = col_of(&rows[y], "first") as u16;
+    assert_ne!(
+        buf[(x, y as u16)].bg,
+        buf[(app.regions.panel.unwrap().x + 1, y as u16)].bg,
+        "the editor shows a visible selection background"
+    );
+    press(&mut app, &["ctrl+c"]);
+    assert_eq!(copied_text(&app), Some(content));
+}
+
+#[test]
+fn normally_opened_editor_mouse_drag_copies_the_selected_source() {
+    use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+    let content = "alpha one\nbeta two\nlast line\n";
+    let mut app = open_file_view(content);
+    assert!(
+        app.ui.file_edit.is_some(),
+        "files normally open in the editor"
+    );
+    let rows = draw(&mut app, 120, 36).1;
+    let alpha_y = rows
+        .iter()
+        .position(|row| row.contains("alpha one"))
+        .unwrap();
+    let beta_y = rows
+        .iter()
+        .position(|row| row.contains("beta two"))
+        .unwrap();
+    let start = col_of(&rows[alpha_y], "alpha") as u16;
+    let end = col_of(&rows[beta_y], "beta two") as u16 + nexus_tui::text::width("beta two") as u16;
+    let mouse = |app: &mut App, kind, column, row| {
+        app.handle_mouse(MouseEvent {
+            kind,
+            column,
+            row: row as u16,
+            modifiers: KeyModifiers::NONE,
+        });
+    };
+    mouse(
+        &mut app,
+        MouseEventKind::Down(MouseButton::Left),
+        start,
+        alpha_y,
+    );
+    mouse(
+        &mut app,
+        MouseEventKind::Drag(MouseButton::Left),
+        end,
+        beta_y,
+    );
+    mouse(&mut app, MouseEventKind::Up(MouseButton::Left), end, beta_y);
+    app.effects.clear();
+    press(&mut app, &["ctrl+c"]);
+    assert_eq!(copied_text(&app), Some("alpha one\nbeta two"));
 }

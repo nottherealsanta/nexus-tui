@@ -7,6 +7,26 @@ use ratatui::{
 };
 use unicode_width::UnicodeWidthStr;
 
+/// The style a selected cell takes: the theme's highlight ink mixed over the
+/// cell's own background, reversed in mono.
+pub fn highlight_style(
+    cell: &ratatui::buffer::Cell,
+    theme: &crate::theme::Theme,
+) -> ratatui::style::Style {
+    match (theme.color("text.highlight"), cell.bg) {
+        (Some(Color::Rgb(r, g, b)), Color::Rgb(br, bg, bb)) => {
+            let alpha = crate::theme::text_selection_opacity().clamp(0.0, 1.0);
+            let mix = |base: u8, ink: u8| {
+                (f32::from(base) * (1.0 - alpha) + f32::from(ink) * alpha).round() as u8
+            };
+            cell.style()
+                .bg(Color::Rgb(mix(br, r), mix(bg, g), mix(bb, b)))
+        }
+        _ if theme.mono() => cell.style().add_modifier(Modifier::REVERSED),
+        _ => cell.style().patch(theme.bg("interactive.selection")),
+    }
+}
+
 pub struct TimelineSelection {
     pub area: Rect,
     start: (u16, usize),
@@ -102,20 +122,7 @@ impl TimelineSelection {
         for y in self.area.y..self.area.bottom() {
             if let Some((left, right)) = self.row_bounds(top + usize::from(y - self.area.y)) {
                 for x in left..=right {
-                    let cell = &buf[(x, y)];
-                    let style = match (theme.color("text.highlight"), cell.bg) {
-                        (Some(Color::Rgb(r, g, b)), Color::Rgb(br, bg, bb)) => {
-                            let alpha = crate::theme::text_selection_opacity().clamp(0.0, 1.0);
-                            let mix = |base: u8, ink: u8| {
-                                (f32::from(base) * (1.0 - alpha) + f32::from(ink) * alpha).round()
-                                    as u8
-                            };
-                            cell.style()
-                                .bg(Color::Rgb(mix(br, r), mix(bg, g), mix(bb, b)))
-                        }
-                        _ if theme.mono() => cell.style().add_modifier(Modifier::REVERSED),
-                        _ => cell.style().patch(theme.bg("interactive.selection")),
-                    };
+                    let style = highlight_style(&buf[(x, y)], theme);
                     buf[(x, y)].set_style(style);
                 }
             }

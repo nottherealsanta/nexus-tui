@@ -119,7 +119,7 @@ fn tab_glyph(cx: &Cx, tab: &groups::Tab, bg: &str) -> (String, Style) {
     let ascii = cx.t.opts.ascii;
     match tab.kind {
         Kind::Session if tab.id.is_empty() => ("+".to_owned(), cx.st(MUTED, bg)),
-        Kind::Session => session_glyph(cx, &tab.id, bg),
+        Kind::Session => session_glyph(cx, &tab.id, bg, crate::theme::SpinnerKind::Session),
         Kind::File => (
             if ascii { "-" } else { "\u{b7}" }.to_owned(),
             cx.st(MUTED, bg),

@@ -446,6 +446,16 @@ pub fn file_page(height: u16) -> usize {
     })
 }
 
+/// The first text row of a file view: below the title and, when there is
+/// room, a blank row.
+pub fn file_text_top(height: u16) -> u16 {
+    if height >= 8 {
+        2
+    } else {
+        1
+    }
+}
+
 /// The Nexus splash logo (DESIGN_PLAN.md D18): an `N` of `_/` strokes, five
 /// rows. Shared by the launch splash (`text.primary`), the connecting screen
 /// and the empty workspace (accent, bold in mono). ASCII mode needs no fallback.
