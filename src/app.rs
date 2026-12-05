@@ -12685,10 +12685,8 @@ impl App {
         }
         if self.blocking().is_some() {
             // Esc is consumed by the dialog rule and does nothing; ctrl+q quits.
-            if name == "ctrl+q" {
-                if !self.recorder_request_quit() {
-                    self.effects.push(Effect::Quit);
-                }
+            if name == "ctrl+q" && !self.recorder_request_quit() {
+                self.effects.push(Effect::Quit);
             }
             return;
         }

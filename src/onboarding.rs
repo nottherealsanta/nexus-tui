@@ -534,12 +534,14 @@ mod tests {
     #[test]
     fn only_the_agents_step_offers_the_effort_key() {
         let (_, t) = tour();
-        let mut state = Onboarding::default();
-        state.step = t
-            .step
-            .iter()
-            .position(|s| s.kind == "provider")
-            .expect("a provider step");
+        let mut state = Onboarding {
+            step: t
+                .step
+                .iter()
+                .position(|s| s.kind == "provider")
+                .expect("a provider step"),
+            ..Default::default()
+        };
         assert_eq!(t.hints(&state), t.hints_rows);
         assert!(!t.hints(&state).contains("e effort"));
         state.step = t

@@ -1047,7 +1047,7 @@ async fn recorder_task(
                     }
                     RecorderAction::List => {
                         let update = match crate::actions::api_for(&home) {
-                            Some(api) => match api.http.get("/api/recordings", &[("limit".into(), "50".into())]).await {
+                            Some(api) => match api.http.get("/api/recordings", &[("limit", "50".into())]).await {
                                 Ok(value) => RecorderUpdate::List(Ok(value["recordings"].as_array().cloned().unwrap_or_default())),
                                 Err(error) => RecorderUpdate::List(Err(error.to_string())),
                             },
@@ -1161,10 +1161,7 @@ async fn read_transcript_pages(api: &CoreApi, id: &str) -> Result<Value, String>
             .http
             .get(
                 &format!("/api/recordings/{id}/transcript"),
-                &[
-                    ("after".into(), after.to_string()),
-                    ("limit".into(), "200".into()),
-                ],
+                &[("after", after.to_string()), ("limit", "200".into())],
             )
             .await
             .map_err(|error| error.to_string())?;

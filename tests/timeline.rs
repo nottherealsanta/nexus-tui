@@ -586,11 +586,14 @@ fn user_band_is_full_width_with_a_rail_and_padding() {
                 .collect()
         };
         // Every row is a band row: full-width background and the rail at the edge.
-        for i in block.start..block.end {
-            assert!(
-                timeline.lines[i].bg.is_some() && timeline.lines[i].rail.is_some(),
-                "{tier:?} row {i}"
-            );
+        for (i, line) in timeline
+            .lines
+            .iter()
+            .enumerate()
+            .take(block.end)
+            .skip(block.start)
+        {
+            assert!(line.bg.is_some() && line.rail.is_some(), "{tier:?} row {i}");
         }
         assert!(text(block.start).trim().is_empty(), "top padding");
         assert!(text(block.end - 1).trim().is_empty(), "bottom padding");

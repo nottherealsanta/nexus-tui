@@ -1741,10 +1741,7 @@ impl CaptureSource for MicrophoneCapture {
         self.retire_thread();
         // Acquire before spawning so a competing dictation/Manager capture
         // fails without ever touching the device.
-        let guard = match acquire_mic(MicOwner::Recorder) {
-            Ok(guard) => guard,
-            Err(message) => return Err(message),
-        };
+        let guard = acquire_mic(MicOwner::Recorder)?;
         self.level.store(0f32.to_bits(), Ordering::Relaxed);
         // A fresh channel per session means a late Finished/Failed from the
         // previous thread can never be mistaken for this session's signal.
@@ -1936,6 +1933,7 @@ impl Drop for MicrophoneCapture {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn capture_thread(
     control: std_mpsc::Receiver<()>,
     events: std_mpsc::SyncSender<CaptureEvent>,
@@ -2118,10 +2116,10 @@ fn sha256_hex(data: &[u8]) -> String {
     }
     message.extend_from_slice(&bit_len.to_be_bytes());
 
-    for block in message.chunks_exact(64) {
+    for block in message.as_chunks::<64>().0 {
         let mut w = [0u32; 64];
-        for (index, word) in block.chunks_exact(4).enumerate() {
-            w[index] = u32::from_be_bytes([word[0], word[1], word[2], word[3]]);
+        for (index, word) in block.as_chunks::<4>().0.iter().enumerate() {
+            w[index] = u32::from_be_bytes(*word);
         }
         for index in 16..64 {
             let s0 = w[index - 15].rotate_right(7)

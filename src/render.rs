@@ -7977,7 +7977,7 @@ fn draw_inline_list(cx: &Cx, buf: &mut Buffer, g: &Regions, hits: &mut HitMap) {
     // Header and footer always; the detail lines go first when the room is short.
     let detail_rows = (detail.len() as u16).min(room.saturating_sub(3));
     let list_room = room.saturating_sub(2 + detail_rows);
-    let shown = (total.max(1).min(COMPLETION_ROWS) as u16).min(list_room);
+    let shown = (total.clamp(1, COMPLETION_ROWS) as u16).min(list_room);
     if shown == 0 {
         return;
     }
@@ -10998,6 +10998,7 @@ fn draw_recorder(cx: &Cx, buf: &mut Buffer, area: Rect, hits: &mut HitMap) {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn status_line(
     cx: &Cx,
     buf: &mut Buffer,
