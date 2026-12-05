@@ -1080,7 +1080,7 @@ impl<A: RecorderApi> RecorderDriver<A> {
             ..RecoveryReport::default()
         };
         for summary in summaries.into_iter().take(MAX_RECOVERY_SESSIONS) {
-            if summary.app == Some(SpoolApp::Nsh) {
+            if summary.app.is_some_and(|app| app != SpoolApp::Tui) {
                 continue;
             }
             if summary.error.is_some() {
