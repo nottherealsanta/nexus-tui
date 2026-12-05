@@ -1,4 +1,4 @@
-//! The Manager in the TUI (docs/manager-design.md section 10): state and behaviour.
+//! The Manager in the TUI (docs/manager.md section 10): state and behaviour.
 //!
 //! The Manager is a voice agent above all sessions. Here it is two layers
 //! painted over the app and nothing more: a braille indicator in the header and
