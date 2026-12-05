@@ -3543,7 +3543,7 @@ fn fixture(name: &str) -> serde_json::Value {
 
 #[test]
 fn a_fork_childs_real_core_json_decodes_and_fills_the_timeline() {
-    // Captured from a scratch Core running `mock/fork_subagent` (reports/10-fork/visual_core.py): `null`
+    // Captured from a scratch Core running `mock/fork_subagent`: `null`
     // `origin` / `raw` inside parts, a `fork` block, notices and a turn page.
     let page = fixture("fork_child_messages.json");
     let messages: Vec<nexus_tui::api::Message> =
