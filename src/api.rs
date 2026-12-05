@@ -1847,6 +1847,7 @@ impl CoreApi {
     }
 
     /// Binary chunk upload. The four recorder headers are mandatory at Core.
+    #[allow(clippy::too_many_arguments)]
     pub async fn recorder_put_chunk(
         &self,
         recording_id: &str,
@@ -1969,6 +1970,7 @@ impl CoreApi {
     }
 
     /// Recovery-only chunk upload; Core bounds it by the sealed final offset.
+    #[allow(clippy::too_many_arguments)]
     pub async fn recorder_recover_chunk(
         &self,
         recording_id: &str,

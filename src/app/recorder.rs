@@ -1027,16 +1027,15 @@ impl App {
                 let Some(core) = core_from_value(id, data) else {
                     return;
                 };
-                if core.active {
-                    if self
+                if core.active
+                    && self
                         .ui
                         .recorder
                         .owner
                         .as_ref()
                         .is_some_and(|owner| !owner.active())
-                    {
-                        self.ui.recorder.owner = None;
-                    }
+                {
+                    self.ui.recorder.owner = None;
                 }
                 let previous = self
                     .ui

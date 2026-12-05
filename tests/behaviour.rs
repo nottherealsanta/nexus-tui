@@ -1934,6 +1934,7 @@ fn non_editing_key_and_enter_variants_stop_dictation_and_keep_draft() {
     }
 
     // 3. Before any preview arrives: End stops so the final transcript arrives, without sending.
+    #[allow(clippy::single_element_loop)]
     for key in ["end"] {
         let mut c = app();
         c.composer().set_text(key_stop["draft"].as_str().unwrap());
@@ -4288,6 +4289,7 @@ fn workers_settings_show_core_s_unavailable_reason_and_change_nothing() {
     a.ui.settings_nav_focus = false;
     let rows = a.settings_rows();
     let items = a.settings_items();
+    #[allow(clippy::single_element_loop)]
     for id in ["workers.antigravity"] {
         let at = rows
             .iter()

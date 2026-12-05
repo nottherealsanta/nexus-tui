@@ -78,6 +78,7 @@ pub trait RecorderApi: Send + Sync {
         title: Option<&'a str>,
     ) -> BoxFuture<'a, ApiResult<RecordingSnapshot>>;
 
+    #[allow(clippy::too_many_arguments)]
     fn put_chunk<'a>(
         &'a self,
         recording_id: &'a str,
@@ -122,6 +123,7 @@ pub trait RecorderApi: Send + Sync {
         final_sample_count: u64,
     ) -> BoxFuture<'a, ApiResult<()>>;
 
+    #[allow(clippy::too_many_arguments)]
     fn recover_chunk<'a>(
         &'a self,
         recording_id: &'a str,
@@ -726,7 +728,7 @@ impl<A: RecorderApi> RecorderDriver<A> {
             return;
         };
 
-        if matches!(recording.lease, None) || recording.capture_state != "recording" {
+        if recording.lease.is_none() || recording.capture_state != "recording" {
             // A replay can resolve to an interrupted/sealed recording without a
             // lease. Never open the microphone; finish recovery and leave the
             // controller idle.
@@ -863,6 +865,7 @@ impl<A: RecorderApi> RecorderDriver<A> {
         None
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn execute_put(
         &mut self,
         now: Duration,
@@ -1702,6 +1705,7 @@ mod tests {
             self.0.lock().unwrap().rebind_calls.clone()
         }
 
+        #[allow(clippy::type_complexity)]
         fn recovery_calls(&self) -> (Vec<(String, u64)>, Vec<(u64, u64)>) {
             let state = self.0.lock().unwrap();
             (

@@ -2900,7 +2900,8 @@ impl Builder<'_> {
             }
             let meta_width = width(&metadata);
             let body_width = available.saturating_sub(meta_width + 2).max(1);
-            let mut rows: Vec<Vec<(String, Option<(usize, Rc<PasteText>)>)>> = vec![Vec::new()];
+            type PasteRowItem = (String, Option<(usize, Rc<PasteText>)>);
+            let mut rows: Vec<Vec<PasteRowItem>> = vec![Vec::new()];
             if labelled && !folded {
                 let mut used = 0;
                 for (index, part) in message.parts.iter().enumerate() {
