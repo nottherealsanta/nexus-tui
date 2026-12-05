@@ -10,6 +10,10 @@ use serde_json::Value;
 pub const GAP_NOTICE: &str = "Terminal history was discarded; screen may be incomplete.";
 const SCROLLBACK: usize = 10_000;
 
+fn nz(n: u16) -> std::num::NonZeroU16 {
+    std::num::NonZeroU16::new(n.max(1)).expect("non-zero")
+}
+
 pub struct TerminalScreen {
     parser: vt100::Parser,
     pub seq: Option<u64>,
@@ -19,7 +23,7 @@ pub struct TerminalScreen {
 impl TerminalScreen {
     pub fn new(rows: u16, cols: u16) -> Self {
         Self {
-            parser: vt100::Parser::new(rows.max(1), cols.max(1), SCROLLBACK),
+            parser: vt100::Parser::new(nz(rows), nz(cols), SCROLLBACK),
             seq: None,
             gap: false,
         }
@@ -50,7 +54,7 @@ impl TerminalScreen {
                 .and_then(|n| u16::try_from(n).ok())
                 .filter(|n| *n > 0)
                 .ok_or("invalid gap cols")?;
-            self.parser = vt100::Parser::new(rows, cols, SCROLLBACK);
+            self.parser = vt100::Parser::new(nz(rows), nz(cols), SCROLLBACK);
             self.gap = true;
         } else {
             if self.seq.is_some_and(|last| seq <= last) {
@@ -82,7 +86,7 @@ impl TerminalScreen {
                     .and_then(|n| u16::try_from(n).ok())
                     .filter(|n| *n > 0)
                     .ok_or("invalid resize cols")?;
-                self.parser.set_size(rows, cols);
+                self.parser.set_size(nz(rows), nz(cols));
             }
         }
         self.seq = Some(seq);
@@ -98,7 +102,7 @@ impl TerminalScreen {
     }
 
     pub fn scroll(&mut self, rows: usize) {
-        self.parser.set_scrollback(rows);
+        self.parser.screen_mut().set_scrollback(rows);
     }
     pub fn scrollback(&self) -> usize {
         self.parser.screen().scrollback()
@@ -110,8 +114,8 @@ impl TerminalScreen {
     pub fn render(&self, area: Rect, buf: &mut Buffer) -> Option<(u16, u16)> {
         let screen = self.parser.screen();
         let (rows, cols) = screen.size();
-        for y in 0..rows.min(area.height) {
-            for x in 0..cols.min(area.width) {
+        for y in 0..rows.get().min(area.height) {
+            for x in 0..cols.get().min(area.width) {
                 if let Some(cell) = screen.cell(y, x) {
                     if cell.is_wide_continuation() {
                         continue;
@@ -135,7 +139,7 @@ impl TerminalScreen {
                     let symbol = if contents.is_empty() {
                         " "
                     } else {
-                        contents.as_str()
+                        contents
                     };
                     buf[(area.x + x, area.y + y)]
                         .set_symbol(symbol)
@@ -210,6 +214,24 @@ mod tests {
         screen.apply(&json!({"version":1,"seq":4,"type":"output","data":STANDARD.encode(b"\x1b[?1049h\x1b[?2004h")})).unwrap();
         assert!(screen.screen().alternate_screen());
         assert_eq!(screen.paste("x"), b"\x1b[200~x\x1b[201~");
+    }
+
+    #[test]
+    fn scrolling_past_the_screen_height_clamps_without_panicking() {
+        let mut screen = TerminalScreen::new(4, 20);
+        let mut out = Vec::new();
+        for n in 0..40 {
+            out.extend_from_slice(format!("line {n}\r\n").as_bytes());
+        }
+        screen
+            .apply(&json!({"version":1,"seq":1,"type":"output","data":STANDARD.encode(out)}))
+            .unwrap();
+        // 0.15.2 panicked once the offset was larger than the screen; 0.18 clamps to the scrollback.
+        screen.scroll(1_000);
+        assert!(screen.scrollback() > 4, "scrolled back past the screen: {}", screen.scrollback());
+        let mut buf = Buffer::empty(Rect::new(0, 0, 20, 4));
+        screen.render(buf.area, &mut buf);
+        assert!(screen.screen().contents().contains("line 3"));
     }
 
     #[test]
