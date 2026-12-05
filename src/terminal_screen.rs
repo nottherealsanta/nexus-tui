@@ -136,11 +136,7 @@ impl TerminalScreen {
                         style = style.add_modifier(Modifier::REVERSED);
                     }
                     let contents = cell.contents();
-                    let symbol = if contents.is_empty() {
-                        " "
-                    } else {
-                        contents
-                    };
+                    let symbol = if contents.is_empty() { " " } else { contents };
                     buf[(area.x + x, area.y + y)]
                         .set_symbol(symbol)
                         .set_style(style);
@@ -228,7 +224,11 @@ mod tests {
             .unwrap();
         // 0.15.2 panicked once the offset was larger than the screen; 0.18 clamps to the scrollback.
         screen.scroll(1_000);
-        assert!(screen.scrollback() > 4, "scrolled back past the screen: {}", screen.scrollback());
+        assert!(
+            screen.scrollback() > 4,
+            "scrolled back past the screen: {}",
+            screen.scrollback()
+        );
         let mut buf = Buffer::empty(Rect::new(0, 0, 20, 4));
         screen.render(buf.area, &mut buf);
         assert!(screen.screen().contents().contains("line 3"));
