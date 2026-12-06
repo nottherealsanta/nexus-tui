@@ -6996,18 +6996,17 @@ fn project_rail_labels_activity_and_session_restoration() {
             .to_owned()
     };
     assert_eq!(label(first.y + 1), "N");
-    assert_eq!(label(second.y + 1), "NT");
-    // The two-letter label "NT" is centred, so the middle cell holds its second letter.
+    assert_eq!(label(second.y + 1), "N");
+    // Both letters collide, so each gets its own palette colour in rail order.
+    let letter_x = |tile: ratatui::layout::Rect| tile.x + tile.width.saturating_sub(1) / 2;
     assert_eq!(
-        buf[(second.x + second.width / 2, second.y + 1)].symbol(),
-        "T"
+        buf[(letter_x(first), first.y + 1)].fg,
+        app.theme.color("agent.blue").unwrap()
     );
-    let x = (second.x..second.right())
-        .find(|x| buf[(*x, second.y + 1)].symbol() == "N")
-        .unwrap();
+    let x = letter_x(second);
     assert_eq!(
         buf[(x, second.y + 1)].fg,
-        app.theme.color("text.muted").unwrap()
+        app.theme.color("agent.teal").unwrap()
     );
 
     click(&mut app, second.x + 2, second.y + 1);
@@ -7031,6 +7030,8 @@ fn project_rail_labels_activity_and_session_restoration() {
     assert_eq!(app.viewed_id(), None);
     assert_eq!(app.composer_ref().text(), "Nexus draft");
 
+    // A unique letter keeps the normal activity text colour rather than a collision colour.
+    app.state.model.projects.get_mut("second").unwrap().name = "Site".into();
     let mut session = app.state.model.sessions[SESSION].clone();
     session.id = "recent".into();
     session.project_id = "second".into();

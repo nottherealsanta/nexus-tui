@@ -1974,31 +1974,48 @@ pub(crate) fn rail_layout(a: &App, r: Rect) -> Vec<(RailItem, Rect)> {
     out
 }
 
-pub(crate) fn rail_labels(names: impl IntoIterator<Item = String>) -> Vec<String> {
-    let mut used = std::collections::HashSet::new();
-    names
+/// The rail's collision colours, in assignment order: agent blue, teal, rose, gold, violet and green.
+pub(crate) const RAIL_COLLISION_TOKENS: [&str; 6] = [
+    "agent.blue",
+    "agent.teal",
+    "agent.rose",
+    "agent.gold",
+    "agent.violet",
+    "agent.green",
+];
+
+/// One uppercase letter per project: the first alphanumeric character of its display name.
+/// Punctuation and emoji are skipped; a name with no letter or digit shows `?`.
+pub(crate) fn rail_letter(name: &str) -> String {
+    name.chars()
+        .find(|c| c.is_alphanumeric())
+        .and_then(|c| c.to_uppercase().next())
+        .unwrap_or('?')
+        .to_string()
+}
+
+/// Rail letters in display order, each with a collision colour slot. A letter shared by two or
+/// more projects gets a distinct palette slot in that group's rail order, cycling if needed; a
+/// unique letter gets `None` and keeps the normal text colour.
+pub(crate) fn rail_marks(names: impl IntoIterator<Item = String>) -> Vec<(String, Option<usize>)> {
+    let letters: Vec<String> = names.into_iter().map(|name| rail_letter(&name)).collect();
+    let mut totals: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    for letter in &letters {
+        *totals.entry(letter.clone()).or_default() += 1;
+    }
+    let mut seen: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    letters
         .into_iter()
-        .map(|name| {
-            let chars: Vec<_> = name.trim().to_uppercase().chars().collect();
-            let first = chars.first().copied().unwrap_or('·').to_string();
-            let mut label = first.clone();
-            if used.contains(&label) {
-                label = chars
-                    .iter()
-                    .skip(1)
-                    .filter(|c| c.is_alphabetic() && !"AEIOU".contains(**c))
-                    .map(|c| format!("{first}{c}"))
-                    .find(|candidate| !used.contains(candidate))
-                    .unwrap_or_else(|| {
-                        let mut n = 2;
-                        while used.contains(&format!("{first}{n}")) {
-                            n += 1;
-                        }
-                        format!("{first}{n}")
-                    });
-            }
-            used.insert(label.clone());
-            label
+        .map(|letter| {
+            let slot = if totals.get(&letter).copied().unwrap_or(0) > 1 {
+                let next = seen.entry(letter.clone()).or_insert(0);
+                let slot = *next % RAIL_COLLISION_TOKENS.len();
+                *next += 1;
+                Some(slot)
+            } else {
+                None
+            };
+            (letter, slot)
         })
         .collect()
 }
@@ -2054,7 +2071,7 @@ fn draw_rail(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
     clear(buf, r, cx.st(SECONDARY, SIDEBAR));
     hits.add(r, Target::Swallow);
     let entries = a.rail_project_ids();
-    let labels = a.rail_label_map();
+    let marks = a.rail_marks();
     let inner = r.width;
     let centre = r.x + inner.saturating_sub(1) / 2;
     for (item, band) in rail_layout(a, r) {
@@ -2118,8 +2135,16 @@ fn draw_rail(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
                 if lifted {
                     clear(buf, tile, cx.st(PRIMARY, bg));
                 }
+                let label_color = marks
+                    .get(&p.id)
+                    .cloned()
+                    .unwrap_or_else(|| ("?".to_owned(), None));
+                let (label, colour) = label_color;
+                let token = colour
+                    .map(|slot| RAIL_COLLISION_TOKENS[slot])
+                    .unwrap_or(if selected { PRIMARY } else { token });
                 let mut style = cx.st(token, bg);
-                if token == MUTED || passive || is_source {
+                if colour.is_none() && !selected && (token == MUTED || passive || is_source) {
                     style = style.add_modifier(Modifier::DIM);
                 }
                 if is_target {
@@ -2128,9 +2153,8 @@ fn draw_rail(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
                         .add_modifier(Modifier::BOLD);
                 }
                 if selected {
-                    style = cx.st(PRIMARY, bg).add_modifier(Modifier::BOLD);
+                    style = cx.st(token, bg).add_modifier(Modifier::BOLD);
                 }
-                let label = labels.get(&p.id).cloned().unwrap_or_default();
                 let label = &label;
                 let label_width = width(label) as u16;
                 let label_x = tile.x + tile.width.saturating_sub(label_width) / 2;
@@ -12983,6 +13007,57 @@ mod tests {
     use crate::state::{AppState, ConnectionState};
     use crate::sync::SyncMsg;
     use crate::theme::{Mode, Options, Theme, Tier};
+
+    #[test]
+    fn rail_letters_take_the_first_alphanumeric_grapheme() {
+        assert_eq!(rail_letter("nexus"), "N");
+        assert_eq!(rail_letter("  notes"), "N");
+        assert_eq!(rail_letter("42 things"), "4");
+        assert_eq!(rail_letter("🚀 lab"), "L");
+        assert_eq!(rail_letter("éclair"), "É");
+        assert_eq!(rail_letter("日本語"), "日");
+        assert_eq!(rail_letter("🚀"), "?");
+        assert_eq!(rail_letter(""), "?");
+    }
+
+    #[test]
+    fn rail_marks_colour_only_collisions_in_rail_order() {
+        let unique = rail_marks(["nexus".to_owned(), "site".to_owned()]);
+        assert_eq!(unique, vec![("N".to_owned(), None), ("S".to_owned(), None)]);
+
+        let three = rail_marks([
+            "nexus".to_owned(),
+            "notes".to_owned(),
+            "nova".to_owned(),
+            "site".to_owned(),
+        ]);
+        assert_eq!(three[0], ("N".to_owned(), Some(0)));
+        assert_eq!(three[1], ("N".to_owned(), Some(1)));
+        assert_eq!(three[2], ("N".to_owned(), Some(2)));
+        assert_eq!(three[3], ("S".to_owned(), None));
+
+        // An unrelated project does not move an existing collision group's colours.
+        let added = rail_marks([
+            "nexus".to_owned(),
+            "notes".to_owned(),
+            "nova".to_owned(),
+            "alpha".to_owned(),
+            "site".to_owned(),
+        ]);
+        assert_eq!(&added[..3], &three[..3]);
+        assert_eq!(added[3], ("A".to_owned(), None));
+    }
+
+    #[test]
+    fn rail_collision_colours_cycle_past_the_palette() {
+        let names: Vec<String> = (0..RAIL_COLLISION_TOKENS.len() + 1)
+            .map(|i| format!("node{i}"))
+            .collect();
+        let marks = rail_marks(names);
+        for (i, (_, slot)) in marks.iter().enumerate() {
+            assert_eq!(*slot, Some(i % RAIL_COLLISION_TOKENS.len()));
+        }
+    }
 
     #[test]
     fn a_git_error_names_a_missing_repository() {
