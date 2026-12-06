@@ -1119,6 +1119,9 @@ pub struct Ui {
     pub overlay: Option<Overlay>,
     pub btw: Option<crate::btw::Btw>,
     pub dialog: Option<Dialog>,
+    /// Token of the in-flight confirmed API call, paired with its `ApiCall` so late answers
+    /// cannot affect a newer dialog.
+    pub dialog_inflight: Option<(u64, ApiCall)>,
     pub dictation: crate::dictation::DictationUi,
     /// The Manager's indicator, caption and card (`manager.rs`).
     pub manager: crate::manager::ManagerUi,
@@ -1378,6 +1381,8 @@ impl App {
         self.terminal_panel.control_busy = false;
         self.terminal_panel.size = None;
         self.terminal_panel.selection = None;
+        self.terminal_panel.notice = None;
+        self.terminal_panel.error = None;
         self.terminal_panel.screen = crate::terminal_screen::TerminalScreen::new(rows, cols);
         self.terminal_panel.selected = Some(id.clone());
         self.terminal_panel.attachment = None;
@@ -1432,10 +1437,12 @@ impl App {
             return;
         };
         let width = r.width.min(500);
-        let height = crate::terminal_panel::screen_area(
+        let has_banner = self.terminal_panel.notice.is_some() || self.terminal_panel.error.is_some();
+        let height = crate::terminal_panel::screen_area_with_banners(
             r,
             !self.terminal_controlled && self.terminal_panel.selected.is_some(),
             self.terminal_panel.screen.gap,
+            has_banner,
         )
         .height
         .min(200);
@@ -1471,6 +1478,7 @@ impl App {
                 if generation == self.terminal_panel.generation =>
             {
                 if let Err(error) = self.terminal_panel.screen.apply(&frame) {
+                    self.terminal_panel.error = Some(format!("Terminal stream: {error}"));
                     self.toast(Level::Error, format!("Terminal stream: {error}"));
                     self.effects
                         .push(Effect::TerminalStop(self.terminal_panel.generation));
@@ -1512,6 +1520,9 @@ impl App {
                     self.terminal_panel.reconnect_at =
                         Some(Instant::now() + std::time::Duration::from_millis(500));
                 }
+                self.terminal_panel.error = Some(format!(
+                    "Terminal disconnected: {error}. Take control again to type."
+                ));
                 self.toast(
                     Level::Error,
                     format!("Terminal disconnected: {error}. Take control again to type."),
@@ -1637,6 +1648,7 @@ impl App {
                 overlay: None,
                 btw: None,
                 dialog: None,
+                dialog_inflight: None,
                 dictation: crate::dictation::DictationUi::default(),
                 manager: crate::manager::ManagerUi::default(),
                 recorder: crate::ui::RecorderUi::default(),
@@ -6253,35 +6265,35 @@ impl App {
             self.toast(Level::Info, reason);
             return;
         }
-        self.ui.dialog = Some(Dialog {
-            title: "Download Nexus Chromium?".into(),
-            body: vec![
+        self.ui.dialog = Some(Dialog::new(
+            "Download Nexus Chromium?",
+            vec![
                 "Size: about 200 MB".into(),
                 "Source: Chrome for Testing".into(),
                 "Destination: Core's machine".into(),
                 String::new(),
                 "Nexus Chromium is downloaded only after you confirm.".into(),
             ],
-            cancel: "Cancel".into(),
-            confirm: "Download".into(),
-            danger: false,
-            action: Confirmed::DownloadBrowser,
-            button: 0,
-            restore: self.restore_point(),
-        });
+            "Cancel",
+            "Download",
+            false,
+            Confirmed::DownloadBrowser,
+            0,
+            self.restore_point(),
+        ));
     }
 
     fn ask_browser_clear(&mut self) {
-        self.ui.dialog = Some(Dialog {
-            title: "Clear browser data?".into(),
-            body: vec!["Delete the Nexus browser's sign-ins, cookies and history?".into()],
-            cancel: "Cancel".into(),
-            confirm: "Clear".into(),
-            danger: true,
-            action: Confirmed::ClearBrowser,
-            button: 0,
-            restore: self.restore_point(),
-        });
+        self.ui.dialog = Some(Dialog::new(
+            "Clear browser data?",
+            vec!["Delete the Nexus browser's sign-ins, cookies and history?".into()],
+            "Cancel",
+            "Clear",
+            true,
+            Confirmed::ClearBrowser,
+            0,
+            self.restore_point(),
+        ));
     }
 
     /// A `browser.install` event: fold the progress into the status, and refresh when it ends.
@@ -6551,20 +6563,20 @@ impl App {
         bytes: u64,
         action: Confirmed,
     ) {
-        self.ui.dialog = Some(Dialog {
-            title: format!("Download {} model?", target.label()),
-            body: vec![
+        self.ui.dialog = Some(Dialog::new(
+            format!("Download {} model?", target.label()),
+            vec![
                 format!("Repository: {repo}"),
                 format!("Download size: approximately {}", format_bytes(bytes)),
                 "Downloads from Hugging Face into the standard cache.".into(),
             ],
-            cancel: "Cancel".into(),
-            confirm: "Download".into(),
-            danger: false,
+            "Cancel",
+            "Download",
+            false,
             action,
-            button: 0,
-            restore: self.restore_point(),
-        });
+            0,
+            self.restore_point(),
+        ));
     }
 
     fn ask_voice_model_remove(&mut self, target: VoiceTarget) {
@@ -6581,18 +6593,18 @@ impl App {
             .and_then(|status| status["repo"].as_str())
             .unwrap_or(default_repo)
             .to_owned();
-        self.ui.dialog = Some(Dialog {
-            title: "Remove voice model?".into(),
-            body: vec![format!(
+        self.ui.dialog = Some(Dialog::new(
+            "Remove voice model?",
+            vec![format!(
                 "Only {repo} is removed from the Hugging Face cache."
             )],
-            cancel: "Cancel".into(),
-            confirm: "Remove".into(),
-            danger: true,
-            action: Confirmed::RemoveVoice { target, repo },
-            button: 0,
-            restore: self.restore_point(),
-        });
+            "Cancel",
+            "Remove",
+            true,
+            Confirmed::RemoveVoice { target, repo },
+            0,
+            self.restore_point(),
+        ));
     }
 
     fn begin_dictation(&mut self) {
@@ -7815,20 +7827,20 @@ impl App {
                             &text,
                             self.terminal_panel.screen.seq,
                         );
-                        self.ui.dialog = Some(Dialog {
-                            title: "Attach terminal output".into(),
-                            body: payload.lines().map(str::to_owned).collect(),
-                            cancel: "Cancel".into(),
-                            confirm: "Add to draft".into(),
-                            danger: false,
-                            button: 1,
-                            action: Confirmed::AttachTerminalEvidence {
+                        self.ui.dialog = Some(Dialog::new(
+                            "Attach terminal output",
+                            payload.lines().map(str::to_owned).collect(),
+                            "Cancel",
+                            "Add to draft",
+                            false,
+                            Confirmed::AttachTerminalEvidence {
                                 draft: self.draft_key(),
                                 payload,
                                 offset: 0,
                             },
-                            restore: self.restore_point(),
-                        });
+                            1,
+                            self.restore_point(),
+                        ));
                     }
                 }
             }
@@ -7838,6 +7850,7 @@ impl App {
                         let text = selection.text();
                         if !text.is_empty() {
                             self.copy_selection(text);
+                            self.terminal_panel.notice = Some("Copied selection".into());
                         }
                     }
                 }
@@ -7970,7 +7983,11 @@ impl App {
             "notifications.mark_all_read" => self.ui.alerts.mark_all_read(),
             "alert.dismiss" => self.dismiss_alert(),
             "alert.confirm" => self.confirm_dialog(true),
-            "alert.cancel" => self.confirm_dialog(false),
+            "alert.cancel" => {
+                if !self.ui.dialog.as_ref().is_some_and(|d| d.busy) {
+                    self.confirm_dialog(false);
+                }
+            }
             "text_edit.cancel" => {
                 if let Some(e) = self.ui.edit.take() {
                     self.apply_restore(e.restore);
@@ -8772,16 +8789,16 @@ impl App {
         }
         body.push("Files on disk are never touched.".into());
         let restore = self.restore_point();
-        self.ui.dialog = Some(Dialog {
-            title: "Remove project".into(),
+        self.ui.dialog = Some(Dialog::new(
+            "Remove project",
             body,
-            cancel: "Cancel".into(),
-            confirm: "Remove".into(),
-            danger: true,
-            action: Confirmed::RemoveProject(id),
-            button: 0,
+            "Cancel",
+            "Remove",
+            true,
+            Confirmed::RemoveProject(id),
+            0,
             restore,
-        });
+        ));
     }
 
     fn ask_delete_file(
@@ -8796,20 +8813,20 @@ impl App {
             body.push(format!("Contains {n} items."));
         }
         body.push("This cannot be undone.".into());
-        self.ui.dialog = Some(Dialog {
-            title: "Delete file or folder".into(),
+        self.ui.dialog = Some(Dialog::new(
+            "Delete file or folder",
             body,
-            cancel: "Cancel".into(),
-            confirm: "Delete".into(),
-            danger: true,
-            action: Confirmed::DeleteFile {
+            "Cancel",
+            "Delete",
+            true,
+            Confirmed::DeleteFile {
                 project,
                 session,
                 path,
             },
-            button: 0,
-            restore: self.restore_point(),
-        });
+            0,
+            self.restore_point(),
+        ));
     }
 
     fn ask_delete(&mut self) {
@@ -8827,16 +8844,16 @@ impl App {
         body.push("This cannot be undone.".into());
         let restore = self.restore_point();
         let id = s.id.clone();
-        self.ui.dialog = Some(Dialog {
-            title: "Delete session".into(),
+        self.ui.dialog = Some(Dialog::new(
+            "Delete session",
             body,
-            cancel: "Cancel".into(),
-            confirm: "Delete".into(),
-            danger: true,
-            action: Confirmed::DeleteSession(id),
-            button: 0,
+            "Cancel",
+            "Delete",
+            true,
+            Confirmed::DeleteSession(id),
+            0,
             restore,
-        });
+        ));
     }
 
     fn ask_restart_core(&mut self) {
@@ -8846,22 +8863,22 @@ impl App {
             return;
         }
         let restore = self.restore_point();
-        self.ui.dialog = Some(Dialog {
-            title: "Restart Core".into(),
-            body: vec![
+        self.ui.dialog = Some(Dialog::new(
+            "Restart Core",
+            vec![
                 "Core is running old code.".into(),
                 format!(
                     "Restarting interrupts {running} running turn{}. They will not resume automatically.",
                     if running == 1 { "" } else { "s" }
                 ),
             ],
-            cancel: "Cancel".into(),
-            confirm: "Restart".into(),
-            danger: true,
-            action: Confirmed::RestartCore,
-            button: 0,
+            "Cancel",
+            "Restart",
+            true,
+            Confirmed::RestartCore,
+            0,
             restore,
-        });
+        ));
     }
 
     fn restart_core(&mut self, force: bool) {
@@ -8900,9 +8917,54 @@ impl App {
         }
     }
 
+    fn next_dialog_token() -> u64 {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    }
+
+    fn start_confirm_api(&mut self, mut dialog: Dialog, call: ApiCall) {
+        let token = Self::next_dialog_token();
+        dialog.busy = true;
+        dialog.error = None;
+        dialog.token = token;
+        self.ui.dialog = Some(dialog);
+        self.ui.dialog_inflight = Some((token, call.clone()));
+        self.api(call);
+    }
+
+    fn confirm_done(&mut self, call: &ApiCall, result: Result<(), String>) -> bool {
+        let Some((token, expected)) = self.ui.dialog_inflight.as_ref() else {
+            return false;
+        };
+        if expected != call {
+            return false;
+        }
+        let token = *token;
+        self.ui.dialog_inflight = None;
+        let Some(d) = self.ui.dialog.as_mut().filter(|d| d.token == token) else {
+            return false;
+        };
+        match result {
+            Ok(()) => {
+                let restore = d.restore;
+                self.ui.dialog = None;
+                self.apply_restore(restore);
+            }
+            Err(error) => {
+                d.busy = false;
+                d.error = Some(error);
+            }
+        }
+        true
+    }
+
     /// A dialog button chosen: 0 cancels, 1 confirms, and 2 (the unsaved
     /// prompt's Discard) is the third answer.
     fn dialog_button(&mut self, button: usize) {
+        if self.ui.dialog.as_ref().is_some_and(|d| d.busy) {
+            return;
+        }
         if button == 2 {
             match self.ui.dialog.take() {
                 Some(Dialog {
@@ -8932,6 +8994,12 @@ impl App {
         if self.blocking().is_some() {
             return; // a blocking dialog cannot be dismissed
         }
+        if self.ui.dialog.as_ref().is_some_and(|d| d.busy) {
+            return;
+        }
+        if self.ui.dialog.as_ref().is_some_and(|d| d.busy) {
+            return;
+        }
         let Some(d) = self.ui.dialog.take() else {
             return;
         };
@@ -8940,172 +9008,243 @@ impl App {
             self.ui.groups.close_group_resume = None;
             self.ui.groups.close_group_asked.clear();
         }
-        self.apply_restore(d.restore);
-        if yes {
-            match d.action {
-                Confirmed::ForceGitDelete {
-                    project,
-                    worktree,
-                    value,
-                    confirmed_live,
-                } => self.api(ApiCall::ProjectGitAction {
+        if !yes {
+            self.apply_restore(d.restore);
+            if d.action == Confirmed::DownloadStt {
+                self.cancel_dictation();
+            }
+            return;
+        }
+        let action = d.action.clone();
+        let restore = d.restore;
+        match action {
+            Confirmed::ForceGitDelete {
+                project,
+                worktree,
+                value,
+                confirmed_live,
+            } => self.start_confirm_api(
+                d,
+                ApiCall::ProjectGitAction {
                     project,
                     worktree,
                     action: "branch_delete_force".into(),
                     value,
                     paths: vec![],
                     confirmed_live,
-                }),
-                Confirmed::ProjectGitAction {
-                    project,
-                    worktree,
-                    action,
-                    value,
-                    paths,
-                    confirmed_live,
-                } => {
-                    if action == "branch_delete_force" {
-                        self.ui.dialog = Some(Dialog {
-                            title: "Force delete branch".into(),
-                            body: vec![
-                                format!("Force delete {value} even if unmerged?"),
-                                "This cannot be undone.".into(),
-                            ],
-                            cancel: "Cancel".into(),
-                            confirm: "Force delete".into(),
-                            danger: true,
-                            action: Confirmed::ForceGitDelete {
-                                project,
-                                worktree,
-                                value,
-                                confirmed_live,
-                            },
-                            button: 0,
-                            restore: self.restore_point(),
-                        });
-                    } else {
-                        self.api(ApiCall::ProjectGitAction {
+                },
+            ),
+            Confirmed::ProjectGitAction {
+                project,
+                worktree,
+                action,
+                value,
+                paths,
+                confirmed_live,
+            } => {
+                if action == "branch_delete_force" {
+                    self.ui.dialog = Some(Dialog::new(
+                        "Force delete branch",
+                        vec![
+                            format!("Force delete {value} even if unmerged?"),
+                            "This cannot be undone.".into(),
+                        ],
+                        "Cancel",
+                        "Force delete",
+                        true,
+                        Confirmed::ForceGitDelete {
+                            project,
+                            worktree,
+                            value,
+                            confirmed_live,
+                        },
+                        0,
+                        restore,
+                    ));
+                } else {
+                    self.start_confirm_api(
+                        d,
+                        ApiCall::ProjectGitAction {
                             project,
                             worktree,
                             action,
                             value,
                             paths,
                             confirmed_live,
-                        });
-                    }
+                        },
+                    );
                 }
-                Confirmed::DeleteFile {
-                    project,
-                    session,
-                    path,
-                } => self.api(ApiCall::FileMutation {
+            }
+            Confirmed::DeleteFile {
+                project,
+                session,
+                path,
+            } => self.start_confirm_api(
+                d,
+                ApiCall::FileMutation {
                     project,
                     session,
                     action: "delete".into(),
                     path,
                     to: None,
-                }),
-                Confirmed::CloseTerminal(id) => self.api(ApiCall::TerminalClose { id }),
-                Confirmed::AttachTerminalEvidence { draft, payload, .. } => {
-                    if self.draft_key() == draft && self.writable() && !self.manager_debug_view() {
-                        let composer = self.composer();
-                        let end = composer.text().len();
-                        composer.select_range(end, end);
-                        let separator = if end == 0 { "" } else { "\n\n" };
-                        composer.insert_str(&format!("{separator}{payload}"));
-                    } else {
-                        self.toast(
-                            Level::Warning,
-                            "Draft changed or is read-only; capture terminal output again.",
-                        );
+                },
+            ),
+            Confirmed::CloseTerminal(id) => {
+                self.start_confirm_api(d, ApiCall::TerminalClose { id })
+            }
+            Confirmed::AttachTerminalEvidence { draft, payload, .. } => {
+                self.apply_restore(restore);
+                if self.draft_key() == draft && self.writable() && !self.manager_debug_view() {
+                    let composer = self.composer();
+                    let end = composer.text().len();
+                    composer.select_range(end, end);
+                    let separator = if end == 0 { "" } else { "\n\n" };
+                    composer.insert_str(&format!("{separator}{payload}"));
+                } else {
+                    self.toast(
+                        Level::Warning,
+                        "Draft changed or is read-only; capture terminal output again.",
+                    );
+                }
+            }
+            Confirmed::DeleteAutomation { id } => {
+                self.apply_restore(restore);
+                self.delete_automation(id);
+            }
+            Confirmed::ResumeArchived { session, mode } => {
+                self.apply_restore(restore);
+                if self.viewed_id() == Some(session.as_str()) {
+                    self.send_mode_confirmed(mode.as_deref(), true);
+                }
+            }
+            Confirmed::Unarchive(session) => {
+                self.apply_restore(restore);
+                if self.writable() {
+                    if let Some(root) = self.root_session(&session) {
+                        self.api(ApiCall::Archive {
+                            session: root,
+                            archived: false,
+                        });
                     }
                 }
-                Confirmed::DeleteAutomation { id } => self.delete_automation(id),
-                Confirmed::ResumeArchived { session, mode } => {
-                    if self.viewed_id() == Some(session.as_str()) {
-                        self.send_mode_confirmed(mode.as_deref(), true);
-                    }
-                }
-                Confirmed::Unarchive(session) => {
-                    if self.writable() {
-                        if let Some(root) = self.root_session(&session) {
-                            self.api(ApiCall::Archive {
-                                session: root,
-                                archived: false,
-                            });
-                        }
-                    }
-                }
-                switch @ Confirmed::Switch { .. } => self.do_switch(switch),
-                Confirmed::CloseDirty { group, tab } => self.answer_close_dirty(group, tab, 1),
-                Confirmed::CloseDirtyGroup { group } => self.answer_close_group_dirty(group, 1),
-                Confirmed::ReloadEdit => self.reload_file(),
-                Confirmed::DeleteSession(id) => {
-                    if self.writable() {
-                        self.api(ApiCall::Delete { session: id });
-                    } else {
-                        self.toast(Level::Warning, READ_ONLY);
-                    }
-                }
-                Confirmed::RemoveInput { session, id } => {
-                    self.api(ApiCall::Input {
+            }
+            Confirmed::Switch {
+                session,
+                model,
+                agent,
+                revision,
+            } => match (model, agent) {
+                (Some(model), _) => self.start_confirm_api(
+                    d,
+                    ApiCall::SetModel {
                         session,
-                        id,
-                        action: "delete".into(),
-                        before: None,
-                        parts: vec![],
-                    });
+                        model,
+                        revision,
+                    },
+                ),
+                (_, Some(agent)) => self.start_confirm_api(
+                    d,
+                    ApiCall::SetAgent {
+                        session,
+                        agent,
+                        revision,
+                    },
+                ),
+                _ => self.apply_restore(restore),
+            },
+            Confirmed::CloseDirty { group, tab } => {
+                self.apply_restore(restore);
+                self.answer_close_dirty(group, tab, 1);
+            }
+            Confirmed::CloseDirtyGroup { group } => {
+                self.apply_restore(restore);
+                self.answer_close_group_dirty(group, 1);
+            }
+            Confirmed::ReloadEdit => {
+                self.apply_restore(restore);
+                self.reload_file();
+            }
+            Confirmed::DeleteSession(id) => {
+                if self.writable() {
+                    self.start_confirm_api(d, ApiCall::Delete { session: id });
+                } else {
+                    self.apply_restore(restore);
+                    self.toast(Level::Warning, READ_ONLY);
                 }
-                Confirmed::RemoveProject(id) => {
-                    if self.writable() {
-                        self.api(ApiCall::DeleteProject { project: id });
-                    } else {
-                        self.toast(Level::Warning, READ_ONLY);
-                    }
+            }
+            Confirmed::RemoveInput { session, id } => {
+                self.apply_restore(restore);
+                self.api(ApiCall::Input {
+                    session,
+                    id,
+                    action: "delete".into(),
+                    before: None,
+                    parts: vec![],
+                });
+            }
+            Confirmed::RemoveProject(id) => {
+                if self.writable() {
+                    self.start_confirm_api(d, ApiCall::DeleteProject { project: id });
+                } else {
+                    self.apply_restore(restore);
+                    self.toast(Level::Warning, READ_ONLY);
                 }
-                Confirmed::RemoveMcp(project, name) => self.api(ApiCall::Mcp {
+            }
+            Confirmed::RemoveMcp(project, name) => {
+                self.apply_restore(restore);
+                self.api(ApiCall::Mcp {
                     project,
                     op: crate::actions::McpOp::Remove { name },
-                }),
-                Confirmed::RestartCore => self.restart_core(true),
-                Confirmed::Disconnect(id) => self.api(ApiCall::Provider {
+                });
+            }
+            Confirmed::RestartCore => {
+                self.start_confirm_api(d, ApiCall::RestartCore { force: true });
+            }
+            Confirmed::Disconnect(id) => {
+                self.apply_restore(restore);
+                self.api(ApiCall::Provider {
                     id,
                     sign_out: true,
                     method: String::new(),
                     key: None,
-                }),
-                Confirmed::DownloadStt => {
-                    if self.ui.dictation.phase == crate::dictation::Phase::Consent {
-                        if let Some(phase) = self
-                            .ui
-                            .dictation
-                            .phase
-                            .transition(crate::dictation::Transition::ConsentGranted)
-                        {
-                            self.ui.dictation.phase = phase;
-                            self.api(ApiCall::VoiceDownload {
-                                generation: self.ui.dictation.generation,
-                            });
-                        }
+                });
+            }
+            Confirmed::DownloadStt => {
+                self.apply_restore(restore);
+                if self.ui.dictation.phase == crate::dictation::Phase::Consent {
+                    if let Some(phase) = self
+                        .ui
+                        .dictation
+                        .phase
+                        .transition(crate::dictation::Transition::ConsentGranted)
+                    {
+                        self.ui.dictation.phase = phase;
+                        self.api(ApiCall::VoiceDownload {
+                            generation: self.ui.dictation.generation,
+                        });
                     }
                 }
-                Confirmed::DownloadBrowser => self.api(ApiCall::BrowserInstall),
-                Confirmed::ClearBrowser => self.api(ApiCall::BrowserClear),
-                Confirmed::DownloadVoice(target) => {
-                    self.api(ApiCall::VoiceModel {
+            }
+            Confirmed::DownloadBrowser => self.start_confirm_api(d, ApiCall::BrowserInstall),
+            Confirmed::ClearBrowser => self.start_confirm_api(d, ApiCall::BrowserClear),
+            Confirmed::DownloadVoice(target) => {
+                self.start_confirm_api(
+                    d,
+                    ApiCall::VoiceModel {
                         target,
                         operation: VoiceOperation::Download,
-                    });
-                }
-                Confirmed::RemoveVoice { target, .. } => {
-                    self.api(ApiCall::VoiceModel {
+                    },
+                );
+            }
+            Confirmed::RemoveVoice { target, .. } => {
+                self.start_confirm_api(
+                    d,
+                    ApiCall::VoiceModel {
                         target,
                         operation: VoiceOperation::Remove,
-                    });
-                }
+                    },
+                );
             }
-        } else if d.action == Confirmed::DownloadStt {
-            self.cancel_dictation();
         }
     }
 
@@ -9123,16 +9262,16 @@ impl App {
 
     fn ask_resume(&mut self, action: Confirmed) {
         let restore = self.restore_point();
-        self.ui.dialog = Some(Dialog {
-            title: "Resume archived session".into(),
-            body: vec!["This moves the session and its children out of the archive. The next request may start with an uncached large context, which can be slower and cost more. Archived code kernels restart with fresh state.".into()],
-            cancel: "Cancel".into(),
-            confirm: "Resume".into(),
-            danger: false,
+        self.ui.dialog = Some(Dialog::new(
+            "Resume archived session",
+            vec!["This moves the session and its children out of the archive. The next request may start with an uncached large context, which can be slower and cost more. Archived code kernels restart with fresh state.".into()],
+            "Cancel",
+            "Resume",
+            false,
             action,
-            button: 0,
+            0,
             restore,
-        });
+        ));
     }
 
     fn send_mode_confirmed(&mut self, requested: Option<&str>, resume: bool) {
@@ -10211,13 +10350,13 @@ impl App {
                                 ));
                             }
                         }
-                        self.ui.dialog = Some(Dialog {
-                            title: action.replace('_', " "),
+                        self.ui.dialog = Some(Dialog::new(
+                            action.replace('_', " "),
                             body,
-                            cancel: "Cancel".into(),
-                            confirm: "Continue".into(),
-                            danger: true,
-                            action: Confirmed::ProjectGitAction {
+                            "Cancel",
+                            "Continue",
+                            true,
+                            Confirmed::ProjectGitAction {
                                 project,
                                 worktree,
                                 action,
@@ -10225,9 +10364,9 @@ impl App {
                                 paths,
                                 confirmed_live: ids,
                             },
-                            button: 0,
-                            restore: self.restore_point(),
-                        });
+                            0,
+                            self.restore_point(),
+                        ));
                     }
                     Err(error) => {
                         self.toast(Level::Error, format!("Could not check sessions: {error}"))
@@ -10243,28 +10382,35 @@ impl App {
                 paths,
                 ..
             } => {
-                match done.result {
-                    Ok(result) if result.git_live.is_some() => self.api(ApiCall::ProjectGitLive {
+                let is_worktree_live = matches!(&done.result, Ok(r) if r.git_live.is_some())
+                    || matches!(&done.result, Err(e) if e.contains("worktree_live"));
+                if is_worktree_live {
+                    if self.ui.dialog_inflight.as_ref().is_some_and(|(_, c)| c == &done.call) {
+                        self.ui.dialog_inflight = None;
+                        self.ui.dialog = None;
+                    }
+                    self.api(ApiCall::ProjectGitLive {
                         project,
                         worktree,
                         action,
                         value,
                         paths,
-                    }),
+                    });
+                    return;
+                }
+                let outcome = done.result.as_ref().map(|_| ()).map_err(|error| {
+                    format!("Git {} failed: {error}", action.replace('_', " "))
+                });
+                let handled = self.confirm_done(&done.call, outcome);
+                match done.result {
                     Ok(result) => {
                         self.state.project_git =
                             Some((project, Ok(result.project_git.unwrap_or_default())))
                     }
-                    Err(error) if error.contains("worktree_live") => {
-                        self.api(ApiCall::ProjectGitLive {
-                            project,
-                            worktree,
-                            action,
-                            value,
-                            paths,
-                        })
+                    Err(error) if !handled => {
+                        self.toast(Level::Error, format!("Git action failed: {error}"))
                     }
-                    Err(error) => self.toast(Level::Error, format!("Git action failed: {error}")),
+                    Err(_) => {}
                 }
                 return;
             }
@@ -10344,15 +10490,17 @@ impl App {
                 return;
             }
             ApiCall::FileMutation { .. } => {
+                let handled = self.confirm_done(&done.call, done.result.as_ref().map(|_| ()).map_err(Clone::clone));
                 match done.result {
                     Ok(_) => {
                         self.state.file_dirs.clear();
                         self.ui.files_expanded.clear();
                         self.request_files(String::new(), false);
                     }
-                    Err(error) => {
+                    Err(error) if !handled => {
                         self.toast(Level::Error, format!("File operation failed: {error}"))
                     }
+                    Err(_) => {}
                 }
                 return;
             }
@@ -10365,6 +10513,7 @@ impl App {
                     self.terminal_panel.control_busy = false;
                     match done.result {
                         Ok(_) => {
+                            self.terminal_panel.error = None;
                             self.terminal_controlled = acquire
                                 && self.terminal_panel.attachment.is_some()
                                 && self.terminal_panel.terminals.iter().any(|item| {
@@ -10378,6 +10527,7 @@ impl App {
                             self.terminal_resize();
                         }
                         Err(error) => {
+                            self.terminal_panel.error = Some(format!("Terminal control: {error}"));
                             self.toast(Level::Error, format!("Terminal control: {error}"))
                         }
                     }
@@ -10398,6 +10548,9 @@ impl App {
                             self.terminal_panel.attachment = None;
                             self.effects
                                 .push(Effect::TerminalStop(self.terminal_panel.generation));
+                            self.terminal_panel.error = Some(format!(
+                                "Terminal input outcome indeterminate: {error}"
+                            ));
                             self.toast(
                                 Level::Error,
                                 format!("Terminal input outcome indeterminate: {error}"),
@@ -10420,7 +10573,10 @@ impl App {
                             self.terminal_panel.size = Some((rows, cols));
                             self.terminal_resize();
                         }
-                        Err(error) => self.toast(Level::Error, format!("Terminal resize: {error}")),
+                        Err(error) => {
+                            self.terminal_panel.error = Some(format!("Terminal resize: {error}"));
+                            self.toast(Level::Error, format!("Terminal resize: {error}"))
+                        }
                     }
                 }
                 return;
@@ -10468,6 +10624,7 @@ impl App {
             ApiCall::TerminalRename { id, .. } => {
                 match done.result {
                     Ok(result) => {
+                        self.terminal_panel.error = None;
                         if let Some(updated) = result.terminal {
                             if let Some(item) = self
                                 .terminal_panel
@@ -10480,6 +10637,7 @@ impl App {
                         }
                     }
                     Err(error) => {
+                        self.terminal_panel.error = Some(format!("Could not rename terminal: {error}"));
                         self.toast(Level::Error, format!("Could not rename terminal: {error}"))
                     }
                 }
@@ -10498,6 +10656,7 @@ impl App {
                 return;
             }
             ApiCall::TerminalClose { id } => {
+                let handled = self.confirm_done(&done.call, done.result.as_ref().map(|_| ()).map_err(Clone::clone));
                 match done.result {
                     Ok(_) => {
                         self.terminal_panel.terminals.retain(|t| t.id != id);
@@ -10514,9 +10673,10 @@ impl App {
                         }
                         self.terminal_gone(&id);
                     }
-                    Err(error) => {
+                    Err(error) if !handled => {
                         self.toast(Level::Error, format!("Could not close terminal: {error}"))
                     }
+                    Err(_) => {}
                 }
                 return;
             }
@@ -10555,6 +10715,7 @@ impl App {
                 return;
             }
             ApiCall::BrowserInstall => {
+                let handled = self.confirm_done(&done.call, done.result.as_ref().map(|_| ()).map_err(Clone::clone));
                 if let Ok(result) = &done.result {
                     if let (Some(status), Some(install)) = (
                         self.ui.browser_status.as_mut(),
@@ -10564,7 +10725,7 @@ impl App {
                     }
                 }
                 self.refresh_browser_status();
-                if done.result.is_ok() {
+                if done.result.is_ok() || handled {
                     return;
                 }
             }
@@ -10583,7 +10744,22 @@ impl App {
                 return;
             }
             ApiCall::VoiceModel { target, operation } => {
-                self.apply_voice_model_action(target, operation, done.result);
+                let outcome = match &done.result {
+                    Ok(d) => {
+                        let resp = d.voice.as_ref().unwrap_or(&Value::Null);
+                        if resp["state"].as_str() == Some("error") {
+                            Err(resp["error"]
+                                .as_str()
+                                .unwrap_or("Voice model action failed")
+                                .to_owned())
+                        } else {
+                            Ok(())
+                        }
+                    }
+                    Err(e) => Err(e.clone()),
+                };
+                let handled = self.confirm_done(&done.call, outcome);
+                self.apply_voice_model_action(target, operation, done.result, handled);
                 return;
             }
             ApiCall::VoiceTranscribe {
@@ -10603,6 +10779,33 @@ impl App {
             }
             ApiCall::ManagerSpeakStop | ApiCall::Seen { .. } => return,
             _ => {}
+        }
+        if matches!(
+            &done.call,
+            ApiCall::Delete { .. }
+                | ApiCall::DeleteProject { .. }
+                | ApiCall::BrowserClear
+                | ApiCall::SetModel { .. }
+                | ApiCall::SetAgent { .. }
+                | ApiCall::RestartCore { .. }
+        ) {
+            let outcome = done.result.as_ref().map(|_| ()).map_err(Clone::clone);
+            let handled = self.confirm_done(&done.call, outcome);
+            if matches!(&done.call, ApiCall::RestartCore { .. }) && done.result.is_ok() {
+                let force = matches!(&done.call, ApiCall::RestartCore { force: true });
+                self.toast(
+                    Level::Info,
+                    if force {
+                        "Restarting Core; running turns are interrupted"
+                    } else {
+                        "Restarting Core"
+                    },
+                );
+                return;
+            }
+            if handled && done.result.is_err() {
+                return;
+            }
         }
         let name = done.call_name();
         if let ApiCall::LearnPreview {
@@ -10830,21 +11033,20 @@ impl App {
                         "The next request starts cold: about {cached} cached tokens are read again at full price."
                     ));
                     let restore = self.restore_point();
-                    self.ui.dialog = Some(Dialog {
-                        title: if model.is_some() {
+                    self.ui.dialog = Some(Dialog::new(
+                        if model.is_some() {
                             "Switch model"
                         } else {
                             "Switch agent"
-                        }
-                        .into(),
+                        },
                         body,
-                        cancel: "Keep current".into(),
-                        confirm: "Switch".into(),
-                        danger: false,
-                        action: switch,
-                        button: 0,
+                        "Keep current",
+                        "Switch",
+                        false,
+                        switch,
+                        0,
                         restore,
-                    });
+                    ));
                 }
                 _ => self.do_switch(switch),
             }
@@ -11102,19 +11304,22 @@ impl App {
         target: VoiceTarget,
         operation: VoiceOperation,
         result: Result<Done, String>,
+        error_in_dialog: bool,
     ) {
         match result {
             Ok(done) => {
                 let response = done.voice.unwrap_or(Value::Null);
                 self.merge_voice_status(target, &response);
                 if response["state"].as_str() == Some("error") {
-                    self.toast(
-                        Level::Error,
-                        response["error"]
-                            .as_str()
-                            .unwrap_or("Voice model action failed")
-                            .to_owned(),
-                    );
+                    if !error_in_dialog {
+                        self.toast(
+                            Level::Error,
+                            response["error"]
+                                .as_str()
+                                .unwrap_or("Voice model action failed")
+                                .to_owned(),
+                        );
+                    }
                 } else {
                     match operation {
                         VoiceOperation::Download => self.toast(
@@ -11146,10 +11351,14 @@ impl App {
                     }
                 }
             }
-            Err(error) => self.toast(
-                Level::Error,
-                format!("{} model action failed: {error}", target.label()),
-            ),
+            Err(error) => {
+                if !error_in_dialog {
+                    self.toast(
+                        Level::Error,
+                        format!("{} model action failed: {error}", target.label()),
+                    );
+                }
+            }
         }
         // A download can start asynchronously and a remove can race another
         // client. Always read Core's authoritative state after the response.
@@ -11776,6 +11985,7 @@ impl App {
         let animated = !self.theme.opts.reduced_motion
             && (recording
                 || self.ui.dictation.fade_left > 0
+                || self.ui.dialog.as_ref().is_some_and(|d| d.busy)
                 || !self.state.model.running.is_empty()
                 || self
                     .state
@@ -12163,16 +12373,16 @@ impl App {
 
     fn ask_reload_edit(&mut self) {
         let restore = self.restore_point();
-        self.ui.dialog = Some(Dialog {
-            title: "Reload file".into(),
-            body: vec!["Reading the file again replaces your unsaved changes.".into()],
-            cancel: "Keep editing".into(),
-            confirm: "Reload".into(),
-            danger: true,
-            action: Confirmed::ReloadEdit,
-            button: 0,
+        self.ui.dialog = Some(Dialog::new(
+            "Reload file",
+            vec!["Reading the file again replaces your unsaved changes.".into()],
+            "Keep editing",
+            "Reload",
+            true,
+            Confirmed::ReloadEdit,
+            0,
             restore,
-        });
+        ));
     }
 
     /// The file was read again: a requested reload replaces the editor's text.
@@ -13065,6 +13275,12 @@ impl App {
     }
 
     fn dialog_key(&mut self, name: &str) {
+        if self.ui.dialog.as_ref().is_some_and(|d| d.busy) {
+            if let Some(cmd) = self.lookup("global", name).filter(|c| c == "app.quit") {
+                self.run_command(&cmd);
+            }
+            return;
+        }
         if let Some(Dialog {
             action:
                 Confirmed::AttachTerminalEvidence {
@@ -13778,22 +13994,22 @@ impl App {
                         return true;
                     };
                     let restore = self.restore_point();
-                    self.ui.dialog = Some(Dialog {
-                        title: "Remove pending input".into(),
-                        body: vec![
+                    self.ui.dialog = Some(Dialog::new(
+                        "Remove pending input",
+                        vec![
                             format!("Remove the {kind} \"{text}\"?"),
                             "This cannot be undone.".into(),
                         ],
-                        cancel: "Cancel".into(),
-                        confirm: "Remove".into(),
-                        danger: true,
-                        action: Confirmed::RemoveInput {
+                        "Cancel",
+                        "Remove",
+                        true,
+                        Confirmed::RemoveInput {
                             session,
                             id: item["id"].as_str().unwrap_or("").to_owned(),
                         },
-                        button: 0,
+                        0,
                         restore,
-                    });
+                    ));
                     self.ui.pending_selected = None;
                     return true;
                 }
@@ -13918,22 +14134,22 @@ impl App {
                     return;
                 };
                 let restore = self.restore_point();
-                self.ui.dialog = Some(Dialog {
-                    title: "Remove pending input".into(),
-                    body: vec![
+                self.ui.dialog = Some(Dialog::new(
+                    "Remove pending input",
+                    vec![
                         format!("Remove the queued message \"{text}\"?"),
                         "This cannot be undone.".into(),
                     ],
-                    cancel: "Cancel".into(),
-                    confirm: "Remove".into(),
-                    danger: true,
-                    action: Confirmed::RemoveInput {
+                    "Cancel",
+                    "Remove",
+                    true,
+                    Confirmed::RemoveInput {
                         session,
                         id: item["id"].as_str().unwrap_or("").to_owned(),
                     },
-                    button: 0,
+                    0,
                     restore,
-                });
+                ));
                 self.ui.pending_selected = None;
             }
             PendingAction::Up | PendingAction::Down => {
@@ -17455,20 +17671,20 @@ impl App {
                     });
                 } else {
                     let restore = self.restore_point();
-                    self.ui.dialog = Some(Dialog {
-                        title: format!("Disconnect {id}?"),
-                        body: vec![
+                    self.ui.dialog = Some(Dialog::new(
+                        format!("Disconnect {id}?"),
+                        vec![
                             format!("Models from {id} are listed for {}.", users.join(", ")),
                             "They stay in those lists and are skipped while it is not connected."
                                 .into(),
                         ],
-                        cancel: "Cancel".into(),
-                        confirm: "Disconnect".into(),
-                        danger: true,
-                        action: Confirmed::Disconnect(id),
-                        button: 0,
+                        "Cancel",
+                        "Disconnect",
+                        true,
+                        Confirmed::Disconnect(id),
+                        0,
                         restore,
-                    });
+                    ));
                 }
             }
             PageAction::CancelLogin(id) => {
@@ -17895,10 +18111,12 @@ impl App {
             && !ev.modifiers.contains(KeyModifiers::SHIFT)
         {
             if let Some(dock) = self.regions.terminal {
-                let area = crate::terminal_panel::screen_area(
+                let has_banner = self.terminal_panel.notice.is_some() || self.terminal_panel.error.is_some();
+                let area = crate::terminal_panel::screen_area_with_banners(
                     dock,
                     !self.terminal_controlled && self.terminal_panel.selected.is_some(),
                     self.terminal_panel.screen.gap,
+                    has_banner,
                 );
                 if contains(area, ev.column, ev.row) {
                     let screen = self.terminal_panel.screen.screen();
@@ -17931,10 +18149,13 @@ impl App {
                     && self.ui.edit.is_none()
                 {
                     if let Some(dock) = self.regions.terminal {
-                        let area = crate::terminal_panel::screen_area(
+                        let has_banner = self.terminal_panel.notice.is_some()
+                            || self.terminal_panel.error.is_some();
+                        let area = crate::terminal_panel::screen_area_with_banners(
                             dock,
                             !self.terminal_controlled && self.terminal_panel.selected.is_some(),
                             self.terminal_panel.screen.gap,
+                            has_banner,
                         );
                         if area.width > 0
                             && area.height > 0
@@ -18916,10 +19137,23 @@ impl App {
             Target::NoticeItem(i) => self.notice_activate(i),
             Target::DialogButton(i) => {
                 if let Some(d) = self.ui.dialog.as_mut() {
+                    if d.busy {
+                        return;
+                    }
                     d.button = i;
                 }
                 self.dialog_button(i);
             }
+            Target::EditConfirm => {
+                if self.ui.edit.is_some() {
+                    let ev = KeyEvent::new(
+                        crossterm::event::KeyCode::Enter,
+                        crossterm::event::KeyModifiers::NONE,
+                    );
+                    self.edit_key(&ev, "enter");
+                }
+            }
+            Target::EditCancel => self.execute("text_edit.cancel"),
             Target::SettingsRow(i) => {
                 self.ui.settings_nav_focus = false;
                 self.ui.settings_row = i;

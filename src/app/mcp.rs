@@ -454,9 +454,9 @@ impl App {
             }
             "remove" => {
                 let restore = self.restore_point();
-                self.ui.dialog = Some(Dialog {
-                    title: format!("Remove {name}?"),
-                    body: vec![
+                self.ui.dialog = Some(Dialog::new(
+                    format!("Remove {name}?"),
+                    vec![
                         if project.is_some() {
                             "It is deleted from this project's MCP file.".into()
                         } else {
@@ -465,13 +465,13 @@ impl App {
                         "Its sign-in is forgotten. Running sessions keep what they started with."
                             .into(),
                     ],
-                    cancel: "Cancel".into(),
-                    confirm: "Remove".into(),
-                    danger: true,
-                    action: Confirmed::RemoveMcp(project, name),
-                    button: 0,
+                    "Cancel",
+                    "Remove",
+                    true,
+                    Confirmed::RemoveMcp(project, name),
+                    0,
                     restore,
-                });
+                ));
             }
             _ => {}
         }

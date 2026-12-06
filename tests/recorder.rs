@@ -676,6 +676,40 @@ fn delete_requires_confirmation() {
 }
 
 #[test]
+fn recorder_delete_works_from_current_recording_and_recent_opens_from_closed() {
+    let mut a = app();
+    let mut fake = Fake::new();
+    fake.detail = json!({
+        "id": ID, "generation": 1, "event_revision": 1, "capture_state": "stopped",
+        "active": false, "durable_offset": 240000, "final_sample_count": 240000,
+        "complete": true, "holes": 0, "transcription_state": "complete",
+        "transcription_progress": {"lag_samples": 0, "pending_finals": 0, "failed": 0},
+    });
+    // recorder.recent from the palette while the recorder is closed opens on Recent.
+    assert!(!a.recorder_modal());
+    step(&mut fake, &mut a, "recorder.recent");
+    assert!(a.recorder_modal());
+    assert_eq!(a.ui.recorder.page, nexus_tui::recorder_view::Page::Recent);
+
+    // recorder.delete on the Recorder page deletes the current recording after confirmation.
+    a.ui.recorder.page = nexus_tui::recorder_view::Page::Recorder;
+    a.ui.recorder.current_id = Some(ID.into());
+    clear(&mut fake);
+    a.execute("recorder.delete");
+    assert!(matches!(
+        a.ui.recorder.dialog,
+        Some(RecorderDialog::Delete { ref id, .. }) if id == ID
+    ));
+    a.recorder_dialog_move(false);
+    a.recorder_dialog_activate();
+    fake.run(&mut a);
+    assert_requests(
+        &fake,
+        &[("DELETE", "/api/recordings/0123456789abcdef0123456789abcdef")],
+    );
+}
+
+#[test]
 fn a_spool_left_after_restart_offers_recovery() {
     let mut a = app();
     a.apply_sync(SyncMsg::Recorder(RecorderUpdate::Recoverable(vec![

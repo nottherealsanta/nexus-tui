@@ -435,9 +435,105 @@ fn terminal_rename_edits_the_selected_tab() {
     let mut app = with_turn(opts(Mode::Dark, Tier::TrueColor), (120, 36));
     open_terminal(&mut app, "t1", "Terminal", "running");
     app.execute("terminal.rename");
+    let (_, rows) = draw(&mut app, 120, 36);
+    let shown = joined(&rows);
+    assert!(shown.contains("[ Cancel ]"), "{shown}");
+    assert!(shown.contains("[ Rename ]"), "{shown}");
+    let cancel_rect = app.hits.rect_of(&Target::EditCancel).expect("Cancel button");
+    click(&mut app, cancel_rect.x + 1, cancel_rect.y);
+    assert!(app.ui.edit.is_none());
+    assert!(!app
+        .effects
+        .iter()
+        .any(|e| matches!(e, Effect::Api(ApiCall::TerminalRename { .. }))));
+
+    app.execute("terminal.rename");
     app.ui.edit.as_mut().unwrap().buf.set_text("Build");
     press(&mut app, &["enter"]);
     assert!(app.effects.iter().any(|e| matches!(e, Effect::Api(ApiCall::TerminalRename { id, name }) if id == "t1" && name == "Build")));
+}
+
+#[test]
+fn terminal_toolbar_shows_notice_and_error_together() {
+    let mut app = with_turn(opts(Mode::Dark, Tier::TrueColor), (120, 36));
+    open_terminal(&mut app, "t1", "Build", "running");
+    app.terminal_controlled = true;
+    app.terminal_panel.notice = Some("Copied selection".into());
+    app.terminal_panel.error = Some("rename failed".into());
+    let (_, rows) = draw(&mut app, 120, 36);
+    let shown = joined(&rows);
+    assert!(shown.contains("Copied selection"), "{shown}");
+    assert!(shown.contains("rename failed"), "{shown}");
+}
+
+#[test]
+fn confirm_dialog_shows_busy_then_error_and_stays_open_and_ignores_late_replies() {
+    use nexus_tui::actions::{ActionDone, Done};
+    let mut app = with_turn(opts(Mode::Dark, Tier::TrueColor), (120, 36));
+    app.execute("session.delete");
+    assert!(app.ui.dialog.is_some());
+    press(&mut app, &["right", "enter"]);
+    let dialog = app.ui.dialog.as_ref().expect("stays open while busy");
+    assert!(dialog.busy);
+    assert!(dialog.error.is_none());
+    let (_, rows) = draw(&mut app, 120, 36);
+    let busy_text = joined(&rows);
+    assert!(busy_text.contains("Working…"), "{busy_text}");
+
+    // Cancel/Esc are blocked while busy.
+    press(&mut app, &["esc"]);
+    assert!(app.ui.dialog.is_some(), "Esc cannot dismiss busy dialog");
+    app.execute("alert.cancel");
+    assert!(app.ui.dialog.is_some(), "Cancel cannot dismiss busy dialog");
+
+    let call = app
+        .effects
+        .iter()
+        .find_map(|e| match e {
+            Effect::Api(call @ ApiCall::Delete { .. }) => Some(call.clone()),
+            _ => None,
+        })
+        .expect("Delete call sent");
+
+    // A failure surfaces inside the dialog without closing it.
+    app.apply_done(ActionDone {
+        call: call.clone(),
+        result: Err("Core refused delete".into()),
+    });
+    let dialog = app.ui.dialog.as_ref().expect("stays open on error");
+    assert!(!dialog.busy);
+    assert_eq!(dialog.error.as_deref(), Some("Core refused delete"));
+    let (_, rows) = draw(&mut app, 120, 36);
+    let err_text = joined(&rows);
+    assert!(err_text.contains("Core refused delete"), "{err_text}");
+
+    // Retrying and succeeding closes the dialog.
+    app.effects.clear();
+    press(&mut app, &["enter"]);
+    let retry_call = app
+        .effects
+        .iter()
+        .find_map(|e| match e {
+            Effect::Api(call @ ApiCall::Delete { .. }) => Some(call.clone()),
+            _ => None,
+        })
+        .expect("Retry Delete call sent");
+    // A late answer for an older token does not affect a newer dialog.
+    app.ui.dialog.as_mut().unwrap().token += 1;
+    app.apply_done(ActionDone {
+        call: retry_call.clone(),
+        result: Ok(Done::default()),
+    });
+    assert!(app.ui.dialog.is_some(), "stale token must not close newer dialog");
+
+    // Matching token closes it.
+    app.ui.dialog.as_mut().unwrap().token -= 1;
+    app.ui.dialog_inflight = Some((app.ui.dialog.as_ref().unwrap().token, retry_call.clone()));
+    app.apply_done(ActionDone {
+        call: retry_call,
+        result: Ok(Done::default()),
+    });
+    assert!(app.ui.dialog.is_none());
 }
 
 #[test]

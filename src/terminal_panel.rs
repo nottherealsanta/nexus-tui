@@ -109,6 +109,8 @@ pub struct TerminalPanel {
     pub control_busy: bool,
     pub selection: Option<crate::selection::Selection>,
     pub selecting: bool,
+    pub notice: Option<String>,
+    pub error: Option<String>,
 }
 
 impl TerminalPanel {
@@ -124,9 +126,18 @@ pub fn screen_area(
     read_only: bool,
     gap: bool,
 ) -> ratatui::layout::Rect {
+    screen_area_with_banners(dock, read_only, gap, false)
+}
+
+pub fn screen_area_with_banners(
+    dock: ratatui::layout::Rect,
+    read_only: bool,
+    gap: bool,
+    banner: bool,
+) -> ratatui::layout::Rect {
     // One toolbar row (hint and actions) above the screen; the tab itself is
     // in the group's strip.
-    let top = (1 + u16::from(read_only) + u16::from(gap)).min(dock.height);
+    let top = (1 + u16::from(banner) + u16::from(read_only) + u16::from(gap)).min(dock.height);
     ratatui::layout::Rect::new(dock.x, dock.y + top, dock.width, dock.height - top)
 }
 
@@ -281,6 +292,8 @@ impl Default for TerminalPanel {
             control_busy: false,
             selection: None,
             selecting: false,
+            notice: None,
+            error: None,
         }
     }
 }

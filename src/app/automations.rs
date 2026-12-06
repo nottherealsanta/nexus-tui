@@ -180,20 +180,20 @@ impl App {
         };
         let name = a["name"].as_str().unwrap_or("automation").to_owned();
         let path = a["path"].as_str().unwrap_or("").to_owned();
-        self.ui.dialog = Some(Dialog {
-            title: "Delete automation".into(),
-            body: vec![
+        self.ui.dialog = Some(Dialog::new(
+            "Delete automation",
+            vec![
                 format!("Delete {name}?"),
                 format!("Removes {path} and its check history."),
                 "This cannot be undone.".into(),
             ],
-            cancel: "Cancel".into(),
-            confirm: "Delete".into(),
-            danger: true,
-            action: Confirmed::DeleteAutomation { id },
-            button: 0,
-            restore: self.restore_point(),
-        });
+            "Cancel",
+            "Delete",
+            true,
+            Confirmed::DeleteAutomation { id },
+            0,
+            self.restore_point(),
+        ));
     }
 
     /// The delete was confirmed: close the open entry and delete it.

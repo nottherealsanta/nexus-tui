@@ -771,10 +771,15 @@ fn stale_core_banner_offers_restart_and_asks_before_interrupting_turns() {
     );
     assert_eq!(dialog.button, 0, "Cancel is the default selection");
     press(&mut app, &["right", "enter"]);
-    assert!(matches!(
-        app.effects.last(),
-        Some(Effect::Api(ApiCall::RestartCore { force: true }))
-    ));
+    let call = match app.effects.last() {
+        Some(Effect::Api(call @ ApiCall::RestartCore { force: true })) => call.clone(),
+        other => panic!("expected RestartCore {{ force: true }}, got {other:?}"),
+    };
+    app.apply_done(nexus_tui::actions::ActionDone {
+        call,
+        result: Ok(nexus_tui::actions::Done::default()),
+    });
+    assert!(app.ui.dialog.is_none());
 
     // A fresh Core clears the notice.
     app.apply_sync(SyncMsg::CoreStale { stale: false });

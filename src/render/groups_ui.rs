@@ -717,32 +717,61 @@ fn draw_terminal_body(
         x = x.saturating_add(width);
     }
     let read_only = selected && !a.terminal_controlled;
+    let has_banner = selected && (a.terminal_panel.notice.is_some() || a.terminal_panel.error.is_some());
     if selected && r.height > 1 {
-        let screen = crate::terminal_panel::screen_area(r, read_only, a.terminal_panel.screen.gap);
+        let screen = crate::terminal_panel::screen_area_with_banners(
+            r,
+            read_only,
+            a.terminal_panel.screen.gap,
+            has_banner,
+        );
         a.terminal_panel.screen.render(screen, buf);
         if let Some(selection) = &a.terminal_panel.selection {
             if selection.dragged() && selection.area == screen {
                 selection.highlight(buf);
             }
         }
+        let mut banner_y = r.y + 1;
+        if has_banner {
+            let mut bx = r.x;
+            if let Some(notice) = &a.terminal_panel.notice {
+                let avail = r.right().saturating_sub(bx);
+                if avail > 0 {
+                    let s = truncate(notice, avail as usize, cx.ell());
+                    bx = put(buf, bx, banner_y, &s, cx.st("status.warning", CANVAS), avail);
+                }
+            }
+            if let Some(error) = &a.terminal_panel.error {
+                if a.terminal_panel.notice.is_some() && bx < r.right() {
+                    bx = put(buf, bx, banner_y, &cx.sep(), cx.st(MUTED, CANVAS), r.right().saturating_sub(bx));
+                }
+                let avail = r.right().saturating_sub(bx);
+                if avail > 0 {
+                    let s = truncate(error, avail as usize, cx.ell());
+                    put(buf, bx, banner_y, &s, cx.st("status.error", CANVAS), avail);
+                }
+            }
+            banner_y += 1;
+        }
         if read_only {
             let label = "Read-only \u{2014} [Take control] to type.";
             put(
                 buf,
                 r.x,
-                r.y + 1,
+                banner_y,
                 label,
                 cx.st("status.warning", CANVAS),
                 screen.width,
             );
-            let rect = Rect::new(r.x, r.y + 1, (width(label) as u16).min(r.width), 1);
+            let rect = Rect::new(r.x, banner_y, (width(label) as u16).min(r.width), 1);
             hits.add(rect, Target::TerminalTakeControl);
+            banner_y += 1;
         }
         if a.terminal_panel.screen.gap {
             put(
                 buf,
                 r.x,
-                r.y + 1 + u16::from(read_only),
+                banner_y,
                 crate::terminal_screen::GAP_NOTICE,
                 cx.st("status.warning", CANVAS),
                 screen.width,

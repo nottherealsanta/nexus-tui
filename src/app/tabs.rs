@@ -923,16 +923,16 @@ impl App {
                 &[("count", &dirty.len().to_string())],
             )
         };
-        self.ui.dialog = Some(Dialog {
+        self.ui.dialog = Some(Dialog::new(
             title,
-            body: vec![self.manifest.ui_text("layout.unsaved.body", &[])],
-            cancel: self.manifest.ui_text("layout.unsaved.cancel", &[]),
-            confirm: save,
-            danger: false,
-            action: Confirmed::CloseDirtyGroup { group },
-            button: 1,
+            vec![self.manifest.ui_text("layout.unsaved.body", &[])],
+            self.manifest.ui_text("layout.unsaved.cancel", &[]),
+            save,
+            false,
+            Confirmed::CloseDirtyGroup { group },
+            1,
             restore,
-        });
+        ));
     }
 
     /// A tab that a close would lose unsaved text for: a dirty file with no other tab of it.
@@ -1124,16 +1124,16 @@ impl App {
     /// The terminal runs a command: ask before it is terminated.
     pub fn ask_close_running_terminal(&mut self, id: String) {
         let restore = self.restore_point();
-        self.ui.dialog = Some(Dialog {
-            title: "Close running terminal?".into(),
-            body: vec![],
-            cancel: "Cancel".into(),
-            confirm: "Close terminal".into(),
-            danger: true,
-            action: Confirmed::CloseTerminal(id),
-            button: 0,
+        self.ui.dialog = Some(Dialog::new(
+            "Close running terminal?",
+            vec![],
+            "Cancel",
+            "Close terminal",
+            true,
+            Confirmed::CloseTerminal(id),
+            0,
             restore,
-        });
+        ));
     }
 
     /// Remove one tab; the resource goes with its last tab.
@@ -1183,16 +1183,16 @@ impl App {
             .manifest
             .ui_text("layout.unsaved.title", &[("name", base_name(&tab.id))]);
         let body = self.manifest.ui_text("layout.unsaved.body", &[]);
-        self.ui.dialog = Some(Dialog {
-            title: name,
-            body: vec![body],
-            cancel: self.manifest.ui_text("layout.unsaved.cancel", &[]),
-            confirm: self.manifest.ui_text("layout.unsaved.save", &[]),
-            danger: false,
-            action: Confirmed::CloseDirty { group, tab },
-            button: 1,
+        self.ui.dialog = Some(Dialog::new(
+            name,
+            vec![body],
+            self.manifest.ui_text("layout.unsaved.cancel", &[]),
+            self.manifest.ui_text("layout.unsaved.save", &[]),
+            false,
+            Confirmed::CloseDirty { group, tab },
+            1,
             restore,
-        });
+        ));
     }
 
     /// The unsaved prompt's answer: 1 save, 2 discard, anything else cancel.
