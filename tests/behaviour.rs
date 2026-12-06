@@ -3083,7 +3083,7 @@ fn image_paste_sends_an_image_only_prompt_and_restores_it_on_failure() {
         .find_map(|e| {
             if let Effect::Api(c @ ApiCall::Prompt { images, text, .. }) = e {
                 assert_eq!(images, std::slice::from_ref(&image));
-                assert_eq!(text, "[Image A]");
+                assert_eq!(text, "[Image A] ");
                 Some(c.clone())
             } else {
                 None
@@ -3332,7 +3332,7 @@ fn backspace_removes_only_the_pasted_image_before_the_caret() {
     a.composer().insert_str(after);
     assert_eq!(
         a.composer_ref().text(),
-        format!("{before}{first}{between}{second}{after}")
+        format!("{before}{first} {between}{second} {after}")
     );
     assert_eq!(a.composer_ref().images[1].name, "Image B");
     for _ in after.chars() {
@@ -3341,7 +3341,7 @@ fn backspace_removes_only_the_pasted_image_before_the_caret() {
     press(&mut a, &["backspace"]);
     assert_eq!(
         a.composer_ref().text(),
-        format!("{before}{first}{between}{after}")
+        format!("{before}{first} {between}{after}")
     );
     assert_eq!(a.composer_ref().images.len(), 1);
     assert_eq!(a.composer_ref().images[0].name, "Image A");
@@ -3375,9 +3375,9 @@ fn clipboard_paste_takes_image_then_text_then_reports_empty() {
     )
     .unwrap();
     a.apply_clipboard_paste(SESSION.into(), Ok(Clip::Image(image)));
-    assert_eq!(a.composer_ref().text(), "[Image A]");
+    assert_eq!(a.composer_ref().text(), "[Image A] ");
     a.apply_clipboard_paste(SESSION.into(), Ok(Clip::Text(" hello".into())));
-    assert_eq!(a.composer_ref().text(), "[Image A] hello");
+    assert_eq!(a.composer_ref().text(), "[Image A]  hello");
     a.apply_clipboard_paste(SESSION.into(), Ok(Clip::Text("word ".repeat(400))));
     assert!(
         a.composer_ref().text().contains("[Pasted"),
