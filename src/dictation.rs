@@ -275,7 +275,9 @@ impl DictationUi {
     }
 
     pub fn cancel(&mut self) -> u64 {
-        if self.phase == Phase::Recording { self.fade_left = 4; }
+        if self.phase == Phase::Recording {
+            self.fade_left = 4;
+        }
         self.send_after = false;
         self.keep_final_on_edit = false;
         self.generation = self.generation.wrapping_add(1);
@@ -308,8 +310,15 @@ impl DictationUi {
             .last()
             .unwrap_or(0);
         self.preview = text;
-        let words = self.preview.chars().skip(self.stable).collect::<String>().split_whitespace().count();
-        let extra = ((words.saturating_sub(1) as f64 * crate::dictation_fx::WORD_DELAY) / 0.125).ceil() as usize;
+        let words = self
+            .preview
+            .chars()
+            .skip(self.stable)
+            .collect::<String>()
+            .split_whitespace()
+            .count();
+        let extra = ((words.saturating_sub(1) as f64 * crate::dictation_fx::WORD_DELAY) / 0.125)
+            .ceil() as usize;
         self.settle_total = (usize::from(SETTLE_FRAMES) + extra).min(u8::MAX as usize) as u8;
         self.settle = self.settle_total;
     }
@@ -343,7 +352,14 @@ impl DictationUi {
 }
 
 /// One cell of an ordered-dithered 2×8-dot ribbon. Two cell rows make the full band.
-pub fn ribbon_cell(column: usize, row: usize, columns: usize, time: f64, level: f32, opacity: f32) -> char {
+pub fn ribbon_cell(
+    column: usize,
+    row: usize,
+    columns: usize,
+    time: f64,
+    level: f32,
+    opacity: f32,
+) -> char {
     const BITS: [[u8; 2]; 4] = [[1, 8], [2, 16], [4, 32], [64, 128]];
     const BAYER: [[u8; 4]; 4] = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]];
     let mut dots = 0u8;
@@ -352,8 +368,11 @@ pub fn ribbon_cell(column: usize, row: usize, columns: usize, time: f64, level: 
             let x = (column * 2 + dx) as f32 / (columns.max(1) * 2 - 1).max(1) as f32;
             let y = (row * 4 + dy) as f32 / 7.0;
             let strength = crate::dictation_fx::dot(x, y, time, level) * opacity.clamp(0.0, 1.0);
-            let threshold = (f32::from(BAYER[(row * 4 + dy) % 4][(column * 2 + dx) % 4]) + 0.5) / 16.0;
-            if strength > threshold { dots |= bit; }
+            let threshold =
+                (f32::from(BAYER[(row * 4 + dy) % 4][(column * 2 + dx) % 4]) + 0.5) / 16.0;
+            if strength > threshold {
+                dots |= bit;
+            }
         }
     }
     char::from_u32(0x2800 + u32::from(dots)).unwrap_or(' ')
@@ -939,7 +958,11 @@ mod tests {
 
     #[test]
     fn ribbon_dither_is_deterministic_and_fades_to_empty() {
-        let row = |t, level, opacity| (0..80).map(|x| ribbon_cell(x, 0, 80, t, level, opacity)).collect::<String>();
+        let row = |t, level, opacity| {
+            (0..80)
+                .map(|x| ribbon_cell(x, 0, 80, t, level, opacity))
+                .collect::<String>()
+        };
         assert_eq!(row(1.0, 0.6, 1.0), row(1.0, 0.6, 1.0));
         assert_ne!(row(1.0, 0.6, 1.0), row(2.0, 0.6, 1.0));
         assert_ne!(row(1.0, 0.0, 1.0), row(1.0, 0.9, 1.0));
