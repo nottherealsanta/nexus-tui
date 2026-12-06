@@ -122,7 +122,11 @@ fn model_agent_and_effort_pickers_use_core_catalog_data() {
     assert_eq!(gpt.label, "GPT");
     assert_eq!(gpt.hint, "codex");
     assert!(!gpt.current, "session model differs from last_model");
-    assert!(gpt.detail.is_empty(), "model tray omits model info: {:?}", gpt.detail);
+    assert!(
+        gpt.detail.is_empty(),
+        "model tray omits model info: {:?}",
+        gpt.detail
+    );
     a.state.model.sessions.get_mut(SESSION).unwrap().model = Some("codex/gpt-6.1-terra".into());
     let items = a.inline_list().expect("the inline model list").rows;
     let gpt = items

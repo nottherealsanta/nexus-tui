@@ -2954,10 +2954,7 @@ fn unknown_usage_is_said_and_never_shown_as_zero() {
     );
     let t = nexus_tui::timeline::build(&a, &a.theme, 0, 200);
     let text: Vec<String> = t.lines.iter().map(|l| line_text(l)).collect();
-    let footer = text
-        .iter()
-        .rfind(|r| r.contains("usage unknown"))
-        .unwrap();
+    let footer = text.iter().rfind(|r| r.contains("usage unknown")).unwrap();
     assert!(footer.contains("usage unknown"), "{footer}");
     assert!(!footer.contains("0i") && !footer.contains("0o"), "{footer}");
     // The model still comes from the request.

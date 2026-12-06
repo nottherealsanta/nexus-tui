@@ -97,8 +97,14 @@ fn the_model_header_rows_and_footer_are_drawn_above_the_composer() {
     assert!(text.contains("Change model"), "{text}");
     assert!(text.contains("2 matches"), "{text}");
     assert!(text.contains("codex"), "{text}");
-    assert!(text.contains("\u{2713}") && text.contains("GPT 6"), "{text}");
-    let tray_start = screen.iter().position(|r| r.contains("Change model")).unwrap();
+    assert!(
+        text.contains("\u{2713}") && text.contains("GPT 6"),
+        "{text}"
+    );
+    let tray_start = screen
+        .iter()
+        .position(|r| r.contains("Change model"))
+        .unwrap();
     let tray_end = screen.iter().position(|r| r.contains("1 of 2")).unwrap();
     let tray = screen[tray_start..=tray_end].join("\n");
     assert!(!tray.contains("codex/gpt-6"), "{tray}");

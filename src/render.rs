@@ -12987,10 +12987,15 @@ mod tests {
     #[test]
     fn a_git_error_names_a_missing_repository() {
         assert_eq!(
-            git_error_summary("fatal: not a git repository (or any of the parent directories): .git"),
+            git_error_summary(
+                "fatal: not a git repository (or any of the parent directories): .git"
+            ),
             "Not a Git repository"
         );
-        assert_eq!(git_error_summary("fatal: not inside a work tree"), "Could not read Git status");
+        assert_eq!(
+            git_error_summary("fatal: not inside a work tree"),
+            "Could not read Git status"
+        );
     }
 
     #[test]
