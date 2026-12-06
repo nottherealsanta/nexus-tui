@@ -6619,6 +6619,10 @@ impl App {
         }
     }
 
+    pub(crate) fn composer_dictation_fade(&self) -> u8 {
+        if self.ui.dictation.draft_key == self.draft_key() { self.ui.dictation.fade_left } else { 0 }
+    }
+
     fn send_dictation(&mut self) {
         use crate::dictation::Phase;
         if !self.writable() || self.question_pending() {
@@ -6687,6 +6691,7 @@ impl App {
             return;
         };
         self.ui.dictation.phase = phase;
+        self.ui.dictation.fade_left = 4;
         self.ui.dictation.send_after = send;
         self.effects
             .push(Effect::Dictation(crate::dictation::CaptureCommand::Stop {
@@ -11725,6 +11730,7 @@ impl App {
         self.groups_reconcile();
         let animated = !self.theme.opts.reduced_motion
             && (recording
+                || self.ui.dictation.fade_left > 0
                 || !self.state.model.running.is_empty()
                 || self
                     .state
@@ -11787,6 +11793,12 @@ impl App {
         }
         if !self.theme.opts.reduced_motion {
             changed |= self.ui.dictation.settle_tick();
+            if self.ui.dictation.phase != crate::dictation::Phase::Recording && self.ui.dictation.fade_left > 0 {
+                self.ui.dictation.fade_left -= 1;
+                changed = true;
+            }
+        } else {
+            self.ui.dictation.fade_left = 0;
         }
         changed |= self.note_waits(now);
         changed |= self.manager_tick(now);

@@ -25,8 +25,8 @@ pub use crate::audio_capture::{Resampler, TARGET_RATE};
 pub const MAX_SECONDS: usize = 120;
 pub const MIN_SECONDS: f64 = 0.2;
 pub const PREVIEW_STEP_SECONDS: f64 = 0.4;
-/// Ticks (125 ms) a changed preview word takes to resolve.
-pub const SETTLE_FRAMES: u8 = 3;
+/// Minimum ticks (125 ms) a changed preview word takes to resolve.
+pub const SETTLE_FRAMES: u8 = 4;
 const MAX_SAMPLES: usize = MAX_SECONDS * TARGET_RATE as usize;
 const LEVEL_WINDOW: usize = TARGET_RATE as usize / 20;
 const CUE_RATE: u32 = 44_100;
@@ -209,6 +209,9 @@ pub struct DictationUi {
     pub stable: usize,
     /// Frames left for the changed words to resolve; counts down on the 125 ms tick.
     pub settle: u8,
+    pub settle_total: u8,
+    /// Remaining 125 ms ticks of the listening field's fade after capture closes.
+    pub fade_left: u8,
     pub seconds: f64,
     pub level: f32,
     pub levels: VecDeque<f32>,
@@ -235,6 +238,8 @@ impl Default for DictationUi {
             send_after: false,
             stable: 0,
             settle: 0,
+            settle_total: 0,
+            fade_left: 0,
             seconds: 0.0,
             level: 0.0,
             levels: VecDeque::with_capacity(32),
@@ -258,6 +263,7 @@ impl DictationUi {
         self.draft_key = draft_key;
         self.preview.clear();
         self.settle = 0;
+        self.fade_left = 0;
         self.seconds = 0.0;
         self.level = 0.0;
         self.levels.clear();
@@ -269,6 +275,7 @@ impl DictationUi {
     }
 
     pub fn cancel(&mut self) -> u64 {
+        if self.phase == Phase::Recording { self.fade_left = 4; }
         self.send_after = false;
         self.keep_final_on_edit = false;
         self.generation = self.generation.wrapping_add(1);
@@ -301,27 +308,19 @@ impl DictationUi {
             .last()
             .unwrap_or(0);
         self.preview = text;
-        self.settle = SETTLE_FRAMES;
+        let words = self.preview.chars().skip(self.stable).collect::<String>().split_whitespace().count();
+        let extra = ((words.saturating_sub(1) as f64 * crate::dictation_fx::WORD_DELAY) / 0.125).ceil() as usize;
+        self.settle_total = (usize::from(SETTLE_FRAMES) + extra).min(u8::MAX as usize) as u8;
+        self.settle = self.settle_total;
     }
 
-    /// The preview as drawn: changed ASCII letters are scrambled until they resolve.
-    /// Stable words, whitespace and Unicode stay readable.
+    /// The preview as drawn; the underlying transcription stays unchanged.
     pub fn shown_preview(&self, animate: bool) -> String {
         if !animate || self.settle == 0 {
             return self.preview.clone();
         }
-        let age = usize::from(SETTLE_FRAMES - self.settle);
-        self.preview
-            .chars()
-            .enumerate()
-            .map(|(i, c)| {
-                if i >= self.stable && c.is_ascii_alphabetic() && (i + age) % 3 != age {
-                    (b'a' + ((i * 17 + age * 11 + usize::from(self.settle) * 7) % 26) as u8) as char
-                } else {
-                    c
-                }
-            })
-            .collect()
+        let elapsed = f64::from(self.settle_total.saturating_sub(self.settle)) * 0.125;
+        crate::dictation_fx::decode(&self.preview, self.stable, elapsed, self.generation, false)
     }
 
     /// One 125 ms tick; true while the words are still resolving.
@@ -341,6 +340,23 @@ impl DictationUi {
         }
         self.levels.push_back(self.level);
     }
+}
+
+/// One cell of an ordered-dithered 2×8-dot ribbon. Two cell rows make the full band.
+pub fn ribbon_cell(column: usize, row: usize, columns: usize, time: f64, level: f32, opacity: f32) -> char {
+    const BITS: [[u8; 2]; 4] = [[1, 8], [2, 16], [4, 32], [64, 128]];
+    const BAYER: [[u8; 4]; 4] = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]];
+    let mut dots = 0u8;
+    for (dy, bits) in BITS.iter().enumerate() {
+        for (dx, bit) in bits.iter().enumerate() {
+            let x = (column * 2 + dx) as f32 / (columns.max(1) * 2 - 1).max(1) as f32;
+            let y = (row * 4 + dy) as f32 / 7.0;
+            let strength = crate::dictation_fx::dot(x, y, time, level) * opacity.clamp(0.0, 1.0);
+            let threshold = (f32::from(BAYER[(row * 4 + dy) % 4][(column * 2 + dx) % 4]) + 0.5) / 16.0;
+            if strength > threshold { dots |= bit; }
+        }
+    }
+    char::from_u32(0x2800 + u32::from(dots)).unwrap_or(' ')
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -919,6 +935,15 @@ mod tests {
         assert_eq!(ui.shown_preview(true), "hello world");
         ui.set_preview("你好 🌍".into());
         assert_eq!(ui.shown_preview(true), "你好 🌍");
+    }
+
+    #[test]
+    fn ribbon_dither_is_deterministic_and_fades_to_empty() {
+        let row = |t, level, opacity| (0..80).map(|x| ribbon_cell(x, 0, 80, t, level, opacity)).collect::<String>();
+        assert_eq!(row(1.0, 0.6, 1.0), row(1.0, 0.6, 1.0));
+        assert_ne!(row(1.0, 0.6, 1.0), row(2.0, 0.6, 1.0));
+        assert_ne!(row(1.0, 0.0, 1.0), row(1.0, 0.9, 1.0));
+        assert!(row(1.0, 0.6, 0.0).chars().all(|c| c == '\u{2800}'));
     }
 
     #[test]
