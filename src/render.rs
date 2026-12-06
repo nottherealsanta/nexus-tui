@@ -473,7 +473,8 @@ fn render_frame(frame: &mut Frame, app: &mut App) {
                 crate::ui::EditTarget::RenameSession { .. } => "Rename session",
                 _ => &e.label,
             };
-            let is_terminal_rename = matches!(e.target, crate::ui::EditTarget::RenameTerminal { .. });
+            let is_terminal_rename =
+                matches!(e.target, crate::ui::EditTarget::RenameTerminal { .. });
             let height = if is_terminal_rename { 10 } else { 8 };
             let m = modal(
                 &cx,
