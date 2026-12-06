@@ -3813,20 +3813,18 @@ impl App {
         }
     }
 
-    /// Rail initials are assigned in creation order, so moving a project never
-    /// changes any project's label.
-    pub(crate) fn rail_label_map(&self) -> HashMap<String, String> {
-        let mut creation: Vec<_> = self.state.model.projects.values().collect();
-        creation.sort_by(|a, b| {
-            a.created
-                .total_cmp(&b.created)
-                .then_with(|| a.id.cmp(&b.id))
-        });
-        let labels = crate::render::rail_labels(creation.iter().map(|p| p.name.clone()));
-        creation
+    /// Each rail project's one-letter label and, when another project shares
+    /// that letter, its collision colour slot in rail order.
+    pub(crate) fn rail_marks(&self) -> HashMap<String, (String, Option<usize>)> {
+        let entries = self.rail_project_ids();
+        let names: Vec<String> = entries
+            .iter()
+            .filter_map(|id| self.state.model.projects.get(id))
+            .map(|p| p.name.clone())
+            .collect();
+        entries
             .into_iter()
-            .map(|p| p.id.clone())
-            .zip(labels)
+            .zip(crate::render::rail_marks(names))
             .collect()
     }
 
