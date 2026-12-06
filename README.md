@@ -732,9 +732,12 @@ Capture uses the default input device through `cpal` on a dedicated thread.
 Interleaved channels are downmixed and resampled to mono 16 kHz PCM16 WAV. The
 start cue plays before capture opens and the stop cue after it closes. While
 recording, a red `■` blinks left of the agent name (`#` in ASCII; steady under
-reduced motion) and the partial transcript appears inside the composer at the
-cursor where recording began, its changed words resolving over three 125 ms
-ticks. Previews are requested only after at least 0.4 seconds of new audio, with
+reduced motion) and a muted braille-dot ribbon follows the microphone level behind
+the composer, fading after capture stops. The partial transcript appears at the
+cursor where recording began; changed words decode from glyphs left to right over
+about 400 ms per word, staggered. The real text remains unchanged. Reduced motion
+keeps a static dot ribbon and displays the words immediately. Previews are requested
+only after at least 0.4 seconds of new audio, with
 one transcription request in flight. A keypress in the composer stops recording
 and keeps the transcript in the editable draft. Typed text still applies; Esc stops
 without sending. Enter and the **Send** button finish transcription and
