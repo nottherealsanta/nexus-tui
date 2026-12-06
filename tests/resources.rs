@@ -477,12 +477,21 @@ fn the_strip_counts_child_sessions_and_the_list_opens_one() {
     click(&mut app, chip.x + 1, chip.y);
     let shown = draw(&mut app, 160, 50).1.join("\n");
     assert!(shown.contains("Subagents (2)"), "{shown}");
-    assert!(shown.contains("Scout the repo") && shown.contains("Finished scan"), "{shown}");
+    assert!(
+        shown.contains("Scout the repo") && shown.contains("Finished scan"),
+        "{shown}"
+    );
     assert!(shown.contains("scout") && shown.contains("done"), "{shown}");
     assert!(!shown.contains("Kernels (1)"), "{shown}");
     press(&mut app, &["enter"]);
     assert_eq!(app.viewed_id(), Some("ses_child"));
     let (_, rows) = draw(&mut app, 160, 50);
-    assert!(!rows.join("\n").contains("Subagents (1)"), "the list closed");
-    assert!(app.hits.rect_of(&Target::ComposerSubagents).is_none(), "the child has no children");
+    assert!(
+        !rows.join("\n").contains("Subagents (1)"),
+        "the list closed"
+    );
+    assert!(
+        app.hits.rect_of(&Target::ComposerSubagents).is_none(),
+        "the child has no children"
+    );
 }

@@ -13608,7 +13608,10 @@ impl App {
                 let extra = open.filter(|o| o == selected).map_or(0, |index| {
                     crate::render::resource_overflow(self, area, *kind, index)
                 });
-                (self.resource_total(*kind, kernels.len() + jobs.len()), extra)
+                (
+                    self.resource_total(*kind, kernels.len() + jobs.len()),
+                    extra,
+                )
             }
             Some(OverlayKind::Automations { selected, open, .. }) => {
                 let extra = open.filter(|o| o == selected).map_or(0, |index| {
