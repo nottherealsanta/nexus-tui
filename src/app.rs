@@ -19011,7 +19011,7 @@ impl App {
                         .unwrap();
                     image.name = format!("Image {letter}");
                     let marker = format!("[{}]", image.name);
-                    draft.insert_str(&marker);
+                    draft.insert_image_marker(&marker);
                     draft.images.push(image);
                 }
             }
