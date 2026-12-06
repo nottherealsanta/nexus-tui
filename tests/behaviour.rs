@@ -114,15 +114,22 @@ fn model_agent_and_effort_pickers_use_core_catalog_data() {
     a.execute("model.change");
     assert!(a.ui.overlay.is_none());
     let items = a.inline_list().expect("the inline model list").rows;
-    // the model's name on the left, its provider on the right (nexus-tui README)
-    assert!(
-        items.iter().any(
-            |i| matches!(&i.choice, PaletteKind::Model { reference, .. } if reference == "codex/gpt-6.1-terra")
-                && i.label == "GPT"
-                && i.hint == "codex"
-        ),
-        "models listed: {items:?}"
-    );
+    // the model's name on the left, its provider on the right, current marker, no detail lines
+    let gpt = items
+        .iter()
+        .find(|i| matches!(&i.choice, PaletteKind::Model { reference, .. } if reference == "codex/gpt-6.1-terra"))
+        .unwrap_or_else(|| panic!("models listed: {items:?}"));
+    assert_eq!(gpt.label, "GPT");
+    assert_eq!(gpt.hint, "codex");
+    assert!(!gpt.current, "session model differs from last_model");
+    assert!(gpt.detail.is_empty(), "model tray omits model info: {:?}", gpt.detail);
+    a.state.model.sessions.get_mut(SESSION).unwrap().model = Some("codex/gpt-6.1-terra".into());
+    let items = a.inline_list().expect("the inline model list").rows;
+    let gpt = items
+        .iter()
+        .find(|i| matches!(&i.choice, PaletteKind::Model { reference, .. } if reference == "codex/gpt-6.1-terra"))
+        .unwrap();
+    assert!(gpt.current);
 }
 
 #[test]

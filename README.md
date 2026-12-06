@@ -986,12 +986,12 @@ untouched. Composer text `/model <filter>`, `/agent <filter>` or `/effort <filte
 same list filtered by the argument (`argument` mode); accepting removes that command
 text from the draft, and Esc hides the list until the text changes. The header reads
 `Change model`, `Change agent` or `Reasoning effort`, then `filter: <query>` and
-`N matches`. Rows are the label with a hint at the end (models: provider, then `· current`;
-agents: source, mode and the unset-delegates warning; efforts: `reasoning effort`, and
-`(default)` follows the agent/provider); the selected model also shows its ref,
-`Context:` and `Efforts:` under the list. Models list favorites first with a `★`;
+`N matches`. Rows lead with an accent `✓` for the current choice, then the label with a hint
+at the end (models: provider; agents: source, mode and the unset-delegates warning; efforts:
+`reasoning effort`, and `(default)` follows the agent/provider); the model tray omits model
+ref, context window, efforts list and selected-row details. Models list favorites first with a `★`;
 `Ctrl+F` toggles one (models only; `ui.favorite_models`). The filter is an ordered fuzzy
-match on label, id and hint. Up/Down move, Tab or Enter accepts, Esc closes; the footer
+match on label, id and hint (so filtering still matches model ref and provider). Up/Down move, Tab or Enter accepts, Esc closes; the footer
 reads `↑↓ move · tab/enter accept · ctrl+f favorite · esc close` (the `ctrl+f` part only for
 models) with `N of M` at the right. Accepting runs the existing actions: the switch-cost check
 and confirmation, revision-aware session writes, draft writes before a session exists, agent

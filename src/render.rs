@@ -8127,9 +8127,28 @@ fn draw_inline_list(cx: &Cx, buf: &mut Buffer, g: &Regions, hits: &mut HitMap) {
         let style = if on { base.bg(band) } else { base };
         clear(buf, line, style);
         let hint_style = style.patch(cx.t.fg(MUTED));
+        let mark_style = style.patch(cx.t.fg(ACCENT));
         let mut x = area.x + 3;
+        let mark = if row.current {
+            if cx.t.opts.ascii {
+                "*"
+            } else {
+                "\u{2713}"
+            }
+        } else {
+            " "
+        };
+        x = put(buf, x, y, mark, mark_style, 1) + 1;
         if model {
-            let star = if row.favorite { "\u{2605}" } else { " " };
+            let star = if row.favorite {
+                if cx.t.opts.ascii {
+                    "+"
+                } else {
+                    "\u{2605}"
+                }
+            } else {
+                " "
+            };
             x = put(buf, x, y, star, style, 1) + 1;
         }
         let hint_w = width(&row.hint) as u16;
