@@ -3651,7 +3651,6 @@ impl Builder<'_> {
         let mut order: Vec<&str> = Vec::new();
         let mut counts = std::collections::BTreeMap::<&str, usize>::new();
         let mut denied_count = 0;
-        let mut failed_count = 0;
         let mut edit_files = std::collections::BTreeSet::<String>::new();
         let (mut added, mut removed, mut edits) = (0usize, 0usize, false);
         for item in activity.iter() {
@@ -3661,9 +3660,6 @@ impl Builder<'_> {
                 Activity::Tool { id, name, args } => {
                     let failure = results.get(id).is_some_and(|d| d.is_error)
                         || traces.get(id).is_some_and(|t| t.failed);
-                    if failure && !self.denied.contains(id) {
-                        failed_count += 1;
-                    }
                     if self.denied.contains(id) {
                         denied_count += 1;
                     } else if !failure && is_edit_tool(name) {
@@ -3701,7 +3697,7 @@ impl Builder<'_> {
         let summary = if running {
             "Working".to_owned()
         } else {
-            let mut summary = order
+            order
                 .iter()
                 .map(|noun| {
                     let count = if *noun == "edit" {
@@ -3721,12 +3717,7 @@ impl Builder<'_> {
                     format!("{count} {noun}{suffix}")
                 })
                 .collect::<Vec<_>>()
-                .join(", ");
-            // `3 commands, 1 read · 2 failed`, as rows::activity_summary in Rune.
-            if failed_count > 0 {
-                summary.push_str(&format!(" · {failed_count} failed"));
-            }
-            summary
+                .join(", ")
         };
         self.block(key, BlockKind::Group, self.turn, !has_wait, |b| {
             if flash {
