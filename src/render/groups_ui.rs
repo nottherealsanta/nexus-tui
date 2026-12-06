@@ -7,6 +7,7 @@
 use super::*;
 use crate::app::tabs::{Drag, Over};
 use crate::groups::{self, Dir, GroupId, Kind};
+use unicode_segmentation::UnicodeSegmentation;
 
 /// What `draw_groups` hands back: where each strip tab sits (for drops) and
 /// the tooltips to paint last.
@@ -19,6 +20,41 @@ const TITLE_MAX: usize = 24;
 /// ` g title x `: padding, glyph, space, title, space, close, padding (and a
 /// one-cell gap between tabs).
 const CELL_EXTRA: usize = 6;
+
+fn marquee_title(title: &str, room: usize, elapsed: std::time::Duration, cell_px: f64) -> String {
+    let overflow = width(title).saturating_sub(room);
+    if overflow == 0 {
+        return title.to_owned();
+    }
+    let seconds = elapsed.as_secs_f64();
+    let cycle = 1.2 + overflow as f64 * cell_px / 60.0;
+    let skip = (((seconds % cycle - 0.6).max(0.0) * 60.0 / cell_px) as usize).min(overflow);
+    let mut pos = 0;
+    let mut out = String::new();
+    for grapheme in title.graphemes(true) {
+        let w = width(grapheme);
+        if pos >= skip && pos + w <= skip + room {
+            out.push_str(grapheme);
+        }
+        pos += w;
+    }
+    out
+}
+
+#[cfg(test)]
+#[test]
+fn marquee_waits_then_moves_in_terminal_cells() {
+    use std::time::Duration;
+    assert_eq!(
+        marquee_title("abcdefghij", 5, Duration::from_millis(500), 10.0),
+        "abcde"
+    );
+    assert_eq!(
+        marquee_title("abcdefghij", 5, Duration::from_millis(1100), 10.0),
+        "defgh"
+    );
+    assert_eq!(marquee_title("abc", 5, Duration::from_secs(2), 10.0), "abc");
+}
 
 pub(super) fn draw_groups(
     cx: &Cx,
@@ -288,8 +324,16 @@ fn draw_strip(
         x = put(buf, x, strip.y, cx.ell(), cx.st(MUTED, SIDEBAR), 1) + 1;
     }
     for it in &items {
-        let title = truncate(&it.title, max, cx.ell());
-        let w = (width(&title) + CELL_EXTRA) as u16;
+        let truncated = truncate(&it.title, max, cx.ell());
+        let w = (width(&truncated) + CELL_EXTRA) as u16;
+        let title = match a.ui.tab_hover {
+            Some((group, index, at))
+                if group == id && index == it.index && !a.theme.opts.reduced_motion =>
+            {
+                marquee_title(&it.title, max, at.elapsed(), 8.0)
+            }
+            _ => truncated,
+        };
         if x + w > right {
             break;
         }
