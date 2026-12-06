@@ -25,8 +25,6 @@ pub use crate::audio_capture::{Resampler, TARGET_RATE};
 pub const MAX_SECONDS: usize = 120;
 pub const MIN_SECONDS: f64 = 0.2;
 pub const PREVIEW_STEP_SECONDS: f64 = 0.4;
-/// Minimum ticks (125 ms) a changed preview word takes to resolve.
-pub const SETTLE_FRAMES: u8 = 4;
 const MAX_SAMPLES: usize = MAX_SECONDS * TARGET_RATE as usize;
 const LEVEL_WINDOW: usize = TARGET_RATE as usize / 20;
 const CUE_RATE: u32 = 44_100;
@@ -205,11 +203,6 @@ pub struct DictationUi {
     pub anchor: usize,
     /// Enter was pressed: send the draft once the transcript is in.
     pub send_after: bool,
-    /// Chars of `preview` (up to the last whole word) unchanged by the latest update.
-    pub stable: usize,
-    /// Frames left for the changed words to resolve; counts down on the 125 ms tick.
-    pub settle: u8,
-    pub settle_total: u8,
     /// Remaining 125 ms ticks of the listening field's fade after capture closes.
     pub fade_left: u8,
     pub seconds: f64,
@@ -236,9 +229,6 @@ impl Default for DictationUi {
             preview: String::new(),
             anchor: 0,
             send_after: false,
-            stable: 0,
-            settle: 0,
-            settle_total: 0,
             fade_left: 0,
             seconds: 0.0,
             level: 0.0,
@@ -262,7 +252,6 @@ impl DictationUi {
         self.generation = self.generation.wrapping_add(1);
         self.draft_key = draft_key;
         self.preview.clear();
-        self.settle = 0;
         self.fade_left = 0;
         self.seconds = 0.0;
         self.level = 0.0;
@@ -283,62 +272,15 @@ impl DictationUi {
         self.generation = self.generation.wrapping_add(1);
         self.phase = Phase::Idle;
         self.preview.clear();
-        self.settle = 0;
         self.final_wav = None;
         self.download = None;
         self.pacer.finish();
         self.generation
     }
 
-    /// Replace the preview; words that changed resolve over `SETTLE_FRAMES` ticks.
+    /// Replace the transient preview shown at the recording anchor.
     pub fn set_preview(&mut self, text: String) {
-        if self.preview == text {
-            return;
-        }
-        let common = self
-            .preview
-            .chars()
-            .zip(text.chars())
-            .take_while(|(a, b)| a == b)
-            .count();
-        self.stable = text
-            .chars()
-            .take(common)
-            .enumerate()
-            .filter(|(_, c)| c.is_whitespace())
-            .map(|(i, _)| i + 1)
-            .last()
-            .unwrap_or(0);
         self.preview = text;
-        let words = self
-            .preview
-            .chars()
-            .skip(self.stable)
-            .collect::<String>()
-            .split_whitespace()
-            .count();
-        let extra = ((words.saturating_sub(1) as f64 * crate::dictation_fx::WORD_DELAY) / 0.125)
-            .ceil() as usize;
-        self.settle_total = (usize::from(SETTLE_FRAMES) + extra).min(u8::MAX as usize) as u8;
-        self.settle = self.settle_total;
-    }
-
-    /// The preview as drawn; the underlying transcription stays unchanged.
-    pub fn shown_preview(&self, animate: bool) -> String {
-        if !animate || self.settle == 0 {
-            return self.preview.clone();
-        }
-        let elapsed = f64::from(self.settle_total.saturating_sub(self.settle)) * 0.125;
-        crate::dictation_fx::decode(&self.preview, self.stable, elapsed, self.generation, false)
-    }
-
-    /// One 125 ms tick; true while the words are still resolving.
-    pub fn settle_tick(&mut self) -> bool {
-        if self.settle == 0 {
-            return false;
-        }
-        self.settle -= 1;
-        true
     }
 
     pub fn add_level(&mut self, seconds: f64, level: f32) {
@@ -958,19 +900,13 @@ mod tests {
     }
 
     #[test]
-    fn changed_preview_words_resolve_and_keep_stable_text() {
+    fn preview_text_is_shown_plainly_as_it_arrives() {
         let mut ui = DictationUi::default();
         ui.set_preview("hello word".into());
-        ui.settle = 0;
         ui.set_preview("hello world".into());
-        let first = ui.shown_preview(true);
-        assert!(first.starts_with("hello "));
-        assert_ne!(first, "hello world");
-        assert_eq!(ui.shown_preview(false), "hello world");
-        while ui.settle_tick() {}
-        assert_eq!(ui.shown_preview(true), "hello world");
+        assert_eq!(ui.preview, "hello world");
         ui.set_preview("你好 🌍".into());
-        assert_eq!(ui.shown_preview(true), "你好 🌍");
+        assert_eq!(ui.preview, "你好 🌍");
     }
 
     #[test]
