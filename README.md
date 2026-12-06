@@ -733,7 +733,8 @@ Interleaved channels are downmixed and resampled to mono 16 kHz PCM16 WAV. The
 start cue plays before capture opens and the stop cue after it closes. While
 recording, a red `■` blinks left of the agent name (`#` in ASCII; steady under
 reduced motion) and a muted braille-dot ribbon follows the microphone level behind
-the composer, fading after capture stops. The partial transcript appears at the
+the composer, fading after capture stops. The placeholder is hidden while listening,
+and the field dims behind draft text. The partial transcript appears at the
 cursor where recording began; changed words decode from glyphs left to right over
 about 400 ms per word, staggered. The real text remains unchanged. Reduced motion
 keeps a static dot ribbon and displays the words immediately; ASCII mode uses plain

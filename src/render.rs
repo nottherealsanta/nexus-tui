@@ -7151,14 +7151,14 @@ fn draw_composer(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
         } else {
             f32::from(fading) / 4.0
         };
-        let style = cx.st(MUTED, PANEL);
+        let dim = !comp.is_empty();
         for row in 0..2u16 {
             let y = inner.y + row;
             if y >= cy {
                 break;
             }
             for column in 0..inner.width {
-                let ch = crate::dictation::ribbon_cell(
+                let (ch, bright) = crate::dictation::ribbon_parts(
                     column as usize,
                     row as usize,
                     inner.width as usize,
@@ -7168,13 +7168,27 @@ fn draw_composer(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
                 );
                 if ch != '\u{2800}' {
                     let shown = if cx.t.opts.ascii { '.' } else { ch };
+                    let mut style = cx.st(if bright && !dim { PRIMARY } else { MUTED }, PANEL);
+                    if !bright {
+                        if let (Some(Color::Rgb(r, g, b)), Some(Color::Rgb(br, bg, bb))) =
+                            (style.fg, style.bg)
+                        {
+                            let mix = |a: u8, b: u8| ((u16::from(a) + 3 * u16::from(b)) / 4) as u8;
+                            style = style.fg(Color::Rgb(mix(r, br), mix(g, bg), mix(b, bb)));
+                        }
+                    }
+                    let style = if dim {
+                        style.add_modifier(Modifier::DIM)
+                    } else {
+                        style
+                    };
                     put(buf, inner.x + column, y, &shown.to_string(), style, 1);
                 }
             }
         }
     }
     // input
-    if comp.is_empty() {
+    if comp.is_empty() && !(listening && ask.is_none()) {
         let ph = if !a.writable() {
             match a.state.connection {
                 // The draft is kept and goes out once Core is back (D18).
@@ -7207,7 +7221,7 @@ fn draw_composer(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
             "Type a message\u{2026}".replace('\u{2026}', cx.ell())
         };
         put(buf, inner.x, inner.y, &ph, cx.st(MUTED, PANEL), inner.width);
-    } else {
+    } else if !comp.is_empty() {
         let (rows, (cr, _)) = comp.display_rows(inner.width as usize);
         let first = a.ui.composer_drag.map_or_else(
             || visible_first(rows.len(), cr, input_height),

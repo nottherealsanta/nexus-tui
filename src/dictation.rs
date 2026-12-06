@@ -360,22 +360,39 @@ pub fn ribbon_cell(
     level: f32,
     opacity: f32,
 ) -> char {
+    ribbon_parts(column, row, columns, time, level, opacity).0
+}
+
+pub fn ribbon_parts(
+    column: usize,
+    row: usize,
+    columns: usize,
+    time: f64,
+    level: f32,
+    opacity: f32,
+) -> (char, bool) {
     const BITS: [[u8; 2]; 4] = [[1, 8], [2, 16], [4, 32], [64, 128]];
-    const BAYER: [[u8; 4]; 4] = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]];
-    let mut dots = 0u8;
+    let mut base = 0u8;
+    let mut wave = 0u8;
     for (dy, bits) in BITS.iter().enumerate() {
         for (dx, bit) in bits.iter().enumerate() {
             let x = (column * 2 + dx) as f32 / (columns.max(1) * 2 - 1).max(1) as f32;
             let y = (row * 4 + dy) as f32 / 7.0;
-            let strength = crate::dictation_fx::dot(x, y, time, level) * opacity.clamp(0.0, 1.0);
-            let threshold =
-                (f32::from(BAYER[(row * 4 + dy) % 4][(column * 2 + dx) % 4]) + 0.5) / 16.0;
-            if strength > threshold {
-                dots |= bit;
+            let vignette = crate::dictation_fx::vignette(x, y) * opacity.clamp(0.0, 1.0);
+            if (column * 2 + dx + (row * 4 + dy) * 2).is_multiple_of(4) && vignette > 0.2 {
+                base |= bit;
+            }
+            if crate::dictation_fx::wave(x, y, time, level) * vignette > 0.20 {
+                wave |= bit;
             }
         }
     }
-    char::from_u32(0x2800 + u32::from(dots)).unwrap_or(' ')
+    let bright = wave != 0;
+    let dots = if bright { wave } else { base };
+    (
+        char::from_u32(0x2800 + u32::from(dots)).unwrap_or(' '),
+        bright,
+    )
 }
 
 #[derive(Debug, Clone, PartialEq)]
