@@ -249,6 +249,7 @@ pub const WIRED: &[&str] = &[
     "session.export",
     "session.change_directory",
     "session.resources",
+    "session.subagents",
     "session.worktree_info",
     "turn.go_to",
     "composer.history_search",
@@ -3577,6 +3578,40 @@ impl App {
         }
     }
 
+    /// The viewed session's child sessions (running and done), oldest first: `(id, title, status, agent)`.
+    pub fn view_children(&self) -> Vec<(String, String, String, String)> {
+        let Some(id) = self.viewed_id() else {
+            return Vec::new();
+        };
+        let mut children: Vec<_> = self
+            .state
+            .model
+            .sessions
+            .values()
+            .filter(|s| s.parent_id.as_deref() == Some(id))
+            .collect();
+        children.sort_by(|a, b| a.id.cmp(&b.id));
+        children
+            .into_iter()
+            .map(|s| {
+                (
+                    s.id.clone(),
+                    s.title.clone(),
+                    s.status.clone().unwrap_or_else(|| "idle".to_owned()),
+                    s.agent.clone(),
+                )
+            })
+            .collect()
+    }
+
+    /// The entries a modal of `kind` lists, given its kernel and shell count.
+    fn resource_total(&self, kind: crate::ui::ResourceKind, kernels_and_jobs: usize) -> usize {
+        if kind == crate::ui::ResourceKind::Subagents {
+            return self.view_children().len();
+        }
+        kernels_and_jobs + self.resource_tabs(kind).len()
+    }
+
     /// How many browser tabs the viewed session tree has open, for the location strip.
     pub fn browser_tab_count(&self) -> usize {
         self.view_tabs().len()
@@ -3642,11 +3677,24 @@ impl App {
         let total = match self.ui.overlay.as_ref().map(|o| &o.kind) {
             Some(OverlayKind::Resources { kind, .. }) => {
                 let (kernels, jobs) = self.resource_entries(*kind);
-                kernels.len() + jobs.len() + self.resource_tabs(*kind).len()
+                self.resource_total(*kind, kernels.len() + jobs.len())
             }
             _ => return,
         };
         if total == 0 {
+            return;
+        }
+        if let Some(OverlayKind::Resources {
+            kind: crate::ui::ResourceKind::Subagents,
+            selected,
+            ..
+        }) = self.ui.overlay.as_ref().map(|o| &o.kind)
+        {
+            let index = index.unwrap_or(*selected);
+            if let Some((id, ..)) = self.view_children().get(index).cloned() {
+                self.close_overlay();
+                self.open_session(&id);
+            }
             return;
         }
         let Some(Overlay {
@@ -8220,6 +8268,14 @@ impl App {
                         restore,
                     });
                 }
+            }
+            "session.subagents" => {
+                self.open_overlay(OverlayKind::Resources {
+                    top: 0,
+                    kind: crate::ui::ResourceKind::Subagents,
+                    selected: 0,
+                    open: None,
+                });
             }
             "session.resources" => {
                 self.effects.push(Effect::Sync(SyncCommand::Resources));
@@ -13552,10 +13608,7 @@ impl App {
                 let extra = open.filter(|o| o == selected).map_or(0, |index| {
                     crate::render::resource_overflow(self, area, *kind, index)
                 });
-                (
-                    kernels.len() + jobs.len() + self.resource_tabs(*kind).len(),
-                    extra,
-                )
+                (self.resource_total(*kind, kernels.len() + jobs.len()), extra)
             }
             Some(OverlayKind::Automations { selected, open, .. }) => {
                 let extra = open.filter(|o| o == selected).map_or(0, |index| {
@@ -18759,6 +18812,14 @@ impl App {
                 self.open_overlay(OverlayKind::Resources {
                     top: 0,
                     kind: crate::ui::ResourceKind::Browser,
+                    selected: 0,
+                    open: None,
+                });
+            }
+            Target::ComposerSubagents => {
+                self.open_overlay(OverlayKind::Resources {
+                    top: 0,
+                    kind: crate::ui::ResourceKind::Subagents,
                     selected: 0,
                     open: None,
                 });
