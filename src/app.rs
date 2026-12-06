@@ -19519,7 +19519,11 @@ impl App {
             draft_key: self.draft_key(),
         });
         self.ui.inline_hidden = None;
-        self.ui.completion.index = 0;
+        self.ui.completion.index = self
+            .inline_rows(kind, "")
+            .iter()
+            .position(|r| r.current)
+            .unwrap_or(0);
         self.ui.focus = Focus::Composer;
     }
 
