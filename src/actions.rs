@@ -479,7 +479,10 @@ pub enum ApiCall {
         query: String,
         project: Option<String>,
     },
-    SidebarSearch { query: String, seq: u64 },
+    SidebarSearch {
+        query: String,
+        seq: u64,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

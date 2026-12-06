@@ -3776,7 +3776,10 @@ impl App {
             .filter(|s| s.parent_id.is_none())
             .filter(|s| self.ui.show_archived || !s.archived)
             .filter(|s| self.automation_run_listed(s))
-            .filter(|s| (self.ui.scope_all && !q.is_empty()) || cur.as_deref() == Some(s.project_id.as_str()))
+            .filter(|s| {
+                (self.ui.scope_all && !q.is_empty())
+                    || cur.as_deref() == Some(s.project_id.as_str())
+            })
             .filter(|s| {
                 q.is_empty()
                     || s.title.to_lowercase().contains(&q)
@@ -3789,7 +3792,10 @@ impl App {
                 if q.is_empty() || !self.ui.scope_all {
                     0
                 } else {
-                    project_order.iter().position(|p| p == &s.project_id).unwrap_or(usize::MAX)
+                    project_order
+                        .iter()
+                        .position(|p| p == &s.project_id)
+                        .unwrap_or(usize::MAX)
                 }
             };
             project_order(a).cmp(&project_order(b)).then_with(|| {
@@ -3803,13 +3809,20 @@ impl App {
         sessions
             .into_iter()
             .map(|s| {
-                let project = if self.ui.scope_all && !q.is_empty() && previous_project != Some(&s.project_id) {
+                let project = if self.ui.scope_all
+                    && !q.is_empty()
+                    && previous_project != Some(&s.project_id)
+                {
                     previous_project = Some(&s.project_id);
                     m.projects.get(&s.project_id).map(|p| p.name.clone())
                 } else {
                     None
                 };
-                SideEntry { id: s.id.clone(), project, tree: None }
+                SideEntry {
+                    id: s.id.clone(),
+                    project,
+                    tree: None,
+                }
             })
             .collect()
     }
@@ -3825,8 +3838,12 @@ impl App {
     pub fn sidebar_snippet(&self, id: &str) -> Option<&str> {
         let q = self.ui.sidebar_query.trim();
         let (query, hits) = self.ui.sidebar_hits.as_ref()?;
-        if q.is_empty() || query != q { return None; }
-        hits.iter().find(|hit| hit["session_id"].as_str() == Some(id))?["snippet"].as_str()
+        if q.is_empty() || query != q {
+            return None;
+        }
+        hits.iter()
+            .find(|hit| hit["session_id"].as_str() == Some(id))?["snippet"]
+            .as_str()
     }
 
     pub fn project_ids(&self) -> Vec<String> {
@@ -11132,7 +11149,10 @@ impl App {
         if let ApiCall::SidebarSearch { query, seq } = &done.call {
             if *seq == self.ui.sidebar_search_seq && query == self.ui.sidebar_query.trim() {
                 if let Ok(r) = done.result {
-                    let hits = r.search.and_then(|v| v["hits"].as_array().cloned()).unwrap_or_default();
+                    let hits = r
+                        .search
+                        .and_then(|v| v["hits"].as_array().cloned())
+                        .unwrap_or_default();
                     self.ui.sidebar_hits = Some((query.clone(), hits));
                 }
             }
@@ -11968,7 +11988,10 @@ impl App {
             self.ui.sidebar_search_due = None;
             let query = self.ui.sidebar_query.trim().to_owned();
             if query.chars().count() >= 2 {
-                self.api(ApiCall::SidebarSearch { query, seq: self.ui.sidebar_search_seq });
+                self.api(ApiCall::SidebarSearch {
+                    query,
+                    seq: self.ui.sidebar_search_seq,
+                });
             }
         }
         if let Some(btw) = self.ui.btw.as_mut().filter(|b| {
@@ -12785,11 +12808,27 @@ impl App {
     }
 
     fn handle_key_inner(&mut self, ev: KeyEvent) {
-        if self.ui.sidebar_filter_focused && self.ui.focus == Focus::Sidebar && self.ui.overlay.is_none() && self.ui.dialog.is_none() {
+        if self.ui.sidebar_filter_focused
+            && self.ui.focus == Focus::Sidebar
+            && self.ui.overlay.is_none()
+            && self.ui.dialog.is_none()
+        {
             match ev.code {
-                KeyCode::Esc | KeyCode::Enter | KeyCode::Down | KeyCode::Tab => self.ui.sidebar_filter_focused = false,
-                KeyCode::Backspace => { self.ui.sidebar_query.pop(); self.sidebar_query_changed(); }
-                KeyCode::Char(c) if !ev.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) => { self.ui.sidebar_query.push(c); self.sidebar_query_changed(); }
+                KeyCode::Esc | KeyCode::Enter | KeyCode::Down | KeyCode::Tab => {
+                    self.ui.sidebar_filter_focused = false
+                }
+                KeyCode::Backspace => {
+                    self.ui.sidebar_query.pop();
+                    self.sidebar_query_changed();
+                }
+                KeyCode::Char(c)
+                    if !ev
+                        .modifiers
+                        .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
+                {
+                    self.ui.sidebar_query.push(c);
+                    self.sidebar_query_changed();
+                }
                 _ => {}
             }
             return;
@@ -18767,7 +18806,9 @@ impl App {
     }
 
     fn click_inner(&mut self, t: Target) {
-        if !matches!(t, Target::SidebarFilter) { self.ui.sidebar_filter_focused = false; }
+        if !matches!(t, Target::SidebarFilter) {
+            self.ui.sidebar_filter_focused = false;
+        }
         match t {
             Target::CompletionRow(i) => {
                 self.ui.completion.index = i;
@@ -18913,7 +18954,10 @@ impl App {
             Target::RailProject(i) => self.rail_activate(i),
             Target::SidebarEdge => self.ui.left_drag = true,
             Target::RailSearch => self.run_command("session.switch"),
-            Target::SidebarFilter => { self.ui.focus = Focus::Sidebar; self.ui.sidebar_filter_focused = true; }
+            Target::SidebarFilter => {
+                self.ui.focus = Focus::Sidebar;
+                self.ui.sidebar_filter_focused = true;
+            }
             Target::ArchivedFilter => self.run_command("sessions.archived_filter"),
             Target::SessionScope => self.run_command("sessions.scope_toggle"),
             Target::NewSession => self.run_command("session.new"),

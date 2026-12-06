@@ -3439,9 +3439,25 @@ fn draw_sessions(cx: &Cx, buf: &mut Buffer, r: Rect, focused: bool, hits: &mut H
     let filter = Rect::new(r.x, r.y, r.width, 1);
     let filter_text = if a.ui.sidebar_query.is_empty() {
         "Search sessions"
-    } else { &a.ui.sidebar_query };
-    let filter_style = cx.st(if a.ui.sidebar_filter_focused && focused { PRIMARY } else { MUTED }, SIDEBAR);
-    put(buf, r.x + 1, filter.y, &truncate(filter_text, r.width.saturating_sub(2) as usize, cx.ell()), filter_style, r.width.saturating_sub(2));
+    } else {
+        &a.ui.sidebar_query
+    };
+    let filter_style = cx.st(
+        if a.ui.sidebar_filter_focused && focused {
+            PRIMARY
+        } else {
+            MUTED
+        },
+        SIDEBAR,
+    );
+    put(
+        buf,
+        r.x + 1,
+        filter.y,
+        &truncate(filter_text, r.width.saturating_sub(2) as usize, cx.ell()),
+        filter_style,
+        r.width.saturating_sub(2),
+    );
     hits.add(filter, Target::SidebarFilter);
     let r = Rect::new(r.x, r.y + 1, r.width, r.height.saturating_sub(1));
     let new_session = Rect::new(r.x, r.y, r.width, 1);
@@ -3724,10 +3740,17 @@ fn draw_sessions(cx: &Cx, buf: &mut Buffer, r: Rect, focused: bool, hits: &mut H
                         budget = budget.saturating_sub(width(&t));
                         x = put(buf, x, y, &t, st.patch(bg), end.saturating_sub(x));
                     }
-                    if !s.title.to_lowercase().contains(&a.ui.sidebar_query.trim().to_lowercase()) {
+                    if !s
+                        .title
+                        .to_lowercase()
+                        .contains(&a.ui.sidebar_query.trim().to_lowercase())
+                    {
                         if let Some(snippet) = a.sidebar_snippet(&s.id) {
                             let dot = if cx.t.opts.ascii { "." } else { "·" };
-                            let snippet = format!("{dot} {}", snippet.replace(['[', ']'], "").replace(['\n', '\r'], " "));
+                            let snippet = format!(
+                                "{dot} {}",
+                                snippet.replace(['[', ']'], "").replace(['\n', '\r'], " ")
+                            );
                             let snippet = truncate(&snippet, budget, cx.ell());
                             put(buf, x, y, &snippet, muted.patch(bg), end.saturating_sub(x));
                         }
