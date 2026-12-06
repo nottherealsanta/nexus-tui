@@ -1113,11 +1113,10 @@ async fn dump(cfg: SyncConfig, args: &Args) -> i32 {
         app.ui.dictation.phase = nexus_tui::dictation::Phase::Recording;
         app.ui.dictation.level = if kind == "silence" { 0.0 } else { 0.85 };
         app.frame = 11;
-        if kind == "decode" {
+        if kind == "preview" {
             app.ui
                 .dictation
                 .set_preview("hello from dictation".to_owned());
-            app.ui.dictation.settle_tick();
         } else if kind == "text" {
             app.composer().set_text("hello from dictation");
         }

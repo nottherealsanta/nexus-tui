@@ -4216,10 +4216,7 @@ impl App {
         if d.preview.is_empty() || d.draft_key != self.draft_key() {
             return std::borrow::Cow::Borrowed(self.composer_ref());
         }
-        let shown = d.shown_preview(
-            !self.theme.opts.reduced_motion && !self.theme.mono() && !self.theme.opts.ascii,
-        );
-        std::borrow::Cow::Owned(self.composer_ref().with_inserted(d.anchor, &shown))
+        std::borrow::Cow::Owned(self.composer_ref().with_inserted(d.anchor, &d.preview))
     }
 
     pub fn composer(&mut self) -> &mut Composer {
@@ -11840,7 +11837,6 @@ impl App {
             self.refresh_search_service();
         }
         if !self.theme.opts.reduced_motion {
-            changed |= self.ui.dictation.settle_tick();
             if self.ui.dictation.phase != crate::dictation::Phase::Recording
                 && self.ui.dictation.fade_left > 0
             {

@@ -13,7 +13,7 @@ use ratatui::style::Color;
 const SIZES: [(u16, u16); 3] = [(80, 24), (120, 36), (160, 48)];
 
 #[test]
-fn dictation_field_and_decode_preserve_the_transcript() {
+fn dictation_field_and_preview_preserve_the_transcript() {
     let mut options = opts(Mode::Dark, Tier::TrueColor);
     options.reduced_motion = false;
     let mut app = with_turn(options, (120, 36));
@@ -30,11 +30,7 @@ fn dictation_field_and_decode_preserve_the_transcript() {
             .any(|c| ('\u{2801}'..='\u{28ff}').contains(&c)),
         "field missing: {rows:?}"
     );
-    assert_ne!(app.ui.dictation.shown_preview(true), "hello from dictation");
     assert_eq!(app.ui.dictation.preview, "hello from dictation");
-    while app.ui.dictation.settle_tick() {}
-    assert_eq!(app.ui.dictation.shown_preview(true), "hello from dictation");
-    let (_, rows) = draw(&mut app, 120, 36);
     assert!(rows.join("\n").contains("hello from dictation"));
     app.execute("voice.dictate");
     assert_eq!(app.ui.dictation.fade_left, 4);
@@ -50,7 +46,6 @@ fn dictation_field_and_decode_preserve_the_transcript() {
     app.ui.dictation.phase = nexus_tui::dictation::Phase::Recording;
     app.theme.opts.reduced_motion = true;
     app.ui.dictation.set_preview("hello again".into());
-    assert_eq!(app.ui.dictation.shown_preview(false), "hello again");
     let (_, first) = draw(&mut app, 120, 36);
     app.frame += 9;
     let (_, second) = draw(&mut app, 120, 36);
