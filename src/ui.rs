@@ -802,6 +802,40 @@ pub struct Dialog {
     /// 0 = cancel (the safe choice is first and focused), 1 = confirm.
     pub button: usize,
     pub restore: Restore,
+    /// The action was sent and its answer is pending: both buttons stay disabled.
+    pub busy: bool,
+    /// Why the action failed; the dialog stays open so it can be retried or cancelled.
+    pub error: Option<String>,
+    /// Identifies this dialog's in-flight action, so a late answer cannot touch a newer dialog.
+    pub token: u64,
+}
+
+impl Dialog {
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        title: impl Into<String>,
+        body: Vec<String>,
+        cancel: impl Into<String>,
+        confirm: impl Into<String>,
+        danger: bool,
+        action: Confirmed,
+        button: usize,
+        restore: Restore,
+    ) -> Self {
+        Self {
+            title: title.into(),
+            body,
+            cancel: cancel.into(),
+            confirm: confirm.into(),
+            danger,
+            action,
+            button,
+            restore,
+            busy: false,
+            error: None,
+            token: 0,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1191,6 +1225,8 @@ pub enum Target {
     TerminalTakeControl,
     TerminalReleaseControl,
     TerminalRename,
+    EditConfirm,
+    EditCancel,
     /// The Files tree root line (project checkout / session worktree).
     FilesRoot,
     /// The panel header's `‹ Back`: close the file or diff panel.

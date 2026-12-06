@@ -473,11 +473,13 @@ fn render_frame(frame: &mut Frame, app: &mut App) {
                 crate::ui::EditTarget::RenameSession { .. } => "Rename session",
                 _ => &e.label,
             };
+            let is_terminal_rename = matches!(e.target, crate::ui::EditTarget::RenameTerminal { .. });
+            let height = if is_terminal_rename { 10 } else { 8 };
             let m = modal(
                 &cx,
                 buf,
                 area,
-                modal_box(area, MODAL_SMALL, 8),
+                modal_box(area, MODAL_SMALL, height),
                 title,
                 &mut hits,
             );
@@ -499,21 +501,61 @@ fn render_frame(frame: &mut Frame, app: &mut App) {
                 cx.st(PRIMARY, PANEL).add_modifier(Modifier::UNDERLINED),
                 m.w,
             );
+            if is_terminal_rename {
+                let by = m.body.bottom().saturating_sub(1);
+                let labels = [
+                    ("Cancel", Target::EditCancel),
+                    ("Rename", Target::EditConfirm),
+                ];
+                let total: u16 = labels
+                    .iter()
+                    .map(|(l, _)| width(l) as u16 + 4 + 2)
+                    .sum::<u16>()
+                    .saturating_sub(2);
+                let mut x = m.x + m.w.saturating_sub(total);
+                for (label, target) in labels {
+                    let s = format!("[ {label} ]");
+                    let sw = width(&s) as u16;
+                    let rect = Rect::new(x, by, sw, 1);
+                    let hot = cx.hovered(rect);
+                    let style = if hot {
+                        cx.st(PRIMARY, SELECTED).add_modifier(Modifier::BOLD)
+                    } else {
+                        cx.st(PRIMARY, RAISED)
+                    };
+                    let x1 = put(buf, x, by, &s, style, sw);
+                    hits.add(Rect::new(x, by, x1 - x, 1), target);
+                    x = x1 + 2;
+                }
+            }
             hint_row(&cx, buf, &m, &[("enter", "save"), ("esc", "cancel")]);
         }
         if let Some(o) = &a.ui.overlay {
             draw_overlay(&cx, buf, area, o, &mut hits);
         }
         if let Some(d) = &a.ui.dialog {
+            let confirm = if d.busy {
+                format!("{} Working…", cx.t.spinner(a.frame))
+            } else {
+                d.confirm.clone()
+            };
+            let mut body = d.body.clone();
+            let error_row = d.error.as_ref().map(|err| {
+                let g = cx.t.status("error").0;
+                (body.len(), format!("{g} {err}"))
+            });
+            if let Some((_, ref line)) = error_row {
+                body.push(line.clone());
+            }
             draw_dialog(
                 &cx,
                 buf,
                 area,
                 &d.title,
-                &d.body,
+                &body,
                 Some((
                     &d.cancel,
-                    &d.confirm,
+                    &confirm,
                     d.danger,
                     d.button,
                     matches!(
@@ -523,6 +565,8 @@ fn render_frame(frame: &mut Frame, app: &mut App) {
                     )
                     .then(|| a.manifest.ui_text("layout.unsaved.discard", &[]))
                     .as_deref(),
+                    d.busy,
+                    d.error.as_deref(),
                 )),
                 match &d.action {
                     crate::ui::Confirmed::AttachTerminalEvidence { offset, .. } => Some(*offset),
@@ -899,7 +943,12 @@ fn cursor_position(app: &App, g: &Regions) -> Option<Position> {
         return None;
     }
     if let Some(e) = &app.ui.edit {
-        let m = Modal::of(modal_box(g.area, MODAL_SMALL, 8));
+        let height = if matches!(e.target, crate::ui::EditTarget::RenameTerminal { .. }) {
+            10
+        } else {
+            8
+        };
+        let m = Modal::of(modal_box(g.area, MODAL_SMALL, height));
         let (_, (_, col)) = e.buf.layout(m.w.max(1) as usize);
         return Some(Position::new(
             m.x + (col as u16).min(m.w.saturating_sub(1)),
@@ -911,7 +960,13 @@ fn cursor_position(app: &App, g: &Regions) -> Option<Position> {
             return None;
         }
         let body = g.terminal?;
-        let screen = crate::terminal_panel::screen_area(body, false, app.terminal_panel.screen.gap);
+        let has_banner = app.terminal_panel.notice.is_some() || app.terminal_panel.error.is_some();
+        let screen = crate::terminal_panel::screen_area_with_banners(
+            body,
+            false,
+            app.terminal_panel.screen.gap,
+            has_banner,
+        );
         return app
             .terminal_panel
             .screen
@@ -12888,8 +12943,16 @@ fn draw_help(cx: &Cx, buf: &mut Buffer, area: Rect, top: usize, hits: &mut HitMa
     hint_row(cx, buf, &m, &[(updown(cx), "scroll"), ("esc", "close")]);
 }
 
-/// (cancel, confirm, danger, focused button, an extra middle answer).
-type Buttons<'a> = Option<(&'a str, &'a str, bool, usize, Option<&'a str>)>;
+/// (cancel, confirm, danger, focused button, an extra middle answer, busy, error).
+type Buttons<'a> = Option<(
+    &'a str,
+    &'a str,
+    bool,
+    usize,
+    Option<&'a str>,
+    bool,
+    Option<&'a str>,
+)>;
 
 /// A confirm or blocking dialog: title, body, and `[ Cancel ]` (the safe
 /// default, on the selection band when focused) beside the confirm button
@@ -12909,7 +12972,20 @@ fn draw_dialog(
     hits.add(area, Target::Swallow);
     let w = MODAL_SMALL.min(area.width.saturating_sub(4));
     let inner = w.saturating_sub(4) as usize;
-    let rows: Vec<String> = body.iter().flat_map(|l| text::wrap(l, inner)).collect();
+    let error_text = buttons.and_then(|(_, _, _, _, _, _, e)| e);
+    let body_count = body.len().saturating_sub(usize::from(error_text.is_some()));
+    let mut rows: Vec<(String, bool)> = body
+        .iter()
+        .take(body_count)
+        .flat_map(|l| text::wrap(l, inner).into_iter().map(|s| (s, false)))
+        .collect();
+    if error_text.is_some() {
+        if let Some(err_line) = body.last() {
+            for s in text::wrap(err_line, inner) {
+                rows.push((s, true));
+            }
+        }
+    }
     // padding 2 + title + blank + body + blank + buttons + blank + hints
     let extra = if buttons.is_some() { 8 } else { 6 };
     let want = (rows.len() as u16 + extra).max(8);
@@ -12926,7 +13002,7 @@ fn draw_dialog(
         rows.len()
             .saturating_sub(m.body.height.saturating_sub(2) as usize),
     );
-    for (i, l) in rows.iter().skip(offset).enumerate() {
+    for (i, (l, is_err)) in rows.iter().skip(offset).enumerate() {
         if i as u16
             >= m.body
                 .height
@@ -12939,12 +13015,12 @@ fn draw_dialog(
             m.x,
             m.body.y + i as u16,
             l,
-            cx.st(PRIMARY, RAISED),
+            cx.st(if *is_err { "status.error" } else { PRIMARY }, RAISED),
             m.w,
         );
     }
     match buttons {
-        Some((cancel, confirm, danger, focus, third)) => {
+        Some((cancel, confirm, danger, focus, third, busy, _)) => {
             let by = m.body.bottom().saturating_sub(1);
             // Button indices: 0 cancel, 1 confirm, 2 the extra answer. With an
             // extra one the order reads Save, Discard, Cancel.
@@ -12960,16 +13036,24 @@ fn draw_dialog(
             // right-aligned on the inner edge; each button is `[ label ]`
             let mut x = m.x + m.w.saturating_sub(total);
             for (label, is_danger, i) in labels {
-                let token = if is_danger { "status.error" } else { PRIMARY };
+                let token = if busy {
+                    MUTED
+                } else if is_danger {
+                    "status.error"
+                } else {
+                    PRIMARY
+                };
                 let s = format!("[ {label} ]");
                 let sw = width(&s) as u16;
-                let style = if focus == i {
+                let style = if !busy && focus == i {
                     cx.st(token, SELECTED).add_modifier(Modifier::BOLD)
                 } else {
                     cx.st(token, RAISED)
                 };
                 let x1 = put(buf, x, by, &s, style, sw);
-                hits.add(Rect::new(x, by, x1 - x, 1), Target::DialogButton(i));
+                if !busy {
+                    hits.add(Rect::new(x, by, x1 - x, 1), Target::DialogButton(i));
+                }
                 x = x1 + 2;
             }
             let lr = if cx.t.opts.ascii {
@@ -12977,23 +13061,27 @@ fn draw_dialog(
             } else {
                 "\u{2190}\u{2192}"
             };
-            hint_row(
-                cx,
-                buf,
-                &m,
-                &[
-                    (
-                        if scroll.is_some() {
-                            "↑/↓ PgUp/PgDn"
-                        } else {
-                            lr
-                        },
-                        if scroll.is_some() { "scroll" } else { "choose" },
-                    ),
-                    ("enter", "confirm"),
-                    ("esc", "cancel"),
-                ],
-            );
+            if busy {
+                hint_row(cx, buf, &m, &[("", "working…")]);
+            } else {
+                hint_row(
+                    cx,
+                    buf,
+                    &m,
+                    &[
+                        (
+                            if scroll.is_some() {
+                                "↑/↓ PgUp/PgDn"
+                            } else {
+                                lr
+                            },
+                            if scroll.is_some() { "scroll" } else { "choose" },
+                        ),
+                        ("enter", "confirm"),
+                        ("esc", "cancel"),
+                    ],
+                );
+            }
         }
         None => {
             hint_row(cx, buf, &m, &[("ctrl+q", "quit")]);

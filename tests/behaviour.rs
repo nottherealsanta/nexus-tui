@@ -2492,10 +2492,15 @@ fn session_actions_are_wired_to_the_api() {
         "the safe choice is focused"
     );
     press(&mut a, &["right", "enter"]);
-    assert!(matches!(
-        a.effects.pop(),
-        Some(Effect::Api(ApiCall::Delete { .. }))
-    ));
+    let delete_call = match a.effects.pop() {
+        Some(Effect::Api(call @ ApiCall::Delete { .. })) => call,
+        other => panic!("expected Delete, got {other:?}"),
+    };
+    a.apply_done(nexus_tui::actions::ActionDone {
+        call: delete_call,
+        result: Ok(nexus_tui::actions::Done::default()),
+    });
+    assert!(a.ui.dialog.is_none());
     // continue after a cut-short turn: the last message is not an assistant's
     // slash command runs the same command
     a.composer().set_text("/rename New title");
@@ -4445,10 +4450,19 @@ fn browser_settings_show_chromium_state_ask_before_download_and_confirm_clear() 
         .iter()
         .any(|e| matches!(e, Effect::Api(ApiCall::BrowserInstall))));
     press(&mut a, &["right", "enter"]);
-    assert!(a
+    let install = a
         .effects
         .iter()
-        .any(|e| matches!(e, Effect::Api(ApiCall::BrowserInstall))));
+        .find_map(|e| match e {
+            Effect::Api(call @ ApiCall::BrowserInstall) => Some(call.clone()),
+            _ => None,
+        })
+        .expect("BrowserInstall");
+    a.apply_done(nexus_tui::actions::ActionDone {
+        call: install,
+        result: Ok(nexus_tui::actions::Done::default()),
+    });
+    assert!(a.ui.dialog.is_none());
 
     a.ui.browser_status = Some(status(
         serde_json::json!({"state": "downloading", "bytes": 90_000_000u64, "total": 200_000_000u64}),

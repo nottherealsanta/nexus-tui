@@ -465,6 +465,9 @@ impl App {
     }
 
     pub fn recorder_recent(&mut self) {
+        if !self.recorder_modal() {
+            self.open_overlay(OverlayKind::Recorder);
+        }
         self.ui.recorder.page = Page::Recent;
         self.recorder_request(RecorderAction::List);
         self.recorder_sync_focus();
@@ -472,19 +475,23 @@ impl App {
 
     /// Delete… asks first. It is refused for an active recording.
     pub fn recorder_delete(&mut self) {
-        if self.ui.recorder.page != Page::Recent || self.recorder_active() {
+        if self.recorder_active() {
             return;
         }
-        let index = self
-            .ui
-            .recorder
-            .focus
-            .strip_prefix("recent.")
-            .and_then(|n| n.parse::<usize>().ok());
-        let Some(id) = index
-            .and_then(|index| self.ui.recorder.recent.get(index))
-            .map(|recording| recording.id.clone())
-        else {
+        let id = if self.ui.recorder.page == Page::Recent {
+            let index = self
+                .ui
+                .recorder
+                .focus
+                .strip_prefix("recent.")
+                .and_then(|n| n.parse::<usize>().ok());
+            index
+                .and_then(|index| self.ui.recorder.recent.get(index))
+                .map(|recording| recording.id.clone())
+        } else {
+            self.recorder_fetch_id()
+        };
+        let Some(id) = id else {
             return;
         };
         self.ui.recorder.dialog = Some(RecorderDialog::Delete { id, button: 1 });
