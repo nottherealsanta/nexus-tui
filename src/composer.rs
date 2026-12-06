@@ -40,6 +40,18 @@ fn clean(s: &str) -> String {
         .collect()
 }
 
+/// A marker's range plus one adjacent space, preferring the following one, so removing it leaves
+/// no double space.
+fn marker_with_space(text: &str, start: usize, end: usize) -> (usize, usize) {
+    if text[end..].starts_with(' ') {
+        (start, end + 1)
+    } else if start > 0 && text[..start].ends_with(' ') {
+        (start - 1, end)
+    } else {
+        (start, end)
+    }
+}
+
 impl Composer {
     fn refresh(&mut self) {
         self.lines = self.editor.text.split('\n').map(str::to_owned).collect();
@@ -168,9 +180,64 @@ impl Composer {
         self.editor.insert(&clean(s));
         self.refresh();
     }
+    /// Insert an image marker at the caret with a space where it would touch existing text, and
+    /// one after it unless whitespace already follows. The trailing space separates the next typed
+    /// text and image.
+    pub fn insert_image_marker(&mut self, marker: &str) {
+        let text = &self.editor.text;
+        let (start, end) = self
+            .editor
+            .selection()
+            .unwrap_or((self.editor.cursor, self.editor.cursor));
+        let prefix = if text[..start]
+            .chars()
+            .next_back()
+            .is_some_and(|c| !c.is_whitespace())
+        {
+            " "
+        } else {
+            ""
+        };
+        let suffix = if text[end..]
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_whitespace())
+        {
+            ""
+        } else {
+            " "
+        };
+        self.editor.insert(&format!("{prefix}{marker}{suffix}"));
+        self.refresh();
+    }
     pub fn paste(&mut self, s: &str) {
         self.editor.paste(&clean(s));
         self.refresh();
+    }
+    /// Remove an attached image: its marker and one adjacent space, then rename the images after
+    /// it and rewrite their markers so the draft's letters still match Core's attachment order.
+    pub fn remove_image(&mut self, name: &str) {
+        let marker = format!("[{name}]");
+        if let Some(start) = self.editor.text.find(&marker) {
+            let (start, end) = marker_with_space(&self.editor.text, start, start + marker.len());
+            self.editor.select_range(start, end);
+            self.editor.backspace();
+        }
+        self.forget_image(name);
+        self.refresh();
+    }
+    fn forget_image(&mut self, name: &str) {
+        let Some(at) = self.images.iter().position(|image| image.name == name) else {
+            return;
+        };
+        let old: Vec<String> = self.images.iter().map(|image| image.name.clone()).collect();
+        self.images.remove(at);
+        for (n, image) in self.images.iter_mut().enumerate().skip(at) {
+            let from = format!("[{}]", old[n + 1]);
+            let to = format!("Image {}", (b'A' + (n % 26) as u8) as char);
+            self.editor.text = self.editor.text.replacen(&from, &format!("[{to}]"), 1);
+            image.name = to;
+        }
     }
     pub fn newline(&mut self) {
         self.editor.insert("\n");
@@ -179,14 +246,30 @@ impl Composer {
     pub fn backspace(&mut self) {
         if self.editor.selection().is_none() {
             let before = &self.editor.text[..self.editor.cursor];
-            if let Some(marker) = self
-                .images
-                .iter()
-                .map(|image| format!("[{}]", image.name))
-                .find(|marker| before.ends_with(marker))
-            {
-                self.editor
-                    .select_range(self.editor.cursor - marker.len(), self.editor.cursor);
+            let found = self.images.iter().find_map(|image| {
+                let marker = format!("[{}]", image.name);
+                let after_space = format!("{marker} ");
+                if before.ends_with(&after_space) {
+                    Some((
+                        image.clone(),
+                        self.editor.cursor - after_space.len(),
+                        self.editor.cursor,
+                    ))
+                } else if before.ends_with(&marker) {
+                    let start = self.editor.cursor - marker.len();
+                    let (start, end) =
+                        marker_with_space(&self.editor.text, start, self.editor.cursor);
+                    Some((image.clone(), start, end))
+                } else {
+                    None
+                }
+            });
+            if let Some((image, start, end)) = found {
+                self.editor.select_range(start, end);
+                self.editor.backspace();
+                self.forget_image(&image.name);
+                self.refresh();
+                return;
             }
         }
         self.editor.backspace();
@@ -432,6 +515,57 @@ mod tests {
         c.backspace();
         c.insert_str("[Pasted ~4 tokens]");
         assert_eq!(c.expanded_text(), "[Pasted ~4 tokens]");
+    }
+
+    fn image(name: &str) -> crate::images::Image {
+        crate::images::Image {
+            name: name.to_owned(),
+            data_url: String::new(),
+        }
+    }
+
+    #[test]
+    fn image_markers_are_space_separated() {
+        let mut c = Composer::new();
+        c.insert_image_marker("[Image A]");
+        c.images.push(image("Image A"));
+        c.insert_image_marker("[Image B]");
+        c.images.push(image("Image B"));
+        assert_eq!(c.text(), "[Image A] [Image B] ");
+    }
+
+    #[test]
+    fn image_marker_after_text_gets_a_leading_space() {
+        let mut c = Composer::new();
+        c.insert_str("hello");
+        c.insert_image_marker("[Image A]");
+        c.images.push(image("Image A"));
+        assert_eq!(c.text(), "hello [Image A] ");
+    }
+
+    #[test]
+    fn removing_an_image_leaves_no_double_space_and_renames() {
+        let mut c = Composer::new();
+        c.insert_image_marker("[Image A]");
+        c.images.push(image("Image A"));
+        c.insert_image_marker("[Image B]");
+        c.images.push(image("Image B"));
+        c.remove_image("Image A");
+        assert_eq!(c.text(), "[Image A] ");
+        assert_eq!(c.images, vec![image("Image A")]);
+    }
+
+    #[test]
+    fn backspace_removes_an_image_marker_and_a_space() {
+        let mut c = Composer::new();
+        c.insert_image_marker("[Image A]");
+        c.images.push(image("Image A"));
+        c.insert_image_marker("[Image B]");
+        c.images.push(image("Image B"));
+        c.select_range(9, 9);
+        c.backspace();
+        assert_eq!(c.text(), "[Image A] ");
+        assert_eq!(c.images, vec![image("Image A")]);
     }
 
     #[test]
