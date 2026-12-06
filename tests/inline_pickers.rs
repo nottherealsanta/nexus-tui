@@ -140,11 +140,20 @@ fn accepting_writes_the_live_session_with_its_revision() {
     )));
     a.effects.clear();
     a.run_command("model.effort");
-    press(&mut a, &["down", "enter"]);
+    press(&mut a, &["up", "enter"]);
     assert!(a.effects.iter().any(|e| matches!(
         e,
-        Effect::Api(ApiCall::SetEffort { effort, .. }) if effort == "medium"
+        Effect::Api(ApiCall::SetEffort { effort, .. }) if effort == "high"
     )));
+}
+
+#[test]
+fn model_picker_opens_with_the_current_model_selected() {
+    let mut a = app();
+    a.state.model.sessions.get_mut(SESSION).unwrap().model = Some("claude/sonnet".into());
+    press(&mut a, &["ctrl+m"]);
+    let (_, screen) = draw(&mut a, 120, 36);
+    assert!(screen.join("\n").contains("2 of 2"), "{screen:?}");
 }
 
 #[test]
