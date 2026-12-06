@@ -760,7 +760,7 @@ fn activity_groups_respect_text_and_child_boundaries_and_preserve_details() {
         text.contains("1 read")
             && text.contains("1 thought")
             && text.contains("1 command")
-            && !text.contains("failed"),
+            && text.contains("1 failed"),
         "{text}"
     );
     assert!(timeline.blocks.iter().any(|b| b.kind == BlockKind::Child));
@@ -1607,7 +1607,8 @@ fn the_turn_footers_usage_units_are_fainter_than_their_counts() {
         .iter()
         .filter(|s| matches!(s.content.as_ref(), "i" | "o" | "r" | "c"))
         .collect();
-    assert_eq!(units.len(), 3, "i, o and r: {:?}", footer.spans);
+    // `reasoning` is zero, so its field is hidden, as in Rune's footer.
+    assert_eq!(units.len(), 2, "i and o: {:?}", footer.spans);
     for unit in units {
         assert_eq!(unit.style.fg, faint, "unit {unit:?}");
     }
@@ -1942,9 +1943,10 @@ fn the_footer_is_right_aligned_and_wraps_from_the_left_at_every_width() {
         let stats: Vec<_> = texts.iter().filter(|r| !r.trim().is_empty()).collect();
         let wraps = stats.len() > 1;
         let joined = stats.iter().map(|r| r.trim()).collect::<Vec<_>>().join(" ");
-        for part in ["GPT-5 Terra", "0 tools", "12.0Ki", "2.0Ko"] {
+        for part in ["GPT-5 Terra", "12.0Ki", "2.0Ko", "33%c"] {
             assert!(joined.contains(part), "{page}: {part:?} in {joined:?}");
         }
+        assert!(!joined.contains("0 tools"), "{page}: {joined:?}");
         assert!(
             !joined.contains("done") && !joined.contains('✓'),
             "{joined}"
@@ -1969,7 +1971,13 @@ fn interrupted_and_failed_turns_have_no_status_rows_in_the_timeline() {
     }
     let t = nexus_tui::timeline::build(&a, &a.theme, 0, 100);
     let text: Vec<String> = t.lines.iter().map(|l| line_text(l)).collect();
-    let footer = text.iter().find(|r| r.contains("0 tools")).expect("footer");
+    let at = t
+        .blocks
+        .iter()
+        .find(|b| b.kind == nexus_tui::timeline::BlockKind::Footer)
+        .expect("footer")
+        .start;
+    let footer = &text[at];
     assert!(
         !footer.contains("enter continue") && !footer.contains("/continue"),
         "the footer carries no continue hint: {footer:?}"
@@ -1990,7 +1998,12 @@ fn interrupted_and_failed_turns_have_no_status_rows_in_the_timeline() {
     });
     let t = nexus_tui::timeline::build(&a, &a.theme, 0, 100);
     let text: Vec<String> = t.lines.iter().map(|l| line_text(l)).collect();
-    let at = text.iter().position(|r| r.contains("0 tools")).unwrap();
+    let at = t
+        .blocks
+        .iter()
+        .find(|b| b.kind == nexus_tui::timeline::BlockKind::Footer)
+        .expect("footer")
+        .start;
     assert!(!text
         .iter()
         .any(|r| r.contains("rate limited") || r.contains("retry after")));
@@ -2072,7 +2085,7 @@ fn a_folded_group_still_shows_edits_and_failures() {
         text.contains("+1 \u{2212}2"),
         "edit counts of the successful edit: {text}"
     );
-    assert!(!text.contains("failed"), "failures are not counted: {text}");
+    assert!(text.contains("2 failed"), "failures are counted: {text}");
     assert!(
         !text.contains("old text not found"),
         "members stay folded: {text}"
@@ -2911,7 +2924,12 @@ fn the_floor_row_says_older_turns_have_no_details() {
         "between the turns: {text:#?}"
     );
     // The first turn's footer comes before the row; it has no token figures.
-    let footers: Vec<&String> = text.iter().filter(|r| r.contains("0 tools")).collect();
+    let footers: Vec<String> = t
+        .blocks
+        .iter()
+        .filter(|b| b.kind == nexus_tui::timeline::BlockKind::Footer)
+        .map(|b| line_text(&t.lines[b.start]))
+        .collect();
     assert_eq!(footers.len(), 2, "{text:#?}");
     assert!(!footers[0].contains("1.0Ki"), "{}", footers[0]);
     assert!(footers[1].contains("1.0Ki"), "{}", footers[1]);
@@ -2936,7 +2954,10 @@ fn unknown_usage_is_said_and_never_shown_as_zero() {
     );
     let t = nexus_tui::timeline::build(&a, &a.theme, 0, 200);
     let text: Vec<String> = t.lines.iter().map(|l| line_text(l)).collect();
-    let footer = text.iter().rfind(|r| r.contains("0 tools")).unwrap();
+    let footer = text
+        .iter()
+        .rfind(|r| r.contains("usage unknown"))
+        .unwrap();
     assert!(footer.contains("usage unknown"), "{footer}");
     assert!(!footer.contains("0i") && !footer.contains("0o"), "{footer}");
     // The model still comes from the request.

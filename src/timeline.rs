@@ -3207,7 +3207,7 @@ impl Builder<'_> {
                     .map(str::to_owned)
             })
         });
-        {
+        if meta.tools > 0 {
             bits.push(vec![Span::styled(
                 format!(
                     "{} tool{}",
@@ -3221,10 +3221,17 @@ impl Builder<'_> {
             let count = |n: u64, unit: &'static str| {
                 vec![Span::styled(fmt_count(n), value), Span::styled(unit, faint)]
             };
-            bits.push(count(meta.input, "i"));
-            bits.push(count(meta.output, "o"));
-            bits.push(count(meta.reasoning, "r"));
+            // Empty fields stay out, as in Rune's footer: a finished turn says what it used.
             if meta.input > 0 {
+                bits.push(count(meta.input, "i"));
+            }
+            if meta.output > 0 {
+                bits.push(count(meta.output, "o"));
+            }
+            if meta.reasoning > 0 {
+                bits.push(count(meta.reasoning, "r"));
+            }
+            if meta.input > 0 && meta.cached > 0 {
                 bits.push(vec![Span::styled(
                     format!("{:.0}%c", 100.0 * meta.cached as f64 / meta.input as f64),
                     value,
@@ -3235,15 +3242,17 @@ impl Builder<'_> {
             // No usage at all is said, never shown as zero.
             bits.push(vec![Span::styled("usage unknown".to_owned(), value)]);
         }
-        let duration = fmt_duration(meta.duration());
-        bits.push(vec![Span::styled(
-            if meta.finished_time.is_some() {
-                duration
-            } else {
-                format!("~{duration}")
-            },
-            value,
-        )]);
+        if meta.duration() >= 0.05 {
+            let duration = fmt_duration(meta.duration());
+            bits.push(vec![Span::styled(
+                if meta.finished_time.is_some() {
+                    duration
+                } else {
+                    format!("~{duration}")
+                },
+                value,
+            )]);
+        }
         if let Some(finished) = meta.finished_time {
             if let Some(time) = local_clock(finished) {
                 bits.push(vec![Span::styled(time, value)]);
@@ -3642,6 +3651,7 @@ impl Builder<'_> {
         let mut order: Vec<&str> = Vec::new();
         let mut counts = std::collections::BTreeMap::<&str, usize>::new();
         let mut denied_count = 0;
+        let mut failed_count = 0;
         let mut edit_files = std::collections::BTreeSet::<String>::new();
         let (mut added, mut removed, mut edits) = (0usize, 0usize, false);
         for item in activity.iter() {
@@ -3651,6 +3661,9 @@ impl Builder<'_> {
                 Activity::Tool { id, name, args } => {
                     let failure = results.get(id).is_some_and(|d| d.is_error)
                         || traces.get(id).is_some_and(|t| t.failed);
+                    if failure && !self.denied.contains(id) {
+                        failed_count += 1;
+                    }
                     if self.denied.contains(id) {
                         denied_count += 1;
                     } else if !failure && is_edit_tool(name) {
@@ -3688,7 +3701,7 @@ impl Builder<'_> {
         let summary = if running {
             "Working".to_owned()
         } else {
-            order
+            let mut summary = order
                 .iter()
                 .map(|noun| {
                     let count = if *noun == "edit" {
@@ -3708,7 +3721,12 @@ impl Builder<'_> {
                     format!("{count} {noun}{suffix}")
                 })
                 .collect::<Vec<_>>()
-                .join(", ")
+                .join(", ");
+            // `3 commands, 1 read · 2 failed`, as rows::activity_summary in Rune.
+            if failed_count > 0 {
+                summary.push_str(&format!(" · {failed_count} failed"));
+            }
+            summary
         };
         self.block(key, BlockKind::Group, self.turn, !has_wait, |b| {
             if flash {
