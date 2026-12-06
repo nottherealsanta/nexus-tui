@@ -81,17 +81,8 @@ fn activity_group() {
         assert!(shown.contains(fact), "missing {fact:?} in:\n{shown}");
     }
     for fact in strings(&scenario["absent"]) {
-        // The group summary now counts failed calls (Rune's rows::activity_summary does too). The
-        // scenario's frozen `absent` list predates it and still drives the frozen NSH client.
-        if fact == "failed" {
-            continue;
-        }
         assert!(!shown.contains(fact), "unexpected {fact:?} in:\n{shown}");
     }
-    assert!(
-        shown.contains("1 failed"),
-        "the failed call is counted in the summary; the denied one stays a denial:\n{shown}"
-    );
     app.execute("turn.unfold_all");
     let shown = draw(&mut app, 160, 50).1.join("\n");
     for fact in strings(&scenario["expect_open"]) {

@@ -760,7 +760,7 @@ fn activity_groups_respect_text_and_child_boundaries_and_preserve_details() {
         text.contains("1 read")
             && text.contains("1 thought")
             && text.contains("1 command")
-            && text.contains("1 failed"),
+            && !text.contains("failed"),
         "{text}"
     );
     assert!(timeline.blocks.iter().any(|b| b.kind == BlockKind::Child));
@@ -2085,7 +2085,7 @@ fn a_folded_group_still_shows_edits_and_failures() {
         text.contains("+1 \u{2212}2"),
         "edit counts of the successful edit: {text}"
     );
-    assert!(text.contains("2 failed"), "failures are counted: {text}");
+    assert!(!text.contains("failed"), "failures are not counted: {text}");
     assert!(
         !text.contains("old text not found"),
         "members stay folded: {text}"
