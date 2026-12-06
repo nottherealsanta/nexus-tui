@@ -439,7 +439,10 @@ fn terminal_rename_edits_the_selected_tab() {
     let shown = joined(&rows);
     assert!(shown.contains("[ Cancel ]"), "{shown}");
     assert!(shown.contains("[ Rename ]"), "{shown}");
-    let cancel_rect = app.hits.rect_of(&Target::EditCancel).expect("Cancel button");
+    let cancel_rect = app
+        .hits
+        .rect_of(&Target::EditCancel)
+        .expect("Cancel button");
     click(&mut app, cancel_rect.x + 1, cancel_rect.y);
     assert!(app.ui.edit.is_none());
     assert!(!app
@@ -524,7 +527,10 @@ fn confirm_dialog_shows_busy_then_error_and_stays_open_and_ignores_late_replies(
         call: retry_call.clone(),
         result: Ok(Done::default()),
     });
-    assert!(app.ui.dialog.is_some(), "stale token must not close newer dialog");
+    assert!(
+        app.ui.dialog.is_some(),
+        "stale token must not close newer dialog"
+    );
 
     // Matching token closes it.
     app.ui.dialog.as_mut().unwrap().token -= 1;

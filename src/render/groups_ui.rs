@@ -717,7 +717,8 @@ fn draw_terminal_body(
         x = x.saturating_add(width);
     }
     let read_only = selected && !a.terminal_controlled;
-    let has_banner = selected && (a.terminal_panel.notice.is_some() || a.terminal_panel.error.is_some());
+    let has_banner =
+        selected && (a.terminal_panel.notice.is_some() || a.terminal_panel.error.is_some());
     if selected && r.height > 1 {
         let screen = crate::terminal_panel::screen_area_with_banners(
             r,
@@ -738,12 +739,26 @@ fn draw_terminal_body(
                 let avail = r.right().saturating_sub(bx);
                 if avail > 0 {
                     let s = truncate(notice, avail as usize, cx.ell());
-                    bx = put(buf, bx, banner_y, &s, cx.st("status.warning", CANVAS), avail);
+                    bx = put(
+                        buf,
+                        bx,
+                        banner_y,
+                        &s,
+                        cx.st("status.warning", CANVAS),
+                        avail,
+                    );
                 }
             }
             if let Some(error) = &a.terminal_panel.error {
                 if a.terminal_panel.notice.is_some() && bx < r.right() {
-                    bx = put(buf, bx, banner_y, &cx.sep(), cx.st(MUTED, CANVAS), r.right().saturating_sub(bx));
+                    bx = put(
+                        buf,
+                        bx,
+                        banner_y,
+                        &cx.sep(),
+                        cx.st(MUTED, CANVAS),
+                        r.right().saturating_sub(bx),
+                    );
                 }
                 let avail = r.right().saturating_sub(bx);
                 if avail > 0 {

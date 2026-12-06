@@ -1437,7 +1437,8 @@ impl App {
             return;
         };
         let width = r.width.min(500);
-        let has_banner = self.terminal_panel.notice.is_some() || self.terminal_panel.error.is_some();
+        let has_banner =
+            self.terminal_panel.notice.is_some() || self.terminal_panel.error.is_some();
         let height = crate::terminal_panel::screen_area_with_banners(
             r,
             !self.terminal_controlled && self.terminal_panel.selected.is_some(),
@@ -10385,7 +10386,12 @@ impl App {
                 let is_worktree_live = matches!(&done.result, Ok(r) if r.git_live.is_some())
                     || matches!(&done.result, Err(e) if e.contains("worktree_live"));
                 if is_worktree_live {
-                    if self.ui.dialog_inflight.as_ref().is_some_and(|(_, c)| c == &done.call) {
+                    if self
+                        .ui
+                        .dialog_inflight
+                        .as_ref()
+                        .is_some_and(|(_, c)| c == &done.call)
+                    {
                         self.ui.dialog_inflight = None;
                         self.ui.dialog = None;
                     }
@@ -10398,9 +10404,10 @@ impl App {
                     });
                     return;
                 }
-                let outcome = done.result.as_ref().map(|_| ()).map_err(|error| {
-                    format!("Git {} failed: {error}", action.replace('_', " "))
-                });
+                let outcome =
+                    done.result.as_ref().map(|_| ()).map_err(|error| {
+                        format!("Git {} failed: {error}", action.replace('_', " "))
+                    });
                 let handled = self.confirm_done(&done.call, outcome);
                 match done.result {
                     Ok(result) => {
@@ -10490,7 +10497,10 @@ impl App {
                 return;
             }
             ApiCall::FileMutation { .. } => {
-                let handled = self.confirm_done(&done.call, done.result.as_ref().map(|_| ()).map_err(Clone::clone));
+                let handled = self.confirm_done(
+                    &done.call,
+                    done.result.as_ref().map(|_| ()).map_err(Clone::clone),
+                );
                 match done.result {
                     Ok(_) => {
                         self.state.file_dirs.clear();
@@ -10548,9 +10558,8 @@ impl App {
                             self.terminal_panel.attachment = None;
                             self.effects
                                 .push(Effect::TerminalStop(self.terminal_panel.generation));
-                            self.terminal_panel.error = Some(format!(
-                                "Terminal input outcome indeterminate: {error}"
-                            ));
+                            self.terminal_panel.error =
+                                Some(format!("Terminal input outcome indeterminate: {error}"));
                             self.toast(
                                 Level::Error,
                                 format!("Terminal input outcome indeterminate: {error}"),
@@ -10637,7 +10646,8 @@ impl App {
                         }
                     }
                     Err(error) => {
-                        self.terminal_panel.error = Some(format!("Could not rename terminal: {error}"));
+                        self.terminal_panel.error =
+                            Some(format!("Could not rename terminal: {error}"));
                         self.toast(Level::Error, format!("Could not rename terminal: {error}"))
                     }
                 }
@@ -10656,7 +10666,10 @@ impl App {
                 return;
             }
             ApiCall::TerminalClose { id } => {
-                let handled = self.confirm_done(&done.call, done.result.as_ref().map(|_| ()).map_err(Clone::clone));
+                let handled = self.confirm_done(
+                    &done.call,
+                    done.result.as_ref().map(|_| ()).map_err(Clone::clone),
+                );
                 match done.result {
                     Ok(_) => {
                         self.terminal_panel.terminals.retain(|t| t.id != id);
@@ -10715,7 +10728,10 @@ impl App {
                 return;
             }
             ApiCall::BrowserInstall => {
-                let handled = self.confirm_done(&done.call, done.result.as_ref().map(|_| ()).map_err(Clone::clone));
+                let handled = self.confirm_done(
+                    &done.call,
+                    done.result.as_ref().map(|_| ()).map_err(Clone::clone),
+                );
                 if let Ok(result) = &done.result {
                     if let (Some(status), Some(install)) = (
                         self.ui.browser_status.as_mut(),
@@ -18111,7 +18127,8 @@ impl App {
             && !ev.modifiers.contains(KeyModifiers::SHIFT)
         {
             if let Some(dock) = self.regions.terminal {
-                let has_banner = self.terminal_panel.notice.is_some() || self.terminal_panel.error.is_some();
+                let has_banner =
+                    self.terminal_panel.notice.is_some() || self.terminal_panel.error.is_some();
                 let area = crate::terminal_panel::screen_area_with_banners(
                     dock,
                     !self.terminal_controlled && self.terminal_panel.selected.is_some(),
