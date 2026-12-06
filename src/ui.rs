@@ -1139,6 +1139,7 @@ pub enum Target {
     SidebarEdge,
     /// Rail search (opens the session switcher).
     RailSearch,
+    SidebarFilter,
     ArchivedFilter,
     /// A row of the context entries modal.
     ContextEntry(usize),
