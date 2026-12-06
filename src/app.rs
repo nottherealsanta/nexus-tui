@@ -1221,8 +1221,8 @@ pub struct Ui {
     /// The launch splash: logo, milestone bar and the wipe into the first
     /// live frame. It is over for the rest of the run once it finishes.
     pub splash: crate::splash::Splash,
-    /// The session tab under the pointer and the frame its title marquee began.
-    pub tab_hover: Option<(usize, usize)>,
+    /// The group tab under the pointer and when its title marquee began.
+    pub tab_hover: Option<(crate::groups::GroupId, usize, Instant)>,
     /// The last `GET /api/usage` snapshot (the rail's Usage preview); read on first hover, never refreshed by it.
     pub usage_snapshot: Option<Value>,
     pub usage_requested: bool,
@@ -12018,6 +12018,9 @@ impl App {
             self.frame = self.frame.wrapping_add(1);
             changed = true;
         }
+        if self.ui.tab_hover.is_some() && !self.theme.opts.reduced_motion {
+            changed = true;
+        }
         // Kernels appear during a code cell and shells start and finish between
         // turns; refresh while the viewed tree is busy or its list is open.
         let resources_open = matches!(
@@ -18088,6 +18091,21 @@ impl App {
             }
         };
         self.mouse = Some((ev.column, ev.row));
+        let tab = match self.hits.at(ev.column, ev.row) {
+            Some(Target::GroupTab(group, index) | Target::GroupTabClose(group, index)) => {
+                Some((*group, *index))
+            }
+            _ => None,
+        };
+        if self
+            .ui
+            .tab_hover
+            .as_ref()
+            .map(|(group, index, _)| (*group, *index))
+            != tab
+        {
+            self.ui.tab_hover = tab.map(|(group, index)| (group, index, Instant::now()));
+        }
         let over_usage = self.regions.rail.is_some_and(|rail| {
             crate::render::rail_layout(self, rail)
                 .into_iter()
