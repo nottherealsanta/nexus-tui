@@ -7803,7 +7803,11 @@ fn draw_strip(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
         parts.push((
             format!(
                 "{children} {}",
-                if children == 1 { "subagent" } else { "subagents" }
+                if children == 1 {
+                    "subagent"
+                } else {
+                    "subagents"
+                }
             ),
             Target::ComposerSubagents,
         ));
@@ -12188,7 +12192,10 @@ fn draw_resources(
         Vec::new()
     };
     if kind == ResourceKind::Subagents {
-        blocks.push(ListBlock::Heading(format!("Subagents ({})", children.len())));
+        blocks.push(ListBlock::Heading(format!(
+            "Subagents ({})",
+            children.len()
+        )));
         for (index, (_, title, status, agent)) in children.iter().enumerate() {
             blocks.push(ListBlock::Entry(ListEntry {
                 marker: None,
