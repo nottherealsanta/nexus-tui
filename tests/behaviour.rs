@@ -3946,7 +3946,15 @@ fn usage_shared_scenario_renders_table_at_desktop_sizes() {
         panic!("usage overlay missing");
     }
     for (w, h) in [(170, 50), (120, 36)] {
-        let (_, rows) = draw(&mut app, w, h);
+        let (buffer, rows) = draw(&mut app, w, h);
+        if let Ok(dir) = std::env::var("USAGE_SHOT_DIR") {
+            let (fg, bg) = nexus_tui::svg::page_colors(false);
+            std::fs::write(
+                std::path::Path::new(&dir).join(format!("usage-{w}x{h}.svg")),
+                nexus_tui::svg::to_svg(&buffer, fg, bg),
+            )
+            .unwrap();
+        }
         let text = rows.join("\n");
         for expected in [
             "Window",
