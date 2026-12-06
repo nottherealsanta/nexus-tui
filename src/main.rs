@@ -1111,13 +1111,15 @@ async fn dump(cfg: SyncConfig, args: &Args) -> i32 {
     ) {
         app.ui.dictation.begin(id);
         app.ui.dictation.phase = nexus_tui::dictation::Phase::Recording;
-        app.ui.dictation.level = 0.65;
+        app.ui.dictation.level = if kind == "silence" { 0.0 } else { 0.85 };
         app.frame = 11;
         if kind == "decode" {
             app.ui
                 .dictation
                 .set_preview("hello from dictation".to_owned());
             app.ui.dictation.settle_tick();
+        } else if kind == "text" {
+            app.composer().set_text("hello from dictation");
         }
     }
     // Stored images the frames show are fetched first, as the live loop

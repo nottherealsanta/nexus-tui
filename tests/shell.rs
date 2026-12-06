@@ -20,6 +20,8 @@ fn dictation_field_and_decode_preserve_the_transcript() {
     app.ui.dictation.begin(SESSION.into());
     app.ui.dictation.phase = nexus_tui::dictation::Phase::Recording;
     app.ui.dictation.level = 0.7;
+    let (_, empty_rows) = draw(&mut app, 120, 36);
+    assert!(!empty_rows.join("\n").contains("Type a message"));
     app.ui.dictation.set_preview("hello from dictation".into());
     let (_, rows) = draw(&mut app, 120, 36);
     assert!(
