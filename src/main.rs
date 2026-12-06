@@ -1104,6 +1104,17 @@ async fn dump(cfg: SyncConfig, args: &Args) -> i32 {
             eprintln!("nexus-tui: the opened session did not finish loading");
         }
     }
+    // A frame-only dictation fixture, like the Manager pin above: no microphone is opened.
+    if let (Ok(kind), Some(id)) = (std::env::var("NEXUS_TUI_DICTATION_PIN"), app.viewed_id().map(str::to_owned)) {
+        app.ui.dictation.begin(id);
+        app.ui.dictation.phase = nexus_tui::dictation::Phase::Recording;
+        app.ui.dictation.level = 0.65;
+        app.frame = 11;
+        if kind == "decode" {
+            app.ui.dictation.set_preview("hello from dictation".to_owned());
+            app.ui.dictation.settle_tick();
+        }
+    }
     // Stored images the frames show are fetched first, as the live loop
     // fetches them after a frame.
     for (w, h) in &args.dump {
