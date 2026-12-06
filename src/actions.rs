@@ -479,6 +479,7 @@ pub enum ApiCall {
         query: String,
         project: Option<String>,
     },
+    SidebarSearch { query: String, seq: u64 },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -611,6 +612,7 @@ impl ApiCall {
             ApiCall::SetProjectStatus { .. } => "Project status changed",
             ApiCall::Prompts { .. }
             | ApiCall::Search { .. }
+            | ApiCall::SidebarSearch { .. }
             | ApiCall::OlderMessages { .. }
             | ApiCall::SwitchCost { .. }
             | ApiCall::Usage
@@ -1223,6 +1225,10 @@ async fn execute(api: &CoreApi, call: &ApiCall) -> Result<Done, String> {
             if let Some(project) = project {
                 params.push(("project", project.clone()));
             }
+            done.search = Some(api.http.get("/api/search", &params).await.map_err(e)?);
+        }
+        ApiCall::SidebarSearch { query, .. } => {
+            let params = vec![("q", query.clone()), ("limit", "30".to_owned())];
             done.search = Some(api.http.get("/api/search", &params).await.map_err(e)?);
         }
         ApiCall::Prompts { project } => {

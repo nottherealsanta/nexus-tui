@@ -3386,6 +3386,7 @@ enum SRow {
     Tree(usize),
     Title(usize),
     Detail(usize),
+    Snippet(usize),
     Spacer,
     /// The rule between the active sessions and the archived ones.
     Rule,
@@ -3436,6 +3437,14 @@ fn draw_sessions(cx: &Cx, buf: &mut Buffer, r: Rect, focused: bool, hits: &mut H
     if r.height < 3 {
         return;
     }
+    let filter = Rect::new(r.x, r.y, r.width, 1);
+    let filter_text = if a.ui.sidebar_query.is_empty() {
+        if cx.t.opts.ascii { "Filter sessions..." } else { "Filter sessions…" }
+    } else { &a.ui.sidebar_query };
+    let filter_style = cx.st(if a.ui.sidebar_filter_focused && focused { PRIMARY } else { MUTED }, SIDEBAR);
+    put(buf, r.x + 1, filter.y, &truncate(filter_text, r.width.saturating_sub(2) as usize, cx.ell()), filter_style, r.width.saturating_sub(2));
+    hits.add(filter, Target::SidebarFilter);
+    let r = Rect::new(r.x, r.y + 1, r.width, r.height.saturating_sub(1));
     let new_session = Rect::new(r.x, r.y, r.width, 1);
     let mut new_style = cx.st(MUTED, SIDEBAR);
     if cx.hovered(new_session) {
@@ -3577,7 +3586,13 @@ fn draw_sessions(cx: &Cx, buf: &mut Buffer, r: Rect, focused: bool, hits: &mut H
         if e.tree.is_some() {
             rows.push(SRow::Tree(i));
         }
-        rows.extend([SRow::Title(i), SRow::Detail(i), SRow::Spacer]);
+        rows.extend([SRow::Title(i), SRow::Detail(i)]);
+        if let Some(s) = a.state.model.sessions.get(&e.id) {
+            if !s.title.to_lowercase().contains(&a.ui.sidebar_query.trim().to_lowercase()) && a.sidebar_snippet(&e.id).is_some() {
+                rows.push(SRow::Snippet(i));
+            }
+        }
+        rows.push(SRow::Spacer);
     }
     let cursor = a.cursor(Tab::Sessions);
     let cur_row = rows
@@ -3594,6 +3609,13 @@ fn draw_sessions(cx: &Cx, buf: &mut Buffer, r: Rect, focused: bool, hits: &mut H
         let rr = Rect::new(list.x, y, list.width, 1);
         match *v {
             SRow::Spacer => {}
+            SRow::Snippet(i) => {
+                if let Some(snippet) = a.sidebar_snippet(&entries[i].id) {
+                    let snippet = snippet.replace(['[', ']'], "").replace(['\n', '\r'], " ");
+                    put(buf, rr.x + 3, y, &truncate(&snippet, rr.width.saturating_sub(4) as usize, cx.ell()), muted, rr.width.saturating_sub(4));
+                    hits.add(rr, Target::SideRow(i));
+                }
+            }
             SRow::Rule => {
                 put(
                     buf,

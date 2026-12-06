@@ -1063,6 +1063,11 @@ pub struct Ui {
     pub files_project_root: bool,
     pub composer_drag: Option<(usize, usize)>,
     pub scope_all: bool,
+    pub sidebar_query: String,
+    pub sidebar_filter_focused: bool,
+    pub sidebar_search_seq: u64,
+    pub sidebar_search_due: Option<Instant>,
+    pub sidebar_hits: Option<(String, Vec<Value>)>,
     pub show_archived: bool,
     /// Finished automation runs in the session list (off by default; running or waiting runs always show).
     pub show_automation_runs: bool,
@@ -1610,6 +1615,11 @@ impl App {
                 files_project_root: true,
                 composer_drag: None,
                 scope_all: false,
+                sidebar_query: String::new(),
+                sidebar_filter_focused: false,
+                sidebar_search_seq: 0,
+                sidebar_search_due: None,
+                sidebar_hits: None,
                 show_archived: false,
                 show_automation_runs: false,
                 automations: None,
@@ -3758,29 +3768,65 @@ impl App {
     pub fn side_entries(&self) -> Vec<SideEntry> {
         let m = &self.state.model;
         let cur = self.current_project();
+        let q = self.ui.sidebar_query.trim().to_lowercase();
+        let project_order = self.project_ids();
         let mut sessions: Vec<&Session> = m
             .sessions
             .values()
             .filter(|s| s.parent_id.is_none())
             .filter(|s| self.ui.show_archived || !s.archived)
             .filter(|s| self.automation_run_listed(s))
-            .filter(|s| cur.as_deref() == Some(s.project_id.as_str()))
+            .filter(|s| !q.is_empty() || cur.as_deref() == Some(s.project_id.as_str()))
+            .filter(|s| {
+                q.is_empty()
+                    || s.title.to_lowercase().contains(&q)
+                    || self.sidebar_snippet(&s.id).is_some()
+            })
             .collect();
         sessions.sort_by(|a, b| {
             let recency = |s: &Session| s.last_user_message_at.unwrap_or(s.created);
-            a.archived
-                .cmp(&b.archived)
-                .then_with(|| recency(b).total_cmp(&recency(a)))
-                .then_with(|| a.id.cmp(&b.id))
+            let project_order = |s: &Session| {
+                if q.is_empty() {
+                    0
+                } else {
+                    project_order.iter().position(|p| p == &s.project_id).unwrap_or(usize::MAX)
+                }
+            };
+            project_order(a).cmp(&project_order(b)).then_with(|| {
+                a.archived
+                    .cmp(&b.archived)
+                    .then_with(|| recency(b).total_cmp(&recency(a)))
+                    .then_with(|| a.id.cmp(&b.id))
+            })
         });
+        let mut previous_project = None;
         sessions
             .into_iter()
-            .map(|s| SideEntry {
-                id: s.id.clone(),
-                project: None,
-                tree: None,
+            .map(|s| {
+                let project = if !q.is_empty() && previous_project != Some(&s.project_id) {
+                    previous_project = Some(&s.project_id);
+                    m.projects.get(&s.project_id).map(|p| p.name.clone())
+                } else {
+                    None
+                };
+                SideEntry { id: s.id.clone(), project, tree: None }
             })
             .collect()
+    }
+
+    fn sidebar_query_changed(&mut self) {
+        self.ui.sidebar_search_seq += 1;
+        self.ui.sidebar_hits = None;
+        self.ui.sidebar_search_due = (self.ui.sidebar_query.trim().chars().count() >= 2)
+            .then(|| Instant::now() + std::time::Duration::from_millis(150));
+        self.ui.cursor.insert(Tab::Sessions, 0);
+    }
+
+    pub fn sidebar_snippet(&self, id: &str) -> Option<&str> {
+        let q = self.ui.sidebar_query.trim();
+        let (query, hits) = self.ui.sidebar_hits.as_ref()?;
+        if q.is_empty() || query != q { return None; }
+        hits.iter().find(|hit| hit["session_id"].as_str() == Some(id))?["snippet"].as_str()
     }
 
     pub fn project_ids(&self) -> Vec<String> {
@@ -11083,6 +11129,15 @@ impl App {
             }
             return;
         }
+        if let ApiCall::SidebarSearch { query, seq } = &done.call {
+            if *seq == self.ui.sidebar_search_seq && query == self.ui.sidebar_query.trim() {
+                if let Ok(r) = done.result {
+                    let hits = r.search.and_then(|v| v["hits"].as_array().cloned()).unwrap_or_default();
+                    self.ui.sidebar_hits = Some((query.clone(), hits));
+                }
+            }
+            return;
+        }
         if let ApiCall::Search { query, .. } = &done.call {
             // Quiet: the title matches are already on screen.
             if let Ok(r) = done.result {
@@ -11909,6 +11964,13 @@ impl App {
 
     pub fn tick(&mut self, now: Instant) -> bool {
         self.clock = now;
+        if self.ui.sidebar_search_due.is_some_and(|due| now >= due) {
+            self.ui.sidebar_search_due = None;
+            let query = self.ui.sidebar_query.trim().to_owned();
+            if query.chars().count() >= 2 {
+                self.api(ApiCall::SidebarSearch { query, seq: self.ui.sidebar_search_seq });
+            }
+        }
         if let Some(btw) = self.ui.btw.as_mut().filter(|b| {
             !b.synced
                 && !b.refreshing
@@ -12723,6 +12785,15 @@ impl App {
     }
 
     fn handle_key_inner(&mut self, ev: KeyEvent) {
+        if self.ui.sidebar_filter_focused && self.ui.focus == Focus::Sidebar && self.ui.overlay.is_none() && self.ui.dialog.is_none() {
+            match ev.code {
+                KeyCode::Esc | KeyCode::Enter | KeyCode::Down | KeyCode::Tab => self.ui.sidebar_filter_focused = false,
+                KeyCode::Backspace => { self.ui.sidebar_query.pop(); self.sidebar_query_changed(); }
+                KeyCode::Char(c) if !ev.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) => { self.ui.sidebar_query.push(c); self.sidebar_query_changed(); }
+                _ => {}
+            }
+            return;
+        }
         // A drag in progress ends with Esc, wherever the keys would go.
         if ev.code == KeyCode::Esc && self.ui.groups.drag.is_some() && self.cancel_drag() {
             return;
@@ -15335,6 +15406,7 @@ impl App {
             s.ui.cursor.insert(s.ui.tab, v.min(n.saturating_sub(1)));
         };
         match name {
+            "/" if self.ui.tab == Tab::Sessions => self.ui.sidebar_filter_focused = true,
             "enter" if matches!(self.ui.tab, Tab::Files | Tab::Git) => self.sidebar_activate(c),
             "up" | "k" => set(self, c.saturating_sub(1)),
             "down" | "j" => set(self, c + 1),
@@ -18695,6 +18767,7 @@ impl App {
     }
 
     fn click_inner(&mut self, t: Target) {
+        if !matches!(t, Target::SidebarFilter) { self.ui.sidebar_filter_focused = false; }
         match t {
             Target::CompletionRow(i) => {
                 self.ui.completion.index = i;
@@ -18840,6 +18913,7 @@ impl App {
             Target::RailProject(i) => self.rail_activate(i),
             Target::SidebarEdge => self.ui.left_drag = true,
             Target::RailSearch => self.run_command("session.switch"),
+            Target::SidebarFilter => { self.ui.focus = Focus::Sidebar; self.ui.sidebar_filter_focused = true; }
             Target::ArchivedFilter => self.run_command("sessions.archived_filter"),
             Target::SessionScope => self.run_command("sessions.scope_toggle"),
             Target::NewSession => self.run_command("session.new"),
@@ -19946,7 +20020,7 @@ impl ActionDone {
             ApiCall::DeleteProject { .. } => "Remove project failed",
             ApiCall::MoveProject { .. } => "Move project failed",
             ApiCall::SetProjectStatus { .. } => "Project status change failed",
-            ApiCall::Prompts { .. } | ApiCall::Search { .. } => "",
+            ApiCall::Prompts { .. } | ApiCall::Search { .. } | ApiCall::SidebarSearch { .. } => "",
             ApiCall::OlderMessages { .. } => "Older messages failed to load",
             ApiCall::SwitchCost { .. } => "",
             ApiCall::Usage | ApiCall::UsagePreview | ApiCall::RefreshUsage => {
