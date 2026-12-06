@@ -7798,6 +7798,16 @@ fn draw_strip(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
             Target::ComposerBrowserTabs,
         ));
     }
+    let children = a.view_children().len();
+    if children > 0 {
+        parts.push((
+            format!(
+                "{children} {}",
+                if children == 1 { "subagent" } else { "subagents" }
+            ),
+            Target::ComposerSubagents,
+        ));
+    }
     if shells > 0 {
         parts.push((
             format!("{shells} terminal shell"),
@@ -12172,6 +12182,34 @@ fn draw_resources(
             }));
         }
     }
+    let children = if kind == ResourceKind::Subagents {
+        cx.app.view_children()
+    } else {
+        Vec::new()
+    };
+    if kind == ResourceKind::Subagents {
+        blocks.push(ListBlock::Heading(format!("Subagents ({})", children.len())));
+        for (index, (_, title, status, agent)) in children.iter().enumerate() {
+            blocks.push(ListBlock::Entry(ListEntry {
+                marker: None,
+                toggle: None,
+                name: if title.trim().is_empty() {
+                    "Untitled".to_owned()
+                } else {
+                    title.clone()
+                },
+                meta: vec![
+                    Span::styled(" · ", quiet),
+                    Span::styled(status.clone(), quiet),
+                    Span::styled(format!(" · {agent}"), quiet),
+                ],
+                description: String::new(),
+                action: None,
+                action_extra: None,
+                target: Target::ResourceEntry(index),
+            }));
+        }
+    }
     let tabs = cx.app.resource_tabs(kind);
     if matches!(kind, ResourceKind::All | ResourceKind::Browser) {
         blocks.push(ListBlock::Heading(format!("Browser tabs ({})", tabs.len())));
@@ -12200,11 +12238,18 @@ fn draw_resources(
             }));
         }
     }
-    let total = kernels.len() + jobs.len() + tabs.len();
+    let total = kernels.len() + jobs.len() + tabs.len() + children.len();
     let mut hints = Vec::new();
     if total > 0 {
         hints.push((updown(cx), "move"));
-        hints.push(("enter", "details"));
+        hints.push((
+            "enter",
+            if kind == ResourceKind::Subagents {
+                "open"
+            } else {
+                "details"
+            },
+        ));
     }
     if !jobs.is_empty() {
         hints.push(("s", "stop"));
@@ -12248,6 +12293,7 @@ fn draw_resources(
         ResourceKind::Kernels => "Kernels",
         ResourceKind::Shells => "Shells",
         ResourceKind::Browser => "Browser tabs",
+        ResourceKind::Subagents => "Subagents",
         ResourceKind::All => "Kernels, shells and browser tabs",
     };
     draw_entry_list(

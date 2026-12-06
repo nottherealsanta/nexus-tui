@@ -124,6 +124,7 @@ pub enum ResourceKind {
     Kernels,
     Shells,
     Browser,
+    Subagents,
 }
 
 /// What an overlay replaced: the focus and the scroll positions it must give back.
@@ -1169,6 +1170,7 @@ pub enum Target {
     /// The kernel and running-shell counts on the location strip.
     ComposerResources,
     ComposerShells,
+    ComposerSubagents,
     ComposerTerminals,
     /// A kernel or shell in the kernels-and-shells modal: select it and open or
     /// close its details.

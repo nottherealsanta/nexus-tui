@@ -449,3 +449,33 @@ fn an_expanded_tab_previews_its_screenshot_and_refreshes_only_while_open() {
     app.tick(t0 + Duration::from_secs(20));
     assert!(previews(&app).is_empty());
 }
+
+#[test]
+fn the_strip_counts_child_sessions_and_the_list_opens_one() {
+    let mut app = with_resources();
+    let mut child = app.state.model.sessions[SESSION].clone();
+    child.id = "ses_child".into();
+    child.parent_id = Some(SESSION.into());
+    child.title = "Scout the repo".into();
+    child.agent = "scout".into();
+    child.status = Some("idle".into());
+    app.state.model.sessions.insert(child.id.clone(), child);
+    let (_, rows) = draw(&mut app, 160, 50);
+    let strip = rows.iter().find(|row| row.contains("kernel")).unwrap();
+    assert!(strip.contains("1 subagent"), "{strip:?}");
+    let chip = app
+        .hits
+        .rect_of(&Target::ComposerSubagents)
+        .expect("clickable");
+    click(&mut app, chip.x + 1, chip.y);
+    let shown = draw(&mut app, 160, 50).1.join("\n");
+    assert!(shown.contains("Subagents (1)"), "{shown}");
+    assert!(shown.contains("Scout the repo"), "{shown}");
+    assert!(shown.contains("scout"), "{shown}");
+    assert!(!shown.contains("Kernels (1)"), "{shown}");
+    press(&mut app, &["enter"]);
+    assert_eq!(app.viewed_id(), Some("ses_child"));
+    let (_, rows) = draw(&mut app, 160, 50);
+    assert!(!rows.join("\n").contains("Subagents (1)"), "the list closed");
+    assert!(app.hits.rect_of(&Target::ComposerSubagents).is_none(), "the child has no children");
+}
