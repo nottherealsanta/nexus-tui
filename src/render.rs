@@ -2368,6 +2368,16 @@ fn draw_usage_preview(cx: &Cx, buf: &mut Buffer, r: Rect, limit: Rect, band: Rec
     }
 }
 
+/// The one-line reason above a Git read error; Rune's pane says the same words.
+fn git_error_summary(error: &str) -> &'static str {
+    let lower = error.to_ascii_lowercase();
+    if lower.contains("not a git repository") || lower.contains("not inside a git repository") {
+        "Not a Git repository"
+    } else {
+        "Could not read Git status"
+    }
+}
+
 fn draw_project_git(cx: &Cx, buf: &mut Buffer, r: Rect, focused: bool, hits: &mut HitMap) {
     let app = cx.app;
     let mut y = r.y;
@@ -2392,7 +2402,10 @@ fn draw_project_git(cx: &Cx, buf: &mut Buffer, r: Rect, focused: bool, hits: &mu
     let data = match data {
         Ok(data) => data,
         Err(error) => {
-            line(buf, y, error, "status.error");
+            // Rune's Git pane names the common case and keeps the raw text dimmed below it.
+            let summary = git_error_summary(error);
+            line(buf, y, summary, SECONDARY);
+            line(buf, y + 1, error, MUTED);
             return;
         }
     };
@@ -12970,6 +12983,15 @@ mod tests {
     use crate::state::{AppState, ConnectionState};
     use crate::sync::SyncMsg;
     use crate::theme::{Mode, Options, Theme, Tier};
+
+    #[test]
+    fn a_git_error_names_a_missing_repository() {
+        assert_eq!(
+            git_error_summary("fatal: not a git repository (or any of the parent directories): .git"),
+            "Not a Git repository"
+        );
+        assert_eq!(git_error_summary("fatal: not inside a work tree"), "Could not read Git status");
+    }
 
     #[test]
     fn clipped_kitty_image_paints_visible_raster_without_protocol_sequences() {
