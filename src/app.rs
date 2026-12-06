@@ -850,6 +850,7 @@ pub struct InlineRow {
     pub hint: String,
     /// Secondary lines shown under the list while the row is selected.
     pub detail: Vec<String>,
+    pub current: bool,
     pub favorite: bool,
 }
 
@@ -888,19 +889,6 @@ fn inline_matches(query: &str, text: &str) -> bool {
         }
     }
     chars.peek().is_none()
-}
-
-/// `400000` as `400,000`.
-fn grouped(n: u64) -> String {
-    let digits = n.to_string();
-    let mut out = String::new();
-    for (i, c) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(c);
-    }
-    out
 }
 
 /// Replies kept per scope.
@@ -19437,17 +19425,6 @@ impl App {
                         .unwrap_or_else(|| r.rsplit('/').next().unwrap_or(r))
                         .to_owned();
                     let provider = r.split('/').next().unwrap_or(r);
-                    let context = m["context"]
-                        .as_u64()
-                        .filter(|c| *c > 0)
-                        .map_or("unknown".to_owned(), |c| format!("{} tokens", grouped(c)));
-                    let efforts = m["efforts"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .filter_map(Value::as_str)
-                        .collect::<Vec<_>>()
-                        .join(" / ");
                     let favorite = favorites.iter().any(|f| f == r);
                     let row = InlineRow {
                         choice: PaletteKind::Model {
@@ -19455,22 +19432,9 @@ impl App {
                             favorite,
                         },
                         label,
-                        hint: format!(
-                            "{provider}{}",
-                            if r == current { " \u{b7} current" } else { "" }
-                        ),
-                        detail: vec![
-                            r.to_owned(),
-                            format!("Context: {context}"),
-                            format!(
-                                "Efforts: {}",
-                                if efforts.is_empty() {
-                                    "none listed"
-                                } else {
-                                    &efforts
-                                }
-                            ),
-                        ],
+                        hint: provider.to_owned(),
+                        detail: Vec::new(),
+                        current: r == current,
                         favorite,
                     };
                     if keep(&row, r) {
@@ -19480,37 +19444,41 @@ impl App {
                 starred.extend(rest);
                 starred
             }
-            InlineKind::Agent => self
-                .state
-                .agents
-                .iter()
-                .filter(|a| self.agent_eligible(a))
-                .filter_map(|a| {
-                    let name = a["name"].as_str().unwrap_or("");
-                    let unset = self.unset_delegates(a);
-                    let warning = (!unset.is_empty()).then(|| {
-                        self.manifest.ui_text(
-                            "agents.delegates_unset_hint",
-                            &[("agents", &unset.join(", "))],
-                        )
-                    });
-                    let row = InlineRow {
-                        choice: PaletteKind::Agent(name.to_owned()),
-                        label: name.to_owned(),
-                        hint: [a["source"].as_str(), a["mode"].as_str(), warning.as_deref()]
-                            .into_iter()
-                            .flatten()
-                            .filter(|s| !s.is_empty())
-                            .collect::<Vec<_>>()
-                            .join(" \u{b7} "),
-                        detail: Vec::new(),
-                        favorite: false,
-                    };
-                    keep(&row, name).then_some(row)
-                })
-                .collect(),
+            InlineKind::Agent => {
+                let current = self.current_agent();
+                self.state
+                    .agents
+                    .iter()
+                    .filter(|a| self.agent_eligible(a))
+                    .filter_map(|a| {
+                        let name = a["name"].as_str().unwrap_or("");
+                        let unset = self.unset_delegates(a);
+                        let warning = (!unset.is_empty()).then(|| {
+                            self.manifest.ui_text(
+                                "agents.delegates_unset_hint",
+                                &[("agents", &unset.join(", "))],
+                            )
+                        });
+                        let row = InlineRow {
+                            choice: PaletteKind::Agent(name.to_owned()),
+                            label: name.to_owned(),
+                            hint: [a["source"].as_str(), a["mode"].as_str(), warning.as_deref()]
+                                .into_iter()
+                                .flatten()
+                                .filter(|s| !s.is_empty())
+                                .collect::<Vec<_>>()
+                                .join(" \u{b7} "),
+                            detail: Vec::new(),
+                            current: name == current,
+                            favorite: false,
+                        };
+                        keep(&row, name).then_some(row)
+                    })
+                    .collect()
+            }
             InlineKind::Effort => {
                 let in_use = self.effective_model(self.viewed());
+                let current = self.current_effort();
                 let mut levels = self.model_efforts(&in_use);
                 if levels.is_empty() {
                     levels = ["low", "medium", "high"].map(str::to_owned).to_vec();
@@ -19524,11 +19492,13 @@ impl App {
                         "follow the agent/provider",
                     )])
                     .filter_map(|(effort, label, hint)| {
+                        let is_current = effort == current;
                         let row = InlineRow {
                             choice: PaletteKind::Effort(effort),
                             label: label.clone(),
                             hint: hint.to_owned(),
                             detail: Vec::new(),
+                            current: is_current,
                             favorite: false,
                         };
                         keep(&row, &label).then_some(row)
