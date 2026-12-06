@@ -7136,17 +7136,39 @@ fn draw_composer(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
     let listening = a.composer_dictation_phase() == crate::dictation::Phase::Recording;
     let fading = a.composer_dictation_fade();
     if ask.is_none() && (listening || fading > 0 && !cx.t.opts.reduced_motion) {
-        let time = if cx.t.opts.reduced_motion { 0.0 } else { a.frame as f64 * 0.125 };
-        let level = if cx.t.opts.reduced_motion { 0.0 } else { a.ui.dictation.level };
-        let opacity = if listening { 1.0 } else { f32::from(fading) / 4.0 };
+        let time = if cx.t.opts.reduced_motion {
+            0.0
+        } else {
+            a.frame as f64 * 0.125
+        };
+        let level = if cx.t.opts.reduced_motion {
+            0.0
+        } else {
+            a.ui.dictation.level
+        };
+        let opacity = if listening {
+            1.0
+        } else {
+            f32::from(fading) / 4.0
+        };
         let style = cx.st(MUTED, PANEL);
         for row in 0..2u16 {
             let y = inner.y + row;
-            if y >= cy { break; }
+            if y >= cy {
+                break;
+            }
             for column in 0..inner.width {
-                let ch = crate::dictation::ribbon_cell(column as usize, row as usize, inner.width as usize, time, level, opacity);
+                let ch = crate::dictation::ribbon_cell(
+                    column as usize,
+                    row as usize,
+                    inner.width as usize,
+                    time,
+                    level,
+                    opacity,
+                );
                 if ch != '\u{2800}' {
-                    put(buf, inner.x + column, y, &ch.to_string(), style, 1);
+                    let shown = if cx.t.opts.ascii { '.' } else { ch };
+                    put(buf, inner.x + column, y, &shown.to_string(), style, 1);
                 }
             }
         }

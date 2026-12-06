@@ -4182,7 +4182,9 @@ impl App {
         if d.preview.is_empty() || d.draft_key != self.draft_key() {
             return std::borrow::Cow::Borrowed(self.composer_ref());
         }
-        let shown = d.shown_preview(!self.theme.opts.reduced_motion && !self.theme.mono());
+        let shown = d.shown_preview(
+            !self.theme.opts.reduced_motion && !self.theme.mono() && !self.theme.opts.ascii,
+        );
         std::borrow::Cow::Owned(self.composer_ref().with_inserted(d.anchor, &shown))
     }
 
@@ -6620,7 +6622,11 @@ impl App {
     }
 
     pub(crate) fn composer_dictation_fade(&self) -> u8 {
-        if self.ui.dictation.draft_key == self.draft_key() { self.ui.dictation.fade_left } else { 0 }
+        if self.ui.dictation.draft_key == self.draft_key() {
+            self.ui.dictation.fade_left
+        } else {
+            0
+        }
     }
 
     fn send_dictation(&mut self) {
@@ -11793,7 +11799,9 @@ impl App {
         }
         if !self.theme.opts.reduced_motion {
             changed |= self.ui.dictation.settle_tick();
-            if self.ui.dictation.phase != crate::dictation::Phase::Recording && self.ui.dictation.fade_left > 0 {
+            if self.ui.dictation.phase != crate::dictation::Phase::Recording
+                && self.ui.dictation.fade_left > 0
+            {
                 self.ui.dictation.fade_left -= 1;
                 changed = true;
             }
