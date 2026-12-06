@@ -4618,7 +4618,7 @@ fn tabs_replace_the_title_open_close_and_switch() {
     assert!(
         rows.iter()
             .skip(1)
-            .take(2)
+            .take(3)
             .any(|r| r.contains("New session")),
         "{}",
         rows[strip]

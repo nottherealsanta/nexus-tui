@@ -3776,7 +3776,7 @@ impl App {
             .filter(|s| s.parent_id.is_none())
             .filter(|s| self.ui.show_archived || !s.archived)
             .filter(|s| self.automation_run_listed(s))
-            .filter(|s| !q.is_empty() || cur.as_deref() == Some(s.project_id.as_str()))
+            .filter(|s| (self.ui.scope_all && !q.is_empty()) || cur.as_deref() == Some(s.project_id.as_str()))
             .filter(|s| {
                 q.is_empty()
                     || s.title.to_lowercase().contains(&q)
@@ -3786,7 +3786,7 @@ impl App {
         sessions.sort_by(|a, b| {
             let recency = |s: &Session| s.last_user_message_at.unwrap_or(s.created);
             let project_order = |s: &Session| {
-                if q.is_empty() {
+                if q.is_empty() || !self.ui.scope_all {
                     0
                 } else {
                     project_order.iter().position(|p| p == &s.project_id).unwrap_or(usize::MAX)
@@ -3803,7 +3803,7 @@ impl App {
         sessions
             .into_iter()
             .map(|s| {
-                let project = if !q.is_empty() && previous_project != Some(&s.project_id) {
+                let project = if self.ui.scope_all && !q.is_empty() && previous_project != Some(&s.project_id) {
                     previous_project = Some(&s.project_id);
                     m.projects.get(&s.project_id).map(|p| p.name.clone())
                 } else {

@@ -3386,7 +3386,6 @@ enum SRow {
     Tree(usize),
     Title(usize),
     Detail(usize),
-    Snippet(usize),
     Spacer,
     /// The rule between the active sessions and the archived ones.
     Rule,
@@ -3439,7 +3438,7 @@ fn draw_sessions(cx: &Cx, buf: &mut Buffer, r: Rect, focused: bool, hits: &mut H
     }
     let filter = Rect::new(r.x, r.y, r.width, 1);
     let filter_text = if a.ui.sidebar_query.is_empty() {
-        if cx.t.opts.ascii { "Filter sessions..." } else { "Filter sessions…" }
+        "Search sessions"
     } else { &a.ui.sidebar_query };
     let filter_style = cx.st(if a.ui.sidebar_filter_focused && focused { PRIMARY } else { MUTED }, SIDEBAR);
     put(buf, r.x + 1, filter.y, &truncate(filter_text, r.width.saturating_sub(2) as usize, cx.ell()), filter_style, r.width.saturating_sub(2));
@@ -3586,13 +3585,7 @@ fn draw_sessions(cx: &Cx, buf: &mut Buffer, r: Rect, focused: bool, hits: &mut H
         if e.tree.is_some() {
             rows.push(SRow::Tree(i));
         }
-        rows.extend([SRow::Title(i), SRow::Detail(i)]);
-        if let Some(s) = a.state.model.sessions.get(&e.id) {
-            if !s.title.to_lowercase().contains(&a.ui.sidebar_query.trim().to_lowercase()) && a.sidebar_snippet(&e.id).is_some() {
-                rows.push(SRow::Snippet(i));
-            }
-        }
-        rows.push(SRow::Spacer);
+        rows.extend([SRow::Title(i), SRow::Detail(i), SRow::Spacer]);
     }
     let cursor = a.cursor(Tab::Sessions);
     let cur_row = rows
@@ -3609,13 +3602,6 @@ fn draw_sessions(cx: &Cx, buf: &mut Buffer, r: Rect, focused: bool, hits: &mut H
         let rr = Rect::new(list.x, y, list.width, 1);
         match *v {
             SRow::Spacer => {}
-            SRow::Snippet(i) => {
-                if let Some(snippet) = a.sidebar_snippet(&entries[i].id) {
-                    let snippet = snippet.replace(['[', ']'], "").replace(['\n', '\r'], " ");
-                    put(buf, rr.x + 3, y, &truncate(&snippet, rr.width.saturating_sub(4) as usize, cx.ell()), muted, rr.width.saturating_sub(4));
-                    hits.add(rr, Target::SideRow(i));
-                }
-            }
             SRow::Rule => {
                 put(
                     buf,
@@ -3737,6 +3723,14 @@ fn draw_sessions(cx: &Cx, buf: &mut Buffer, r: Rect, focused: bool, hits: &mut H
                         let t = truncate(&text, budget, cx.ell());
                         budget = budget.saturating_sub(width(&t));
                         x = put(buf, x, y, &t, st.patch(bg), end.saturating_sub(x));
+                    }
+                    if !s.title.to_lowercase().contains(&a.ui.sidebar_query.trim().to_lowercase()) {
+                        if let Some(snippet) = a.sidebar_snippet(&s.id) {
+                            let dot = if cx.t.opts.ascii { "." } else { "·" };
+                            let snippet = format!("{dot} {}", snippet.replace(['[', ']'], "").replace(['\n', '\r'], " "));
+                            let snippet = truncate(&snippet, budget, cx.ell());
+                            put(buf, x, y, &snippet, muted.patch(bg), end.saturating_sub(x));
+                        }
                     }
                     if show_meta {
                         put(

@@ -3189,7 +3189,7 @@ fn labelled_collapsed_parts_are_inline_and_open_their_text() {
         .iter()
         .any(|r| r.contains("2. make this bigger [region 412,90 300×120]")));
     assert!(!rows.join("\n").contains("outerHTML"));
-    let column = rows[row].find("[element:").unwrap();
+    let column = unicode_width::UnicodeWidthStr::width(&rows[row][..rows[row].find("[element:").unwrap()]);
     click(&mut a, column as u16 + 1, row as u16);
     assert!(
         matches!(a.ui.overlay.as_ref().map(|o| &o.kind), Some(OverlayKind::ContextDetail { title, text, .. }) if title == "element: p#mwWg" && text == "selector: p#mwWg\nouterHTML: <p>Hello</p>")
