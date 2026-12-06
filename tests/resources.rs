@@ -460,18 +460,25 @@ fn the_strip_counts_child_sessions_and_the_list_opens_one() {
     child.agent = "scout".into();
     child.status = Some("idle".into());
     app.state.model.sessions.insert(child.id.clone(), child);
+    let mut done = app.state.model.sessions[SESSION].clone();
+    done.id = "ses_done".into();
+    done.parent_id = Some(SESSION.into());
+    done.title = "Finished scan".into();
+    done.agent = "quick".into();
+    done.status = Some("done".into());
+    app.state.model.sessions.insert(done.id.clone(), done);
     let (_, rows) = draw(&mut app, 160, 50);
     let strip = rows.iter().find(|row| row.contains("kernel")).unwrap();
-    assert!(strip.contains("1 subagent"), "{strip:?}");
+    assert!(strip.contains("2 subagents"), "{strip:?}");
     let chip = app
         .hits
         .rect_of(&Target::ComposerSubagents)
         .expect("clickable");
     click(&mut app, chip.x + 1, chip.y);
     let shown = draw(&mut app, 160, 50).1.join("\n");
-    assert!(shown.contains("Subagents (1)"), "{shown}");
-    assert!(shown.contains("Scout the repo"), "{shown}");
-    assert!(shown.contains("scout"), "{shown}");
+    assert!(shown.contains("Subagents (2)"), "{shown}");
+    assert!(shown.contains("Scout the repo") && shown.contains("Finished scan"), "{shown}");
+    assert!(shown.contains("scout") && shown.contains("done"), "{shown}");
     assert!(!shown.contains("Kernels (1)"), "{shown}");
     press(&mut app, &["enter"]);
     assert_eq!(app.viewed_id(), Some("ses_child"));
