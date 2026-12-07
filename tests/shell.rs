@@ -22,18 +22,21 @@ fn dictation_field_and_preview_preserve_the_transcript() {
     app.ui.dictation.level = 0.7;
     let (_, empty_rows) = draw(&mut app, 120, 36);
     assert!(!empty_rows.join("\n").contains("Type a message"));
+    assert!(empty_rows.join("\n").chars().any(|c| ('\u{2801}'..='\u{28ff}').contains(&c)));
     app.ui.dictation.set_preview("hello from dictation".into());
     let (_, rows) = draw(&mut app, 120, 36);
     assert!(
-        rows.join("\n")
+        !rows.join("\n")
             .chars()
             .any(|c| ('\u{2801}'..='\u{28ff}').contains(&c)),
-        "field missing: {rows:?}"
+        "field visible behind preview: {rows:?}"
     );
     assert_eq!(app.ui.dictation.preview, "hello from dictation");
     assert!(rows.join("\n").contains("hello from dictation"));
     app.execute("voice.dictate");
     assert_eq!(app.ui.dictation.fade_left, 4);
+    let (_, finishing) = draw(&mut app, 120, 36);
+    assert!(!finishing.join("\n").chars().any(|c| ('\u{2801}'..='\u{28ff}').contains(&c)));
     for _ in 0..4 {
         app.tick(std::time::Instant::now());
     }
