@@ -260,73 +260,6 @@ fn all_four_choices_are_targets_and_the_cursor_walks_them() {
 }
 
 #[test]
-fn a_hand_back_card_hides_the_session_allow_and_labels_both_ends() {
-    let mut app = session_app((120, 36));
-    send(
-        &mut app,
-        "permission.asked",
-        serde_json::json!({
-            "id": "per_control", "session_id": SESSION, "tool": "browser_exec",
-            "call_id": "call_control",
-            "args": {"browser": "nexus", "reason": "Build wants to continue in Flights"},
-            "title": "Hand the browser back?", "reason": "Build wants to continue in Flights",
-            "browser": "nexus", "grant": "browser:control", "grantable": false,
-            "control": {"target": "tab_1", "tab": "Flights"}
-        }),
-    );
-    let (_, rows) = draw(&mut app, 120, 36);
-    let all = joined(&rows);
-    assert!(all.contains("Hand the browser back?"), "{all}");
-    assert!(all.contains("Build wants to continue in Flights"), "{all}");
-    assert!(all.contains("Hand back"), "{all}");
-    assert!(all.contains("Keep control"), "{all}");
-    assert!(all.contains("Keep control with a note"), "{all}");
-    assert!(!all.contains("Allow for session"), "{all}");
-
-    // Enter on the first choice hands back: allow once, never a session scope.
-    app.effects.clear();
-    press(&mut app, &["alt+w", "enter"]);
-    assert!(
-        app.effects.iter().any(|e| matches!(
-            e,
-            nexus_tui::app::Effect::Api(nexus_tui::actions::ApiCall::Reply {
-                allow: true,
-                scope_session: false,
-                ..
-            })
-        )),
-        "{:?}",
-        app.effects
-    );
-
-    // The manifest's session key cannot send a scope Core refuses.
-    let mut app = session_app((120, 36));
-    send(
-        &mut app,
-        "permission.asked",
-        serde_json::json!({
-            "id": "per_control", "session_id": SESSION, "tool": "browser_exec",
-            "call_id": "call_control", "args": {},
-            "title": "Hand the browser back?", "grantable": false,
-            "control": {"target": "tab_1"}
-        }),
-    );
-    app.effects.clear();
-    press(&mut app, &["alt+w", "s"]);
-    assert!(
-        !app.effects.iter().any(|e| matches!(
-            e,
-            nexus_tui::app::Effect::Api(nexus_tui::actions::ApiCall::Reply {
-                scope_session: true,
-                ..
-            })
-        )),
-        "{:?}",
-        app.effects
-    );
-}
-
-#[test]
 fn question_card_marks_single_and_multiple_choice_and_offers_free_text() {
     let mut app = session_app((120, 36));
     let q = serde_json::json!({"id": "qst_9", "session_id": SESSION, "call_id": "c", "created": 1.0,
@@ -661,22 +594,6 @@ fn shots() {
         send(&mut a, "question.asked", q);
         a.ui.focus = Focus::Waiting;
         write(&format!("question-120x36-{tag}"), &mut a, (120, 36), light);
-
-        let mut a = with_turn(opts(mode, Tier::TrueColor), (120, 36));
-        send(
-            &mut a,
-            "permission.asked",
-            serde_json::json!({
-                "id": "per_control", "session_id": SESSION, "tool": "browser_exec",
-                "call_id": "call_control",
-                "args": {"browser": "nexus", "reason": "Build wants to continue in Flights"},
-                "title": "Hand the browser back?", "reason": "Build wants to continue in Flights",
-                "browser": "nexus", "grant": "browser:control", "grantable": false,
-                "control": {"target": "tab_1", "tab": "Flights"}
-            }),
-        );
-        a.ui.focus = Focus::Waiting;
-        write(&format!("handback-120x36-{tag}"), &mut a, (120, 36), light);
 
         let mut a = with_turn(opts(mode, Tier::TrueColor), (120, 36));
         a.toast(Level::Error, format!("Turn failed\n{LONG}"));

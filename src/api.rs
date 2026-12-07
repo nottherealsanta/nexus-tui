@@ -378,9 +378,6 @@ pub struct Approval {
     /// Whether "for the session" can be granted; Core refuses a scope for some cards (plan 62.6).
     #[serde(default)]
     pub grantable: Option<bool>,
-    /// A browser take-control card: `{target, tab}` (plan 62.6).
-    #[serde(default)]
-    pub control: Option<Value>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]

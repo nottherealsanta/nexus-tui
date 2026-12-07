@@ -552,9 +552,7 @@ pub struct WaitItem {
     pub child: Option<String>,
 }
 
-/// One offered choice on an approval card, in card order. A non-grantable card (the hand-back
-/// card) omits "Allow for session"; a browser take-control card labels the ends Hand back and
-/// Keep control.
+/// One offered choice on an approval card, in card order. A non-grantable card omits "Allow for session".
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WaitChoice {
     pub command: &'static str,
@@ -3005,11 +3003,10 @@ impl App {
             return Vec::new();
         };
         let approval = self.state.model.approvals.get(&w.id);
-        let control = approval.is_some_and(|a| a.control.is_some());
         let grantable = approval.is_none_or(|a| a.grantable != Some(false));
         let mut choices = vec![WaitChoice {
             command: "waiting.allow_once",
-            label: if control { "Hand back" } else { "Allow once" },
+            label: "Allow once",
         }];
         if grantable {
             choices.push(WaitChoice {
@@ -3019,15 +3016,11 @@ impl App {
         }
         choices.push(WaitChoice {
             command: "waiting.deny",
-            label: if control { "Keep control" } else { "Deny" },
+            label: "Deny",
         });
         choices.push(WaitChoice {
             command: "waiting.deny_note",
-            label: if control {
-                "Keep control with a note"
-            } else {
-                "Deny with a note"
-            },
+            label: "Deny with a note",
         });
         choices
     }
