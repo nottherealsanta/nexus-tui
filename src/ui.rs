@@ -733,6 +733,11 @@ pub enum Confirmed {
         path: String,
     },
     CloseTerminal(String),
+    /// Send a paste the terminal guard asked about.
+    PasteTerminal {
+        id: String,
+        text: String,
+    },
     /// Delete an automation's file and its history (plan 56).
     DeleteAutomation {
         id: String,

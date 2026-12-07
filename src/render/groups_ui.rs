@@ -769,11 +769,17 @@ fn draw_terminal_body(
             read_only,
             a.terminal_panel.screen.gap,
             has_banner,
+            a.terminal_panel.find.is_some(),
         );
         a.terminal_panel.screen.render(screen, buf);
         if let Some(selection) = &a.terminal_panel.selection {
             if selection.dragged() && selection.area == screen {
                 selection.highlight(buf, cx.t);
+            }
+        }
+        if let Some(find) = &a.terminal_panel.find {
+            if screen.y > r.y {
+                draw_terminal_find(cx, buf, Rect::new(r.x, screen.y - 1, r.width, 1), find);
             }
         }
         let mut banner_y = r.y + 1;
@@ -835,6 +841,93 @@ fn draw_terminal_body(
                 cx.st("status.warning", CANVAS),
                 screen.width,
             );
+        }
+    }
+}
+
+/// The terminal find line (`/ query  n of m  enter next · shift+enter prev · esc end`),
+/// in the same shape as the file view's find line.
+fn draw_terminal_find(
+    cx: &Cx,
+    buf: &mut Buffer,
+    r: Rect,
+    find: &crate::terminal_panel::TerminalFind,
+) {
+    let view = cx.app.terminal_panel.screen.snapshot().find.as_ref();
+    let total = view.map_or(0, |v| v.total);
+    let current = view.and_then(|v| v.selected);
+    let status = if find.query.is_empty() {
+        String::new()
+    } else if total == 0 {
+        "no matches".to_owned()
+    } else {
+        match current {
+            Some(i) => format!("{} of {total}", i + 1),
+            None => format!("{total} matches"),
+        }
+    };
+    let hints = [("enter", "next"), ("shift+enter", "prev"), ("esc", "end")];
+    let hint_w: usize = hints
+        .iter()
+        .map(|(k, l)| width(k) + 1 + width(l))
+        .sum::<usize>()
+        + width(&cx.sep()) * (hints.len() - 1);
+    let x = put(
+        buf,
+        r.x + 1,
+        r.y,
+        "/ ",
+        cx.st(MUTED, CANVAS),
+        r.width.saturating_sub(1),
+    );
+    let x = put(
+        buf,
+        x,
+        r.y,
+        &find.query,
+        cx.st(PRIMARY, CANVAS).add_modifier(Modifier::BOLD),
+        r.right().saturating_sub(x + 1),
+    );
+    let status_x = x + 2;
+    if status_x + width(&status) as u16 + 4 < r.right() {
+        let after = put(
+            buf,
+            status_x,
+            r.y,
+            &status,
+            cx.st(SECONDARY, CANVAS),
+            r.right().saturating_sub(status_x),
+        );
+        if after + hint_w as u16 + 2 < r.right() {
+            let mut hx = r.right().saturating_sub(hint_w as u16 + 1);
+            for (i, (k, l)) in hints.iter().enumerate() {
+                if i > 0 {
+                    hx = put(
+                        buf,
+                        hx,
+                        r.y,
+                        &cx.sep(),
+                        cx.st(MUTED, CANVAS),
+                        r.right().saturating_sub(hx),
+                    );
+                }
+                hx = put(
+                    buf,
+                    hx,
+                    r.y,
+                    k,
+                    cx.st(PRIMARY, CANVAS).add_modifier(Modifier::BOLD),
+                    r.right().saturating_sub(hx),
+                );
+                hx = put(
+                    buf,
+                    hx,
+                    r.y,
+                    &format!(" {l}"),
+                    cx.st(MUTED, CANVAS),
+                    r.right().saturating_sub(hx),
+                );
+            }
         }
     }
 }

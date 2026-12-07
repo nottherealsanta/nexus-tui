@@ -27,6 +27,8 @@ pub struct TerminalScreen {
     term_theme: TerminalTheme,
     selection: Option<Rgb>,
     scrollbar: Option<Rgb>,
+    accent: Option<Rgb>,
+    hover: Option<(u16, u16, u16)>,
     pub seq: Option<u64>,
     pub gap: bool,
 }
@@ -48,6 +50,8 @@ impl TerminalScreen {
             term_theme,
             selection: selection_rgb(theme),
             scrollbar: raw_rgb_opt(theme, "interactive.scrollbar"),
+            accent: raw_rgb_opt(theme, "interactive.accent"),
+            hover: None,
             seq: None,
             gap: false,
         }
@@ -58,21 +62,45 @@ impl TerminalScreen {
         let term_theme = terminal_theme(theme);
         let selection = selection_rgb(theme);
         let scrollbar = raw_rgb_opt(theme, "interactive.scrollbar");
+        let accent = raw_rgb_opt(theme, "interactive.accent");
         if term_theme == self.term_theme
             && selection == self.selection
             && scrollbar == self.scrollbar
+            && accent == self.accent
         {
             return;
         }
         self.term_theme = term_theme.clone();
         self.selection = selection;
         self.scrollbar = scrollbar;
+        self.accent = accent;
         self.vt.set_theme(term_theme);
         self.snap = self.vt.snapshot();
     }
 
     pub fn snapshot(&self) -> &TerminalSnapshot {
         &self.snap
+    }
+
+    /// Start finding `needle`, selecting its newest match and scrolling it into view.
+    pub fn find(&mut self, needle: Option<&str>) {
+        self.vt.find(needle);
+        self.snap = self.vt.snapshot();
+    }
+
+    /// Move to the next older (`older`) or newer match.
+    pub fn find_step(&mut self, older: bool) {
+        self.vt.find_step(older);
+        self.snap = self.vt.snapshot();
+    }
+
+    pub fn hyperlink_at(&self, col: u16, row: u16) -> Option<String> {
+        self.vt.hyperlink_at(col, row)
+    }
+
+    /// The link run under the pointer, underlined while it is there.
+    pub fn set_hover(&mut self, span: Option<(u16, u16, u16)>) {
+        self.hover = span;
     }
 
     pub fn apply(&mut self, frame: &Value) -> Result<(), String> {
@@ -191,6 +219,16 @@ impl TerminalScreen {
                             bg = selected;
                         }
                     }
+                    if let Some(hit) = snap.find.as_ref().and_then(|find| {
+                        find.hits
+                            .iter()
+                            .find(|hit| hit.row == y && x >= hit.start && x <= hit.end)
+                    }) {
+                        if let Some(accent) = self.accent {
+                            let amount = if hit.selected { 0.55 } else { 0.22 };
+                            bg = blend(bg, accent, amount);
+                        }
+                    }
                     let mut style = Style::default().fg(color(fg)).bg(color(bg));
                     if cell.flags.contains(CellFlags::BOLD) {
                         style = style.add_modifier(Modifier::BOLD);
@@ -210,6 +248,12 @@ impl TerminalScreen {
                     if cell.flags.contains(CellFlags::INVISIBLE) {
                         fg = bg;
                         style = style.fg(color(fg));
+                    }
+                    if self
+                        .hover
+                        .is_some_and(|(row, start, end)| row == y && x >= start && x < end)
+                    {
+                        style = style.add_modifier(Modifier::UNDERLINED);
                     }
                     let cursor = snap.cursor.visible
                         && snap.cursor.in_viewport
@@ -290,6 +334,15 @@ fn dimension(frame: &Value, key: &str) -> Result<u16, String> {
 
 fn color(value: Rgb) -> Color {
     Color::Rgb(value.r, value.g, value.b)
+}
+
+fn blend(base: Rgb, over: Rgb, amount: f32) -> Rgb {
+    let mix = |a: u8, b: u8| (f32::from(a) * (1.0 - amount) + f32::from(b) * amount).round() as u8;
+    Rgb::new(
+        mix(base.r, over.r),
+        mix(base.g, over.g),
+        mix(base.b, over.b),
+    )
 }
 
 fn raw_rgb(theme: &Theme, token: &str) -> Rgb {
@@ -650,6 +703,74 @@ mod tests {
         assert_eq!(screen.mouse_bytes(event, 4, 2).unwrap(), b"\x1b[<32;5;3M");
         event.kind = MouseEventKind::ScrollUp;
         assert_eq!(screen.mouse_bytes(event, 4, 2).unwrap(), b"\x1b[<64;5;3M");
+    }
+
+    #[test]
+    fn box_drawing_cells_render_with_all_edges() {
+        let mut screen = TerminalScreen::new(6, 20);
+        screen
+            .apply(&output(
+                1,
+                "┌───┬───┐\r\n│A│B│\r\n├───┼───┤\r\n│C│D│\r\n└───┴───┘\r\n".as_bytes(),
+            ))
+            .unwrap();
+        let mut buf = Buffer::empty(Rect::new(0, 0, 20, 6));
+        screen.render(buf.area, &mut buf);
+        let row = |y: u16| -> String {
+            (0..9)
+                .map(|x| buf[(x, y)].symbol())
+                .collect::<String>()
+                .trim_end()
+                .to_owned()
+        };
+        assert_eq!(row(0), "┌───┬───┐");
+        assert_eq!(row(1), "│A│B│");
+        assert_eq!(row(2), "├───┼───┤");
+        assert_eq!(row(3), "│C│D│");
+        assert_eq!(row(4), "└───┴───┘");
+    }
+
+    #[test]
+    fn find_steps_through_scrollback_and_scrolls_the_match_into_view() {
+        let mut screen = TerminalScreen::new(3, 20);
+        let all: String = (0..20).map(|i| format!("history line {i}\r\n")).collect();
+        screen.apply(&output(1, all.as_bytes())).unwrap();
+        screen.find(Some("history line"));
+        let first = screen.snapshot().find.clone().expect("finding");
+        assert!(first.total >= 10, "matches in scrollback: {first:?}");
+        assert!(first.selected.is_some());
+        assert!(!first.hits.is_empty());
+        assert!(
+            screen.snapshot().scrollbar.at_bottom,
+            "the newest match is shown first"
+        );
+        let selected = first.selected;
+        for _ in 0..5 {
+            screen.find_step(true);
+        }
+        let older = screen.snapshot().find.clone().expect("finding");
+        assert_ne!(
+            older.selected, selected,
+            "stepping moves the selected match"
+        );
+        assert!(!older.hits.is_empty());
+        assert!(
+            !screen.snapshot().scrollbar.at_bottom,
+            "an older match scrolls into view"
+        );
+        assert!(
+            older.hits.iter().any(|hit| hit.selected),
+            "the selected hit is highlighted"
+        );
+        for _ in 0..5 {
+            screen.find_step(false);
+        }
+        assert_eq!(
+            screen.snapshot().find.as_ref().and_then(|f| f.selected),
+            selected
+        );
+        screen.find(None);
+        assert!(screen.snapshot().find.is_none());
     }
 
     #[test]

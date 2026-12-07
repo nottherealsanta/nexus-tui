@@ -27,6 +27,21 @@ pub fn highlight_style(
     }
 }
 
+/// The word under (`x`, `y`) in a rendered buffer: its first and last columns on that row.
+pub fn word_bounds(screen: &Buffer, x: u16, y: u16) -> (u16, u16) {
+    let area = screen.area;
+    let word = |x: u16| !screen[(x, y)].symbol().trim().is_empty();
+    let mut left = x;
+    while left > area.x && word(left - 1) {
+        left -= 1;
+    }
+    let mut right = x;
+    while right + 1 < area.right() && word(right + 1) {
+        right += 1;
+    }
+    (left, right)
+}
+
 pub struct TimelineSelection {
     pub area: Rect,
     start: (u16, usize),

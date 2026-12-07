@@ -401,6 +401,64 @@ fn selecting_terminal_attaches_and_renders_stream_output() {
 }
 
 #[test]
+fn terminal_find_line_opens_search_steps_and_closes() {
+    use nexus_tui::terminal_panel::TerminalEvent;
+    let mut app = with_turn(opts(Mode::Dark, Tier::TrueColor), (120, 36));
+    open_terminal(&mut app, "t1", "Shell", "running");
+    app.terminal_event(TerminalEvent::Frame {
+        generation: app.terminal_panel.generation,
+        frame: serde_json::json!({"version":1,"seq":1,"type":"output","data":"b25lIG1hdGNoCnR3byBtYXRjaAo="}),
+    });
+    press(&mut app, &["ctrl+shift+f"]);
+    assert!(app.terminal_panel.find.is_some());
+    typing(&mut app, "match");
+    assert_eq!(
+        app.terminal_panel
+            .screen
+            .snapshot()
+            .find
+            .as_ref()
+            .unwrap()
+            .total,
+        2
+    );
+    let (_, rows) = draw(&mut app, 120, 36);
+    let shown = joined(&rows);
+    assert!(shown.contains("/ match"), "{shown}");
+    assert!(shown.contains("of 2"), "{shown}");
+    press(&mut app, &["enter"]);
+    press(&mut app, &["esc"]);
+    assert!(app.terminal_panel.find.is_none());
+    let (_, rows) = draw(&mut app, 120, 36);
+    assert!(!joined(&rows).contains("/ match"));
+}
+
+#[test]
+fn terminal_paste_asks_for_unsafe_multiline_but_sends_bracketed_paste() {
+    use nexus_tui::terminal_panel::TerminalEvent;
+    use nexus_tui::ui::Confirmed;
+    let mut app = with_turn(opts(Mode::Dark, Tier::TrueColor), (120, 36));
+    open_terminal(&mut app, "t1", "Shell", "running");
+    app.terminal_focused = true;
+    app.terminal_controlled = true;
+    app.terminal_panel.attachment = Some("a1".into());
+    app.handle_paste("echo one\necho two");
+    let action = app.ui.dialog.as_ref().map(|d| d.action.clone());
+    assert!(
+        matches!(action, Some(Confirmed::PasteTerminal { .. })),
+        "{action:?}"
+    );
+    // The program asked for bracketed paste: it goes straight through.
+    app.ui.dialog = None;
+    app.terminal_event(TerminalEvent::Frame {
+        generation: app.terminal_panel.generation,
+        frame: serde_json::json!({"version":1,"seq":1,"type":"output","data":"G1s/MjAwNGg="}),
+    });
+    app.handle_paste("echo one\necho two");
+    assert!(app.ui.dialog.is_none());
+}
+
+#[test]
 fn terminal_exit_revokes_input_and_updates_tab_immediately() {
     use nexus_tui::terminal_panel::TerminalEvent;
     let mut app = with_turn(opts(Mode::Dark, Tier::TrueColor), (120, 36));
