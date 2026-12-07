@@ -428,9 +428,15 @@ mod tests {
     #[test]
     fn usage_resets_line_names_the_count_and_soonest_expiry() {
         let one = serde_json::json!({"reset_credits": {"available": 1, "expires_at": [277_200]}});
-        assert_eq!(resets_text(&one, 1.0).as_deref(), Some("1 reset · expires in 3d"));
+        assert_eq!(
+            resets_text(&one, 1.0).as_deref(),
+            Some("1 reset · expires in 3d")
+        );
         let many = serde_json::json!({"reset_credits": {"available": 2, "expires_at": [277_200, 364_000]}});
-        assert_eq!(resets_text(&many, 1.0).as_deref(), Some("2 resets · expires in 3d"));
+        assert_eq!(
+            resets_text(&many, 1.0).as_deref(),
+            Some("2 resets · expires in 3d")
+        );
         let none = serde_json::json!({"reset_credits": {"available": 0, "expires_at": []}});
         assert_eq!(resets_text(&none, 1.0), None);
     }

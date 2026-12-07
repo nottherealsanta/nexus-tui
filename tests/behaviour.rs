@@ -4854,10 +4854,7 @@ fn usage_modal_links_open_the_dashboard_url() {
     usage_done(&mut app, ApiCall::Usage);
     let (_, rows) = draw(&mut app, 120, 40);
     let text = rows.join("\n");
-    assert!(
-        text.contains("2 resets · expires in"),
-        "{text}"
-    );
+    assert!(text.contains("2 resets · expires in"), "{text}");
     assert!(text.contains("+26%") && text.contains("-25%"), "{text}");
     assert!(!text.contains("expires now"), "{text}");
     shot("tui-usage-modal.txt", &text);

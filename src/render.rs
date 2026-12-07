@@ -7290,7 +7290,14 @@ fn draw_composer(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
     );
     let listening = a.composer_dictation_phase() == crate::dictation::Phase::Recording;
     if ask.is_none() && listening && comp.is_empty() && a.ui.dictation.preview.trim().is_empty() {
-        put(buf, inner.x, inner.y, "Listening…", cx.st(MUTED, PANEL), inner.width);
+        put(
+            buf,
+            inner.x,
+            inner.y,
+            "Listening…",
+            cx.st(MUTED, PANEL),
+            inner.width,
+        );
     }
     // input
     if comp.is_empty() && !(listening && ask.is_none()) {
@@ -8573,7 +8580,12 @@ fn settings_value(cx: &Cx, row: &crate::manifest::Row) -> (String, bool) {
             .and_then(|c| c["values"]["browser"]["always_allow_user"].as_bool())
             .map(on_off),
         "browser.user_browser" | "browser.user_browser_path" | "browser.user_browser_profile" => a
-            .state.config.as_ref().and_then(|c| c["values"]["browser"][row.id.split('.').nth(1).unwrap_or_default()].as_str())
+            .state
+            .config
+            .as_ref()
+            .and_then(|c| {
+                c["values"]["browser"][row.id.split('.').nth(1).unwrap_or_default()].as_str()
+            })
             .map(str::to_owned),
         "browser.show_window" => a
             .state

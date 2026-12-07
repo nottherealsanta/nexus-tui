@@ -23,11 +23,15 @@ fn dictation_field_and_preview_preserve_the_transcript() {
     let (_, empty_rows) = draw(&mut app, 120, 36);
     assert!(!empty_rows.join("\n").contains("Type a message"));
     assert!(empty_rows.join("\n").contains("Listening…"));
-    assert!(!empty_rows.join("\n").chars().any(|c| ('\u{2801}'..='\u{28ff}').contains(&c)));
+    assert!(!empty_rows
+        .join("\n")
+        .chars()
+        .any(|c| ('\u{2801}'..='\u{28ff}').contains(&c)));
     app.ui.dictation.set_preview("hello from dictation".into());
     let (_, rows) = draw(&mut app, 120, 36);
     assert!(
-        !rows.join("\n")
+        !rows
+            .join("\n")
             .chars()
             .any(|c| ('\u{2801}'..='\u{28ff}').contains(&c)),
         "field visible behind preview: {rows:?}"
@@ -37,7 +41,10 @@ fn dictation_field_and_preview_preserve_the_transcript() {
     app.execute("voice.dictate");
     assert_eq!(app.ui.dictation.fade_left, 4);
     let (_, finishing) = draw(&mut app, 120, 36);
-    assert!(!finishing.join("\n").chars().any(|c| ('\u{2801}'..='\u{28ff}').contains(&c)));
+    assert!(!finishing
+        .join("\n")
+        .chars()
+        .any(|c| ('\u{2801}'..='\u{28ff}').contains(&c)));
     assert!(!finishing.join("\n").contains("Finishing"));
     assert!(app.hits.rect_of(&Target::DictationSend).is_some());
     app.ui.dictation.phase = nexus_tui::dictation::Phase::Transcribing;
@@ -7331,7 +7338,10 @@ fn project_rail_counters_have_colors_overflow_and_hover_details() {
         ("2 unread", "status.info"),
         ("3 running", "status.success"),
         ("4 idle", "text.primary"),
-    ].into_iter().enumerate() {
+    ]
+    .into_iter()
+    .enumerate()
+    {
         let y = popup_y + 2 + i as u16;
         let line: String = (popup_x..120).map(|x| buf[(x, y)].symbol()).collect();
         assert!(line.contains(label), "{line:?}");
