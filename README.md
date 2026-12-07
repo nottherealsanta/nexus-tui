@@ -462,7 +462,8 @@ uses the same rows with `y` **Hand back**, `n` **Keep control** and `d` **Keep c
 Choosing a model or agent for an existing session first asks `…/switch-cost` and confirms when
 the cache would be lost. `/usage` shows provider usage (`GET /api/usage`): every connected provider, with plan
 windows where it reports them, in a table of ten-cell used gauge, percent left, reserve and expiry. Reserve is
-available for windows of at least seven days with a future reset. The modal hides Codex limit-reached and xAI
+available for windows of at least seven days with a future reset. Granted early resets show as `2 resets · expires in 3d`
+(singular `1 reset`) and link to the provider's usage page. The modal hides Codex limit-reached and xAI
 per-product notes, window details, xAI prepaid credits and Copilot chat, completions and AI-credit details.
 Core stores the latest snapshot and refreshes it every 10 minutes by default;
 Settings → Context changes the interval, and `r` refreshes it on demand. Use ↑/↓ or Page Up/Down to scroll the table; Esc closes the modal without waiting. A tool result's images
