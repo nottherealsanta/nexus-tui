@@ -225,7 +225,7 @@ impl TerminalScreen {
                             .find(|hit| hit.row == y && x >= hit.start && x <= hit.end)
                     }) {
                         if let Some(accent) = self.accent {
-                            let amount = if hit.selected { 0.55 } else { 0.22 };
+                            let amount = if hit.selected { 0.55 } else { 0.32 };
                             bg = blend(bg, accent, amount);
                         }
                     }
@@ -703,6 +703,40 @@ mod tests {
         assert_eq!(screen.mouse_bytes(event, 4, 2).unwrap(), b"\x1b[<32;5;3M");
         event.kind = MouseEventKind::ScrollUp;
         assert_eq!(screen.mouse_bytes(event, 4, 2).unwrap(), b"\x1b[<64;5;3M");
+    }
+
+    #[test]
+    fn every_find_hit_cell_gets_the_hit_background() {
+        let mut screen = TerminalScreen::new(10, 40);
+        screen
+            .apply(&output(1, b"match-one\r\nmatch-two\r\nmatch-three\r\n"))
+            .unwrap();
+        screen.find(Some("match"));
+        let view = screen.snapshot().find.clone().expect("finding");
+        assert_eq!(view.hits.len(), 3);
+        // Numbering starts at the newest match, which is the bottom-most on screen.
+        assert_eq!(view.selected, Some(0));
+        let selected = view.hits.iter().find(|hit| hit.selected).expect("selected");
+        assert_eq!(
+            selected.row,
+            view.hits.iter().map(|hit| hit.row).max().unwrap()
+        );
+
+        let accent = screen.accent.expect("find accent");
+        let base = screen.snapshot().bg;
+        let mut buf = Buffer::empty(Rect::new(0, 0, 40, 10));
+        screen.render(buf.area, &mut buf);
+        for hit in &view.hits {
+            let amount = if hit.selected { 0.55 } else { 0.32 };
+            let want = color(blend(base, accent, amount));
+            for x in hit.start..=hit.end {
+                assert_eq!(
+                    buf[(x, hit.row)].bg,
+                    want,
+                    "hit {hit:?} column {x} lost its background"
+                );
+            }
+        }
     }
 
     #[test]
