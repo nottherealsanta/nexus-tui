@@ -26,7 +26,7 @@ fn transcribe(a: &mut nexus_tui::app::App, text: &str, seconds: f64) {
 #[test]
 fn voice_notice_is_visible_in_composer_and_sent_context() {
     let scenario: serde_json::Value =
-        serde_json::from_str(include_str!("scenarios/voice-transcript.json")).unwrap();
+        serde_json::from_str(nexus_interface::scenarios::get("voice-transcript").unwrap()).unwrap();
     let mut a = empty(opts(Mode::Dark, Tier::TrueColor), (160, 48));
     a.open_session(SESSION);
     a.effects.clear();
@@ -96,7 +96,7 @@ fn repeated_dictation_marks_once_and_empty_results_do_not_mark_typed_text() {
 #[test]
 fn short_recording_inserts_plain_text_and_a_later_long_one_adds_the_notice() {
     let scenario: serde_json::Value =
-        serde_json::from_str(include_str!("scenarios/voice-transcript.json")).unwrap();
+        serde_json::from_str(nexus_interface::scenarios::get("voice-transcript").unwrap()).unwrap();
     let short = &scenario["shortRecording"];
     let seconds = scenario["minSeconds"].as_f64().unwrap();
     let notice = nexus_tui::composer::VOICE_TRANSCRIPT_NOTICE;

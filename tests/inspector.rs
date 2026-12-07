@@ -9,7 +9,7 @@ use serde_json::Value;
 use std::time::{Duration, Instant};
 
 fn file() -> Value {
-    serde_json::from_str(include_str!("scenarios/inspector.json")).unwrap()
+    serde_json::from_str(nexus_interface::scenarios::get("inspector").unwrap()).unwrap()
 }
 fn scenario(name: &str) -> Value {
     file()[name].clone()

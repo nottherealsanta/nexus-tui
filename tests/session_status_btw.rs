@@ -7,7 +7,7 @@ use nexus_tui::theme::{Mode, Tier};
 use serde_json::Value;
 
 fn scenario() -> Value {
-    serde_json::from_str(include_str!("scenarios/session-status-btw.json")).unwrap()
+    serde_json::from_str(nexus_interface::scenarios::get("session-status-btw").unwrap()).unwrap()
 }
 
 fn app() -> nexus_tui::app::App {

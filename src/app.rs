@@ -16228,6 +16228,7 @@ impl App {
                 | "browser.user_browser_path"
                 | "browser.user_browser_profile"
                 | "browser.show_window"
+                | "browser.engine"
                 | "browser.chromium"
                 | "browser.download"
                 | "browser.clear"
@@ -16357,6 +16358,13 @@ impl App {
                         .and_then(|v| v["browser"]["always_allow_user"].as_bool())
                         .unwrap_or(false),
                 ),
+            ),
+            "browser.engine" => pair(
+                &["auto", "cef", "chrome-for-testing", "system"],
+                values
+                    .and_then(|v| v["browser"]["engine"].as_str())
+                    .unwrap_or("auto")
+                    .to_owned(),
             ),
             "browser.show_window" => pair(
                 &["off", "on"],
@@ -16508,6 +16516,7 @@ impl App {
             "browser.show_window" => {
                 self.patch_config_value("browser.show_window", json!(chosen == "on"))
             }
+            "browser.engine" => self.patch_config_value("browser.engine", json!(chosen)),
             "tools.default_permission" => {
                 self.patch_config_value("defaults.permission", json!(chosen))
             }
@@ -16925,6 +16934,7 @@ impl App {
             "agents.default_effort"
             | "agents.default_root"
             | "tools.default_permission"
+            | "browser.engine"
             | "workers.antigravity"
             | "appearance.sidebar"
             | "notifications.sound"
