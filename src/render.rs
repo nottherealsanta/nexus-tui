@@ -130,6 +130,10 @@ pub fn render(frame: &mut Frame, app: &mut App) {
 fn render_frame(frame: &mut Frame, app: &mut App) {
     let area = frame.area();
     app.size = (area.width, area.height);
+    app.terminal_panel.screen.sync_theme(&app.theme);
+    for parked in &mut app.terminal_panel.parked {
+        parked.screen.sync_theme(&app.theme);
+    }
     let now = std::time::Instant::now();
     observe_splash(app, now);
     app.manager_frame(now);

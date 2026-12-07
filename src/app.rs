@@ -1388,7 +1388,8 @@ impl App {
         self.terminal_panel.selection = None;
         self.terminal_panel.notice = None;
         self.terminal_panel.error = None;
-        self.terminal_panel.screen = crate::terminal_screen::TerminalScreen::new(rows, cols);
+        self.terminal_panel.screen =
+            crate::terminal_screen::TerminalScreen::with_theme(rows, cols, &self.theme);
         self.terminal_panel.selected = Some(id.clone());
         self.terminal_panel.attachment = None;
         self.terminal_selected = true;
@@ -1491,22 +1492,27 @@ impl App {
                     self.terminal_panel.attachment = None;
                     self.terminal_controlled = false;
                     self.terminal_panel.input_queue.clear();
-                } else if frame["type"] == "exit" {
-                    self.terminal_controlled = false;
-                    self.terminal_panel.input_queue.clear();
-                    if let Some(item) = self
-                        .terminal_panel
-                        .terminals
-                        .iter_mut()
-                        .find(|item| Some(&item.id) == self.terminal_panel.selected.as_ref())
-                    {
-                        item.status = match frame["status"].as_str() {
-                            Some("closed") => "closed",
-                            Some("ended") => "ended",
-                            _ => "exited",
+                } else {
+                    let replies = self.terminal_panel.screen.take_pty_writes();
+                    if !replies.is_empty() {
+                        self.terminal_input(replies);
+                    }
+                    if frame["type"] == "exit" {
+                        self.terminal_controlled = false;
+                        self.terminal_panel.input_queue.clear();
+                        if let Some(item) =
+                            self.terminal_panel.terminals.iter_mut().find(|item| {
+                                Some(&item.id) == self.terminal_panel.selected.as_ref()
+                            })
+                        {
+                            item.status = match frame["status"].as_str() {
+                                Some("closed") => "closed",
+                                Some("ended") => "ended",
+                                _ => "exited",
+                            }
+                            .into();
+                            item.controller = None;
                         }
-                        .into();
-                        item.controller = None;
                     }
                 }
             }
@@ -1563,6 +1569,10 @@ impl App {
         );
         let splash =
             crate::splash::Splash::new(Instant::now(), !theme.opts.reduced_motion && !theme.mono());
+        let terminal_panel = crate::terminal_panel::TerminalPanel {
+            screen: crate::terminal_screen::TerminalScreen::with_theme(24, 80, &theme),
+            ..Default::default()
+        };
         App {
             file_watch: None,
             file_watch_client: format!("tui-{}", uuid::Uuid::new_v4()),
@@ -1572,7 +1582,7 @@ impl App {
             theme_system: true,
             state,
             terminal_open: false,
-            terminal_panel: crate::terminal_panel::TerminalPanel::default(),
+            terminal_panel,
             terminal_selected: false,
             terminal_focused: false,
             terminal_controlled: false,
@@ -12858,10 +12868,7 @@ impl App {
             if ev.code == KeyCode::Char(']') && ev.modifiers.contains(KeyModifiers::CONTROL) {
                 self.terminal_focused = false;
                 self.terminal_panel.focus = crate::terminal_panel::TerminalFocus::List;
-            } else if let Some(bytes) = crate::terminal_panel::key_bytes(
-                ev,
-                self.terminal_panel.screen.screen().application_cursor(),
-            ) {
+            } else if let Some(bytes) = self.terminal_panel.screen.key_bytes(ev) {
                 self.terminal_input(bytes);
             }
             return;
@@ -18265,13 +18272,10 @@ impl App {
                     has_banner,
                 );
                 if contains(area, ev.column, ev.row) {
-                    let screen = self.terminal_panel.screen.screen();
-                    if let Some(bytes) = crate::terminal_panel::mouse_bytes(
+                    if let Some(bytes) = self.terminal_panel.screen.mouse_bytes(
                         ev,
                         ev.column - area.x,
                         ev.row - area.y,
-                        screen.mouse_protocol_mode(),
-                        screen.mouse_protocol_encoding(),
                     ) {
                         if !bytes.is_empty() {
                             self.terminal_input(bytes);

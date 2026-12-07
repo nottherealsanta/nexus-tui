@@ -195,11 +195,14 @@ impl Selection {
         rows.join("\n")
     }
 
-    pub fn highlight(&self, buf: &mut Buffer) {
+    pub fn highlight(&self, buf: &mut Buffer, theme: &crate::theme::Theme) {
         for y in self.area.y..self.area.bottom() {
             if let Some((left, right)) = self.row_bounds(y) {
                 for x in left..=right {
-                    let style = buf[(x, y)].style().add_modifier(Modifier::REVERSED);
+                    let style = match theme.color("interactive.selection") {
+                        Some(color) => buf[(x, y)].style().bg(color),
+                        None => buf[(x, y)].style().add_modifier(Modifier::REVERSED),
+                    };
                     buf[(x, y)].set_style(style);
                 }
             }

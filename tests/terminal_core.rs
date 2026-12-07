@@ -74,7 +74,11 @@ async fn real_core_terminal_accepts_input_and_renders_output() {
             screen
                 .apply(&serde_json::from_str(&event.data).unwrap())
                 .unwrap();
-            if screen.screen().contents().contains("NEXUS_REAL_CORE_OK") {
+            if screen
+                .snapshot()
+                .viewport_text()
+                .contains("NEXUS_REAL_CORE_OK")
+            {
                 break;
             }
         }
