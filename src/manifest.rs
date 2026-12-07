@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 
 use serde::Deserialize;
 
-const SOURCE: &str = include_str!("../../interface/manifest.toml");
+const SOURCE: &str = nexus_interface::MANIFEST;
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct Manifest {

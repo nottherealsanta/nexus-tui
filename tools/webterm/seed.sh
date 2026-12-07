@@ -10,7 +10,7 @@
 #   tools/webterm/seed.sh <root> stop       stop both
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
-core="$here/../../../nexus-core"
+core="${NEXUS_CORE_DIR:-$here/../../../nexus-core}"
 root="${1:?usage: seed.sh <root> [stop]}"
 mkdir -p "$root"
 cmd="${NEXUS_CMD:-uv run nexus}"

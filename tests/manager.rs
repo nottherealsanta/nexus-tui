@@ -77,12 +77,8 @@ fn header_button_follows_manager_setting() {
 
 #[test]
 fn every_card_draws_what_the_scenarios_expect() {
-    let file = std::fs::read_to_string(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../interface/scenarios/manager-cards.json"
-    ))
-    .unwrap();
-    let scenarios: Value = serde_json::from_str(&file).unwrap();
+    let scenarios: Value =
+        serde_json::from_str(include_str!("scenarios/manager-cards.json")).unwrap();
     for case in scenarios["cards"].as_array().unwrap() {
         let name = case["name"].as_str().unwrap();
         let mut a = app();
@@ -389,10 +385,8 @@ fn live_mode_opens_the_call_audio_and_the_talk_key_only_interrupts() {
 
 #[test]
 fn live_mode_failure_keeps_the_call_open_and_says_why() {
-    let scenario: Value = serde_json::from_str(include_str!(
-        "../../interface/scenarios/manager-live-failure.json"
-    ))
-    .unwrap();
+    let scenario: Value =
+        serde_json::from_str(include_str!("scenarios/manager-live-failure.json")).unwrap();
     let mut a = app();
     a.manager_reply(
         "start",
@@ -766,10 +760,7 @@ fn hovering_the_live_voice_indicator_offers_stop_and_clicking_it_stops_the_voice
 
 #[test]
 fn an_open_manager_panel_dims_the_rest_of_the_screen() {
-    let f: Value = serde_json::from_str(include_str!(
-        "../../interface/scenarios/manager-dropdown.json"
-    ))
-    .unwrap();
+    let f: Value = serde_json::from_str(include_str!("scenarios/manager-dropdown.json")).unwrap();
     assert_eq!(f["panel_dim"], true);
     let mut a = app();
     let (before, _) = draw(&mut a, 120, 40);
@@ -793,10 +784,8 @@ fn an_open_manager_panel_dims_the_rest_of_the_screen() {
 
 #[test]
 fn the_focused_call_shows_the_latest_model_excerpt_and_real_tool() {
-    let scenario: Value = serde_json::from_str(include_str!(
-        "../../interface/scenarios/manager-preview.json"
-    ))
-    .unwrap();
+    let scenario: Value =
+        serde_json::from_str(include_str!("scenarios/manager-preview.json")).unwrap();
     let mut a = app();
     start(&mut a);
     send(
@@ -846,10 +835,7 @@ fn dropdown_input_and_debug_action_work_without_an_audio_call() {
 
 #[test]
 fn shared_dropdown_contract_keeps_text_audio_and_debug_separate() {
-    let f: Value = serde_json::from_str(include_str!(
-        "../../interface/scenarios/manager-dropdown.json"
-    ))
-    .unwrap();
+    let f: Value = serde_json::from_str(include_str!("scenarios/manager-dropdown.json")).unwrap();
     let mut a = app();
     a.manager_execute("manager.header");
     let shown = text(&mut a);
@@ -955,8 +941,7 @@ fn indicator_is_still_unless_the_voice_is_connected() {
 
 #[test]
 fn scripted_day_applies_shared_cards_and_navigation() {
-    let day: Value =
-        serde_json::from_str(include_str!("../../interface/scenarios/manager-day.json")).unwrap();
+    let day: Value = serde_json::from_str(include_str!("scenarios/manager-day.json")).unwrap();
     let mut a = app();
     start(&mut a);
     let id = a.state.model.sessions.keys().next().unwrap().clone();

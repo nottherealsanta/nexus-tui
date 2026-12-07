@@ -19,8 +19,7 @@ pub mod code_editor;
 pub mod completion;
 pub mod composer;
 pub mod dictation;
-#[path = "../../nexus-rune/src/dictation_fx.rs"]
-pub mod dictation_fx;
+pub use nexus_interface::dictation_fx;
 pub mod diff;
 pub mod discovery;
 pub mod editor;

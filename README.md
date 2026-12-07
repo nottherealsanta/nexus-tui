@@ -1,14 +1,36 @@
 # nexus-tui
 
+## Part of Nexus
+
+`nexus-tui` is a terminal client of [Nexus Core](https://github.com/nottherealsanta/nexus)'s HTTP API. It is one
+component of Nexus, composed by [Nexus Prime](https://github.com/nottherealsanta/nexus), which includes it as a git
+submodule. Shared pieces come from published repos: [nexus-vt](https://github.com/nottherealsanta/nexus-vt),
+[nexus-mermaid](https://github.com/nottherealsanta/nexus-mermaid),
+[nexus-annotate](https://github.com/nottherealsanta/nexus-annotate),
+[nexus-recorder-spool](https://github.com/nottherealsanta/nexus-recorder-spool) and
+[nexus-interface](https://github.com/nottherealsanta/nexus-interface) (manifest, theme, shared scenarios).
+
+Standalone:
+
+```sh
+cargo build                 # fetches the component repos by pinned git rev
+cargo run                   # needs a running Nexus Core (or `nexus` on PATH; see NEXUS_TUI_CORE_CMD)
+cargo test --locked && cargo clippy --locked --all-targets -- -D warnings && cargo fmt --check
+```
+
+Tests need no Core. Scenarios not exported by nexus-interface are vendored in `tests/scenarios/` (copied from
+`interface/scenarios/` in Nexus Prime). `tools/*` helper scripts need a Nexus Core checkout (`NEXUS_CORE_DIR`).
+
+
 The Ratatui terminal client for Nexus Core (Rust). It speaks only the Core HTTP
-API (`/api/*` plus the `/api/event` stream, see `../docs/api.md`) and never
+API (`/api/*` plus the `/api/event` stream, see [docs/api.md](https://github.com/nottherealsanta/nexus/blob/main/docs/api.md)) and never
 reads Nexus state files, SQLite or provider credentials. The one file it owns in
 the Nexus home is its own preferences file, `tui.json` (see Preferences below). Old Nexus's client in
 `~/repos/nexus-old/rust/tui` is reference.
 
 Core's experimental `claude` Messages provider has unprefixed model names,
 model-specific effort choices, regular/1-year browser sign-in, read-only signed-in CLI profiles and direct subscription usage. Connection notes preserve line
-breaks, matching NSH. Shared fixture: `../interface/scenarios/claude-direct.json`.
+breaks, matching NSH. Shared fixture: `tests/scenarios/claude-direct.json` (from [nexus-interface](https://github.com/nottherealsanta/nexus-interface)).
 Direct's user-approved Claude Code compatibility instruction is included verbatim in System prompt details;
 the frozen agent instructions follow unchanged, matching NSH.
 
@@ -75,8 +97,8 @@ cache notes. The cache panel labels the session lifetime and the displayed page
 separately, with coverage ("n of m requests reported usage"), the hit-rate
 denominator and a per-model breakdown; cache writes say unknown. `omitted` and
 notes (what was left out and why) show below it. Esc closes without changing the
-session or draft. All keys are the `inspector.*` commands in `interface/manifest.toml`.
-See [the inspector guide](../docs/inspector.md).
+session or draft. All keys are the `inspector.*` commands in `manifest.toml` (nexus-interface).
+See [the inspector guide](https://github.com/nottherealsanta/nexus/blob/main/docs/inspector.md).
 
 A new session's first message appears immediately below its context preview in a
 user-message band, without waiting for MCP startup. The chosen agent/model/tool
@@ -91,7 +113,7 @@ drafts), when the recording lasted at least 10 seconds. A shorter recording
 inserts its words as plain text with no note; a later recording of 10 seconds or
 more adds it then. The same note stays in the sent context and model input. Empty
 or cancelled dictation does not mark a draft; OS keyboard dictation cannot be
-identified automatically. See [Voice](../docs/voice.md#transcript-provenance).
+identified automatically. See [Voice](https://github.com/nottherealsanta/nexus/blob/main/docs/voice.md#transcript-provenance).
 
 **Status (PLAN.md Steps 12.3 and most of 12.4):** the keyboard-first shell is
 usable against a real Core: workspace header, both sidebars, session view, waiting
@@ -164,7 +186,7 @@ before deleting it. Steer rows keep the keyboard selection and the existing keys
 but have no action icons. The keyboard path is unchanged: Enter edits, Backspace
 removes, Shift+↑/↓ moves. Up from an empty composer selects the last pending row;
 on a held queue, `n` or the shared **Send next** control releases the next input.
-The centre is a tree of groups of tabs (plan 45, [docs/layout.md](../docs/layout.md); `groups.rs` is the pure
+The centre is a tree of groups of tabs (plan 45, [docs/layout.md](https://github.com/nottherealsanta/nexus/blob/main/docs/layout.md); `groups.rs` is the pure
 tree, `app/tabs.rs` the glue and `render/groups_ui.rs` the strips). Middle-click closes the pointed tab with the usual
 confirmations. Each group has a one-row strip of tabs
 (`×`, `+` for a new session, `⋯` for the group menu; `alt+x`, `alt+[`, `alt+]` act on the focused group) in
@@ -229,7 +251,7 @@ tokens, cached input percentage, elapsed time and recorded finish time. Click th
 footer or select it in the timeline and press Enter for further details including effort. Hovering or focusing it shows
 `copy` (the last assistant message, raw Markdown) and `copy all` (the complete turn), on a row of their own above the
 stats when the width leaves no room beside them; their shared format is in
-[Timeline copying](../docs/timeline-copy.md). Running turns have no footer. Missing usage is
+[Timeline copying](https://github.com/nottherealsanta/nexus/blob/main/docs/timeline-copy.md). Running turns have no footer. Missing usage is
 marked unknown, and finish time is omitted when it was not recorded; elapsed
 time based on the last available message is prefixed `~`.
 
@@ -439,7 +461,7 @@ the file, asking before discarding unsaved changes; Back and outside clicks use 
 Save is `PUT …/file` with the revision the file was read at; a stale write keeps the text.
 `editor.reload` (palette) re-reads, asking first when dirty; `files.changed` reloads a clean
 editor and warns a dirty one. Opening another session or a Git diff is refused while the text
-is unsaved. See [development.md](../docs/development.md#vendored-crates) for the editor crate.
+is unsaved. See [development.md](https://github.com/nottherealsanta/nexus/blob/main/docs/development.md#vendored-crates) for the editor crate.
 
 The read-only file source (no editor buffer attached) selects file text, never the line numbers
 or gutter: drag with the left button, or `ctrl+a` for the whole file, and `ctrl+c` copies the
@@ -555,7 +577,7 @@ messages, copied from the parent, into one group row at the top,
 unknown), folded by default and toggled like a group (Enter/Space, a click,
 Left/Right). Open, the copied messages render as usual, three cells in under
 the chevron; the `[Nexus fork]` task message after them is a normal user band.
-An external worker child (session JSON `worker`, [docs/external-workers.md](../docs/external-workers.md)) is labelled
+An external worker child (session JSON `worker`, [docs/external-workers.md](https://github.com/nottherealsanta/nexus/blob/main/docs/external-workers.md)) is labelled
 with its agent name on the parent's child card, with `PTY · Claude Code`, `ACP · Antigravity` or `CLI · Antigravity` for a legacy history in the metadata below and in its heading. Its timeline
 opens with the worker card instead of the starting context: `context incomplete`, then `Needs attention`, then
 `Denied through Nexus` for an ACP denial or `Denied by the CLI` for Claude/legacy, `Run`, `Settings` and `Not applied`
@@ -621,11 +643,11 @@ cargo run -- --dump-frame 80x24,120x36 --open first --out DIR
                            # no TTY: render the real shell against the real Core to text files
 # also: --svg (write <name>.svg, real colours), --keys "ctrl+p down enter /mo"
 # (press keys first, space separated), --name NAME (file stem)
-tools/shots.sh ROOT OUT    # node-free: seeded Cores -> standard shots -> PNG (see ../docs/development.md)
+tools/shots.sh ROOT OUT    # node-free: seeded Cores -> standard shots -> PNG (see https://github.com/nottherealsanta/nexus/blob/main/docs/development.md)
 tools/bench.sh ROOT [turns] [runs]
                            # seed a ~30 000-event session in ROOT/home, start its Core and run
                            # the release build's --bench 160x48: history load, first frame,
-                           # RSS, frame time while scrolling (numbers in ../PLAN.md)
+                           # RSS, frame time while scrolling (numbers in the Nexus Prime plans)
 NEXUS10_REDUCED_MOTION=1 cargo run -- --dark --bench 160x48 --replay
                            # no Core: replay a deterministic 200-message / ~900-event stream
                            # through the real batch policy; prints burst and paced frame counts,
@@ -668,7 +690,7 @@ cards and waits from going stale. This is what keeps a 200-message draw near
 1 ms, a 1,000-message draw near 5 ms and chrome-only frames near 0.4–0.5 ms in
 the release build; `--bench ... --replay`
 measures it without a Core or PTY (results in
-`git show e438b61:TUI_PERFORMANCE_PLAN.md`; remaining work in [../plans/](../plans/README.md)).
+`git show e438b61:TUI_PERFORMANCE_PLAN.md`; remaining work in [../plans/](https://github.com/nottherealsanta/nexus/blob/main/plans/README.md)).
 
 Session rows in the left sidebar (D03) have two lines. Line 1 has a mark slot
 (waiting `◆`, error `✕`, running spinner, unread `●`, in that order of
@@ -703,7 +725,7 @@ Environment:
 | Variable | Meaning |
 | --- | --- |
 | `NEXUS10_HOME` | Nexus home (default `~/.nexus`). The default is refused until `nexus migrate` has marked it (old Nexus or a pre-release `~/.nexus10` is there). |
-| `NEXUS_TUI_CORE_CMD` | Command that runs the Core CLI, default `nexus`. Used as `<cmd> daemon start`, for example `uv run --project ../nexus-core nexus`. |
+| `NEXUS_TUI_CORE_CMD` | Command that runs the Core CLI, default `nexus`. Used as `<cmd> daemon start`, for example `uv run --project /path/to/nexus-core nexus`. |
 | `NEXUS_TUI_NO_START` | If set, never start Core; report offline instead. |
 
 Dependencies are pinned to exact versions in `Cargo.toml` (`=x.y.z`) and
@@ -715,7 +737,7 @@ Try it against a real isolated Core:
 ```sh
 export NEXUS10_HOME=$(mktemp -d) NEXUS_PORT=4799   # any free port
 chmod 700 $NEXUS10_HOME          # Core requires a private home
-NEXUS_TUI_CORE_CMD="uv run --project ../nexus-core nexus" cargo run
+NEXUS_TUI_CORE_CMD="uv run --project /path/to/nexus-core nexus" cargo run
 ```
 
 ## Prompt history search
@@ -818,7 +840,7 @@ Lower layers know nothing of higher ones.
 | `discovery` | `daemon.json` under the Nexus home, `/api/info` verification, `nexus daemon start` bootstrap, daemon log tail. |
 | `sync` | The connection supervisor task: handshake, snapshot, SSE, reconnect with backoff, resync, restart detection. Emits `SyncMsg`, takes `Command`. |
 | `state` | `ConnectionState`, `Banner`, `AppState` (model + connection + banners; `apply(SyncMsg)`). |
-| `manifest`, `theme` | `interface/manifest.toml` and `interface/theme.toml` embedded with `include_str!` and parsed into typed structs: commands, keys, Esc chain, navigation, settings; colour tokens per mode and tier (truecolor, 256, ANSI-16, monochrome), glyph tables (Unicode/ASCII). No command list, key, reason, colour or glyph is copied by hand. |
+| `manifest`, `theme` | `manifest.toml` (nexus-interface) and `interface/theme.toml` embedded with `include_str!` and parsed into typed structs: commands, keys, Esc chain, navigation, settings; colour tokens per mode and tier (truecolor, 256, ANSI-16, monochrome), glyph tables (Unicode/ASCII). No command list, key, reason, colour or glyph is copied by hand. |
 | `completion` | Ranking (`rank_menu`, typo distance), acceptance text and the per-token reply cache for the composer's completion popup, copied from old Nexus. |
 | `dictation` | Local `cpal` capture on its own thread, mono conversion, streaming resampling, PCM16 WAV encoding, cue tones, waveform levels and preview pacing. No device handle crosses threads. |
 | `audio_capture` | Shared continuous `cpal` capture primitives and the process-wide microphone owner used by dictation, the Manager's live call and the recorder. |
@@ -948,7 +970,7 @@ modal using old Nexus's panel geometry and a searchable root/drill list. Press
 before closing the panel. Existing Core-backed controls retain their own focus
 and keyboard handling.
 
-**Onboarding.** While Core's `ui.onboarded` is false the TUI opens a full-window tour (`View::Onboarding`, `onboarding.rs`, `render/onboarding_ui.rs`): welcome, connect a provider, choose models for agents (scout and quick are advised small, fast models), start web search, then lessons on the timeline, subagents, permissions and navigation. ↑↓ choose a row, Enter changes it (a provider opens its connection modal, an agent opens the model picker, the default agent cycles), →/← or Next/Back move, `s` or Skip finishes it. Selecting a model with listed effort levels opens its per-agent effort picker; `e` reopens it. On the search step Core is asked for SearXNG's state and, unless it already runs or cannot start, the TUI starts it in the background and keeps polling while the step is open; the state, address, runtime and last error are shown, Enter on Retry starts it again, and Next never waits for the container. Finish and Skip both write `ui.onboarded`. `/onboarding` or Settings > About replays it. Wording is `[onboarding]` in `interface/manifest.toml`. Tests: `tests/onboarding.rs` (the shared `interface/scenarios/web-search.json` included).
+**Onboarding.** While Core's `ui.onboarded` is false the TUI opens a full-window tour (`View::Onboarding`, `onboarding.rs`, `render/onboarding_ui.rs`): welcome, connect a provider, choose models for agents (scout and quick are advised small, fast models), start web search, then lessons on the timeline, subagents, permissions and navigation. ↑↓ choose a row, Enter changes it (a provider opens its connection modal, an agent opens the model picker, the default agent cycles), →/← or Next/Back move, `s` or Skip finishes it. Selecting a model with listed effort levels opens its per-agent effort picker; `e` reopens it. On the search step Core is asked for SearXNG's state and, unless it already runs or cannot start, the TUI starts it in the background and keeps polling while the step is open; the state, address, runtime and last error are shown, Enter on Retry starts it again, and Next never waits for the container. Finish and Skip both write `ui.onboarded`. `/onboarding` or Settings > About replays it. Wording is `[onboarding]` in `manifest.toml` (nexus-interface). Tests: `tests/onboarding.rs` (the shared `interface/scenarios/web-search.json` included).
 
 Keys come from the manifest (`F1` lists them; the palette shows each command's
 key). `Shift+Tab` cycles the composer's eligible agents (primary agents, or subagents
@@ -1144,7 +1166,7 @@ call with audio disabled. Esc/outside click closes the dropdown while audio cont
 keyboard focus. With the dropdown closed, session keys work normally. The explicit stop shortcut or `/manager stop`
 ends the control call. The debug button reuses the current persistent Manager session and follows episode rollover;
 it shows canonical context inside Nexus with its composer disabled. The palette's Manager context view and the raw
-inspector remain available. See [Manager](../docs/manager.md).
+inspector remain available. See [Manager](https://github.com/nottherealsanta/nexus/blob/main/docs/manager.md).
 
 Live uses its own audio connection and does not require Dictation setup. The header indicator appears immediately with
 **Connecting…** in the dropdown. Playback uses an adaptive jitter buffer (120 ms, growing by 60 ms per mid-speech underrun up to 300 ms for that call) and the speaking state holds through

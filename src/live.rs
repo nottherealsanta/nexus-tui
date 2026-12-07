@@ -684,10 +684,8 @@ mod tests {
 
     #[test]
     fn voice_barge_in_crosses_the_echo_guard_as_in_nexus01() {
-        let data: serde_json::Value = serde_json::from_str(include_str!(
-            "../../interface/scenarios/manager-barge-in.json"
-        ))
-        .unwrap();
+        let data: serde_json::Value =
+            serde_json::from_str(nexus_interface::scenarios::MANAGER_BARGE_IN).unwrap();
         let gate = EchoGuard::new();
         gate.observe_at(data["speaker_rms"].as_f64().unwrap() as f32, 100);
         assert!(gate.allow_mic_at(150, false, data["microphone_rms"].as_f64().unwrap() as f32));
@@ -797,10 +795,8 @@ mod tests {
 
     #[test]
     fn continuous_silent_playback_does_not_block_the_microphone() {
-        let scenario: serde_json::Value = serde_json::from_str(include_str!(
-            "../../interface/scenarios/manager-live-silence.json"
-        ))
-        .unwrap();
+        let scenario: serde_json::Value =
+            serde_json::from_str(nexus_interface::scenarios::MANAGER_LIVE_SILENCE).unwrap();
         let gate = EchoGuard::new();
         let levels = Levels::default();
         for _ in 0..scenario["silent_packets"].as_u64().unwrap() {

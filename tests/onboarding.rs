@@ -511,8 +511,7 @@ fn the_search_step_retry_starts_it_again_and_shows_an_error() {
 
 #[test]
 fn the_shared_web_search_scenario_shows_the_same_state_in_the_tour() {
-    let scenario: Value =
-        serde_json::from_str(include_str!("../../interface/scenarios/web-search.json")).unwrap();
+    let scenario: Value = serde_json::from_str(include_str!("scenarios/web-search.json")).unwrap();
     let mut a = app();
     a.apply_sync(config(false));
     a.ui.search_service = Some(scenario["service"].clone());

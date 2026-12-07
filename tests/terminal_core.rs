@@ -15,7 +15,7 @@ impl Drop for Server {
 }
 
 #[tokio::test]
-#[ignore = "requires local Python 3.14 and nexus-core/.venv dependencies"]
+#[ignore = "requires local Python 3.14 and a Nexus Core Python environment (set NEXUS_TEST_PYTHON)"]
 async fn real_core_terminal_accepts_input_and_renders_output() {
     let home = std::env::temp_dir().join(format!("nexus-terminal-test-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&home).unwrap();
@@ -23,9 +23,7 @@ async fn real_core_terminal_accepts_input_and_renders_output() {
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/terminal_core_server.py");
     let python = std::env::var_os("NEXUS_TEST_PYTHON")
         .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| {
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../nexus-core/.venv/bin/python")
-        });
+        .unwrap_or_else(|| std::path::PathBuf::from("python3"));
     let child = Command::new(python)
         .arg(script)
         .env("NEXUS10_HOME", &home)

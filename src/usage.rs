@@ -442,10 +442,7 @@ mod tests {
     }
     #[test]
     fn usage_cached_notes_and_details_are_hidden() {
-        let data: Value = serde_json::from_str(include_str!(
-            "../../interface/scenarios/provider-usage.json"
-        ))
-        .unwrap();
+        let data: Value = serde_json::from_str(nexus_interface::scenarios::PROVIDER_USAGE).unwrap();
         let text = format!("{:?}", rows(&data, 1.0));
         for hidden in [
             "Limit reached",

@@ -478,7 +478,7 @@ fn started_header_is_fixed_and_slash_skills_switches_the_session() {
 #[test]
 fn tools_header_is_a_summary_and_the_draft_modal_switches_each_tool() {
     let scenario: serde_json::Value =
-        serde_json::from_str(include_str!("../../interface/scenarios/tools-modal.json")).unwrap();
+        serde_json::from_str(include_str!("scenarios/tools-modal.json")).unwrap();
     let mut a = empty(opts(Mode::Dark, Tier::TrueColor), (120, 36));
     let request = a.draft_request().unwrap();
     a.state.apply(nexus_tui::sync::SyncMsg::DraftContext {
@@ -1685,10 +1685,8 @@ fn enter_sends_and_escape_stops_and_keeps() {
 #[test]
 fn send_control_finishes_dictation_before_sending_the_final_words() {
     use nexus_tui::dictation::CaptureEvent;
-    let scenario: serde_json::Value = serde_json::from_str(include_str!(
-        "../../interface/scenarios/voice-transcript.json"
-    ))
-    .unwrap();
+    let scenario: serde_json::Value =
+        serde_json::from_str(include_str!("scenarios/voice-transcript.json")).unwrap();
     let voice = &scenario["sendWhileRecording"];
     let mut a = app();
     let generation = a.ui.dictation.begin(SESSION.to_owned());
@@ -1749,10 +1747,8 @@ fn send_control_finishes_dictation_before_sending_the_final_words() {
 #[test]
 fn enter_during_dictation_sends_final_not_preview() {
     use nexus_tui::dictation::CaptureEvent;
-    let scenario: serde_json::Value = serde_json::from_str(include_str!(
-        "../../interface/scenarios/voice-transcript.json"
-    ))
-    .unwrap();
+    let scenario: serde_json::Value =
+        serde_json::from_str(include_str!("scenarios/voice-transcript.json")).unwrap();
     let voice = &scenario["sendWhileRecording"];
     for preview in ["", voice["preview"].as_str().unwrap()] {
         let mut a = app();
@@ -1800,10 +1796,8 @@ fn enter_during_dictation_sends_final_not_preview() {
 
 #[test]
 fn typing_takes_over_from_live_dictation_and_ignores_late_results() {
-    let scenario: serde_json::Value = serde_json::from_str(include_str!(
-        "../../interface/scenarios/voice-transcript.json"
-    ))
-    .unwrap();
+    let scenario: serde_json::Value =
+        serde_json::from_str(include_str!("scenarios/voice-transcript.json")).unwrap();
     let takeover = &scenario["takeover"];
     let mut a = app();
     a.composer().set_text(takeover["draft"].as_str().unwrap());
@@ -1870,10 +1864,8 @@ fn non_editing_key_and_enter_variants_stop_dictation_and_keep_draft() {
     use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
     use nexus_tui::dictation::CaptureEvent;
 
-    let scenario: serde_json::Value = serde_json::from_str(include_str!(
-        "../../interface/scenarios/voice-transcript.json"
-    ))
-    .unwrap();
+    let scenario: serde_json::Value =
+        serde_json::from_str(include_str!("scenarios/voice-transcript.json")).unwrap();
     let key_stop = &scenario["keyStop"];
 
     // 1. End key while preview exists: stops immediately, keeps preview as editable draft, no prompt.
@@ -3327,10 +3319,8 @@ fn old_nexus_shortcuts_open_available_actions() {
 
 #[test]
 fn backspace_removes_only_the_pasted_image_before_the_caret() {
-    let scenario: serde_json::Value = serde_json::from_str(include_str!(
-        "../../interface/scenarios/image-backspace.json"
-    ))
-    .unwrap();
+    let scenario: serde_json::Value =
+        serde_json::from_str(include_str!("scenarios/image-backspace.json")).unwrap();
     let before = scenario["before"].as_str().unwrap();
     let between = scenario["between"].as_str().unwrap();
     let after = scenario["after"].as_str().unwrap();
@@ -3812,7 +3802,7 @@ fn fresh_draft_uses_the_model_core_resolved_for_the_agent() {
     a.state
         .apply(SyncMsg::Connection(nexus_tui::state::ConnectionState::Live));
     let scenario: serde_json::Value =
-        serde_json::from_str(include_str!("../../interface/scenarios/model-memory.json")).unwrap();
+        serde_json::from_str(include_str!("scenarios/model-memory.json")).unwrap();
     a.state.agents = vec![serde_json::json!({
         "name": "build", "model": scenario["configured"]["ref"]
     })];
@@ -3944,10 +3934,8 @@ fn usage_ctrl_u_reads_plan_limits_into_a_table_modal() {
 
 #[test]
 fn usage_shared_scenario_renders_table_at_desktop_sizes() {
-    let data: serde_json::Value = serde_json::from_str(include_str!(
-        "../../interface/scenarios/provider-usage.json"
-    ))
-    .unwrap();
+    let data: serde_json::Value =
+        serde_json::from_str(nexus_interface::scenarios::PROVIDER_USAGE).unwrap();
     let mut app = app();
     press(&mut app, &["ctrl+u"]);
     app.apply_done(ActionDone {
@@ -4726,10 +4714,7 @@ fn settings_footer_shows_the_keys_of_the_current_mode() {
 }
 
 fn usage_scenario() -> serde_json::Value {
-    serde_json::from_str(include_str!(
-        "../../interface/scenarios/provider-usage.json"
-    ))
-    .unwrap()
+    serde_json::from_str(nexus_interface::scenarios::PROVIDER_USAGE).unwrap()
 }
 
 /// The scenario's timestamps are written against `fetched: 1`; move them to `now`.

@@ -196,7 +196,7 @@ mod tests {
     #[test]
     fn verb_glyphs_match_the_theme_file_and_have_ascii_fallbacks() {
         use unicode_width::UnicodeWidthStr;
-        let doc: toml::Table = include_str!("../../interface/theme.toml").parse().unwrap();
+        let doc: toml::Table = nexus_interface::THEME.parse().unwrap();
         let table = doc["glyphs"]["verb"].as_table().expect("[glyphs.verb]");
         assert_eq!(table.len(), VERBS.len());
         for (name, uni, asc) in VERBS {

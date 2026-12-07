@@ -38,10 +38,8 @@ fn strings(v: &Value) -> Vec<&str> {
 
 #[test]
 fn session_sidebar_order() {
-    let scenario: Value = serde_json::from_str(include_str!(
-        "../../interface/scenarios/session-sidebar-order.json"
-    ))
-    .unwrap();
+    let scenario: Value =
+        serde_json::from_str(include_str!("scenarios/session-sidebar-order.json")).unwrap();
     let mut app = empty(opts(Mode::Dark, Tier::TrueColor), (160, 50));
     let mut snap = snapshot();
     snap.watermark.generation = "log_sidebar".into();
@@ -73,9 +71,7 @@ fn session_sidebar_order() {
 
 #[test]
 fn activity_group() {
-    let (scenario, mut app) = open(include_str!(
-        "../../interface/scenarios/activity-group.json"
-    ));
+    let (scenario, mut app) = open(include_str!("scenarios/activity-group.json"));
     let shown = draw(&mut app, 160, 50).1.join("\n");
     for fact in strings(&scenario["expect"]) {
         assert!(shown.contains(fact), "missing {fact:?} in:\n{shown}");
@@ -95,9 +91,7 @@ fn activity_group() {
 
 #[test]
 fn edit_line_ranges() {
-    let (scenario, mut app) = open(include_str!(
-        "../../interface/scenarios/edit-line-ranges.json"
-    ));
+    let (scenario, mut app) = open(include_str!("scenarios/edit-line-ranges.json"));
     let mut approval = scenario["approval"].clone();
     approval["session_id"] = SESSION.into();
     app.state
@@ -112,9 +106,7 @@ fn edit_line_ranges() {
         assert!(!shown.contains(fact), "unexpected {fact:?} in:\n{shown}");
     }
     // The finished row, without the approval: a fresh view of the same history.
-    let (_, mut app) = open(include_str!(
-        "../../interface/scenarios/edit-line-ranges.json"
-    ));
+    let (_, mut app) = open(include_str!("scenarios/edit-line-ranges.json"));
     draw(&mut app, 160, 50);
     app.execute("turn.unfold_all");
     app.ui.timeline_open.insert("tool:call_1".into(), true);
@@ -138,9 +130,7 @@ fn edit_line_ranges() {
 
 #[test]
 fn collapsed_paste() {
-    let (scenario, mut app) = open(include_str!(
-        "../../interface/scenarios/collapsed-paste.json"
-    ));
+    let (scenario, mut app) = open(include_str!("scenarios/collapsed-paste.json"));
     let shown = draw(&mut app, 160, 50).1.join("\n");
     for fact in strings(&scenario["expect"]) {
         assert!(shown.contains(fact), "missing {fact:?} in:\n{shown}");
@@ -152,7 +142,7 @@ fn collapsed_paste() {
 
 #[test]
 fn mermaid() {
-    let (scenario, mut app) = open(include_str!("../../interface/scenarios/mermaid.json"));
+    let (scenario, mut app) = open(include_str!("scenarios/mermaid.json"));
     let shown = draw(&mut app, 200, 120).1.join("\n");
     for fact in strings(&scenario["expect"]) {
         assert!(shown.contains(fact), "missing {fact:?} in:\n{shown}");
@@ -188,7 +178,7 @@ fn mermaid() {
 
 #[test]
 fn zmx_child_card_discloses_the_incomplete_context_and_hides_nexus_prompt() {
-    let (scenario, mut app) = open(include_str!("../../interface/scenarios/zmx-child.json"));
+    let (scenario, mut app) = open(include_str!("scenarios/zmx-child.json"));
     let session = app.state.model.sessions.get_mut(SESSION).unwrap();
     for (key, value) in scenario["session"].as_object().unwrap() {
         session.extra.insert(key.clone(), value.clone());
@@ -206,7 +196,7 @@ fn zmx_child_card_discloses_the_incomplete_context_and_hides_nexus_prompt() {
 #[test]
 fn zmx_models_never_reach_the_root_model_picker() {
     use nexus_tui::ui::PaletteMode;
-    let (scenario, mut app) = open(include_str!("../../interface/scenarios/zmx-child.json"));
+    let (scenario, mut app) = open(include_str!("scenarios/zmx-child.json"));
     app.state.models = scenario["models"].as_array().unwrap().clone();
     app.open_palette(PaletteMode::Models);
     let shown = draw(&mut app, 160, 50).1.join("\n");
@@ -258,38 +248,32 @@ fn zmx_scenario(data: &str) {
 
 #[test]
 fn zmx_parallel_tools_and_claudes_own_subagent_nested_in_its_call() {
-    zmx_scenario(include_str!(
-        "../../interface/scenarios/zmx-parallel-tools.json"
-    ));
+    zmx_scenario(include_str!("scenarios/zmx-parallel-tools.json"));
 }
 
 #[test]
 fn zmx_denied_action_shows_what_the_cli_refused() {
-    zmx_scenario(include_str!("../../interface/scenarios/zmx-denial.json"));
+    zmx_scenario(include_str!("scenarios/zmx-denial.json"));
 }
 
 #[test]
 fn zmx_acp_denial_says_nexus_denied_it() {
-    zmx_scenario(include_str!(
-        "../../interface/scenarios/zmx-acp-denial.json"
-    ));
+    zmx_scenario(include_str!("scenarios/zmx-acp-denial.json"));
 }
 
 #[test]
 fn zmx_needs_attention_names_the_manual_step() {
-    zmx_scenario(include_str!(
-        "../../interface/scenarios/zmx-needs-attention.json"
-    ));
+    zmx_scenario(include_str!("scenarios/zmx-needs-attention.json"));
 }
 
 #[test]
 fn zmx_interrupted_turn_keeps_the_unknown_tool_outcome() {
-    zmx_scenario(include_str!("../../interface/scenarios/zmx-interrupt.json"));
+    zmx_scenario(include_str!("scenarios/zmx-interrupt.json"));
 }
 
 #[test]
 fn zmx_recovered_turn_says_the_cli_may_still_be_running() {
-    zmx_scenario(include_str!("../../interface/scenarios/zmx-recovered.json"));
+    zmx_scenario(include_str!("scenarios/zmx-recovered.json"));
 }
 
 /// A diagram cut by the top of the viewport (or the sticky user band) used to be

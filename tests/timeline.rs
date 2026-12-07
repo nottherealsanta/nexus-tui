@@ -3347,10 +3347,8 @@ fn a_session_without_fork_has_no_fork_block_and_old_json_still_reads() {
 #[test]
 fn a_zmx_child_card_names_the_agent_and_puts_the_worker_in_metadata() {
     use nexus_tui::timeline::{build, BlockKind};
-    let scenario: serde_json::Value = serde_json::from_str(include_str!(
-        "../../interface/scenarios/zmx-parent-card.json"
-    ))
-    .unwrap();
+    let scenario: serde_json::Value =
+        serde_json::from_str(include_str!("scenarios/zmx-parent-card.json")).unwrap();
     let mut a = app();
     let mut messages = scenario["messages"].clone();
     for message in messages.as_array_mut().unwrap() {
@@ -3385,10 +3383,8 @@ fn a_zmx_child_card_names_the_agent_and_puts_the_worker_in_metadata() {
 #[test]
 fn a_default_background_child_keeps_spinning_after_its_start_result() {
     use nexus_tui::timeline::{build, BlockKind};
-    let scenario: serde_json::Value = serde_json::from_str(include_str!(
-        "../../interface/scenarios/background-child-default.json"
-    ))
-    .unwrap();
+    let scenario: serde_json::Value =
+        serde_json::from_str(include_str!("scenarios/background-child-default.json")).unwrap();
     let mut a = app();
     let mut messages = scenario["messages"].clone();
     for message in messages.as_array_mut().unwrap() {

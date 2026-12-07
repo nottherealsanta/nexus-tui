@@ -12,7 +12,7 @@
 #   NEXUS_TUI_REPLAY_MESSAGES=200 "$bin" --bench 160x48 --replay
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
-core="$here/../../nexus-core"
+core="${NEXUS_CORE_DIR:-$here/../../nexus-core}"
 root="${1:?usage: bench.sh <root> [turns] [runs]}"
 turns="${2:-40}"
 runs="${3:-3}"

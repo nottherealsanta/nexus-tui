@@ -1,0 +1,5 @@
+{
+  "configured": { "ref": "scripted/pin", "name": "Configured Model", "provider": "scripted" },
+  "remembered": { "ref": "scripted/picked", "name": "Remembered Model", "provider": "scripted" },
+  "global": { "ref": "scripted/other", "name": "Global Model", "provider": "scripted" }
+}

@@ -3,7 +3,7 @@
 Writes straight to the store of an isolated Nexus home, as Core would while
 running the turns, so it must run with that home's daemon stopped:
 
-  NEXUS10_HOME=<scratch home> uv run --project ../../nexus-core python bench_seed.py [turns]
+  NEXUS10_HOME=<scratch home> uv run --project "${NEXUS_CORE_DIR:-../../nexus-core}" python bench_seed.py [turns]
 
 Each turn is a user prompt, a first step that reasons, writes text and calls
 one tool, the tool's result, and a second step that answers. Every streamed

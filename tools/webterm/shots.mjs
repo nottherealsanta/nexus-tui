@@ -32,7 +32,7 @@ const cfg = Object.fromEntries(
 );
 fs.mkdirSync(outDir, { recursive: true });
 
-const core = path.resolve(here, "../../../nexus-core");
+const core = process.env.NEXUS_CORE_DIR ?? path.resolve(here, "../../../nexus-core");
 const nexus = (home, port, ...args) =>
   execFileSync("uv", ["run", "nexus", ...args], {
     cwd: core,

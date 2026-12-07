@@ -109,8 +109,7 @@ mod tests {
     #[test]
     fn shared_join_checkpoint_race_and_completed_part() {
         let scenario: Value =
-            serde_json::from_str(include_str!("../../interface/scenarios/live-partial.json"))
-                .unwrap();
+            serde_json::from_str(nexus_interface::scenarios::LIVE_PARTIAL).unwrap();
         let mut p = Partial::default();
         for d in scenario["queued"].as_array().unwrap() {
             p.event(d);

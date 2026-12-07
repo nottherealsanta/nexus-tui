@@ -6,7 +6,7 @@ use nexus_tui::ui::OverlayKind;
 use serde_json::{json, Value};
 
 fn scenario() -> Value {
-    serde_json::from_str(include_str!("../../interface/scenarios/skill-picker.json")).unwrap()
+    serde_json::from_str(include_str!("scenarios/skill-picker.json")).unwrap()
 }
 
 fn setup(count: usize) -> nexus_tui::app::App {

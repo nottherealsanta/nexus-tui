@@ -9,10 +9,8 @@ use ratatui::{buffer::Buffer, layout::Rect, style::Style};
 
 #[test]
 fn terminal_evidence_shared_payload() {
-    let fixture: serde_json::Value = serde_json::from_str(include_str!(
-        "../../interface/scenarios/terminal-evidence.json"
-    ))
-    .unwrap();
+    let fixture: serde_json::Value =
+        serde_json::from_str(nexus_interface::scenarios::TERMINAL_EVIDENCE).unwrap();
     assert_eq!(
         terminal_evidence(
             fixture["id"].as_str().unwrap(),

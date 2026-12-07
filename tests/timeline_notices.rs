@@ -48,7 +48,7 @@ fn strings(v: &Value) -> Vec<&str> {
 
 #[test]
 fn subagent_done_notice_and_single_item_icons() {
-    let (scenario, mut app) = open(include_str!("../../interface/scenarios/subagent-done.json"));
+    let (scenario, mut app) = open(include_str!("scenarios/subagent-done.json"));
     let (buffer, shown) = draw(&mut app, 160, 50);
     if let Ok(path) = std::env::var("SHELL_DONE_SHOT") {
         let (fg, bg) = nexus_tui::svg::page_colors(false);

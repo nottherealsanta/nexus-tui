@@ -7,7 +7,7 @@ use serde_json::Value;
 #[test]
 fn shared_direct_model_name_has_no_redundant_prefix_in_composer() {
     let scenario: Value =
-        serde_json::from_str(include_str!("../../interface/scenarios/claude-direct.json")).unwrap();
+        serde_json::from_str(include_str!("scenarios/claude-direct.json")).unwrap();
     let mut app = with_turn(opts(Mode::Dark, Tier::TrueColor), (160, 48));
     app.state.model.sessions.get_mut(SESSION).unwrap().model =
         Some(scenario["model"]["ref"].as_str().unwrap().into());
@@ -23,7 +23,7 @@ fn direct_compatibility_instruction_is_visible_in_system_prompt() {
     use nexus_tui::sync::SyncMsg;
     use nexus_tui::ui::Target;
     let scenario: Value =
-        serde_json::from_str(include_str!("../../interface/scenarios/claude-direct.json")).unwrap();
+        serde_json::from_str(include_str!("scenarios/claude-direct.json")).unwrap();
     let mut app = with_turn(opts(Mode::Dark, Tier::TrueColor), (160, 48));
     let history = nexus_tui::api::History {
         session_id: SESSION.into(),
@@ -49,7 +49,7 @@ fn direct_compatibility_instruction_is_visible_in_system_prompt() {
 #[test]
 fn shared_direct_provider_note_and_actions_are_data_driven() {
     let scenario: Value =
-        serde_json::from_str(include_str!("../../interface/scenarios/claude-direct.json")).unwrap();
+        serde_json::from_str(include_str!("scenarios/claude-direct.json")).unwrap();
     let mut app = empty(opts(Mode::Dark, Tier::TrueColor), (160, 50));
     app.state.providers = vec![scenario["provider"].clone()];
     let lines = app.provider_detail_lines("claude");
