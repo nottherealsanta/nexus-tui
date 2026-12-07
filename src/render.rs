@@ -7481,10 +7481,10 @@ fn draw_composer(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
     let stop_label = if dictation == Phase::Recording {
         "[Stop]"
     } else {
-        "Finishing…"
+        ""
     };
     let send_label = "[Send]";
-    let dictation_width = width(stop_label) + 1 + width(send_label);
+    let dictation_width = width(stop_label) + usize::from(!stop_label.is_empty()) + width(send_label);
     let mut meter_on = false;
     let right_width = |meter_on: bool| {
         if dictation_actions {
@@ -7560,7 +7560,7 @@ fn draw_composer(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
         for (x, label, enabled, target) in [
             (right_x, stop_label, stop, Target::DictationStop),
             (
-                right_x + width(stop_label) as u16 + 1,
+                right_x + width(stop_label) as u16 + u16::from(!stop_label.is_empty()),
                 send_label,
                 send,
                 Target::DictationSend,

@@ -37,6 +37,12 @@ fn dictation_field_and_preview_preserve_the_transcript() {
     assert_eq!(app.ui.dictation.fade_left, 4);
     let (_, finishing) = draw(&mut app, 120, 36);
     assert!(!finishing.join("\n").chars().any(|c| ('\u{2801}'..='\u{28ff}').contains(&c)));
+    assert!(!finishing.join("\n").contains("Finishing"));
+    assert!(app.hits.rect_of(&Target::DictationSend).is_some());
+    app.ui.dictation.phase = nexus_tui::dictation::Phase::Transcribing;
+    let (_, transcribing) = draw(&mut app, 120, 36);
+    assert!(!transcribing.join("\n").contains("Finishing"));
+    assert!(app.hits.rect_of(&Target::DictationSend).is_some());
     for _ in 0..4 {
         app.tick(std::time::Instant::now());
     }
