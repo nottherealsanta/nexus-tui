@@ -4452,17 +4452,20 @@ impl Builder<'_> {
                 }
             }
             bits.extend(model);
-            let end = if busy {
-                if c.created > 0.0 {
+            // Only the current or most recently finished run shows a duration; an earlier card for
+            // a child that was continued stays quiet, and a zero-length run shows no `0.0s`.
+            if !stale && c.created > 0.0 {
+                let end = if busy {
                     // A busy child's elapsed time reads the clock every frame.
                     self.clocked.set(true);
+                    crate::app::now_secs()
+                } else {
+                    c.updated
+                };
+                let duration = end - c.created;
+                if duration >= 0.05 {
+                    bits.push(fmt_duration(duration));
                 }
-                crate::app::now_secs()
-            } else {
-                c.updated
-            };
-            if c.created > 0.0 {
-                bits.push(fmt_duration(end - c.created));
             }
             bits.join(&sep)
         });

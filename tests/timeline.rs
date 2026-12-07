@@ -3418,6 +3418,101 @@ fn a_default_background_child_keeps_spinning_after_its_start_result() {
     );
 }
 
+/// A child continued with `message_session` gets one card per run; only the latest
+/// run's card shows its duration, and a zero-length run shows none.
+#[test]
+fn child_cards_show_a_duration_only_on_the_latest_run() {
+    use nexus_tui::timeline::{build, BlockKind};
+    let mut a = app();
+    let finished = "Sub agent ses_child (agent build) finished.\n\nDone.";
+    let msgs = serde_json::json!([
+        {"id":"u", "session_id":SESSION, "seq":1, "created":99.0, "role":"user", "parts":[{"type":"text","text":"start"}]},
+        {"id":"a1", "session_id":SESSION, "seq":2, "created":100.0, "role":"assistant", "parts":[
+            {"type":"tool_call","id":"call_start","name":"session","arguments":"{\"agent\":\"build\",\"prompt\":\"Resumed child\"}"}
+        ]},
+        {"id":"t1", "session_id":SESSION, "seq":3, "created":101.0, "role":"tool", "parts":[
+            {"type":"tool_result","call_id":"call_start","output":finished,"is_error":false}
+        ]},
+        {"id":"a2", "session_id":SESSION, "seq":4, "created":110.0, "role":"assistant", "parts":[
+            {"type":"tool_call","id":"call_msg1","name":"message_session","arguments":"{\"session\":\"ses_child\",\"message\":\"keep going\"}"}
+        ]},
+        {"id":"t2", "session_id":SESSION, "seq":5, "created":111.0, "role":"tool", "parts":[
+            {"type":"tool_result","call_id":"call_msg1","output":finished,"is_error":false}
+        ]},
+        {"id":"a3", "session_id":SESSION, "seq":6, "created":120.0, "role":"assistant", "parts":[
+            {"type":"tool_call","id":"call_msg2","name":"message_session","arguments":"{\"session\":\"ses_child\",\"message\":\"and again\"}"}
+        ]},
+        {"id":"t3", "session_id":SESSION, "seq":7, "created":121.0, "role":"tool", "parts":[
+            {"type":"tool_result","call_id":"call_msg2","output":finished,"is_error":false}
+        ]}
+    ]);
+    let view = a.state.model.selected.as_mut().unwrap();
+    view.messages = serde_json::from_value(msgs).unwrap();
+    view.scratch.clear();
+    let mut child = a.state.model.sessions[SESSION].clone();
+    child.id = "ses_child".into();
+    child.parent_id = Some(SESSION.into());
+    child.parent_call_id = Some("call_start".into());
+    child.title = "Resumed child".into();
+    child.agent = "build".into();
+    child.model = Some("codex/gpt-6.1-terra".into());
+    child.created = 100.0;
+    child.updated = 130.0;
+    a.state.model.sessions.insert(child.id.clone(), child);
+
+    let t = build(&a, &a.theme, 0, 100);
+    let cards: Vec<_> = t
+        .blocks
+        .iter()
+        .filter(|b| b.kind == BlockKind::Child)
+        .collect();
+    assert_eq!(cards.len(), 3);
+    let metas: Vec<String> = cards
+        .iter()
+        .map(|c| line_text(&t.lines[c.start + 1]))
+        .collect();
+    assert!(!metas[0].contains("30s"), "original card: {metas:?}");
+    assert!(!metas[1].contains("30s"), "earlier message card: {metas:?}");
+    assert!(metas[2].contains("30s"), "latest card: {metas:?}");
+}
+
+#[test]
+fn a_zero_length_child_run_shows_no_duration() {
+    use nexus_tui::timeline::{build, BlockKind};
+    let mut a = app();
+    let msgs = serde_json::json!([
+        {"id":"u", "session_id":SESSION, "seq":1, "created":99.0, "role":"user", "parts":[{"type":"text","text":"start"}]},
+        {"id":"a", "session_id":SESSION, "seq":2, "created":100.0, "role":"assistant", "parts":[
+            {"type":"tool_call","id":"call_start","name":"session","arguments":"{\"agent\":\"quick\",\"prompt\":\"Quick child\"}"}
+        ]},
+        {"id":"t", "session_id":SESSION, "seq":3, "created":101.0, "role":"tool", "parts":[
+            {"type":"tool_result","call_id":"call_start","output":"Sub agent ses_child (agent quick) finished.","is_error":false}
+        ]}
+    ]);
+    let view = a.state.model.selected.as_mut().unwrap();
+    view.messages = serde_json::from_value(msgs).unwrap();
+    view.scratch.clear();
+    let mut child = a.state.model.sessions[SESSION].clone();
+    child.id = "ses_child".into();
+    child.parent_id = Some(SESSION.into());
+    child.parent_call_id = Some("call_start".into());
+    child.title = "Quick child".into();
+    child.agent = "quick".into();
+    child.model = Some("codex/gpt-6.1-terra".into());
+    child.created = 100.0;
+    child.updated = 100.0;
+    a.state.model.sessions.insert(child.id.clone(), child);
+
+    let t = build(&a, &a.theme, 0, 100);
+    let card = t
+        .blocks
+        .iter()
+        .find(|b| b.kind == BlockKind::Child)
+        .unwrap();
+    let meta = line_text(&t.lines[card.start + 1]);
+    assert!(!meta.contains("0.0s"), "{meta}");
+}
+
 #[test]
 fn a_child_card_for_a_fork_reads_fork() {
     use nexus_tui::timeline::{build, BlockKind};

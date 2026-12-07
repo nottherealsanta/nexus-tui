@@ -582,7 +582,9 @@ one-line preview. It stays open with its last ten wrapped lines while it streams
 with a count of earlier lines hidden. Once finished, opening it shows the full
 text. Named subagents launch in the background by default in new sessions.
 Their cards update as the child's details arrive and keep spinning after the
-launch acknowledgement while the child works.
+launch acknowledgement while the child works. A child continued with
+`message_session` gets a card per run; only the current or most recently
+finished run's card shows a duration, and a zero-length run shows none.
 A finished background subagent is one row, `⣿ Agent · title`
 with `failed` or `interrupted` in the error colour; Enter opens a modal with the
 agent, title, model, duration and the exact notice text the model received, and
