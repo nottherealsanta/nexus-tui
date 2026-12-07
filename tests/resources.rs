@@ -458,7 +458,7 @@ fn the_strip_counts_child_sessions_and_the_list_opens_one() {
     child.parent_id = Some(SESSION.into());
     child.title = "Scout the repo".into();
     child.agent = "scout".into();
-    child.status = Some("idle".into());
+    child.status = Some("busy".into());
     app.state.model.sessions.insert(child.id.clone(), child);
     let mut done = app.state.model.sessions[SESSION].clone();
     done.id = "ses_done".into();
@@ -469,7 +469,7 @@ fn the_strip_counts_child_sessions_and_the_list_opens_one() {
     app.state.model.sessions.insert(done.id.clone(), done);
     let (_, rows) = draw(&mut app, 160, 50);
     let strip = rows.iter().find(|row| row.contains("kernel")).unwrap();
-    assert!(strip.contains("2 subagents"), "{strip:?}");
+    assert!(strip.contains("1/2 subagents"), "{strip:?}");
     let chip = app
         .hits
         .rect_of(&Target::ComposerSubagents)
