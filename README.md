@@ -18,8 +18,7 @@ cargo run                   # needs a running Nexus Core (or `nexus` on PATH; se
 cargo test --locked && cargo clippy --locked --all-targets -- -D warnings && cargo fmt --check
 ```
 
-Tests need no Core. Scenarios not exported by nexus-interface are vendored in `tests/scenarios/` (copied from
-`interface/scenarios/` in Nexus Prime). `tools/*` helper scripts need a Nexus Core checkout (`NEXUS_CORE_DIR`).
+Tests need no Core. `tools/*` helper scripts need a Nexus Core checkout (`NEXUS_CORE_DIR`).
 
 
 The Ratatui terminal client for Nexus Core (Rust). It speaks only the Core HTTP
@@ -30,7 +29,7 @@ the Nexus home is its own preferences file, `tui.json` (see Preferences below). 
 
 Core's experimental `claude` Messages provider has unprefixed model names,
 model-specific effort choices, regular/1-year browser sign-in, read-only signed-in CLI profiles and direct subscription usage. Connection notes preserve line
-breaks, matching NSH. Shared fixture: `tests/scenarios/claude-direct.json` (from [nexus-interface](https://github.com/nottherealsanta/nexus-interface)).
+breaks, matching NSH. Shared fixture: `claude-direct.json` in [nexus-interface](https://github.com/nottherealsanta/nexus-interface).
 Direct's user-approved Claude Code compatibility instruction is included verbatim in System prompt details;
 the frozen agent instructions follow unchanged, matching NSH.
 

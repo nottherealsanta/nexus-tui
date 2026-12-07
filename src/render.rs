@@ -8579,7 +8579,10 @@ fn settings_value(cx: &Cx, row: &crate::manifest::Row) -> (String, bool) {
             .as_ref()
             .and_then(|c| c["values"]["browser"]["always_allow_user"].as_bool())
             .map(on_off),
-        "browser.user_browser" | "browser.user_browser_path" | "browser.user_browser_profile" => a
+        "browser.engine"
+        | "browser.user_browser"
+        | "browser.user_browser_path"
+        | "browser.user_browser_profile" => a
             .state
             .config
             .as_ref()

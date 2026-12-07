@@ -15,7 +15,9 @@ use nexus_tui::theme::{Mode, Tier};
 use nexus_tui::ui::{Focus, OverlayKind, PaletteMode, PendingAction, Target, WorktreeCopy};
 
 const GEN: &str = "log_c915bfc9b6d826c4";
-const SCENARIO: &str = include_str!("scenarios/session-controls.json");
+fn scenario_source() -> &'static str {
+    nexus_interface::scenarios::get("session-controls").unwrap()
+}
 
 fn app() -> App {
     with_turn(opts(Mode::Dark, Tier::TrueColor), (120, 36))
@@ -111,14 +113,15 @@ fn ask(app: &mut App, questions: serde_json::Value) {
 }
 
 fn scenario_question() -> serde_json::Value {
-    let scenario: serde_json::Value = serde_json::from_str(SCENARIO).unwrap();
+    let scenario: serde_json::Value = serde_json::from_str(scenario_source()).unwrap();
     scenario["question"]["questions"].clone()
 }
 
 #[test]
 fn child_work_keeps_finished_parent_indicators_working() {
     let scenario: serde_json::Value =
-        serde_json::from_str(include_str!("scenarios/child-working-status.json")).unwrap();
+        serde_json::from_str(nexus_interface::scenarios::get("child-working-status").unwrap())
+            .unwrap();
     let child = scenario["child_id"].as_str().unwrap();
     let mut app = app();
     app.theme.opts.reduced_motion = false;
@@ -980,7 +983,7 @@ fn clicking_each_queued_action_runs_the_matching_key_action() {
 
 /// The shared scenario's linked worktree, for screenshots paired with NSH.
 fn scenario_worktree(app: &mut App) {
-    let scenario: serde_json::Value = serde_json::from_str(SCENARIO).unwrap();
+    let scenario: serde_json::Value = serde_json::from_str(scenario_source()).unwrap();
     let directory = scenario["directory"].as_str().unwrap();
     app.state.model.sessions.get_mut(SESSION).unwrap().directory = directory.to_owned();
     app.state.worktrees.insert(
@@ -1119,7 +1122,7 @@ fn screenshots() {
 
     let mut question = app();
     scenario_worktree(&mut question);
-    let scenario: serde_json::Value = serde_json::from_str(SCENARIO).unwrap();
+    let scenario: serde_json::Value = serde_json::from_str(scenario_source()).unwrap();
     question
         .composer()
         .set_text(scenario["draft"].as_str().unwrap());

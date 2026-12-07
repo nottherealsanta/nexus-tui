@@ -1,7 +1,0 @@
-{
-  "text": "Make the first message instant",
-  "agent": "orchestrate",
-  "model": "codex/gpt-5",
-  "expect": ["Make the first message instant", "System prompt", "Tools"],
-  "absent": ["You", "Loading…", "No messages yet"]
-}

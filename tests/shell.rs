@@ -292,7 +292,7 @@ fn terminal_toolbar_tooltips_follow_the_pointer() {
 #[test]
 fn terminal_tabs_match_the_shared_scenario() {
     let scenario: serde_json::Value =
-        serde_json::from_str(include_str!("scenarios/terminal-dock.json")).unwrap();
+        serde_json::from_str(nexus_interface::scenarios::get("terminal-dock").unwrap()).unwrap();
     let mut app = with_turn(opts(Mode::Dark, Tier::TrueColor), (160, 48));
     draw(&mut app, 160, 48);
     for terminal in scenario["terminals"].as_array().unwrap() {
@@ -2162,7 +2162,7 @@ fn settings_is_a_centred_modal_over_the_session() {
 #[test]
 fn settings_search_jumps_without_editing_and_escape_restores_focus() {
     let scenario: serde_json::Value =
-        serde_json::from_str(include_str!("scenarios/settings-focus.json")).unwrap();
+        serde_json::from_str(nexus_interface::scenarios::get("settings-focus").unwrap()).unwrap();
     let mut app = with_turn(opts(Mode::Dark, Tier::TrueColor), (120, 36));
     app.execute("app.settings");
     press(&mut app, &["enter", "down", "down"]);
@@ -3028,7 +3028,8 @@ fn question_card_shows_options_and_a_number_key_answers() {
 #[test]
 fn long_question_content_scrolls_and_drafts_survive_pages() {
     let fixture: serde_json::Value =
-        serde_json::from_str(include_str!("scenarios/question-readability.json")).unwrap();
+        serde_json::from_str(nexus_interface::scenarios::get("question-readability").unwrap())
+            .unwrap();
     let mut app = asking(&fixture["questions"].to_string(), (80, 24));
     press(&mut app, &["alt+w", "1"]);
     let mut seen = String::new();
@@ -3552,7 +3553,7 @@ fn short_at_replies_are_padded_from_the_empty_query_listing() {
 #[test]
 fn file_completion_matches_the_shared_ranking_scenario() {
     let scenario: serde_json::Value =
-        serde_json::from_str(include_str!("scenarios/file-completion.json")).unwrap();
+        serde_json::from_str(nexus_interface::scenarios::get("file-completion").unwrap()).unwrap();
     let strings = |name: &str| -> Vec<String> {
         scenario[name]
             .as_array()
@@ -5648,7 +5649,7 @@ fn modals_are_borderless_padded_blocks_within_two_cells_of_each_edge() {
 #[test]
 fn settings_highlights_the_whole_selected_section_and_row_in_gray() {
     let scenario: serde_json::Value =
-        serde_json::from_str(include_str!("scenarios/settings-focus.json")).unwrap();
+        serde_json::from_str(nexus_interface::scenarios::get("settings-focus").unwrap()).unwrap();
     let mut app = with_turn(opts(Mode::Dark, Tier::TrueColor), (120, 36));
     open_modal(&mut app, "settings");
     let (buf, rows) = draw(&mut app, 120, 36);
@@ -7497,7 +7498,7 @@ fn file_operations_prompt_and_confirm_before_mutation() {
 fn disk_file_reads_follow_clean_edits_and_preserve_dirty_edits() {
     use nexus_tui::sync::SyncMsg;
     let scenario: serde_json::Value =
-        serde_json::from_str(include_str!("scenarios/file-watch.json")).unwrap();
+        serde_json::from_str(nexus_interface::scenarios::get("file-watch").unwrap()).unwrap();
     let mut app = open_file_view(scenario["initial"].as_str().unwrap());
     let project = app.current_project().unwrap();
     let read = |content: &str, revision: &str| SyncMsg::Files {

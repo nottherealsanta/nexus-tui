@@ -478,7 +478,7 @@ fn started_header_is_fixed_and_slash_skills_switches_the_session() {
 #[test]
 fn tools_header_is_a_summary_and_the_draft_modal_switches_each_tool() {
     let scenario: serde_json::Value =
-        serde_json::from_str(include_str!("scenarios/tools-modal.json")).unwrap();
+        serde_json::from_str(nexus_interface::scenarios::get("tools-modal").unwrap()).unwrap();
     let mut a = empty(opts(Mode::Dark, Tier::TrueColor), (120, 36));
     let request = a.draft_request().unwrap();
     a.state.apply(nexus_tui::sync::SyncMsg::DraftContext {
@@ -1686,7 +1686,7 @@ fn enter_sends_and_escape_stops_and_keeps() {
 fn send_control_finishes_dictation_before_sending_the_final_words() {
     use nexus_tui::dictation::CaptureEvent;
     let scenario: serde_json::Value =
-        serde_json::from_str(include_str!("scenarios/voice-transcript.json")).unwrap();
+        serde_json::from_str(nexus_interface::scenarios::get("voice-transcript").unwrap()).unwrap();
     let voice = &scenario["sendWhileRecording"];
     let mut a = app();
     let generation = a.ui.dictation.begin(SESSION.to_owned());
@@ -1748,7 +1748,7 @@ fn send_control_finishes_dictation_before_sending_the_final_words() {
 fn enter_during_dictation_sends_final_not_preview() {
     use nexus_tui::dictation::CaptureEvent;
     let scenario: serde_json::Value =
-        serde_json::from_str(include_str!("scenarios/voice-transcript.json")).unwrap();
+        serde_json::from_str(nexus_interface::scenarios::get("voice-transcript").unwrap()).unwrap();
     let voice = &scenario["sendWhileRecording"];
     for preview in ["", voice["preview"].as_str().unwrap()] {
         let mut a = app();
@@ -1797,7 +1797,7 @@ fn enter_during_dictation_sends_final_not_preview() {
 #[test]
 fn typing_takes_over_from_live_dictation_and_ignores_late_results() {
     let scenario: serde_json::Value =
-        serde_json::from_str(include_str!("scenarios/voice-transcript.json")).unwrap();
+        serde_json::from_str(nexus_interface::scenarios::get("voice-transcript").unwrap()).unwrap();
     let takeover = &scenario["takeover"];
     let mut a = app();
     a.composer().set_text(takeover["draft"].as_str().unwrap());
@@ -1865,7 +1865,7 @@ fn non_editing_key_and_enter_variants_stop_dictation_and_keep_draft() {
     use nexus_tui::dictation::CaptureEvent;
 
     let scenario: serde_json::Value =
-        serde_json::from_str(include_str!("scenarios/voice-transcript.json")).unwrap();
+        serde_json::from_str(nexus_interface::scenarios::get("voice-transcript").unwrap()).unwrap();
     let key_stop = &scenario["keyStop"];
 
     // 1. End key while preview exists: stops immediately, keeps preview as editable draft, no prompt.
@@ -3320,7 +3320,7 @@ fn old_nexus_shortcuts_open_available_actions() {
 #[test]
 fn backspace_removes_only_the_pasted_image_before_the_caret() {
     let scenario: serde_json::Value =
-        serde_json::from_str(include_str!("scenarios/image-backspace.json")).unwrap();
+        serde_json::from_str(nexus_interface::scenarios::get("image-backspace").unwrap()).unwrap();
     let before = scenario["before"].as_str().unwrap();
     let between = scenario["between"].as_str().unwrap();
     let after = scenario["after"].as_str().unwrap();
@@ -3802,7 +3802,7 @@ fn fresh_draft_uses_the_model_core_resolved_for_the_agent() {
     a.state
         .apply(SyncMsg::Connection(nexus_tui::state::ConnectionState::Live));
     let scenario: serde_json::Value =
-        serde_json::from_str(include_str!("scenarios/model-memory.json")).unwrap();
+        serde_json::from_str(nexus_interface::scenarios::get("model-memory").unwrap()).unwrap();
     a.state.agents = vec![serde_json::json!({
         "name": "build", "model": scenario["configured"]["ref"]
     })];
@@ -4530,6 +4530,7 @@ fn browser_show_window_setting_is_off_by_default_and_patches_core() {
             "browser.chromium",
             "browser.download",
             "browser.status",
+            "browser.engine",
             "browser.always_allow_user",
             "browser.user_browser",
             "browser.user_browser_path",
@@ -4924,4 +4925,39 @@ fn rail_usage_preview_failure_after_click_keeps_the_modal_and_the_button() {
     assert!(after.join("\n").contains("Provider usage"));
     shot("tui-rail-after-close.txt", &after.join("\n"));
     let _ = rows;
+}
+
+#[test]
+fn browser_engine_setting_defaults_to_auto_and_patches_core() {
+    let mut a = app();
+    a.state.config = Some(serde_json::json!({
+        "revision": "cfg-1",
+        "values": {"browser": {}}
+    }));
+    a.execute("app.settings");
+    a.ui.settings_section = "browser".into();
+    a.ui.settings_nav_focus = false;
+    let rows = a.settings_rows();
+    let items = a.settings_items();
+    let at = rows
+        .iter()
+        .position(
+            |at| matches!(&items[*at], SettingsItem::Row { row, .. } if row.id == "browser.engine"),
+        )
+        .expect("Browser > Browser engine");
+    a.ui.settings_row = at;
+    let row = match &items[rows[at]] {
+        SettingsItem::Row { row, .. } => row.clone(),
+        _ => unreachable!(),
+    };
+    let (options, current) = a.settings_segments(&row).unwrap();
+    assert_eq!(options, ["auto", "cef", "chrome-for-testing", "system"]);
+    assert_eq!(current, "auto");
+    a.effects.clear();
+    press(&mut a, &["space", "right", "enter"]);
+    assert!(matches!(
+        a.effects.last(),
+        Some(Effect::Sync(nexus_tui::sync::Command::PatchConfig { revision, path, value }))
+            if revision == "cfg-1" && path == "browser.engine" && value == &serde_json::json!("cef")
+    ));
 }
