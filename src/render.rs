@@ -2030,8 +2030,16 @@ pub(crate) fn rail_layout(a: &App, r: Rect) -> Vec<(RailItem, Rect)> {
     out
 }
 
-/// The rail's collision colours, in assignment order: agent blue, teal, rose, gold, violet and green.
+/// Dark colours for collided initials, in assignment order.
 pub(crate) const RAIL_COLLISION_TOKENS: [&str; 6] = [
+    "rail_collision.blue",
+    "rail_collision.teal",
+    "rail_collision.rose",
+    "rail_collision.gold",
+    "rail_collision.violet",
+    "rail_collision.green",
+];
+const RAIL_COLLISION_ACTIVE_TOKENS: [&str; 6] = [
     "agent.blue",
     "agent.teal",
     "agent.rose",
@@ -2197,13 +2205,19 @@ fn draw_rail(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
                     .unwrap_or_else(|| ("?".to_owned(), None));
                 let (label, colour) = label_color;
                 let token = colour
-                    .map(|slot| RAIL_COLLISION_TOKENS[slot])
+                    .map(|slot| {
+                        if running > 0 {
+                            RAIL_COLLISION_ACTIVE_TOKENS[slot]
+                        } else {
+                            RAIL_COLLISION_TOKENS[slot]
+                        }
+                    })
                     .unwrap_or(if selected { PRIMARY } else { token });
                 let mut style = cx.st(token, bg);
                 if colour.is_none() && !selected && (token == MUTED || passive || is_source) {
                     style = style.add_modifier(Modifier::DIM);
                 }
-                if is_target {
+                if is_target && colour.is_none() {
                     style = cx
                         .st("interactive.focus", RAISED)
                         .add_modifier(Modifier::BOLD);
@@ -3436,30 +3450,34 @@ fn draw_sessions(cx: &Cx, buf: &mut Buffer, r: Rect, focused: bool, hits: &mut H
     if r.height < 3 {
         return;
     }
-    let filter = Rect::new(r.x, r.y, r.width, 1);
-    let filter_text = if a.ui.sidebar_query.is_empty() {
-        "Search sessions"
-    } else {
-        &a.ui.sidebar_query
-    };
-    let filter_style = cx.st(
-        if a.ui.sidebar_filter_focused && focused {
-            PRIMARY
+    let r = if a.ui.sidebar_filter_focused || !a.ui.sidebar_query.is_empty() {
+        let filter = Rect::new(r.x, r.y, r.width, 1);
+        let filter_text = if a.ui.sidebar_query.is_empty() {
+            "Search sessions"
         } else {
-            MUTED
-        },
-        SIDEBAR,
-    );
-    put(
-        buf,
-        r.x + 1,
-        filter.y,
-        &truncate(filter_text, r.width.saturating_sub(2) as usize, cx.ell()),
-        filter_style,
-        r.width.saturating_sub(2),
-    );
-    hits.add(filter, Target::SidebarFilter);
-    let r = Rect::new(r.x, r.y + 1, r.width, r.height.saturating_sub(1));
+            &a.ui.sidebar_query
+        };
+        let filter_style = cx.st(
+            if a.ui.sidebar_filter_focused && focused {
+                PRIMARY
+            } else {
+                MUTED
+            },
+            SIDEBAR,
+        );
+        put(
+            buf,
+            r.x + 1,
+            filter.y,
+            &truncate(filter_text, r.width.saturating_sub(2) as usize, cx.ell()),
+            filter_style,
+            r.width.saturating_sub(2),
+        );
+        hits.add(filter, Target::SidebarFilter);
+        Rect::new(r.x, r.y + 1, r.width, r.height.saturating_sub(1))
+    } else {
+        r
+    };
     let new_session = Rect::new(r.x, r.y, r.width, 1);
     let mut new_style = cx.st(MUTED, SIDEBAR);
     if cx.hovered(new_session) {

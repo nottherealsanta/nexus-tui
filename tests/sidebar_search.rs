@@ -4,7 +4,7 @@ use common::*;
 use nexus_tui::actions::{ActionDone, ApiCall, Done};
 use nexus_tui::app::Effect;
 use nexus_tui::theme::{Mode, Tier};
-use nexus_tui::ui::Focus;
+use nexus_tui::ui::{Focus, Target};
 use std::time::{Duration, Instant};
 
 #[test]
@@ -17,6 +17,8 @@ fn sidebar_search_debounces_and_rejects_stale_hits() {
     app.ui.focus = Focus::Sidebar;
     press(&mut app, &["/"]);
     assert!(app.ui.sidebar_filter_focused);
+    draw(&mut app, 120, 36);
+    assert!(app.hits.rect_of(&Target::SidebarFilter).is_some());
     press(&mut app, &["n", "e"]);
     app.effects.clear();
     app.tick(Instant::now() + Duration::from_millis(50));

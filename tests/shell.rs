@@ -92,6 +92,8 @@ fn session_sidebar_pins_actions_around_the_list() {
         let text = rows.join("\n");
         assert!(text.contains("New session"), "{text}");
         assert!(text.contains("Search sessions"), "{text}");
+        assert_eq!(text.matches("Search sessions").count(), 1, "{text}");
+        assert!(app.hits.rect_of(&Target::SidebarFilter).is_none());
         assert!(text.contains("Show archived"), "{text}");
 
         app.state.model.sessions.clear();
@@ -7107,13 +7109,25 @@ fn project_rail_labels_activity_and_session_restoration() {
     let letter_x = |tile: ratatui::layout::Rect| tile.x + tile.width.saturating_sub(1) / 2;
     assert_eq!(
         buf[(letter_x(first), first.y + 1)].fg,
-        app.theme.color("agent.blue").unwrap()
+        app.theme.color("rail_collision.blue").unwrap()
     );
     let x = letter_x(second);
     assert_eq!(
         buf[(x, second.y + 1)].fg,
-        app.theme.color("agent.teal").unwrap()
+        app.theme.color("rail_collision.teal").unwrap()
     );
+
+    app.state.model.sessions.get_mut(SESSION).unwrap().status = Some("busy".into());
+    let (active, _) = draw(&mut app, 120, 36);
+    assert_eq!(
+        active[(letter_x(first), first.y + 1)].fg,
+        app.theme.color("agent.blue").unwrap()
+    );
+    assert_eq!(
+        active[(x, second.y + 1)].fg,
+        app.theme.color("rail_collision.teal").unwrap()
+    );
+    app.state.model.sessions.get_mut(SESSION).unwrap().status = None;
 
     click(&mut app, second.x + 2, second.y + 1);
     assert_eq!(app.current_project().as_deref(), Some("second"));
