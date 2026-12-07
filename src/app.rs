@@ -1386,6 +1386,9 @@ impl App {
         self.terminal_panel.control_busy = false;
         self.terminal_panel.size = None;
         self.terminal_panel.selection = None;
+        self.terminal_panel.find = None;
+        self.terminal_panel.last_click = None;
+        self.terminal_panel.click_count = 0;
         self.terminal_panel.notice = None;
         self.terminal_panel.error = None;
         self.terminal_panel.screen =
@@ -1450,6 +1453,7 @@ impl App {
             !self.terminal_controlled && self.terminal_panel.selected.is_some(),
             self.terminal_panel.screen.gap,
             has_banner,
+            self.terminal_panel.find.is_some(),
         )
         .height
         .min(200);
@@ -1464,6 +1468,136 @@ impl App {
             rows: height,
             cols: width,
         });
+    }
+
+    /// `terminal.find`: open the find line, seeded by a short single-line selection.
+    fn terminal_find_open(&mut self) {
+        let seed = self
+            .terminal_panel
+            .selection
+            .as_ref()
+            .filter(|selection| selection.dragged())
+            .map(crate::selection::Selection::text)
+            .filter(|text| !text.contains('\n') && text.len() <= 200)
+            .or_else(|| {
+                self.terminal_panel
+                    .find
+                    .as_ref()
+                    .map(|find| find.query.clone())
+            })
+            .unwrap_or_default();
+        self.terminal_panel.find = Some(crate::terminal_panel::TerminalFind { query: seed });
+        self.terminal_find_refresh();
+    }
+
+    fn terminal_find_close(&mut self) {
+        self.terminal_panel.find = None;
+        self.terminal_panel.screen.find(None);
+    }
+
+    fn terminal_find_refresh(&mut self) {
+        let query = self
+            .terminal_panel
+            .find
+            .as_ref()
+            .map(|find| find.query.clone())
+            .unwrap_or_default();
+        self.terminal_panel
+            .screen
+            .find((!query.is_empty()).then_some(query.as_str()));
+    }
+
+    /// Keys while the find line is open. Returns whether the key was taken.
+    fn terminal_find_key(&mut self, ev: &KeyEvent, name: Option<&str>) -> bool {
+        if self.terminal_panel.find.is_none() {
+            return false;
+        }
+        match name {
+            Some("esc") => {
+                self.terminal_find_close();
+                true
+            }
+            Some("enter") => {
+                self.terminal_panel.screen.find_step(true);
+                true
+            }
+            Some("shift+enter") => {
+                self.terminal_panel.screen.find_step(false);
+                true
+            }
+            Some("backspace") => {
+                if let Some(find) = self.terminal_panel.find.as_mut() {
+                    find.query.pop();
+                }
+                self.terminal_find_refresh();
+                true
+            }
+            _ => {
+                if let Some(c) = keys::printable(ev) {
+                    if let Some(find) = self.terminal_panel.find.as_mut() {
+                        find.query.push(c);
+                    }
+                    self.terminal_find_refresh();
+                    true
+                } else {
+                    false
+                }
+            }
+        }
+    }
+
+    /// The URL Ctrl-click at (`col`, `row`) opens: the cell's OSC 8 URI, else a plain address.
+    fn terminal_link_at(&self, col: u16, row: u16) -> Option<String> {
+        let snap = self.terminal_panel.screen.snapshot();
+        let linked = snap
+            .screen_rows
+            .get(usize::from(row))
+            .and_then(|row| row.cells.get(usize::from(col)))
+            .is_some_and(|cell| cell.flags.contains(nexus_vt::CellFlags::HYPERLINK));
+        if linked {
+            return self.terminal_panel.screen.hyperlink_at(col, row);
+        }
+        crate::terminal_links::at(snap, col, row).map(|crate::terminal_links::Target::Url(url)| url)
+    }
+
+    /// The first URL in the current terminal selection (`o`).
+    fn terminal_selection_link(&self) -> Option<String> {
+        let selection = self.terminal_panel.selection.as_ref()?;
+        if !selection.dragged() {
+            return None;
+        }
+        crate::terminal_links::url_in(&selection.text())
+    }
+
+    /// Paste into the terminal: bracketed when the program asked, or ask first when the guard
+    /// says the shell would run it immediately.
+    fn terminal_paste(&mut self, text: &str) {
+        use crate::terminal_paste::{judge, question, Paste};
+        let bracketed = self.terminal_panel.screen.snapshot().bracketed_paste;
+        match judge(text, bracketed) {
+            Paste::Send(text) => {
+                let bytes = self.terminal_panel.screen.paste(&text);
+                self.terminal_input(bytes);
+            }
+            Paste::Ask => {
+                let Some(id) = self.terminal_panel.selected.clone() else {
+                    return;
+                };
+                self.ui.dialog = Some(Dialog::new(
+                    "Paste into terminal",
+                    vec![question(text)],
+                    "Cancel",
+                    "Paste",
+                    false,
+                    Confirmed::PasteTerminal {
+                        id,
+                        text: text.to_owned(),
+                    },
+                    0,
+                    self.restore_point(),
+                ));
+            }
+        }
     }
 
     pub fn terminal_event(&mut self, event: crate::terminal_panel::TerminalEvent) {
@@ -9166,6 +9300,13 @@ impl App {
             Confirmed::CloseTerminal(id) => {
                 self.start_confirm_api(d, ApiCall::TerminalClose { id })
             }
+            Confirmed::PasteTerminal { id, text } => {
+                if self.terminal_panel.selected.as_deref() == Some(id.as_str()) {
+                    let body = crate::terminal_paste::without_last_break(&text);
+                    let bytes = self.terminal_panel.screen.paste(body);
+                    self.terminal_input(bytes);
+                }
+            }
             Confirmed::AttachTerminalEvidence { draft, payload, .. } => {
                 self.apply_restore(restore);
                 if self.draft_key() == draft && self.writable() && !self.manager_debug_view() {
@@ -12853,8 +12994,13 @@ impl App {
         // The terminal shortcut works even while the terminal screen owns the
         // keys, and is never handed to the shell. Other shortcuts still belong
         // to the terminal while its screen has focus.
-        let terminal_toggle = keys::name(&ev)
-            .is_some_and(|name| self.lookup("global", &name).as_deref() == Some("terminal.open"));
+        let name = keys::name(&ev);
+        let terminal_toggle = name
+            .as_deref()
+            .is_some_and(|name| self.lookup("global", name).as_deref() == Some("terminal.open"));
+        let terminal_find = name
+            .as_deref()
+            .is_some_and(|name| self.lookup("terminal", name).as_deref() == Some("terminal.find"));
         let screen_owns = self.terminal_live()
             && self.terminal_focused
             && self.ui.overlay.is_none()
@@ -12865,15 +13011,30 @@ impl App {
             return;
         }
         if screen_owns {
+            if self.terminal_find_key(&ev, name.as_deref()) {
+                return;
+            }
+            if terminal_find {
+                self.terminal_find_open();
+                return;
+            }
             if ev.code == KeyCode::Char(']') && ev.modifiers.contains(KeyModifiers::CONTROL) {
+                self.terminal_find_close();
                 self.terminal_focused = false;
                 self.terminal_panel.focus = crate::terminal_panel::TerminalFocus::List;
-            } else if let Some(bytes) = self.terminal_panel.screen.key_bytes(ev) {
-                self.terminal_input(bytes);
+            } else {
+                let link = (ev.code == KeyCode::Char('o') && ev.modifiers.is_empty())
+                    .then(|| self.terminal_selection_link())
+                    .flatten();
+                if let Some(url) = link {
+                    self.effects.push(Effect::OpenUrl(url));
+                } else if let Some(bytes) = self.terminal_panel.screen.key_bytes(ev) {
+                    self.terminal_input(bytes);
+                }
             }
             return;
         }
-        let Some(name) = keys::name(&ev) else { return };
+        let Some(name) = name else { return };
         // A terminal tab in front whose screen does not have the keys: c / r take
         // and release control, Enter hands the keys to the screen.
         if self.terminal_live()
@@ -18255,6 +18416,47 @@ impl App {
             return;
         }
         if self.terminal_live()
+            && self.ui.overlay.is_none()
+            && self.ui.dialog.is_none()
+            && self.ui.edit.is_none()
+        {
+            if let Some(dock) = self.regions.terminal {
+                let has_banner =
+                    self.terminal_panel.notice.is_some() || self.terminal_panel.error.is_some();
+                let area = crate::terminal_panel::screen_area_with_banners(
+                    dock,
+                    !self.terminal_controlled && self.terminal_panel.selected.is_some(),
+                    self.terminal_panel.screen.gap,
+                    has_banner,
+                    self.terminal_panel.find.is_some(),
+                );
+                if ev.kind == MouseEventKind::Moved {
+                    // Only hosts that report bare motion send `Moved`; elsewhere hover stays off.
+                    let hover = contains(area, ev.column, ev.row)
+                        .then(|| {
+                            crate::terminal_links::span(
+                                self.terminal_panel.screen.snapshot(),
+                                ev.column - area.x,
+                                ev.row - area.y,
+                            )
+                            .first()
+                            .copied()
+                        })
+                        .flatten();
+                    self.terminal_panel.screen.set_hover(hover);
+                } else if ev.kind == MouseEventKind::Down(MouseButton::Left)
+                    && ev.modifiers.contains(KeyModifiers::CONTROL)
+                    && contains(area, ev.column, ev.row)
+                {
+                    if let Some(url) = self.terminal_link_at(ev.column - area.x, ev.row - area.y) {
+                        self.terminal_panel.screen.set_hover(None);
+                        self.effects.push(Effect::OpenUrl(url));
+                        return;
+                    }
+                }
+            }
+        }
+        if self.terminal_live()
             && self.terminal_focused
             && self.terminal_controlled
             && self.ui.overlay.is_none()
@@ -18270,6 +18472,7 @@ impl App {
                     !self.terminal_controlled && self.terminal_panel.selected.is_some(),
                     self.terminal_panel.screen.gap,
                     has_banner,
+                    self.terminal_panel.find.is_some(),
                 );
                 if contains(area, ev.column, ev.row) {
                     if let Some(bytes) = self.terminal_panel.screen.mouse_bytes(
@@ -18306,6 +18509,7 @@ impl App {
                             !self.terminal_controlled && self.terminal_panel.selected.is_some(),
                             self.terminal_panel.screen.gap,
                             has_banner,
+                            self.terminal_panel.find.is_some(),
                         );
                         if area.width > 0
                             && area.height > 0
@@ -18318,12 +18522,34 @@ impl App {
                         {
                             let mut screen = ratatui::buffer::Buffer::empty(area);
                             self.terminal_panel.screen.render(area, &mut screen);
-                            let point = (ev.column, ev.row);
+                            let now = std::time::Instant::now();
+                            let repeated =
+                                self.terminal_panel.last_click.is_some_and(|(at, x, y)| {
+                                    (x, y) == (ev.column, ev.row)
+                                        && now.duration_since(at)
+                                            < std::time::Duration::from_millis(400)
+                                });
+                            let count = if repeated {
+                                self.terminal_panel.click_count % 3 + 1
+                            } else {
+                                1
+                            };
+                            self.terminal_panel.last_click = Some((now, ev.column, ev.row));
+                            self.terminal_panel.click_count = count;
+                            let (start, end) = match count {
+                                2 => {
+                                    let (left, right) =
+                                        crate::selection::word_bounds(&screen, ev.column, ev.row);
+                                    ((left, ev.row), (right, ev.row))
+                                }
+                                3 => ((area.x, ev.row), (area.right().saturating_sub(1), ev.row)),
+                                _ => ((ev.column, ev.row), (ev.column, ev.row)),
+                            };
                             self.terminal_panel.selection = Some(crate::selection::Selection {
                                 area,
                                 screen,
-                                start: point,
-                                end: point,
+                                start,
+                                end,
                             });
                             self.terminal_panel.selecting = true;
                             self.terminal_focused = true;
@@ -19421,8 +19647,7 @@ impl App {
             && self.ui.overlay.is_none()
             && self.ui.dialog.is_none()
         {
-            let bytes = self.terminal_panel.screen.paste(text);
-            self.terminal_input(bytes);
+            self.terminal_paste(text);
             return;
         }
         if let Some(Overlay {

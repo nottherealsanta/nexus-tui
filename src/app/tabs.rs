@@ -1417,6 +1417,10 @@ impl App {
             return;
         };
         let generation = self.terminal_panel.generation;
+        self.terminal_panel.screen.find(None);
+        self.terminal_panel.find = None;
+        self.terminal_panel.last_click = None;
+        self.terminal_panel.click_count = 0;
         if self.terminal_visible(&id) {
             let rows_cols = self
                 .terminal_panel

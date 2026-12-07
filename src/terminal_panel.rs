@@ -76,6 +76,12 @@ pub enum TerminalEvent {
 
 /// A terminal that is visible in a group but does not have the keys: it stays
 /// attached and streams into its own screen, read-only (plan 45).
+/// The terminal find line's query while it is open.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TerminalFind {
+    pub query: String,
+}
+
 pub struct Parked {
     pub id: String,
     pub generation: u64,
@@ -109,6 +115,10 @@ pub struct TerminalPanel {
     pub control_busy: bool,
     pub selection: Option<crate::selection::Selection>,
     pub selecting: bool,
+    pub find: Option<TerminalFind>,
+    /// The last terminal click cell and how many clicks landed there in a row.
+    pub last_click: Option<(std::time::Instant, u16, u16)>,
+    pub click_count: u8,
     pub notice: Option<String>,
     pub error: Option<String>,
 }
@@ -126,7 +136,7 @@ pub fn screen_area(
     read_only: bool,
     gap: bool,
 ) -> ratatui::layout::Rect {
-    screen_area_with_banners(dock, read_only, gap, false)
+    screen_area_with_banners(dock, read_only, gap, false, false)
 }
 
 pub fn screen_area_with_banners(
@@ -134,10 +144,12 @@ pub fn screen_area_with_banners(
     read_only: bool,
     gap: bool,
     banner: bool,
+    find: bool,
 ) -> ratatui::layout::Rect {
     // One toolbar row (hint and actions) above the screen; the tab itself is
-    // in the group's strip.
-    let top = (1 + u16::from(banner) + u16::from(read_only) + u16::from(gap)).min(dock.height);
+    // in the group's strip. The find line sits directly above the screen.
+    let top = (1 + u16::from(banner) + u16::from(read_only) + u16::from(gap) + u16::from(find))
+        .min(dock.height);
     ratatui::layout::Rect::new(dock.x, dock.y + top, dock.width, dock.height - top)
 }
 
@@ -166,6 +178,9 @@ impl Default for TerminalPanel {
             control_busy: false,
             selection: None,
             selecting: false,
+            find: None,
+            last_click: None,
+            click_count: 0,
             notice: None,
             error: None,
         }
