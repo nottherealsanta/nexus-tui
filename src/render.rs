@@ -7289,58 +7289,8 @@ fn draw_composer(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
         hits,
     );
     let listening = a.composer_dictation_phase() == crate::dictation::Phase::Recording;
-    let fading = a.composer_dictation_fade();
-    if ask.is_none() && listening && a.ui.dictation.preview.trim().is_empty() {
-        let time = if cx.t.opts.reduced_motion {
-            0.0
-        } else {
-            a.frame as f64 * 0.125
-        };
-        let level = if cx.t.opts.reduced_motion {
-            0.0
-        } else {
-            a.ui.dictation.level
-        };
-        let opacity = if listening {
-            1.0
-        } else {
-            f32::from(fading) / 4.0
-        };
-        let dim = !comp.is_empty();
-        for row in 0..2u16 {
-            let y = inner.y + row;
-            if y >= cy {
-                break;
-            }
-            for column in 0..inner.width {
-                let (ch, bright) = crate::dictation::ribbon_parts(
-                    column as usize,
-                    row as usize,
-                    inner.width as usize,
-                    time,
-                    level,
-                    opacity,
-                );
-                if ch != '\u{2800}' {
-                    let shown = if cx.t.opts.ascii { '.' } else { ch };
-                    let mut style = cx.st(if bright && !dim { PRIMARY } else { MUTED }, PANEL);
-                    if !bright {
-                        if let (Some(Color::Rgb(r, g, b)), Some(Color::Rgb(br, bg, bb))) =
-                            (style.fg, style.bg)
-                        {
-                            let mix = |a: u8, b: u8| ((u16::from(a) + 3 * u16::from(b)) / 4) as u8;
-                            style = style.fg(Color::Rgb(mix(r, br), mix(g, bg), mix(b, bb)));
-                        }
-                    }
-                    let style = if dim {
-                        style.add_modifier(Modifier::DIM)
-                    } else {
-                        style
-                    };
-                    put(buf, inner.x + column, y, &shown.to_string(), style, 1);
-                }
-            }
-        }
+    if ask.is_none() && listening && comp.is_empty() && a.ui.dictation.preview.trim().is_empty() {
+        put(buf, inner.x, inner.y, "Listening…", cx.st(MUTED, PANEL), inner.width);
     }
     // input
     if comp.is_empty() && !(listening && ask.is_none()) {

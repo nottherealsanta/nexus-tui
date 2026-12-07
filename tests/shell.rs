@@ -22,7 +22,8 @@ fn dictation_field_and_preview_preserve_the_transcript() {
     app.ui.dictation.level = 0.7;
     let (_, empty_rows) = draw(&mut app, 120, 36);
     assert!(!empty_rows.join("\n").contains("Type a message"));
-    assert!(empty_rows.join("\n").chars().any(|c| ('\u{2801}'..='\u{28ff}').contains(&c)));
+    assert!(empty_rows.join("\n").contains("Listening…"));
+    assert!(!empty_rows.join("\n").chars().any(|c| ('\u{2801}'..='\u{28ff}').contains(&c)));
     app.ui.dictation.set_preview("hello from dictation".into());
     let (_, rows) = draw(&mut app, 120, 36);
     assert!(

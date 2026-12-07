@@ -378,6 +378,7 @@ mod tests {
                 "sidebar_back",
                 "drawer",
                 "alert",
+                "dictation",
                 "interrupt",
                 "editor",
                 "back",
