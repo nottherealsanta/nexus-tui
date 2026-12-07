@@ -7267,7 +7267,7 @@ fn draw_composer(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
     );
     let listening = a.composer_dictation_phase() == crate::dictation::Phase::Recording;
     let fading = a.composer_dictation_fade();
-    if ask.is_none() && (listening || fading > 0 && !cx.t.opts.reduced_motion) {
+    if ask.is_none() && listening && a.ui.dictation.preview.trim().is_empty() {
         let time = if cx.t.opts.reduced_motion {
             0.0
         } else {
