@@ -5408,7 +5408,7 @@ fn draw_turn_rail(
             cx.st("interactive.accent", CANVAS)
                 .add_modifier(Modifier::BOLD)
         } else {
-            cx.st(MUTED, CANVAS)
+            cx.st("text.faint", CANVAS)
         };
         put(buf, x, y, cx.t.structure("rail_mark"), style, 1);
         let cell = Rect::new(x, y, 1, 1);
