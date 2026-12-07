@@ -9984,7 +9984,7 @@ impl App {
                 self.theme = self.theme.with(options);
             }
             // The browser status depends on this setting; ask again once Core has the new value.
-            let allow = |c: &Value| c["values"]["browser"]["always_allow_chrome"].as_bool();
+            let allow = |c: &Value| c["values"]["browser"]["always_allow_user"].as_bool();
             if self.ui.browser_status.is_some()
                 && self.state.config.as_ref().map(allow) != Some(allow(config))
             {
@@ -13685,6 +13685,16 @@ impl App {
                     }
                     return;
                 }
+                if let EditTarget::BrowserSetting { revision, path } = &target {
+                    if self.writable() {
+                        self.effects.push(Effect::Sync(SyncCommand::PatchConfig {
+                            revision: revision.clone(), path: path.clone(), value: json!(title),
+                        }));
+                    } else {
+                        self.toast(Level::Warning, READ_ONLY);
+                    }
+                    return;
+                }
                 if title.is_empty() {
                     return;
                 }
@@ -13742,6 +13752,7 @@ impl App {
                         key: Some(crate::actions::Secret(title)),
                     }),
                     EditTarget::TitleModels { .. }
+                    | EditTarget::BrowserSetting { .. }
                     | EditTarget::ManagerModel { .. }
                     | EditTarget::McpAddress { .. }
                     | EditTarget::McpHeader { .. } => {}
@@ -16215,7 +16226,10 @@ impl App {
                 | "appearance.session_scope"
                 | "appearance.show_archived"
                 | "appearance.show_automation_runs"
-                | "browser.always_allow_chrome"
+                | "browser.always_allow_user"
+                | "browser.user_browser"
+                | "browser.user_browser_path"
+                | "browser.user_browser_profile"
                 | "browser.show_window"
                 | "browser.chromium"
                 | "browser.download"
@@ -16339,11 +16353,11 @@ impl App {
                         .unwrap_or(false),
                 ),
             ),
-            "browser.always_allow_chrome" => pair(
+            "browser.always_allow_user" => pair(
                 &["off", "on"],
                 on_off(
                     values
-                        .and_then(|v| v["browser"]["always_allow_chrome"].as_bool())
+                        .and_then(|v| v["browser"]["always_allow_user"].as_bool())
                         .unwrap_or(false),
                 ),
             ),
@@ -16491,8 +16505,8 @@ impl App {
             "mcp.full_definitions" => {
                 self.patch_config_value("mcp.full_definitions", json!(chosen == "on"))
             }
-            "browser.always_allow_chrome" => {
-                self.patch_config_value("browser.always_allow_chrome", json!(chosen == "on"))
+            "browser.always_allow_user" => {
+                self.patch_config_value("browser.always_allow_user", json!(chosen == "on"))
             }
             "browser.show_window" => {
                 self.patch_config_value("browser.show_window", json!(chosen == "on"))
@@ -16694,7 +16708,17 @@ impl App {
             }
             "manager.model" => self.manager_edit_model(),
             "manager.privacy" => {}
-            "mcp.full_definitions" | "browser.always_allow_chrome" | "browser.show_window" => {
+            "browser.user_browser" => {
+                let mut options: Vec<String> = self.ui.browser_status.as_ref()
+                    .and_then(|v| v["user_browsers"].as_array())
+                    .into_iter().flatten().filter_map(|v| v["name"].as_str().map(str::to_owned)).collect();
+                options.push("Custom".into());
+                let current = self.state.config.as_ref().and_then(|c| c["values"]["browser"]["user_browser"].as_str()).unwrap_or("");
+                let index = options.iter().position(|v| v == current).unwrap_or(0) as isize;
+                let next = options[(index + step).rem_euclid(options.len() as isize) as usize].clone();
+                self.patch_config_value("browser.user_browser", json!(next));
+            }
+            "mcp.full_definitions" | "browser.always_allow_user" | "browser.show_window" => {
                 let (section, key) = row.id.split_once('.').unwrap_or_default();
                 if let Some(config) = &self.state.config {
                     if let Some(revision) = config["revision"].as_str() {
@@ -16901,12 +16925,25 @@ impl App {
             | "appearance.scrollbar"
             | "appearance.turn_rail" => self.settings_change_row(row, 1),
             "mcp.full_definitions"
-            | "browser.always_allow_chrome"
+            | "browser.always_allow_user"
             | "browser.show_window"
             | "mcp.max_listed_tools"
             | "context.handoff_percent"
             | "context.usage_refresh_minutes" => self.settings_change_row(row, 1),
             "context.title_models" => self.edit_title_models(),
+            "browser.user_browser" => self.settings_change_row(row, 1),
+            "browser.user_browser_path" | "browser.user_browser_profile" => {
+                if let Some(config) = &self.state.config {
+                    if let Some(revision) = config["revision"].as_str().map(str::to_owned) {
+                        let path = row.id.clone();
+                        let key = path.split('.').nth(1).unwrap_or_default();
+                        let mut buf = Composer::new();
+                        buf.set_text(config["values"]["browser"][key].as_str().unwrap_or(""));
+                        let restore = self.restore_point();
+                        self.ui.edit = Some(TextEdit { label: row.label.clone(), target: EditTarget::BrowserSetting { revision, path }, buf, restore });
+                    }
+                }
+            }
             "manager.enabled" | "manager.mode" | "manager.proactive" => {
                 self.settings_change_row(row, 1)
             }

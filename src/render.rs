@@ -8566,12 +8566,15 @@ fn settings_value(cx: &Cx, row: &crate::manifest::Row) -> (String, bool) {
             .as_ref()
             .and_then(|c| c["values"]["mcp"]["full_definitions"].as_bool())
             .map(on_off),
-        "browser.always_allow_chrome" => a
+        "browser.always_allow_user" => a
             .state
             .config
             .as_ref()
-            .and_then(|c| c["values"]["browser"]["always_allow_chrome"].as_bool())
+            .and_then(|c| c["values"]["browser"]["always_allow_user"].as_bool())
             .map(on_off),
+        "browser.user_browser" | "browser.user_browser_path" | "browser.user_browser_profile" => a
+            .state.config.as_ref().and_then(|c| c["values"]["browser"][row.id.split('.').nth(1).unwrap_or_default()].as_str())
+            .map(str::to_owned),
         "browser.show_window" => a
             .state
             .config

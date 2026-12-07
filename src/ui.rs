@@ -886,6 +886,10 @@ pub enum EditTarget {
     TitleModels {
         revision: String,
     },
+    BrowserSetting {
+        revision: String,
+        path: String,
+    },
     /// `[manager] model`, one `provider/model` ref.
     ManagerModel {
         revision: String,
