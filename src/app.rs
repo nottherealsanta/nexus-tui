@@ -4129,6 +4129,7 @@ impl App {
             "has_turns" => self.messages().iter().any(|m| m.role == "user"),
             "session.idle" => has_session && !busy,
             "session.busy" => has_session && busy,
+            "dictation.recording" => self.composer_dictation_phase() == crate::dictation::Phase::Recording,
             "session.interrupted" => has_session && !busy && self.last_turn_interrupted(),
             "session.archived" => self.viewed().is_some_and(|s| s.archived),
             "session.child" => self.viewed().is_some_and(|s| s.parent_id.is_some()),
@@ -6869,14 +6870,6 @@ impl App {
             self.ui.dictation.phase
         } else {
             crate::dictation::Phase::Idle
-        }
-    }
-
-    pub(crate) fn composer_dictation_fade(&self) -> u8 {
-        if self.ui.dictation.draft_key == self.draft_key() {
-            self.ui.dictation.fade_left
-        } else {
-            0
         }
     }
 
