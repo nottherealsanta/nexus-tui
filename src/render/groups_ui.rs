@@ -773,7 +773,7 @@ fn draw_terminal_body(
         a.terminal_panel.screen.render(screen, buf);
         if let Some(selection) = &a.terminal_panel.selection {
             if selection.dragged() && selection.area == screen {
-                selection.highlight(buf);
+                selection.highlight(buf, cx.t);
             }
         }
         let mut banner_y = r.y + 1;

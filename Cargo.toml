@@ -14,6 +14,7 @@ path = "src/main.rs"
 [dependencies]
 nexus-annotate = { path = "../nexus-annotate" }
 nexus-mermaid = { path = "../nexus-mermaid", default-features = false, features = ["raster"] }
+nexus-vt = { path = "../nexus-vt" }
 nexus-recorder-spool = { path = "../nexus-recorder-spool" }
 ratatui = "=0.29.0"
 crossterm = "=0.28.1"
@@ -27,7 +28,6 @@ getrandom = "=0.4.3"
 bytes = "=1.12.1"
 toml = "=0.8.23"
 unicode-width = "=0.2.0"
-vt100 = "=0.18.1"
 unicode-segmentation = "=1.13.3"
 pulldown-cmark = { version = "=0.13.4", default-features = false }
 libc = "=0.2.191"
@@ -53,8 +53,3 @@ ratatui-code-editor = { path = "vendor/ratatui-code-editor", default-features = 
     "lang-yaml",
 ] }
 tokio-tungstenite = { version = "=0.28.0", default-features = false, features = ["connect", "rustls-tls-webpki-roots"] }
-
-# vt100 0.18.1 requires unicode-width 0.2.2, but ratatui 0.29.0 pins 0.2.0 exactly.
-# Keep vt100 0.18.1's scrollback fix with the ratatui-compatible unicode-width.
-[patch.crates-io]
-vt100 = { path = "vendor/vt100" }

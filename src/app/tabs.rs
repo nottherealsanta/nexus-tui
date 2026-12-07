@@ -1426,7 +1426,11 @@ impl App {
                 .map_or((24, 80), |t| (t.rows, t.cols));
             let screen = std::mem::replace(
                 &mut self.terminal_panel.screen,
-                crate::terminal_screen::TerminalScreen::new(rows_cols.0, rows_cols.1),
+                crate::terminal_screen::TerminalScreen::with_theme(
+                    rows_cols.0,
+                    rows_cols.1,
+                    &self.theme,
+                ),
             );
             self.terminal_panel
                 .parked
@@ -1538,7 +1542,8 @@ impl App {
             let Some(res) = self.terminal_panel.terminals.iter().find(|t| t.id == id) else {
                 continue;
             };
-            let screen = crate::terminal_screen::TerminalScreen::new(res.rows, res.cols);
+            let screen =
+                crate::terminal_screen::TerminalScreen::with_theme(res.rows, res.cols, &self.theme);
             let generation = self.terminal_panel.next_generation();
             self.terminal_panel
                 .parked
@@ -1581,20 +1586,24 @@ impl App {
                 let id = self.terminal_panel.parked[at].id.clone();
                 if self.terminal_panel.parked[at].screen.apply(frame).is_err() {
                     self.drop_parked(&id);
-                } else if frame["type"] == "exit" {
-                    if let Some(item) = self
-                        .terminal_panel
-                        .terminals
-                        .iter_mut()
-                        .find(|t| t.id == id)
-                    {
-                        item.status = match frame["status"].as_str() {
-                            Some("closed") => "closed",
-                            Some("ended") => "ended",
-                            _ => "exited",
+                } else {
+                    // Read-only terminals cannot answer the program; discard the replies.
+                    let _ = self.terminal_panel.parked[at].screen.take_pty_writes();
+                    if frame["type"] == "exit" {
+                        if let Some(item) = self
+                            .terminal_panel
+                            .terminals
+                            .iter_mut()
+                            .find(|t| t.id == id)
+                        {
+                            item.status = match frame["status"].as_str() {
+                                Some("closed") => "closed",
+                                Some("ended") => "ended",
+                                _ => "exited",
+                            }
+                            .into();
+                            item.controller = None;
                         }
-                        .into();
-                        item.controller = None;
                     }
                 }
             }
