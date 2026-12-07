@@ -456,8 +456,7 @@ palette's Load older turns) reads the page before the oldest, with the turns cov
 once, `a` allow for the session, `n` deny, `d` deny with the composer's text as the note. A newly shown approval
 gets keyboard focus (unless a dialog or editor is open), as does an already-waiting card when its session opens;
 arrows and Enter choose a row. The composer draft is retained.
-A card with `grantable: false` offers no allow-for-session row, and its key is refused; the browser hand-back card
-uses the same rows with `y` **Hand back**, `n` **Keep control** and `d` **Keep control with a note**.
+A card with `grantable: false` offers no allow-for-session row, and its key is refused.
 Choosing a model or agent for an existing session first asks `…/switch-cost` and confirms when
 the cache would be lost. `/usage` shows provider usage (`GET /api/usage`): every connected provider, with plan
 windows where it reports them, in a table of ten-cell used gauge, percent left, reserve and expiry. Reserve is
