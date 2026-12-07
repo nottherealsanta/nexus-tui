@@ -2308,9 +2308,10 @@ fn draw_rail_popup(cx: &Cx, buf: &mut Buffer, r: Rect, limit: Rect) {
     if max < 10 {
         return;
     }
-    let w = (width(&title).max(details.iter().map(|s| width(s)).max().unwrap_or(0)) + 4).min(max)
-        as u16;
-    let height = 7.min(limit.height);
+    let body_width = (width(&details[0]) + 2 + width(&details[1]))
+        .max(width(&details[2]) + 2 + width(&details[3]));
+    let w = (width(&title).max(body_width) + 4).min(max) as u16;
+    let height = 5.min(limit.height);
     let pop = Rect::new(
         r.right(),
         band.y.min(limit.bottom().saturating_sub(height)),
@@ -2319,29 +2320,53 @@ fn draw_rail_popup(cx: &Cx, buf: &mut Buffer, r: Rect, limit: Rect) {
     )
     .intersection(limit);
     let bg = RAISED;
+    if pop.height < 5 {
+        return;
+    }
     clear(buf, pop, cx.st(PRIMARY, bg));
+    let border = cx.t.border_set();
+    let style = cx.st("border.default", bg);
+    for x in pop.x + 1..pop.right() - 1 {
+        put(buf, x, pop.y, border.horizontal_top, style, 1);
+        put(buf, x, pop.bottom() - 1, border.horizontal_bottom, style, 1);
+    }
+    for y in pop.y + 1..pop.bottom() - 1 {
+        put(buf, pop.x, y, border.vertical_left, style, 1);
+        put(buf, pop.right() - 1, y, border.vertical_right, style, 1);
+    }
+    for (x, y, glyph) in [
+        (pop.x, pop.y, border.top_left),
+        (pop.right() - 1, pop.y, border.top_right),
+        (pop.x, pop.bottom() - 1, border.bottom_left),
+        (pop.right() - 1, pop.bottom() - 1, border.bottom_right),
+    ] {
+        put(buf, x, y, glyph, style, 1);
+    }
+    let room = w - 4;
     put(
         buf,
         pop.x + 2,
         pop.y + 1,
-        &truncate(&title, (w - 3) as usize, cx.ell()),
+        &truncate(&title, room as usize, cx.ell()),
         cx.st(PRIMARY, bg).add_modifier(Modifier::BOLD),
-        w - 3,
+        room,
     );
-    for (i, detail) in details
-        .iter()
-        .enumerate()
-        .take(pop.height.saturating_sub(2) as usize)
-    {
-        let token = [MULTI, "status.info", "status.success", PRIMARY][i];
-        put(
-            buf,
-            pop.x + 2,
-            pop.y + 2 + i as u16,
-            &truncate(detail, (w - 3) as usize, cx.ell()),
-            cx.st(token, bg),
-            w - 3,
-        );
+    for row in 0..2 {
+        let mut x = pop.x + 2;
+        for i in [row * 2, row * 2 + 1] {
+            let room = (pop.right() - 2).saturating_sub(x);
+            let token = [MULTI, "status.info", "status.success", PRIMARY][i];
+            x = put(
+                buf,
+                x,
+                pop.y + 2 + row as u16,
+                &truncate(&details[i], room as usize, cx.ell()),
+                cx.st(token, bg),
+                room,
+            )
+            .saturating_add(2)
+            .min(pop.right() - 2);
+        }
     }
 }
 
