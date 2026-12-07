@@ -4368,11 +4368,11 @@ fn workers_settings_show_core_s_unavailable_reason_and_change_nothing() {
 }
 
 #[test]
-fn browser_always_allow_chrome_setting_is_off_by_default_and_patches_core() {
+fn browser_always_allow_user_setting_is_off_by_default_and_patches_core() {
     let mut a = app();
     a.state.config = Some(serde_json::json!({
         "revision": "cfg-1",
-        "values": {"browser": {"always_allow_chrome": false}}
+        "values": {"browser": {"always_allow_user": false}}
     }));
     a.execute("app.settings");
     a.ui.settings_section = "browser".into();
@@ -4382,9 +4382,9 @@ fn browser_always_allow_chrome_setting_is_off_by_default_and_patches_core() {
     let at = rows
         .iter()
         .position(|at| {
-            matches!(&items[*at], SettingsItem::Row { row, .. } if row.id == "browser.always_allow_chrome")
+            matches!(&items[*at], SettingsItem::Row { row, .. } if row.id == "browser.always_allow_user")
         })
-        .expect("Browser > Always allow your Chrome");
+        .expect("Browser > Always allow your browser");
     a.ui.settings_row = at;
     a.effects.clear();
     press(&mut a, &["right"]);
@@ -4399,14 +4399,14 @@ fn browser_always_allow_chrome_setting_is_off_by_default_and_patches_core() {
     assert!(matches!(
         a.effects.last(),
         Some(Effect::Sync(nexus_tui::sync::Command::PatchConfig { revision, path, value }))
-            if revision == "cfg-1" && path == "browser.always_allow_chrome" && value == &serde_json::json!(true)
+            if revision == "cfg-1" && path == "browser.always_allow_user" && value == &serde_json::json!(true)
     ));
     a.effects.clear();
     press(&mut a, &["enter"]);
     assert!(matches!(
         a.effects.last(),
         Some(Effect::Sync(nexus_tui::sync::Command::PatchConfig { path, value, .. }))
-            if path == "browser.always_allow_chrome" && value == &serde_json::json!(true)
+            if path == "browser.always_allow_user" && value == &serde_json::json!(true)
     ));
 }
 
@@ -4433,7 +4433,7 @@ fn browser_settings_show_chromium_state_ask_before_download_and_confirm_clear() 
     let frame = draw(&mut a, 120, 70).1.join("\n");
     for label in [
         "Nexus Chromium",
-        "Always allow your Chrome",
+        "Always allow your browser",
         "Show browser window",
         "Clear browser data",
     ] {
@@ -4542,7 +4542,10 @@ fn browser_show_window_setting_is_off_by_default_and_patches_core() {
             "browser.chromium",
             "browser.download",
             "browser.status",
-            "browser.always_allow_chrome",
+            "browser.always_allow_user",
+            "browser.user_browser",
+            "browser.user_browser_path",
+            "browser.user_browser_profile",
             "browser.show_window",
             "browser.clear"
         ]
@@ -4600,7 +4603,7 @@ fn browser_status_row_says_what_is_missing_and_asks_again_when_the_mode_changes(
     );
     a.effects.clear();
     a.apply_sync(SyncMsg::Config(Ok(serde_json::json!({
-        "revision": "cfg-2", "values": {"browser": {"always_allow_chrome": true}}
+        "revision": "cfg-2", "values": {"browser": {"always_allow_user": true}}
     }))));
     assert!(a
         .effects
@@ -4613,7 +4616,7 @@ fn settings_row_app(section: &str, id: &str) -> nexus_tui::app::App {
     let mut a = app();
     a.state.config = Some(serde_json::json!({
         "revision": "cfg-1",
-        "values": {"browser": {"always_allow_chrome": false}, "defaults": {"permission": "allow"}}
+        "values": {"browser": {"always_allow_user": false}, "defaults": {"permission": "allow"}}
     }));
     a.execute("app.settings");
     a.ui.settings_section = section.into();
@@ -4665,7 +4668,7 @@ fn arrows_on_a_row_never_change_config() {
 #[test]
 fn enter_and_space_flip_a_switch() {
     for key in ["enter", "space"] {
-        let mut a = settings_row_app("browser", "browser.always_allow_chrome");
+        let mut a = settings_row_app("browser", "browser.always_allow_user");
         press(&mut a, &[key]);
         assert!(
             a.ui.settings_edit.is_none(),
@@ -4674,7 +4677,7 @@ fn enter_and_space_flip_a_switch() {
         assert!(matches!(
             a.effects.last(),
             Some(Effect::Sync(nexus_tui::sync::Command::PatchConfig { path, value, .. }))
-                if path == "browser.always_allow_chrome" && value == &serde_json::json!(true)
+                if path == "browser.always_allow_user" && value == &serde_json::json!(true)
         ));
     }
 }
