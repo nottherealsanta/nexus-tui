@@ -76,6 +76,21 @@ fn age(at: f64, now: f64) -> String {
     }
 }
 
+/// Time to a reset in its largest whole unit: `5d`, `15h`, `40m` or `now`.
+fn duration_largest(at: f64, now: f64) -> String {
+    let secs = (at - now).max(0.0) as u64;
+    let (d, h, m) = (secs / 86_400, secs % 86_400 / 3600, secs % 3600 / 60);
+    if d > 0 {
+        format!("{d}d")
+    } else if h > 0 {
+        format!("{h}h")
+    } else if m > 0 {
+        format!("{m}m")
+    } else {
+        "now".into()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Row {
     Header,
@@ -84,7 +99,7 @@ pub enum Row {
         plan: String,
         url: String,
     },
-    /// `Limit resets  N available · expires 3d 4h`; the link opens the provider's usage page.
+    /// `2 resets · expires in 3d`; the link opens the provider's usage page.
     Resets {
         text: String,
         url: String,
@@ -125,12 +140,9 @@ fn resets_text(p: &Value, now: f64) -> Option<String> {
         .collect();
     at.sort_by(f64::total_cmp);
     at.dedup();
-    let mut text = format!("Limit resets   {available} available");
+    let mut text = format!("{available} reset{}", if available == 1 { "" } else { "s" });
     if let Some(first) = at.first() {
-        text += &format!(" · expires {}", duration(Some(*first), now));
-        if at.len() > 1 {
-            text += &format!(" +{}", at.len() - 1);
-        }
+        text += &format!(" · expires in {}", duration_largest(*first, now));
     }
     Some(text)
 }
@@ -408,6 +420,19 @@ mod tests {
         assert_eq!(duration(Some(59.), 0.), "now");
         assert_eq!(duration(Some(11_400.), 0.), "3h 10m");
         assert_eq!(duration(Some(187_200.), 0.), "2d 4h");
+        assert_eq!(duration_largest(5. * 86_400. + 15. * 3600., 0.), "5d");
+        assert_eq!(duration_largest(15. * 3600., 0.), "15h");
+        assert_eq!(duration_largest(40. * 60., 0.), "40m");
+        assert_eq!(duration_largest(0., 0.), "now");
+    }
+    #[test]
+    fn usage_resets_line_names_the_count_and_soonest_expiry() {
+        let one = serde_json::json!({"reset_credits": {"available": 1, "expires_at": [277_200]}});
+        assert_eq!(resets_text(&one, 1.0).as_deref(), Some("1 reset · expires in 3d"));
+        let many = serde_json::json!({"reset_credits": {"available": 2, "expires_at": [277_200, 364_000]}});
+        assert_eq!(resets_text(&many, 1.0).as_deref(), Some("2 resets · expires in 3d"));
+        let none = serde_json::json!({"reset_credits": {"available": 0, "expires_at": []}});
+        assert_eq!(resets_text(&none, 1.0), None);
     }
     #[test]
     fn usage_cached_notes_and_details_are_hidden() {

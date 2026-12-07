@@ -4799,7 +4799,7 @@ fn usage_hides_codex_notes_and_breakdown_and_links_reset_credits() {
         .any(|r| matches!(r, Row::Provider { url: u, .. } if u == url)));
     assert!(
         all.iter().any(|r| matches!(r, Row::Resets { text, url: u }
-        if u == url && text == "Limit resets   2 available · expires 3d 4h +1")),
+        if u == url && text == "2 resets · expires in 3d")),
         "{text}"
     );
     let none = serde_json::json!({"providers": [{"id": "codex", "label": "C", "windows": [], "reset_credits": {"available": 0, "expires_at": []}}]});
@@ -4852,7 +4852,7 @@ fn usage_modal_links_open_the_dashboard_url() {
     let (_, rows) = draw(&mut app, 120, 40);
     let text = rows.join("\n");
     assert!(
-        text.contains("Limit resets   2 available · expires"),
+        text.contains("2 resets · expires in"),
         "{text}"
     );
     assert!(text.contains("+26%") && text.contains("-25%"), "{text}");
@@ -4926,7 +4926,7 @@ fn rail_usage_preview_failure_after_click_keeps_the_modal_and_the_button() {
     ));
     usage_done(&mut app, ApiCall::Usage);
     let (_, open) = draw(&mut app, 120, 36);
-    assert!(open.join("\n").contains("Limit resets"));
+    assert!(open.join("\n").contains("2 resets"));
     press(&mut app, &["esc"]);
     assert!(app.ui.overlay.is_none());
     let (_, rows) = draw(&mut app, 120, 36);
