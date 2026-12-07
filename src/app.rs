@@ -4129,7 +4129,9 @@ impl App {
             "has_turns" => self.messages().iter().any(|m| m.role == "user"),
             "session.idle" => has_session && !busy,
             "session.busy" => has_session && busy,
-            "dictation.recording" => self.composer_dictation_phase() == crate::dictation::Phase::Recording,
+            "dictation.recording" => {
+                self.composer_dictation_phase() == crate::dictation::Phase::Recording
+            }
             "session.interrupted" => has_session && !busy && self.last_turn_interrupted(),
             "session.archived" => self.viewed().is_some_and(|s| s.archived),
             "session.child" => self.viewed().is_some_and(|s| s.parent_id.is_some()),
@@ -13688,7 +13690,9 @@ impl App {
                 if let EditTarget::BrowserSetting { revision, path } = &target {
                     if self.writable() {
                         self.effects.push(Effect::Sync(SyncCommand::PatchConfig {
-                            revision: revision.clone(), path: path.clone(), value: json!(title),
+                            revision: revision.clone(),
+                            path: path.clone(),
+                            value: json!(title),
                         }));
                     } else {
                         self.toast(Level::Warning, READ_ONLY);
@@ -16709,13 +16713,25 @@ impl App {
             "manager.model" => self.manager_edit_model(),
             "manager.privacy" => {}
             "browser.user_browser" => {
-                let mut options: Vec<String> = self.ui.browser_status.as_ref()
+                let mut options: Vec<String> = self
+                    .ui
+                    .browser_status
+                    .as_ref()
                     .and_then(|v| v["user_browsers"].as_array())
-                    .into_iter().flatten().filter_map(|v| v["name"].as_str().map(str::to_owned)).collect();
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|v| v["name"].as_str().map(str::to_owned))
+                    .collect();
                 options.push("Custom".into());
-                let current = self.state.config.as_ref().and_then(|c| c["values"]["browser"]["user_browser"].as_str()).unwrap_or("");
+                let current = self
+                    .state
+                    .config
+                    .as_ref()
+                    .and_then(|c| c["values"]["browser"]["user_browser"].as_str())
+                    .unwrap_or("");
                 let index = options.iter().position(|v| v == current).unwrap_or(0) as isize;
-                let next = options[(index + step).rem_euclid(options.len() as isize) as usize].clone();
+                let next =
+                    options[(index + step).rem_euclid(options.len() as isize) as usize].clone();
                 self.patch_config_value("browser.user_browser", json!(next));
             }
             "mcp.full_definitions" | "browser.always_allow_user" | "browser.show_window" => {
@@ -16940,7 +16956,12 @@ impl App {
                         let mut buf = Composer::new();
                         buf.set_text(config["values"]["browser"][key].as_str().unwrap_or(""));
                         let restore = self.restore_point();
-                        self.ui.edit = Some(TextEdit { label: row.label.clone(), target: EditTarget::BrowserSetting { revision, path }, buf, restore });
+                        self.ui.edit = Some(TextEdit {
+                            label: row.label.clone(),
+                            target: EditTarget::BrowserSetting { revision, path },
+                            buf,
+                            restore,
+                        });
                     }
                 }
             }
