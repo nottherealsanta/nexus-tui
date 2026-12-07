@@ -7955,16 +7955,14 @@ fn draw_strip(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
             Target::ComposerBrowserTabs,
         ));
     }
-    let children = a.view_children().len();
-    if children > 0 {
+    let children = a.view_children();
+    let active = children.iter().filter(|child| a.is_busy(&child.0)).count();
+    let total = children.len();
+    if total > 0 {
         parts.push((
             format!(
-                "{children} {}",
-                if children == 1 {
-                    "subagent"
-                } else {
-                    "subagents"
-                }
+                "{active}/{total} {}",
+                if total == 1 { "subagent" } else { "subagents" }
             ),
             Target::ComposerSubagents,
         ));
