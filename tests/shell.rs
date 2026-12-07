@@ -7244,30 +7244,18 @@ fn project_rail_counters_have_colors_overflow_and_hover_details() {
     assert!(!screen.contains("means 10"));
     let popup_x = band.right();
     let popup_y = band.y;
-    for (dy, labels) in [
-        (2, ["10 attention", "2 unread"]),
-        (3, ["3 running", "4 idle"]),
-    ] {
-        let line: String = (popup_x..120)
-            .map(|x| buf[(x, popup_y + dy)].symbol())
-            .collect();
-        assert!(
-            line.contains(labels[0]) && line.contains(labels[1]),
-            "{line:?}"
-        );
-        for (label, token) in labels.into_iter().zip(if dy == 2 {
-            ["interactive.multi", "status.info"]
-        } else {
-            ["status.success", "text.primary"]
-        }) {
-            let x = popup_x + col_of(&line, label) as u16;
-            assert_eq!(buf[(x, popup_y + dy)].fg, app.theme.color(token).unwrap());
-        }
+    for (i, (label, token)) in [
+        ("10 attention", "interactive.multi"),
+        ("2 unread", "status.info"),
+        ("3 running", "status.success"),
+        ("4 idle", "text.primary"),
+    ].into_iter().enumerate() {
+        let y = popup_y + 2 + i as u16;
+        let line: String = (popup_x..120).map(|x| buf[(x, y)].symbol()).collect();
+        assert!(line.contains(label), "{line:?}");
+        assert_eq!(buf[(popup_x + 2, y)].fg, app.theme.color(token).unwrap());
     }
-    assert_eq!(
-        buf[(popup_x, popup_y)].symbol(),
-        app.theme.border_set().top_left
-    );
+    assert_eq!(buf[(popup_x, popup_y)].symbol(), " ");
     assert!(buf[(popup_x + 2, popup_y + 1)]
         .modifier
         .contains(ratatui::style::Modifier::BOLD));
