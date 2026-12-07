@@ -57,7 +57,7 @@ pub fn shimmer(
         .collect()
 }
 
-const SOURCE: &str = include_str!("../../interface/theme.toml");
+const SOURCE: &str = nexus_interface::THEME;
 
 pub fn text_selection_opacity() -> f32 {
     static OPACITY: std::sync::OnceLock<f32> = std::sync::OnceLock::new();

@@ -15,7 +15,7 @@ use nexus_tui::theme::{Mode, Tier};
 use nexus_tui::ui::{Focus, OverlayKind, PaletteMode, PendingAction, Target, WorktreeCopy};
 
 const GEN: &str = "log_c915bfc9b6d826c4";
-const SCENARIO: &str = include_str!("../../interface/scenarios/session-controls.json");
+const SCENARIO: &str = include_str!("scenarios/session-controls.json");
 
 fn app() -> App {
     with_turn(opts(Mode::Dark, Tier::TrueColor), (120, 36))
@@ -117,10 +117,8 @@ fn scenario_question() -> serde_json::Value {
 
 #[test]
 fn child_work_keeps_finished_parent_indicators_working() {
-    let scenario: serde_json::Value = serde_json::from_str(include_str!(
-        "../../interface/scenarios/child-working-status.json"
-    ))
-    .unwrap();
+    let scenario: serde_json::Value =
+        serde_json::from_str(include_str!("scenarios/child-working-status.json")).unwrap();
     let child = scenario["child_id"].as_str().unwrap();
     let mut app = app();
     app.theme.opts.reduced_motion = false;

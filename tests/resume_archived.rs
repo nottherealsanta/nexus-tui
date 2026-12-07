@@ -6,10 +6,8 @@ use nexus_tui::theme::{Mode, Tier};
 
 #[test]
 fn archived_send_confirms_and_cancel_keeps_the_draft() {
-    let scenario: serde_json::Value = serde_json::from_str(include_str!(
-        "../../interface/scenarios/resume-archived.json"
-    ))
-    .unwrap();
+    let scenario: serde_json::Value =
+        serde_json::from_str(include_str!("scenarios/resume-archived.json")).unwrap();
     let mut a = empty(opts(Mode::Dark, Tier::TrueColor), (120, 36));
     a.open_session(SESSION);
     a.state.model.sessions.get_mut(SESSION).unwrap().archived = true;

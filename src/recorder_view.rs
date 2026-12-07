@@ -1363,12 +1363,8 @@ mod tests {
     }
 
     fn scenarios() -> Value {
-        let file = std::fs::read_to_string(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../interface/scenarios/recorder-view.json"
-        ))
-        .expect("shared recorder-view scenario");
-        serde_json::from_str(&file).expect("valid scenario JSON")
+        serde_json::from_str(nexus_interface::scenarios::RECORDER_VIEW)
+            .expect("valid scenario JSON")
     }
 
     fn tone_name(tone: Tone) -> &'static str {

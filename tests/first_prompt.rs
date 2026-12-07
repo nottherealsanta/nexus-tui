@@ -8,7 +8,7 @@ use nexus_tui::sync::SyncMsg;
 use nexus_tui::theme::{Mode, Tier};
 
 fn scenario() -> serde_json::Value {
-    serde_json::from_str(include_str!("../../interface/scenarios/first-prompt.json")).unwrap()
+    serde_json::from_str(include_str!("scenarios/first-prompt.json")).unwrap()
 }
 
 fn sending() -> (App, ApiCall) {

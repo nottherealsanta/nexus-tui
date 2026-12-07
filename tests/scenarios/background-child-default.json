@@ -1,0 +1,8 @@
+{
+  "child": {"id":"ses_child", "parent_id":"ses_1", "parent_call_id":"call_1", "agent":"scout", "title":"Research", "model":"scripted/m", "effort":"high", "created":10, "updated":20, "status":"busy"},
+  "messages": [
+    {"id":"u", "seq":1, "created":1, "role":"user", "parts":[{"type":"text", "text":"Delegate"}]},
+    {"id":"a", "seq":2, "created":2, "role":"assistant", "parts":[{"type":"tool_call", "id":"call_1", "name":"session", "arguments":"{\"agent\":\"scout\",\"title\":\"Research\",\"prompt\":\"Research\"}"}]},
+    {"id":"r", "seq":3, "created":3, "role":"tool", "parts":[{"type":"tool_result", "call_id":"call_1", "output":"Started sub agent ses_child (agent scout). Its answer will arrive as a message when it finishes."}]}
+  ]
+}

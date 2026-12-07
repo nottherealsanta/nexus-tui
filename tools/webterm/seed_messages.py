@@ -1,6 +1,6 @@
 """Add a fixed conversation to a session of an isolated Nexus home (no provider
 calls). Run with the daemon stopped:
-  NEXUS10_HOME=... uv run --project ../../../nexus-core python seed_messages.py <session id>
+  NEXUS10_HOME=... uv run --project "${NEXUS_CORE_DIR:-../../../nexus-core}" python seed_messages.py <session id>
 Only used by the visual harness (tools/webterm/seed.sh). The last turn is a
 successful two-file `patch` edit: it gives the shots a split and a unified diff
 (D09), with a CJK comment and a long line that wraps. It ends with an assistant

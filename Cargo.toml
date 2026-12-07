@@ -6,16 +6,18 @@ rust-version = "1.97"
 description = "Nexus 0.10 terminal client (Ratatui). Speaks only the Core HTTP API."
 license = "UNLICENSED"
 publish = false
+repository = "https://github.com/nottherealsanta/nexus-tui"
 
 [[bin]]
 name = "nexus-tui"
 path = "src/main.rs"
 
 [dependencies]
-nexus-annotate = { path = "../nexus-annotate" }
-nexus-mermaid = { path = "../nexus-mermaid", default-features = false, features = ["raster"] }
-nexus-vt = { path = "../nexus-vt" }
-nexus-recorder-spool = { path = "../nexus-recorder-spool" }
+nexus-annotate = { git = "https://github.com/nottherealsanta/nexus-annotate", rev = "3a0d727f50d8a264504dcc72aa597647786297f5" }
+nexus-mermaid = { git = "https://github.com/nottherealsanta/nexus-mermaid", rev = "8ef5d2d975777af3e3001c66cf7a19a2d6f73587", default-features = false, features = ["raster"] }
+nexus-vt = { git = "https://github.com/nottherealsanta/nexus-vt", rev = "86e71f403a0f2433e54d2983e93a847a372eb78a" }
+nexus-interface = { git = "https://github.com/nottherealsanta/nexus-interface", rev = "7facaf99ce0f38f2acb4c849977b6e511a7b2f6a" }
+nexus-recorder-spool = { git = "https://github.com/nottherealsanta/nexus-recorder-spool", rev = "17c5dd6d90dd60fadf310e288049ea895b4172db" }
 ratatui = "=0.29.0"
 crossterm = "=0.28.1"
 tokio = { version = "=1.54.1", features = ["rt-multi-thread", "macros", "time", "sync", "net", "io-util", "process", "signal"] }
