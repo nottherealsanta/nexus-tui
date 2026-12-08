@@ -245,9 +245,12 @@ impl CodeEditor {
             KeyCode::Tab => self.editor.apply(Indent),
             KeyCode::BackTab => self.editor.apply(UnIndent),
             // Alt+key is a shortcut (alt+x closes the tab), not text.
-            KeyCode::Char(c) if !ctrl && !alt => self.editor.apply(InsertText {
-                text: c.to_string(),
-            }),
+            KeyCode::Char(c) if !ctrl && !alt => {
+                let text = crate::keys::shifted(c, shift);
+                self.editor.apply(InsertText {
+                    text: text.to_string(),
+                })
+            }
             _ => return false,
         }
         self.editor.focus(&area);

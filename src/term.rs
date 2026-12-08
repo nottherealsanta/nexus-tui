@@ -51,6 +51,7 @@ fn enhancement_flags(supported: bool) -> KeyboardEnhancementFlags {
     let mut flags = KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES;
     if supported {
         flags |= KeyboardEnhancementFlags::REPORT_EVENT_TYPES;
+        flags |= KeyboardEnhancementFlags::REPORT_ALTERNATE_KEYS;
         flags |= KeyboardEnhancementFlags::REPORT_ALL_KEYS_AS_ESCAPE_CODES;
     }
     flags
@@ -244,6 +245,7 @@ mod tests {
             enhancement_flags(true),
             KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES
                 | KeyboardEnhancementFlags::REPORT_EVENT_TYPES
+                | KeyboardEnhancementFlags::REPORT_ALTERNATE_KEYS
                 | KeyboardEnhancementFlags::REPORT_ALL_KEYS_AS_ESCAPE_CODES
         );
     }

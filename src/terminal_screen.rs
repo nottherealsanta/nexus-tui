@@ -504,7 +504,7 @@ fn key_input(ev: crossterm::event::KeyEvent) -> Option<KeyInput> {
             input.key = key;
             input.unshifted_codepoint = unshifted;
             if !ctrl && !alt {
-                input.text = Some(c.to_string());
+                input.text = Some(crate::keys::shifted(c, shift).to_string());
             } else if alt && !ctrl && !c.is_ascii() {
                 // Option-composed text (for example "å") passes through as text, not Meta+key.
                 input.alt = false;
