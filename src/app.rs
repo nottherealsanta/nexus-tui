@@ -12949,8 +12949,12 @@ impl App {
             let is_ctrl_space = name.as_deref() == Some("ctrl+space") && d.hold.active;
             let sending =
                 name.as_deref() == Some("enter") && d.phase == crate::dictation::Phase::Recording;
-            let stop_on_any =
-                capturing && same_draft && ordinary_composer && !is_ctrl_space && !sending;
+            let stop_on_any = capturing
+                && same_draft
+                && ordinary_composer
+                && name.is_some()
+                && !is_ctrl_space
+                && !sending;
             (d.generation, key, text, stop_on_any)
         });
         self.handle_key_inner(ev);
@@ -13095,6 +13099,10 @@ impl App {
             );
             let busy_tab = name == "tab" && self.viewed_id().is_some_and(|i| self.is_busy(i));
             match name.as_str() {
+                "esc" if composer_owns_key && self.ui.dictation.phase != Phase::Consent => {
+                    self.cancel_dictation();
+                    return;
+                }
                 "enter" if composer_owns_key && self.ui.dictation.phase != Phase::Starting => {
                     self.dictation_enter_guard = Some(name);
                     self.send_dictation();
@@ -13102,16 +13110,16 @@ impl App {
                 }
                 _ if composer_owns_key
                     && self.ui.dictation.keep_final_on_edit
-                    && (enter_variant || name == "esc" || busy_tab) =>
+                    && (enter_variant || busy_tab) =>
                 {
                     if enter_variant {
                         self.dictation_enter_guard = Some(name);
                     }
                     return;
                 }
-                // During active composer capture, modified Enter and Esc only
+                // During active composer capture, modified Enter only
                 // stop-and-keep (no prompt); Tab when busy also must not queue/send.
-                _ if composer_capturing && (enter_variant || name == "esc") => {
+                _ if composer_capturing && enter_variant => {
                     if enter_variant {
                         self.dictation_enter_guard = Some(name.clone());
                     }
@@ -13136,11 +13144,15 @@ impl App {
                     self.send_dictation();
                     return;
                 }
-                "esc" if capturing => {
+                "esc" if capturing && self.ui.overlay.is_none() && self.ui.edit.is_none() => {
                     self.stop_dictation();
                     return;
                 }
-                "esc" if self.ui.dictation.phase != Phase::Consent => {
+                "esc"
+                    if self.ui.dictation.phase != Phase::Consent
+                        && self.ui.overlay.is_none()
+                        && self.ui.edit.is_none() =>
+                {
                     self.cancel_dictation();
                     return;
                 }
