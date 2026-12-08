@@ -14011,6 +14011,24 @@ impl App {
                     }
                 }
             }
+            "c" if matches!(
+                self.ui.overlay,
+                Some(Overlay {
+                    kind: OverlayKind::ContextDetail { .. },
+                    ..
+                })
+            ) =>
+            {
+                if let Some(Overlay {
+                    kind: OverlayKind::ContextDetail { text, .. },
+                    ..
+                }) = &self.ui.overlay
+                {
+                    let text = text.clone();
+                    self.effects.push(Effect::Copy(text));
+                    self.toast(Level::Success, "Copied");
+                }
+            }
             "enter"
                 if matches!(
                     self.ui.overlay,
@@ -14695,7 +14713,7 @@ impl App {
                         })
                     })
                 })
-                .unwrap_or_default();
+                .unwrap_or_else(|| "Pasted text".into());
             self.open_overlay(OverlayKind::ContextDetail {
                 title,
                 text: b.target.unwrap_or_default(),
