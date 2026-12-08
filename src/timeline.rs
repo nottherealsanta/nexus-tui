@@ -2751,7 +2751,7 @@ impl Builder<'_> {
         let labelled = message
             .parts
             .iter()
-            .any(|p| p["type"] == "text" && p["collapsed"] == true && p["label"].is_string());
+            .any(|p| p["type"] == "text" && p["collapsed"] == true);
         self.block(key, BlockKind::Turn, Some(n), true, |b| {
             let pad = || TLine {
                 spans: vec![Span::styled(" ", bg)],
@@ -2909,10 +2909,11 @@ impl Builder<'_> {
                         continue;
                     }
                     if part["collapsed"] == true {
-                        let Some(label) = part["label"].as_str() else {
-                            continue;
+                        let label = part["label"].as_str();
+                        let marker = match label {
+                            Some(label) => format!("[{label}]"),
+                            None => paste_marker(part["text"].as_str().unwrap_or_default()),
                         };
-                        let marker = format!("[{label}]");
                         let visible = truncate(&marker, body_width, b.ell());
                         let w = width(&visible);
                         if used > 0 && used + w > body_width {
@@ -2926,7 +2927,7 @@ impl Builder<'_> {
                                 Rc::new(PasteText {
                                     marker,
                                     text: part["text"].as_str().unwrap_or_default().to_owned(),
-                                    label: Some(label.to_owned()),
+                                    label: label.map(str::to_owned),
                                 }),
                             )),
                         ));
@@ -5145,7 +5146,7 @@ pub(crate) fn paste_marker(text: &str) -> String {
 /// A user message's visible text and its collapsed pastes, in part order.
 fn user_text(m: &crate::api::Message) -> (String, Vec<Rc<PasteText>>) {
     let mut text = Vec::new();
-    let mut pastes = Vec::new();
+    let pastes = Vec::new();
     for (i, p) in m.parts.iter().enumerate() {
         if p["type"] != "text" {
             continue;
@@ -5170,11 +5171,7 @@ fn user_text(m: &crate::api::Message) -> (String, Vec<Rc<PasteText>>) {
         if p["collapsed"] == true && p["label"].is_string() {
             text.push(format!("[{}]", p["label"].as_str().unwrap_or("")));
         } else if p["collapsed"] == true {
-            pastes.push(Rc::new(PasteText {
-                marker: paste_marker(part),
-                text: part.to_owned(),
-                label: None,
-            }));
+            text.push(paste_marker(part));
         } else {
             text.push(part.to_owned());
         }

@@ -3277,14 +3277,15 @@ fn a_collapsed_paste_in_a_user_message_opens_in_a_modal() {
             created: 1.0,
             role: "user".into(),
             parts: vec![
-                serde_json::json!({"type": "text", "text": "Summarise this log:", "origin": null, "raw": null}),
+                serde_json::json!({"type": "text", "text": "Summarise this log: ", "origin": null, "raw": null}),
                 serde_json::json!({"type": "text", "text": big.clone(), "origin": null, "raw": null, "collapsed": true}),
+                serde_json::json!({"type": "text", "text": " and list errors", "origin": null, "raw": null}),
             ],
             delivery: None,
             origin: None,
             notices: Vec::new(),
         });
-    let (_, rows) = draw(&mut a, 120, 40);
+    let (_, rows) = draw(&mut a, 180, 40);
     let marker_row = rows
         .iter()
         .position(|row| row.contains(&marker))
@@ -3293,7 +3294,14 @@ fn a_collapsed_paste_in_a_user_message_opens_in_a_modal() {
         !rows.iter().any(|row| row.contains("row 1:")),
         "the pasted text is not shown inline"
     );
-    click(&mut a, 40, marker_row as u16);
+    let line = &rows[marker_row];
+    assert!(
+        line.find("Summarise this log:").unwrap() < line.find(&marker).unwrap()
+            && line.find(&marker).unwrap() < line.find("and list errors").unwrap(),
+        "text, marker and text share one row in order: {line:?}"
+    );
+    let column = line[..line.find(&marker).unwrap()].chars().count() + 3;
+    click(&mut a, column as u16, marker_row as u16);
     assert!(
         matches!(
             a.ui.overlay.as_ref().map(|overlay| &overlay.kind),
