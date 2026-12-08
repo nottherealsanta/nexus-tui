@@ -18969,6 +18969,20 @@ impl App {
                     && self.ui.view == View::Session
                     && !self.ui.file_open
                     && self.ui.diff_open.is_none()
+                    && !self.terminal_live()
+                    && self.session_main_blank(ev.column, ev.row)
+                {
+                    self.ui.focus = Focus::Composer;
+                    return;
+                }
+                if self.ui.overlay.is_none()
+                    && self.ui.dialog.is_none()
+                    && self.ui.edit.is_none()
+                    && self.blocking().is_none()
+                    && self.ui.drawer.is_none()
+                    && self.ui.view == View::Session
+                    && !self.ui.file_open
+                    && self.ui.diff_open.is_none()
                     && contains(self.regions.timeline, ev.column, ev.row)
                     && matches!(
                         self.hits.at(ev.column, ev.row),
@@ -18991,17 +19005,6 @@ impl App {
                         );
                         self.timeline_drag =
                             Some((selection, self.hits.at(ev.column, ev.row).cloned()));
-                        if matches!(
-                            self.ui.focus,
-                            Focus::Timeline
-                                | Focus::Sidebar
-                                | Focus::Rail
-                                | Focus::Right
-                                | Focus::ToggleLeft
-                                | Focus::ToggleRight
-                        ) {
-                            self.ui.focus = Focus::Composer;
-                        }
                         return;
                     }
                 }
@@ -19061,6 +19064,7 @@ impl App {
                     && self.ui.dialog.is_none()
                     && self.blocking().is_none()
                     && self.ui.view == View::Session
+                    && !self.session_main_is_text(ev.column, ev.row)
                     && matches!(
                         self.ui.focus,
                         Focus::Timeline
@@ -19229,6 +19233,7 @@ impl App {
                             && self.ui.dialog.is_none()
                             && self.blocking().is_none()
                             && self.ui.view == View::Session
+                            && !self.session_main_is_text(ev.column, ev.row)
                             && matches!(
                                 self.ui.focus,
                                 Focus::Timeline
@@ -19250,6 +19255,41 @@ impl App {
             MouseEventKind::ScrollDown => self.wheel(ev.column, ev.row, 3),
             _ => {}
         }
+    }
+
+    /// The blank part of the session's main area: the centre column outside the
+    /// composer, question card, heading and banner, with no click target (the
+    /// timeline's own selection surface is not a click action) and no glyph.
+    fn session_main_is_text(&self, x: u16, y: u16) -> bool {
+        if !contains(self.regions.timeline, x, y) {
+            return false;
+        }
+        self.timeline_screen
+            .as_ref()
+            .is_some_and(|screen| contains(screen.area, x, y) && screen[(x, y)].symbol() != " ")
+    }
+
+    fn session_main_blank(&self, x: u16, y: u16) -> bool {
+        if !contains(self.regions.centre, x, y)
+            || contains(self.regions.composer, x, y)
+            || contains(self.regions.waiting, x, y)
+            || contains(self.regions.heading, x, y)
+            || contains(self.regions.banner, x, y)
+        {
+            return false;
+        }
+        if !matches!(
+            self.hits.at(x, y),
+            None | Some(Target::Timeline)
+        ) {
+            return false;
+        }
+        if !contains(self.regions.timeline, x, y) {
+            return true;
+        }
+        self.timeline_screen.as_ref().is_none_or(|screen| {
+            !contains(screen.area, x, y) || screen[(x, y)].symbol() == " "
+        })
     }
 
     /// A click or drag in the read-only source selects file text only. Pressing
