@@ -3285,16 +3285,28 @@ fn a_collapsed_paste_in_a_user_message_opens_in_a_modal() {
             origin: None,
             notices: Vec::new(),
         });
-    let (_, rows) = draw(&mut a, 180, 40);
+    let (buf, rows) = draw(&mut a, 180, 40);
     let marker_row = rows
         .iter()
         .position(|row| row.contains(&marker))
         .expect("the collapsed paste shows its marker");
+    let line = &rows[marker_row];
+    let marker_column = line[..line.find(&marker).unwrap()].chars().count() as u16;
+    assert_eq!(
+        Some(buf[(marker_column, marker_row as u16)].fg),
+        a.theme.fg("interactive.accent").fg,
+        "the marker uses the accent colour"
+    );
+    let text_column = line[..line.find("Summarise").unwrap()].chars().count() as u16;
+    assert_eq!(
+        buf[(marker_column, marker_row as u16)].bg,
+        buf[(text_column, marker_row as u16)].bg,
+        "the marker has no chip background"
+    );
     assert!(
         !rows.iter().any(|row| row.contains("row 1:")),
         "the pasted text is not shown inline"
     );
-    let line = &rows[marker_row];
     assert!(
         line.find("Summarise this log:").unwrap() < line.find(&marker).unwrap()
             && line.find(&marker).unwrap() < line.find("and list errors").unwrap(),
@@ -3308,6 +3320,71 @@ fn a_collapsed_paste_in_a_user_message_opens_in_a_modal() {
             Some(OverlayKind::ContextDetail { title, text, .. }) if title == "Pasted text" && text == &big
         ),
         "clicking the marker opens the full text"
+    );
+}
+
+#[test]
+fn pasted_text_modal_fills_the_frame_and_shows_a_scrollbar() {
+    let big = (0..80)
+        .map(|i| format!("line {i}: {}", "x".repeat(40)))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let marker = format!("[Pasted ~{} tokens]", big.chars().count() / 4);
+    let mut a = app();
+    a.state
+        .model
+        .selected
+        .as_mut()
+        .unwrap()
+        .messages
+        .push(nexus_tui::api::Message {
+            id: "m_paste".into(),
+            session_id: SESSION.into(),
+            seq: 999,
+            created: 1.0,
+            role: "user".into(),
+            parts: vec![
+                serde_json::json!({"type": "text", "text": "Look: ", "origin": null, "raw": null}),
+                serde_json::json!({"type": "text", "text": big.clone(), "origin": null, "raw": null, "collapsed": true}),
+            ],
+            delivery: None,
+            origin: None,
+            notices: Vec::new(),
+        });
+    let (_, rows) = draw(&mut a, 120, 36);
+    let marker_row = rows
+        .iter()
+        .position(|row| row.contains(&marker))
+        .expect("the collapsed paste shows its marker");
+    let column = rows[marker_row][..rows[marker_row].find(&marker).unwrap()]
+        .chars()
+        .count();
+    click(&mut a, (column + 3) as u16, marker_row as u16);
+    let (buf, _) = draw(&mut a, 120, 36);
+    // 120x36: a 108x30 modal at (6, 3), with its body at (8, 6), 104x24.
+    let x = 6u16;
+    let y = 3u16;
+    let body = (8u16, 6u16, 112u16, 24u16);
+    assert_eq!(
+        Some(buf[(body.0, body.1)].fg),
+        a.theme.role_style("user_text").fg,
+        "the body uses the user message text style"
+    );
+    assert_ne!(
+        Some(buf[(body.0, body.1)].fg),
+        a.theme.fg("text.muted").fg,
+        "the body is not dimmed"
+    );
+    let scrollbar = a.theme.fg("interactive.scrollbar").fg;
+    let bar_x = body.2 - 1;
+    let bar_rows = (body.1..body.1 + body.3)
+        .filter(|row| Some(buf[(bar_x, *row)].fg) == scrollbar)
+        .count();
+    assert!(bar_rows > 0, "the overflowing body shows its scroll bar");
+    assert_eq!(
+        Some(buf[(x + 2, y + 1)].fg),
+        a.theme.fg("text.primary").fg,
+        "the title sits inside the modal"
     );
 }
 
