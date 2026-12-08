@@ -3321,6 +3321,22 @@ fn a_collapsed_paste_in_a_user_message_opens_in_a_modal() {
         ),
         "clicking the marker opens the full text"
     );
+    press(&mut a, &["esc"]);
+    let index =
+        a.ui.timeline_blocks
+            .iter()
+            .position(|b| b.key == "chip:m_paste:1")
+            .expect("the paste marker is selectable");
+    a.ui.timeline_sel = Some(index);
+    a.ui.focus = Focus::Timeline;
+    press(&mut a, &["enter"]);
+    assert!(
+        matches!(
+            a.ui.overlay.as_ref().map(|overlay| &overlay.kind),
+            Some(OverlayKind::ContextDetail { title, text, .. }) if title == "Pasted text" && text == &big
+        ),
+        "the keyboard path also titles the pasted text"
+    );
 }
 
 #[test]
@@ -3360,11 +3376,12 @@ fn pasted_text_modal_fills_the_frame_and_shows_a_scrollbar() {
         .chars()
         .count();
     click(&mut a, (column + 3) as u16, marker_row as u16);
-    let (buf, _) = draw(&mut a, 120, 36);
-    // 120x36: a 108x30 modal at (6, 3), with its body at (8, 6), 104x24.
+    let (buf, rows) = draw(&mut a, 120, 36);
+    // 120x36: a 108x30 modal at (6, 3); title on its first row, body at
+    // (8, 4), 104x28, with no blank rows above the text.
     let x = 6u16;
     let y = 3u16;
-    let body = (8u16, 6u16, 112u16, 24u16);
+    let body = (8u16, 4u16, 112u16, 28u16);
     assert_eq!(
         Some(buf[(body.0, body.1)].fg),
         a.theme.role_style("user_text").fg,
@@ -3381,11 +3398,83 @@ fn pasted_text_modal_fills_the_frame_and_shows_a_scrollbar() {
         .filter(|row| Some(buf[(bar_x, *row)].fg) == scrollbar)
         .count();
     assert!(bar_rows > 0, "the overflowing body shows its scroll bar");
-    assert_eq!(
-        Some(buf[(x + 2, y + 1)].fg),
-        a.theme.fg("text.primary").fg,
-        "the title sits inside the modal"
+    assert!(
+        rows.iter().any(|row| row.contains("Pasted text")),
+        "the modal has its title: {}",
+        rows.join("\n")
     );
+    assert!(
+        rows.iter().any(|row| row.contains("c copy")),
+        "the footer offers copy: {}",
+        rows.join("\n")
+    );
+    assert_eq!(
+        Some(buf[(x + 2, y)].fg),
+        a.theme.fg("text.primary").fg,
+        "the title sits on the modal's first row"
+    );
+    press(&mut a, &["c"]);
+    assert!(
+        a.effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::Copy(text) if text == &big)),
+        "c copies the whole pasted text"
+    );
+}
+
+#[test]
+fn a_message_with_a_paste_marker_word_wraps_and_keeps_the_marker_whole() {
+    let big = "x".repeat(4000);
+    let marker = format!("[Pasted ~{} tokens]", big.chars().count() / 4);
+    let words = (0..40)
+        .map(|i| format!("word{i:02}"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let mut a = app();
+    a.ui.right_open = false;
+    a.state
+        .model
+        .selected
+        .as_mut()
+        .unwrap()
+        .messages
+        .push(nexus_tui::api::Message {
+            id: "m_paste_wrap".into(),
+            session_id: SESSION.into(),
+            seq: 999,
+            created: 1.0,
+            role: "user".into(),
+            parts: vec![
+                serde_json::json!({"type": "text", "text": "Please summarise this log: ", "origin": null, "raw": null}),
+                serde_json::json!({"type": "text", "text": big, "origin": null, "raw": null, "collapsed": true}),
+                serde_json::json!({"type": "text", "text": format!(" and list the distinct errors, grouped by worker. {words}"), "origin": null, "raw": null}),
+            ],
+            delivery: None,
+            origin: None,
+            notices: Vec::new(),
+        });
+    let (_, rows) = draw(&mut a, 140, 80);
+    let all = rows.join("\n");
+    assert!(all.contains(&marker), "the marker stays whole: {all}");
+    let grouped = rows
+        .iter()
+        .find(|row| row.contains("grouped"))
+        .expect("the sentence wraps");
+    assert!(
+        grouped.contains("grouped"),
+        "the line keeps the whole word: {grouped:?}"
+    );
+    assert!(
+        rows.iter().any(|row| row.contains("by worker.")),
+        "the line breaks at a word boundary: {all}"
+    );
+    for i in 0..40 {
+        let word = format!("word{i:02}");
+        assert!(
+            all.contains(&word),
+            "the long sentence never splits {word}: {all}"
+        );
+    }
 }
 
 #[test]

@@ -11679,6 +11679,15 @@ fn context_detail_box(area: Rect) -> Rect {
     paint::modal_rect_capped(area, width, height, 85)
 }
 
+/// This modal puts its title on the first row and the text directly beneath it:
+/// no blank rows at the top, and the key hints on the last row.
+fn context_detail_modal_of(rect: Rect) -> Modal {
+    let mut m = Modal::of(rect);
+    m.body = Rect::new(m.x, rect.y + 1, m.w, rect.height.saturating_sub(2));
+    m.hint_y = rect.bottom().saturating_sub(1);
+    m
+}
+
 fn context_detail_rows(text: &str, width: usize) -> Vec<String> {
     text.split('\n')
         .flat_map(|line| {
@@ -11693,7 +11702,7 @@ fn context_detail_rows(text: &str, width: usize) -> Vec<String> {
 
 fn context_detail_layout(area: Rect, text: &str) -> (Rect, Vec<String>) {
     let rect = context_detail_box(area);
-    let body = Modal::of(rect).body;
+    let body = context_detail_modal_of(rect).body;
     let width = body.width as usize;
     let mut rows = context_detail_rows(text, width);
     // A scroll bar needs the last body cell, so rewrap inside it when the
@@ -11915,7 +11924,7 @@ fn draw_annotate_tools(
 pub(crate) fn context_detail_max(area: Rect, text: &str) -> usize {
     let (rect, rows) = context_detail_layout(area, text);
     rows.len()
-        .saturating_sub(Modal::of(rect).body.height as usize)
+        .saturating_sub(context_detail_modal_of(rect).body.height as usize)
 }
 
 fn draw_context_detail(
@@ -11928,7 +11937,18 @@ fn draw_context_detail(
     hits: &mut HitMap,
 ) {
     let (b, rows) = context_detail_layout(area, text);
-    let m = modal(cx, buf, area, b, title, hits);
+    paint::scrim(cx.t, buf, area);
+    clear(buf, b, cx.st(PRIMARY, RAISED));
+    hits.add(b, Target::Swallow);
+    let m = context_detail_modal_of(b);
+    put(
+        buf,
+        m.x,
+        b.y,
+        &truncate(title, m.w as usize, cx.ell()),
+        cx.st(PRIMARY, RAISED).add_modifier(Modifier::BOLD),
+        m.w,
+    );
     let h = m.body.height as usize;
     let top = top.min(rows.len().saturating_sub(h));
     // The same body text as a user's timeline message.
@@ -11937,7 +11957,12 @@ fn draw_context_detail(
         put(buf, m.x, m.body.y + i as u16, row, style, m.w);
     }
     draw_modal_scroll_bar(cx, buf, m.body, top, rows.len());
-    hint_row(cx, buf, &m, &[(updown(cx), "scroll"), ("esc", "close")]);
+    hint_row(
+        cx,
+        buf,
+        &m,
+        &[("c", "copy"), (updown(cx), "scroll"), ("esc", "close")],
+    );
 }
 
 /// A quiet scroll bar in a modal body's last column while the text overflows.

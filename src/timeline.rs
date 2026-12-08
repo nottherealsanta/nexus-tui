@@ -62,6 +62,135 @@ pub struct PasteText {
     pub label: Option<String>,
 }
 
+type PasteRowItem = (String, Option<(usize, Rc<PasteText>)>);
+type PasteRows = Vec<Vec<PasteRowItem>>;
+
+/// Lay out a user message's plain text and inline chips: the text word-wraps
+/// like any other message, while each chip stays whole on one row.
+struct PasteFlow {
+    rows: PasteRows,
+    used: usize,
+    pending: String,
+    width: usize,
+}
+
+impl PasteFlow {
+    fn new(width: usize) -> Self {
+        Self {
+            rows: vec![Vec::new()],
+            used: 0,
+            pending: String::new(),
+            width: width.max(1),
+        }
+    }
+
+    fn append_text(&mut self, text: &str) {
+        let row = self.rows.last_mut().expect("at least one row");
+        if let Some((line, None)) = row.last_mut() {
+            line.push_str(text);
+        } else {
+            row.push((text.to_owned(), None));
+        }
+    }
+
+    fn flush_pending(&mut self) {
+        if self.pending.is_empty() {
+            return;
+        }
+        let pending = std::mem::take(&mut self.pending);
+        self.append_text(&pending);
+        self.used += width(&pending);
+    }
+
+    /// A forced row break. Trailing spaces stay only when they fit.
+    fn newline(&mut self) {
+        if !self.pending.is_empty() {
+            if self.used + width(&self.pending) <= self.width {
+                self.flush_pending();
+            } else {
+                self.pending.clear();
+            }
+        }
+        self.rows.push(Vec::new());
+        self.used = 0;
+    }
+
+    fn word(&mut self, word: &str) {
+        let word_width = width(word);
+        let pending_width = width(&self.pending);
+        if self.used > 0 && self.used + pending_width + word_width > self.width {
+            self.rows.push(Vec::new());
+            self.used = 0;
+            self.pending.clear();
+        }
+        self.flush_pending();
+        if word_width <= self.width {
+            self.append_text(word);
+            self.used += word_width;
+            return;
+        }
+        // A token longer than the row hard-splits, as in `text::wrap`.
+        for (i, part) in text::wrap_line(word, self.width).into_iter().enumerate() {
+            if i > 0 {
+                self.rows.push(Vec::new());
+                self.used = 0;
+            }
+            let part_width = width(&part);
+            self.append_text(&part);
+            self.used += part_width;
+        }
+    }
+
+    fn chip(&mut self, text: String, chip: (usize, Rc<PasteText>)) {
+        let chip_width = width(&text);
+        let pending_width = width(&self.pending);
+        if self.used > 0 && self.used + pending_width + chip_width > self.width {
+            self.rows.push(Vec::new());
+            self.used = 0;
+            self.pending.clear();
+        }
+        self.flush_pending();
+        self.rows
+            .last_mut()
+            .expect("at least one row")
+            .push((text, Some(chip)));
+        self.used += chip_width;
+    }
+
+    fn text(&mut self, text: &str) {
+        let mut word = String::new();
+        for c in text.chars() {
+            match c {
+                '\n' => {
+                    if !word.is_empty() {
+                        self.word(&word);
+                        word.clear();
+                    }
+                    self.newline();
+                }
+                c if c.is_whitespace() => {
+                    if !word.is_empty() {
+                        self.word(&word);
+                        word.clear();
+                    }
+                    self.pending.push(c);
+                }
+                _ => word.push(c),
+            }
+        }
+        if !word.is_empty() {
+            self.word(&word);
+        }
+    }
+
+    fn finish(mut self) -> PasteRows {
+        if !self.pending.is_empty() && self.used + width(&self.pending) <= self.width {
+            self.flush_pending();
+        }
+        self.rows
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BlockKind {
     Context,
@@ -2900,10 +3029,9 @@ impl Builder<'_> {
             }
             let meta_width = width(&metadata);
             let body_width = available.saturating_sub(meta_width + 2).max(1);
-            type PasteRowItem = (String, Option<(usize, Rc<PasteText>)>);
-            let mut rows: Vec<Vec<PasteRowItem>> = vec![Vec::new()];
+            let mut rows: PasteRows = vec![Vec::new()];
             if labelled && !folded {
-                let mut used = 0;
+                let mut flow = PasteFlow::new(body_width);
                 for (index, part) in message.parts.iter().enumerate() {
                     if part["type"] != "text" {
                         continue;
@@ -2915,45 +3043,20 @@ impl Builder<'_> {
                             None => paste_marker(part["text"].as_str().unwrap_or_default()),
                         };
                         let visible = truncate(&marker, body_width, b.ell());
-                        let w = width(&visible);
-                        if used > 0 && used + w > body_width {
-                            rows.push(Vec::new());
-                            used = 0;
-                        }
-                        rows.last_mut().unwrap().push((
-                            visible,
-                            Some((
-                                index,
-                                Rc::new(PasteText {
-                                    marker,
-                                    text: part["text"].as_str().unwrap_or_default().to_owned(),
-                                    label: label.map(str::to_owned),
-                                }),
-                            )),
-                        ));
-                        used += w;
+                        let chip = (
+                            index,
+                            Rc::new(PasteText {
+                                marker,
+                                text: part["text"].as_str().unwrap_or_default().to_owned(),
+                                label: label.map(str::to_owned),
+                            }),
+                        );
+                        flow.chip(visible, chip);
                     } else {
-                        for c in part["text"].as_str().unwrap_or_default().chars() {
-                            if c == '\n' {
-                                rows.push(Vec::new());
-                                used = 0;
-                                continue;
-                            }
-                            let w = crate::text::cw(c);
-                            if used > 0 && used + w > body_width {
-                                rows.push(Vec::new());
-                                used = 0;
-                            }
-                            let row = rows.last_mut().unwrap();
-                            if let Some((text, None)) = row.last_mut() {
-                                text.push(c);
-                            } else {
-                                row.push((c.to_string(), None));
-                            }
-                            used += w;
-                        }
+                        flow.text(part["text"].as_str().unwrap_or_default());
                     }
                 }
+                rows = flow.finish();
             } else {
                 let plain = if folded {
                     vec![truncate(&body, body_width, b.ell())]

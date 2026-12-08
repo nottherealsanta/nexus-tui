@@ -1110,8 +1110,9 @@ TUI can be driven by hand in a browser.
   marker. In the message the marker is plain accent-coloured text inline at its
   position in the text (no chip or padding; it takes the focus treatment when
   selected), with no pasted content shown; clicking it opens the full text in a
-  modal that fills 90% of the frame's width and 85% of its height, in the user
-  message's text style and with a scroll bar when the text overflows. A failed send
+  modal titled `Pasted text` that fills 90% of the frame's width and 85% of its
+  height, in the user message's text style and with a scroll bar when the text
+  overflows; `c` copies the whole text. A failed send
   restores the marker. Smaller pastes stay inline.
 - The top header omits the busy spinner, working label and elapsed time.
 - The inline model list shows favorite stars in a dedicated column to the left of
