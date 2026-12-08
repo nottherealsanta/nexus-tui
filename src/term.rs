@@ -21,6 +21,8 @@ pub type Term = Terminal<CrosstermBackend<Stdout>>;
 
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 static ENHANCED: AtomicBool = AtomicBool::new(false);
+/// The dictation gesture's setting as last applied to the terminal.
+static OPTION_KEY: AtomicBool = AtomicBool::new(true);
 
 fn setup() -> io::Result<()> {
     enable_raw_mode()?;
@@ -34,10 +36,12 @@ fn setup() -> io::Result<()> {
     // Lets shift+enter and ctrl+enter be told apart where the terminal can.
     // The event-type and all-keys flags also report bare Option presses and
     // releases (the dictation gesture), but they change how every key is
-    // reported, so only ask for them where the terminal speaks the protocol.
-    // A terminal without it keeps the disambiguation flags only and reports
-    // keys exactly as before.
-    let flags = enhancement_flags(keyboard_enhancement_supported());
+    // reported, so only ask for them where the terminal speaks the protocol
+    // and the gesture is on. Turning the setting off restores exactly the
+    // old disambiguation-only mode, so Option composition still works.
+    let option_key = OPTION_KEY.load(Ordering::SeqCst);
+    let supported = option_key && keyboard_enhancement_supported();
+    let flags = enhancement_flags(supported, option_key);
     if execute!(out, PushKeyboardEnhancementFlags(flags)).is_ok() {
         ENHANCED.store(true, Ordering::SeqCst);
     }
@@ -46,15 +50,34 @@ fn setup() -> io::Result<()> {
 }
 
 /// The flags pushed to the terminal: disambiguation always, and the report
-/// flags only when the kitty keyboard protocol was detected.
-fn enhancement_flags(supported: bool) -> KeyboardEnhancementFlags {
+/// flags only when the kitty keyboard protocol was detected and the Option
+/// gesture is on.
+fn enhancement_flags(supported: bool, option_key: bool) -> KeyboardEnhancementFlags {
     let mut flags = KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES;
-    if supported {
+    if supported && option_key {
         flags |= KeyboardEnhancementFlags::REPORT_EVENT_TYPES;
         flags |= KeyboardEnhancementFlags::REPORT_ALTERNATE_KEYS;
         flags |= KeyboardEnhancementFlags::REPORT_ALL_KEYS_AS_ESCAPE_CODES;
     }
     flags
+}
+
+/// Change the dictation gesture setting live: pop the current flags and push
+/// the new set on the same terminal-mode stack `leave` pops on exit.
+pub fn set_option_key(option_key: bool) {
+    OPTION_KEY.store(option_key, Ordering::SeqCst);
+    if !ACTIVE.load(Ordering::SeqCst) {
+        return;
+    }
+    let mut out = io::stdout();
+    if ENHANCED.swap(false, Ordering::SeqCst) {
+        let _ = execute!(out, PopKeyboardEnhancementFlags);
+    }
+    let supported = option_key && keyboard_enhancement_supported();
+    let flags = enhancement_flags(supported, option_key);
+    if execute!(out, PushKeyboardEnhancementFlags(flags)).is_ok() {
+        ENHANCED.store(true, Ordering::SeqCst);
+    }
 }
 
 /// Ask the terminal whether it supports progressive keyboard enhancement.
@@ -69,8 +92,10 @@ fn keyboard_enhancement_supported() -> bool {
     crossterm::terminal::supports_keyboard_enhancement().unwrap_or(false)
 }
 
-/// Enter the TUI screen and install the panic hook that undoes it.
-pub fn enter() -> io::Result<Term> {
+/// Enter the TUI screen with the dictation gesture's setting already applied,
+/// and install the panic hook that undoes it.
+pub fn enter(option_key: bool) -> io::Result<Term> {
+    OPTION_KEY.store(option_key, Ordering::SeqCst);
     install_panic_hook();
     setup()?;
     Terminal::new(CrosstermBackend::new(io::stdout()))
@@ -236,13 +261,21 @@ mod tests {
     }
 
     #[test]
-    fn report_flags_are_pushed_only_where_the_protocol_is_supported() {
+    fn report_flags_are_pushed_only_where_the_protocol_is_supported_and_the_gesture_is_on() {
         assert_eq!(
-            enhancement_flags(false),
+            enhancement_flags(false, false),
             KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES
         );
         assert_eq!(
-            enhancement_flags(true),
+            enhancement_flags(true, false),
+            KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES
+        );
+        assert_eq!(
+            enhancement_flags(false, true),
+            KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES
+        );
+        assert_eq!(
+            enhancement_flags(true, true),
             KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES
                 | KeyboardEnhancementFlags::REPORT_EVENT_TYPES
                 | KeyboardEnhancementFlags::REPORT_ALTERNATE_KEYS

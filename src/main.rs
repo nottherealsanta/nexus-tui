@@ -218,6 +218,8 @@ struct Interactive {
     terminal_tx: mpsc::UnboundedSender<nexus_tui::terminal_panel::TerminalEvent>,
     /// One stream task per attached terminal, by generation.
     terminal_tasks: std::collections::HashMap<u64, tokio::task::JoinHandle<()>>,
+    /// The dictation gesture setting last pushed to the terminal.
+    option_key: bool,
 }
 
 /// Draw one frame; shared by the first splash paint and the main loop.
@@ -253,6 +255,10 @@ impl Interactive {
         let mut dirty = false;
         nexus_tui::program_status::emit(self.program_status.reconcile(&self.app.state));
         self.app.persist_prefs();
+        if self.option_key != self.app.ui.option_key {
+            self.option_key = self.app.ui.option_key;
+            term::set_option_key(self.option_key);
+        }
         for effect in std::mem::take(&mut self.app.effects) {
             match effect {
                 Effect::TerminalStop(generation) => {
@@ -597,11 +603,13 @@ async fn run(
     opts: Options,
     over: prefs::Overrides,
 ) -> std::io::Result<()> {
-    let mut terminal = term::enter()?;
+    let prefs = prefs::load(&home);
+    let option_key = prefs.dictation.option_key.unwrap_or(true);
+    let mut terminal = term::enter(option_key)?;
     let _guard = term::Guard;
     let size = terminal.size()?;
     let mut app = App::new(AppState::new(), Theme::new(opts), (size.width, size.height));
-    app.apply_prefs(&home, prefs::load(&home), over);
+    app.apply_prefs(&home, prefs, over);
     // Paint the splash before the terminal capability queries: those wait for
     // an answer, and the launch must not look blank while they do. The query
     // still runs before the input thread starts, so its replies are not eaten.
@@ -672,6 +680,7 @@ async fn run(
     let mut theme_open = true;
     let mut inter = Interactive {
         app,
+        option_key,
         terminal,
         commands: handle.commands.clone(),
         home,
