@@ -2041,9 +2041,11 @@ fn a_user_interruption_is_not_drawn_in_the_error_colour() {
     let y = rows
         .iter()
         .position(|line| line.contains("Interrupted by the user"))
-        .expect("the status strip");
-    let at = rows[y].find("Interrupted by the user").unwrap();
-    let x = rows[y][..at].chars().count();
+        .expect("the timeline row");
+    let x = rows[y]
+        .chars()
+        .position(|c| c == '⚠')
+        .expect("warning glyph");
     assert_eq!(
         Some(buf[(x as u16, y as u16)].fg),
         a.theme.fg("status.warning").fg

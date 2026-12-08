@@ -1041,7 +1041,12 @@ pub(crate) fn is_notice(text: &str) -> bool {
 }
 
 fn is_diagnostic(e: &crate::api::Event) -> bool {
-    is_manager_reply(e)
+    is_manager_reply(e) || is_interrupt(e)
+}
+
+/// The user stopping a turn: a timeline row, not a status-strip outcome.
+fn is_interrupt(e: &crate::api::Event) -> bool {
+    e.kind == "session.error" && e.data["kind"].as_str() == Some("interrupted")
 }
 
 /// An approval or a question the Manager answered on the user's words.
@@ -1468,7 +1473,10 @@ pub fn session_outcome(view: &crate::reduce::SelectedView) -> Option<(String, &'
                 .lines()
                 .next()
                 .unwrap_or("");
-            let text = if message.is_empty() {
+            let text = if kind == "interrupted" {
+                // Said in the timeline; the strip keeps only its actions.
+                String::new()
+            } else if message.is_empty() {
                 kind.into()
             } else if message.to_lowercase().contains(&kind.to_lowercase()) {
                 let mut chars = message.chars();
@@ -1870,6 +1878,38 @@ impl Builder<'_> {
         }
         if let Some(at) = floor_at(view) {
             items.push((key_of(at), 2 * at, 0, Item::Floor));
+        }
+        // Stored turns the user interrupted: a row after the turn's last
+        // message, as the live `session.error` was. The running turn's own
+        // live event stands in for the newest one.
+        let live_interrupt = view.scratch.iter().any(is_interrupt);
+        let stored_interrupts: Vec<(usize, crate::api::Event)> = view
+            .turns
+            .iter()
+            .enumerate()
+            .filter(|(n, t)| {
+                !(live_interrupt && n + 1 == view.turns.len())
+                    && matches!(t.status.as_str(), "failed" | "interrupted")
+                    && t.error
+                        .as_ref()
+                        .is_some_and(|e| e["kind"].as_str() == Some("interrupted"))
+            })
+            .filter_map(|(n, t)| {
+                let last = turn_messages(view, n).end.checked_sub(1)?;
+                let event = crate::api::Event {
+                    id: -1 - n as i64,
+                    cursor: None,
+                    seq: None,
+                    time: 0.0,
+                    kind: "session.error".to_owned(),
+                    session_id: Some(view.session_id.clone()),
+                    data: t.error.clone()?,
+                };
+                Some((last, event))
+            })
+            .collect();
+        for (last, e) in &stored_interrupts {
+            items.push((key_of(*last), 2 * last + 1, 1, Item::Ev(e)));
         }
         let tail = 2 * view.messages.len() + 2;
         for (i, e) in view.scratch.iter().enumerate() {
@@ -4736,9 +4776,9 @@ impl Builder<'_> {
                     // it in the interrupted (warning) colour, not error red.
                     (
                         if message.is_empty() {
-                            "interrupted".to_owned()
+                            "Interrupted".to_owned()
                         } else {
-                            message.to_owned()
+                            crate::text::capitalize(message)
                         },
                         None,
                         "warning",
