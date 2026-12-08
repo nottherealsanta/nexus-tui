@@ -3781,3 +3781,114 @@ fn a_queued_input_from_the_browser_shows_its_origin() {
         "{all}"
     );
 }
+
+const MULTI_PATCH_DIFF: &str = "diff --git a/new.txt b/new.txt\n--- /dev/null\n+++ b/new.txt\n@@ -0,0 +1 @@\n+hello\ndiff --git a/keep.py b/keep.py\n--- a/keep.py\n+++ b/keep.py\n@@ -10,5 +10,5 @@\n line 10\n line 11\n line 12\n-    def deep(self):\n-        return some.long.call(argument_one, argument_two, argument_three)\n+    def deep(self, extra):\n+        return some.other.long.call(argument_one, argument_two, argument_three, argument_seven)\n";
+
+fn multi_patch_app(detail: nexus_tui::ui::Detail, mode: Mode) -> nexus_tui::app::App {
+    let mut a = with_turn(opts(mode, Tier::TrueColor), (120, 36));
+    a.ui.detail = detail;
+    a.state.model.selected.as_mut().unwrap().messages = serde_json::from_value(serde_json::json!([
+        {"id":"u", "session_id":SESSION, "seq":1, "created":1.0, "role":"user", "parts":[{"type":"text","text":"go"}]},
+        {"id":"a", "session_id":SESSION, "seq":2, "created":2.0, "role":"assistant", "parts":[
+            {"type":"tool_call","id":"c1","name":"read","arguments":"{\"path\":\"keep.py\"}"},
+            {"type":"tool_call","id":"c2","name":"patch","arguments":serde_json::json!({"patch": "*** Begin Patch\n*** Add File: new.txt\n+hello\n*** Update File: keep.py\n@@\n-x\n+y\n*** End Patch"}).to_string()}]},
+        {"id":"t", "session_id":SESSION, "seq":3, "created":3.0, "role":"tool", "parts":[
+            {"type":"tool_result","call_id":"c1","output":"one","is_error":false},
+            {"type":"tool_result","call_id":"c2","output":"added new.txt (1 lines)\nupdated keep.py (1 hunks)","is_error":false,"diff":MULTI_PATCH_DIFF}]}
+    ])).unwrap();
+    a.state.model.selected.as_mut().unwrap().scratch.clear();
+    a
+}
+
+#[test]
+fn a_multi_file_patch_folds_to_a_grouped_summary_with_coloured_counts() {
+    let a = multi_patch_app(nexus_tui::ui::Detail::Low, Mode::Dark);
+    let t = nexus_tui::timeline::build(&a, &a.theme, 0, 100);
+    let (line, y) = t
+        .lines
+        .iter()
+        .map(|l| (l, line_text(l)))
+        .find(|(_, s)| s.contains("1 read, 1 edit"))
+        .map(|(l, s)| (l.clone(), s))
+        .expect("grouped summary");
+    assert!(y.contains("+3 \u{2212}2"), "{y}");
+    let fg = |token: &str| a.theme.fg(token).fg;
+    let span = |text: &str| {
+        line.spans
+            .iter()
+            .find(|s| s.content.contains(text))
+            .unwrap()
+    };
+    assert_eq!(span("+3").style.fg, fg("diff.add"));
+    assert_eq!(span("\u{2212}2").style.fg, fg("diff.del"));
+}
+
+#[test]
+fn a_multi_file_patch_opens_as_per_file_sections_without_scaffolding() {
+    use nexus_tui::timeline::{build, BlockKind};
+    let a = multi_patch_app(nexus_tui::ui::Detail::High, Mode::Light);
+    let t = build(&a, &a.theme, 0, 100);
+    let tool = t
+        .blocks
+        .iter()
+        .find(|b| b.kind == BlockKind::Tool && line_text(&t.lines[b.start]).contains("Edit"))
+        .unwrap_or_else(|| {
+            panic!(
+                "{:#?}",
+                t.lines.iter().map(|l| line_text(l)).collect::<Vec<_>>()
+            )
+        });
+    let header = &t.lines[tool.start];
+    let head = line_text(header);
+    assert!(head.contains("new.txt +1 file"), "{head}");
+    let fg = |token: &str| a.theme.fg(token).fg;
+    let span = |text: &str| {
+        header
+            .spans
+            .iter()
+            .find(|s| s.content.contains(text))
+            .unwrap()
+    };
+    assert_eq!(span("+3").style.fg, fg("diff.add"), "{head}");
+    assert_eq!(span("\u{2212}2").style.fg, fg("diff.del"), "{head}");
+    let body: Vec<String> = t.lines.iter().map(|l| line_text(l)).collect();
+    let all = body.join("\n");
+    for scaffolding in [
+        "*** Begin Patch",
+        "*** Update File",
+        "*** Add File",
+        "*** End Patch",
+        "diff --git",
+        "+++ b/",
+        "--- a/",
+    ] {
+        assert!(!all.contains(scaffolding), "{scaffolding}: {all}");
+    }
+    let row = |needle: &str| {
+        body.iter()
+            .find(|r| r.contains(needle))
+            .unwrap_or_else(|| panic!("{needle}: {all}"))
+            .clone()
+    };
+    assert!(row("new.txt  +1 \u{2212}0")
+        .trim_end()
+        .ends_with("\u{2212}0"));
+    assert!(row("keep.py  +2 \u{2212}2")
+        .trim_end()
+        .ends_with("\u{2212}2"));
+    assert!(
+        row("+     def deep(self, extra)").contains("13 +"),
+        "{}",
+        row("def deep(self, extra)")
+    );
+    assert!(row("line 10").contains("10 "));
+    // The long line wraps and hangs under its code (8 spaces of indent), not under the gutter.
+    let at = body.iter().position(|r| r.contains("14 +")).unwrap();
+    let code = |r: &str| {
+        r.split_once("+ ")
+            .map_or(0, |(_, c)| c.len() - c.trim_start().len())
+    };
+    let cont = &body[at + 1];
+    assert_eq!(code(&body[at]), 8, "{}", body[at]);
+    assert!(cont.contains("             argument_seven)"), "{cont}");
+}
