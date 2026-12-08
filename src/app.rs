@@ -2057,31 +2057,36 @@ impl App {
         // Before a session exists the list is Core's own plan for it (`/api/draft/context`),
         // never a client-side guess; until Core answers there is nothing to list.
         let mut tools: Vec<String> = if session.is_some() {
-            self.state
+            let starting = self
+                .state
                 .model
                 .selected
                 .as_ref()
-                .and_then(|view| view.starting.as_ref())
-                .and_then(|starting| starting["tools"].as_array())
-                // The snapshot loads a moment after the first message; until then the plan
-                // Core just answered for the draft is what the session was created from.
-                .or_else(|| match &self.state.draft_context {
-                    Some((_, Ok(plan))) => plan["tools"].as_array(),
-                    _ => None,
-                })
-                .map(|list| {
-                    list.iter()
-                        .filter_map(Value::as_str)
-                        .map(str::to_owned)
-                        .collect()
-                })
-                .unwrap_or_default()
+                .and_then(|view| view.starting.as_ref());
+            // The snapshot loads a moment after the first message; until then the plan
+            // Core just answered for the draft is what the session was created from.
+            let plan = match &self.state.draft_context {
+                Some((_, Ok(plan))) => Some(plan),
+                _ => None,
+            };
+            let source = starting
+                .filter(|starting| starting["tools"].is_array())
+                .or_else(|| plan.filter(|plan| plan["tools"].is_array()));
+            match source {
+                Some(source) => ordered_tools(
+                    source
+                        .get("tool_order")
+                        .or_else(|| source["snapshot"].get("tool_order")),
+                    source["tools"].as_array().map(Vec::as_slice).unwrap_or(&[]),
+                ),
+                None => Vec::new(),
+            }
         } else {
-            self.draft_values("tools")
-                .iter()
-                .filter_map(Value::as_str)
-                .map(str::to_owned)
-                .collect()
+            ordered_tools(
+                self.draft_context()
+                    .and_then(|plan| plan["snapshot"].get("tool_order")),
+                &self.draft_values("tools"),
+            )
         };
         if session.is_none() {
             // A draft plan contains only enabled tools. Keep switches visible while
@@ -2093,11 +2098,12 @@ impl App {
                 previous.as_object_mut().map(|o| o.remove("disabled_tools"));
                 now.as_object_mut().map(|o| o.remove("disabled_tools"));
                 if previous == now {
-                    if let Some(list) = plan["tools"].as_array() {
-                        for name in list.iter().filter_map(Value::as_str) {
-                            if !tools.iter().any(|tool| tool == name) {
-                                tools.push(name.to_owned());
-                            }
+                    for name in ordered_tools(
+                        plan["snapshot"].get("tool_order"),
+                        plan["tools"].as_array().map(Vec::as_slice).unwrap_or(&[]),
+                    ) {
+                        if !tools.iter().any(|tool| tool == &name) {
+                            tools.push(name);
                         }
                     }
                     if let Some(list) = asked["disabled_tools"].as_array() {
@@ -20800,6 +20806,30 @@ pub(crate) fn edit_buffer(buf: &mut Composer, ev: &KeyEvent, name: &str, single_
             }
         }
     }
+}
+
+/// A tool list in Core's definition order (`tool_order`): every tool the
+/// session could have, on or off, keeps its place when one is switched off.
+/// Names not in it (a live list newer than the plan, a disabled draft name)
+/// follow in their own order. Without `tool_order`, the active list is the order.
+fn ordered_tools(order: Option<&Value>, active: &[Value]) -> Vec<String> {
+    let strings = |values: &[Value]| {
+        values
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+    let Some(order) = order.and_then(Value::as_array) else {
+        return strings(active);
+    };
+    let mut tools = strings(order);
+    for name in strings(active) {
+        if !tools.contains(&name) {
+            tools.push(name);
+        }
+    }
+    tools
 }
 
 /// The tool switches that are off for a session (`disabled_tools`; Core may
