@@ -543,6 +543,9 @@ pub enum OverlayKind {
     Help {
         top: usize,
     },
+    ContextMeter {
+        top: usize,
+    },
     ContextDetail {
         title: String,
         text: String,

@@ -10168,6 +10168,21 @@ impl App {
             _ => None,
         };
         let turn_closed = matches!(&msg, SyncMsg::Event(e) if e.kind == "turn.summary");
+        if let SyncMsg::Event(event) = &msg {
+            if turn_closed
+                && event.data["status"].as_str() != Some("running")
+                && event.session_id.as_deref() == self.viewed_id()
+                && matches!(
+                    self.ui.overlay.as_ref().map(|o| &o.kind),
+                    Some(OverlayKind::ContextMeter { .. })
+                )
+            {
+                if let Some(id) = self.viewed_id() {
+                    self.effects
+                        .push(Effect::Sync(SyncCommand::ContextBreakdown(id.to_owned())));
+                }
+            }
+        }
         let file_read = matches!(&msg, SyncMsg::Files { file: true, .. });
         let (finished_root, input_cue) = match &msg {
             SyncMsg::Event(event) if self.ui.sound => {
@@ -14148,6 +14163,9 @@ impl App {
                     as usize;
             }
             Some(OverlayKind::Help { top } | OverlayKind::AlertDetail { top, .. }) => {
+                *top = (*top as isize + delta).max(0) as usize;
+            }
+            Some(OverlayKind::ContextMeter { top }) => {
                 *top = (*top as isize + delta).max(0) as usize;
             }
             Some(OverlayKind::Inspector(i)) => {
@@ -19441,7 +19459,20 @@ impl App {
             Target::ComposerAgent => self.run_command("agent.change"),
             Target::ComposerModel => self.run_command("model.change"),
             Target::ComposerEffort => self.run_command("model.effort"),
-            Target::ComposerContext => self.ui.focus = Focus::Composer,
+            Target::ComposerContext => {
+                if matches!(
+                    self.ui.overlay.as_ref().map(|o| &o.kind),
+                    Some(OverlayKind::ContextMeter { .. })
+                ) {
+                    self.close_overlay();
+                } else {
+                    if let Some(id) = self.viewed_id() {
+                        self.effects
+                            .push(Effect::Sync(SyncCommand::ContextBreakdown(id.to_owned())));
+                    }
+                    self.open_overlay(OverlayKind::ContextMeter { top: 0 });
+                }
+            }
             Target::ComposerDirectory => self.run_command("session.change_directory"),
             Target::ComposerWorktree => self.run_command("session.worktrees"),
             Target::ComposerWorktreeInfo => self.run_command("session.worktree_info"),

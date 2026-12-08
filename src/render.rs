@@ -7586,7 +7586,7 @@ fn draw_composer(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
             cx.st(SECONDARY, PANEL),
             end.saturating_sub(x),
         );
-        if usage.is_some() {
+        if usage.is_some() || a.viewed_id().is_none() {
             let rect = Rect::new(right_x, cy, rw, 1);
             context_rect = Some(rect);
             hits.add(rect, Target::ComposerContext);
@@ -9853,6 +9853,7 @@ fn palette_box(area: Rect) -> Rect {
 // ============================================================================
 
 fn draw_overlay(cx: &Cx, buf: &mut Buffer, area: Rect, o: &Overlay, hits: &mut HitMap) {
+    let context_target = hits.rect_of(&Target::ComposerContext);
     hits.add(area, Target::Scrim);
     match &o.kind {
         OverlayKind::Inspector(i) => draw_inspector(cx, buf, area, i, hits),
@@ -9931,7 +9932,186 @@ fn draw_overlay(cx: &Cx, buf: &mut Buffer, area: Rect, o: &Overlay, hits: &mut H
         } => draw_automations(cx, buf, area, *all, *selected, *open, *top, hits),
         OverlayKind::Projects(o) => draw_projects_overview(cx, buf, area, o, hits),
         OverlayKind::WorktreeInfo(info) => draw_worktree_info(cx, buf, area, info, hits),
+        OverlayKind::ContextMeter { top } => {
+            if let Some(rect) = context_target {
+                hits.add(rect, Target::ComposerContext);
+            }
+            draw_context_meter(cx, buf, area, *top, hits)
+        }
     }
+}
+
+/// The rows of the composer context meter's popover, from the session's
+/// `context?summary=1&breakdown=1` answer: the budget, the estimated parts,
+/// session counts and lifetime usage. `None` while the answer is loading.
+fn context_meter_rows(cx: &Cx) -> Option<Vec<(String, String, bool)>> {
+    let session = cx.app.viewed_id();
+    let v = match session {
+        Some(id) => cx.app.state.context.get(id),
+        None => cx.app.draft_context(),
+    }
+    .filter(|v| v.get("parts").is_some())?;
+    let num = |v: &Value, key: &str| v.get(key).and_then(Value::as_u64).unwrap_or(0);
+    let mut rows = Vec::new();
+    let stats = &v["stats"];
+    let reference = cx.app.effective_model(cx.app.viewed());
+    let model = stats["model"]
+        .as_str()
+        .filter(|m| !m.is_empty())
+        .unwrap_or(&reference);
+    if !model.is_empty() {
+        let (provider, name, _) = model_parts(cx.app, model);
+        let label = if provider.is_empty() {
+            name
+        } else {
+            format!("{name} · {provider}")
+        };
+        rows.push((label, String::new(), false));
+    }
+    let section = |rows: &mut Vec<_>, label: &str| {
+        rows.push((String::new(), String::new(), false));
+        rows.push((label.to_owned(), String::new(), true));
+    };
+    section(&mut rows, "Breakdown");
+    let parts = &v["parts"];
+    for (key, label) in [
+        ("instructions", "System prompt"),
+        ("instruction_file", "AGENTS.md"),
+        ("tools", "Tools"),
+        ("skills", "Skills"),
+        ("mcp", "MCP"),
+        ("messages", "Messages"),
+    ] {
+        if (matches!(key, "skills" | "mcp") || (key == "messages" && session.is_none()))
+            && parts.get(key).is_none()
+        {
+            continue;
+        }
+        rows.push((
+            label.to_owned(),
+            format!("~{}", text::count(num(parts, key))),
+            false,
+        ));
+    }
+    if session.is_some() {
+        section(&mut rows, "Session");
+        if let Some(created) = stats["created"].as_f64() {
+            let age = text::ago(crate::app::now_secs(), created);
+            let clock = crate::timeline::local_clock(created)
+                .map(|v| format!(" · {v}"))
+                .unwrap_or_default();
+            rows.push(("Started".to_owned(), format!("{age}{clock}"), false));
+        }
+        for (key, label) in [
+            ("turns", "Turns"),
+            ("tool_calls", "Tool calls"),
+            ("requests", "Requests"),
+        ] {
+            rows.push((label.to_owned(), num(stats, key).to_string(), false));
+        }
+        section(&mut rows, "Usage");
+        let totals = &v["totals"];
+        for (key, label) in [
+            ("input", "Input"),
+            ("cached", "Cached"),
+            ("output", "Output"),
+            ("reasoning", "Reasoning"),
+        ] {
+            let n = num(totals, key);
+            if key == "reasoning" && n == 0 {
+                continue;
+            }
+            rows.push((label.to_owned(), text::count(n), false));
+        }
+        rows.push((
+            "Cost".to_owned(),
+            totals["cost"]["total"]
+                .as_f64()
+                .map(|v| format!("${v:.2}"))
+                .unwrap_or_else(|| "unknown".into()),
+            false,
+        ));
+        if let (Some(since), Some(created)) =
+            (stats["usage_since"].as_f64(), stats["created"].as_f64())
+        {
+            if since > created + 60.0 {
+                if let Some(date) = crate::timeline::local_date(since) {
+                    rows.push((format!("Usage since {date}"), String::new(), false));
+                }
+            }
+        }
+    }
+    rows.push((String::new(), String::new(), false));
+    rows.push(("Breakdown is estimated".to_owned(), String::new(), false));
+    Some(rows)
+}
+
+/// The composer context meter's popover (Rune's `composer_usage::panel`).
+fn draw_context_meter(cx: &Cx, buf: &mut Buffer, area: Rect, top: usize, hits: &mut HitMap) {
+    let rows = context_meter_rows(cx);
+    let len = rows.as_ref().map_or(1, Vec::len);
+    let b = modal_box(area, MODAL_SMALL, len as u16 + 6);
+    let m = modal(cx, buf, area, b, "Context", hits);
+    if let Some(v) = cx
+        .app
+        .viewed_id()
+        .and_then(|id| cx.app.state.context.get(id))
+    {
+        let used = v["used"].as_u64().unwrap_or(0);
+        let window = v["window"].as_u64().unwrap_or(0);
+        let pct = if window == 0 {
+            0.0
+        } else {
+            100.0 * used as f64 / window as f64
+        };
+        let approx = if v["exact"].as_bool() == Some(true) {
+            ""
+        } else {
+            "~"
+        };
+        let value = format!(
+            "{approx}{} / {} · {pct:.0}%",
+            text::count(used),
+            text::count(window)
+        );
+        let w = (text::width(&value) as u16).min(m.w.saturating_sub(8));
+        put(buf, m.x + m.w - w, b.y + 1, &value, cx.st(MUTED, RAISED), w);
+    }
+    let Some(rows) = rows else {
+        put(buf, m.x, m.body.y, "Loading…", cx.st(MUTED, RAISED), m.w);
+        hint_row(cx, buf, &m, &[("esc", "close")]);
+        return;
+    };
+    let height = m.body.height as usize;
+    let max = rows.len().saturating_sub(height);
+    let top = top.min(max);
+    for (offset, (label, value, heading)) in rows.iter().skip(top).take(height).enumerate() {
+        let y = m.body.y + offset as u16;
+        let style = if *heading {
+            cx.st(PRIMARY, RAISED).add_modifier(Modifier::BOLD)
+        } else if value.is_empty() {
+            cx.st(MUTED, RAISED)
+        } else {
+            cx.st(SECONDARY, RAISED)
+        };
+        put(buf, m.x, y, label, style, m.w);
+        if !value.is_empty() {
+            let w = text::width(value) as u16;
+            let x = m.x + m.w.saturating_sub(w);
+            let style = if *heading {
+                cx.st(MUTED, RAISED)
+            } else {
+                cx.st(PRIMARY, RAISED)
+            };
+            put(buf, x, y, value, style, w);
+        }
+    }
+    let mut hints: Vec<(&str, &str)> = Vec::new();
+    if max > 0 {
+        hints.push((updown(cx), "scroll"));
+    }
+    hints.push(("esc", "close"));
+    hint_row(cx, buf, &m, &hints);
 }
 
 /// One body row of the worktree modal, in scroll order.

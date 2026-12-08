@@ -213,7 +213,18 @@ impl AppState {
                 self.inputs.insert(session, data);
             }
             SyncMsg::DraftContext { request, data } => self.draft_context = Some((request, data)),
-            SyncMsg::Context { session, data } => {
+            SyncMsg::Context { session, mut data } => {
+                if data.get("parts").is_none() {
+                    if let (Some(previous), Some(object)) =
+                        (self.context.get(&session), data.as_object_mut())
+                    {
+                        for key in ["parts", "parts_exact", "stats"] {
+                            if let Some(value) = previous.get(key) {
+                                object.insert(key.to_owned(), value.clone());
+                            }
+                        }
+                    }
+                }
                 self.context.insert(session, data);
             }
             SyncMsg::Config(result) => match result {
