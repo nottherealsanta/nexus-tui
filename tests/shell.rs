@@ -1472,6 +1472,27 @@ fn the_composer_model_control_carries_its_provider_as_one_target() {
 }
 
 #[test]
+fn dictation_does_not_resize_the_composer() {
+    use nexus_tui::dictation::Phase;
+    let mut app = with_turn(opts(Mode::Dark, Tier::TrueColor), (120, 36));
+    let (_, idle_rows) = draw(&mut app, 120, 36);
+    let idle = app.regions.composer;
+    app.ui.dictation.begin(SESSION.into());
+    app.ui.dictation.phase = Phase::Recording;
+    let (_, recording_rows) = draw(&mut app, 120, 36);
+    assert_eq!(app.regions.composer, idle, "the composer moved or resized");
+    assert_eq!(recording_rows.len(), idle_rows.len());
+    assert!(joined(&recording_rows).contains("Listening\u{2026}"));
+    app.ui.dictation.phase = Phase::Idle;
+    let (_, stopped_rows) = draw(&mut app, 120, 36);
+    assert_eq!(
+        app.regions.composer, idle,
+        "stopping dictation moved the composer"
+    );
+    assert_eq!(stopped_rows.len(), idle_rows.len());
+}
+
+#[test]
 fn composer_shows_a_pending_model_and_truncates_in_priority_order() {
     use nexus_tui::api::Event;
     let mut app = with_turn(opts(Mode::Dark, Tier::TrueColor), (120, 36));
