@@ -446,6 +446,7 @@ fn draw_peer_composer(
         panel,
         panel.bottom() - 1,
         cx.t.structure("card_bottom"),
+        false,
     );
     let x = panel.x + 3;
     let w = panel.width.saturating_sub(6);
@@ -459,7 +460,14 @@ fn draw_peer_composer(
                 .take(rows as usize)
                 .enumerate()
             {
-                put(buf, x, panel.y + 1 + i as u16, line, base, w);
+                put(
+                    buf,
+                    x,
+                    panel.y + 1 + i as u16,
+                    line,
+                    cx.st(MUTED, PANEL),
+                    w,
+                );
             }
         }
         None => {

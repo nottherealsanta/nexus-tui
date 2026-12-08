@@ -1647,7 +1647,8 @@ fn files_tree_expands_with_git_marks_and_hides_ignored() {
         "the repository metadata is never a tree row"
     );
     let row = |name: &str| rows.iter().find(|row| row.contains(name)).unwrap();
-    let row = |name: &str| row(name).chars().skip(6).take(28).collect::<String>();
+    // The sidebar's last cell is its focus edge; the file marks end before it.
+    let row = |name: &str| row(name).chars().skip(6).take(26).collect::<String>();
     assert!(row("a.rs").trim_end().ends_with('M'), "{all}");
     assert!(row("new.rs").trim_end().ends_with('?'), "{all}");
     assert!(row("gone.rs").trim_end().ends_with('D'), "{all}");
@@ -5432,6 +5433,106 @@ fn a_focused_session_row_has_no_bar_and_worktree_labels_are_on_rows() {
         !text[title].starts_with('▌') && !text[title + 1].starts_with('▌'),
         "{text:#?}"
     );
+}
+
+#[test]
+fn sidebar_focus_colours_the_divider_and_mutes_the_composer() {
+    use nexus_tui::ui::Focus;
+    let mut app = with_turn(opts(Mode::Dark, Tier::TrueColor), (120, 36));
+    app.composer().set_text("draft text");
+    let focus_edge = app.theme.color("border.focus").unwrap();
+    let primary = app.theme.color("text.primary").unwrap();
+    let muted = app.theme.color("text.muted").unwrap();
+
+    let (buf, rows) = draw(&mut app, 120, 36);
+    let left = app.regions.left.expect("sidebar");
+    let edge_y = left.y + 2;
+    let draft_y = rows
+        .iter()
+        .position(|row| row.contains("draft text"))
+        .expect("draft row");
+    let draft_x = col_of(&rows[draft_y], "draft text") as u16;
+    assert_ne!(buf[(left.right() - 1, edge_y)].fg, focus_edge);
+    assert_eq!(buf[(draft_x, draft_y as u16)].fg, primary);
+    assert_eq!(app.ui.focus, Focus::Composer);
+
+    app.ui.focus = Focus::Sidebar;
+    let (buf, rows) = draw(&mut app, 120, 36);
+    let draft_y = rows
+        .iter()
+        .position(|row| row.contains("draft text"))
+        .expect("draft row");
+    let draft_x = col_of(&rows[draft_y], "draft text") as u16;
+    assert_eq!(
+        buf[(left.right() - 1, edge_y)].fg,
+        focus_edge,
+        "the divider facing the timeline carries the focus ring"
+    );
+    assert_eq!(
+        buf[(draft_x, draft_y as u16)].fg,
+        muted,
+        "the draft is quiet while the sidebar has the keyboard"
+    );
+
+    app.ui.focus = Focus::Composer;
+    let (buf, rows) = draw(&mut app, 120, 36);
+    let draft_y = rows
+        .iter()
+        .position(|row| row.contains("draft text"))
+        .expect("draft row");
+    let draft_x = col_of(&rows[draft_y], "draft text") as u16;
+    assert_ne!(buf[(left.right() - 1, edge_y)].fg, focus_edge);
+    assert_eq!(buf[(draft_x, draft_y as u16)].fg, primary);
+}
+
+#[test]
+fn the_keyboard_row_is_not_the_viewed_session_fill() {
+    use nexus_tui::ui::{Focus, Tab};
+    let mut app = with_turn(opts(Mode::Dark, Tier::TrueColor), (120, 36));
+    let mut cursor_session = app.state.model.sessions[SESSION].clone();
+    cursor_session.id = "cursor-session".into();
+    cursor_session.title = "Cursor session".into();
+    cursor_session.updated += 5.0;
+    app.state.model
+        .sessions
+        .insert(cursor_session.id.clone(), cursor_session);
+    app.state.model.sessions.get_mut(SESSION).unwrap().title = "Viewed session".into();
+    let cursor = app
+        .side_entries()
+        .iter()
+        .position(|e| e.id == "cursor-session")
+        .expect("cursor session entry");
+    app.ui.cursor.insert(Tab::Sessions, cursor);
+    app.ui.focus = Focus::Sidebar;
+
+    let (buf, rows) = draw(&mut app, 120, 36);
+    let focus = app.theme.color("interactive.focus").unwrap();
+    let viewed_fill = app.theme.color("interactive.row_selected").unwrap();
+    let sidebar = app.theme.color("surface.sidebar").unwrap();
+    let left = app.regions.left.expect("sidebar");
+    let side_y = |rows: &[String], needle: &str| {
+        (left.y + 3..left.bottom())
+            .find(|y| rows[*y as usize].contains(needle))
+            .unwrap_or_else(|| panic!("{needle}: {rows:#?}"))
+    };
+    let cy = side_y(&rows, "Cursor session");
+    let cx = col_of(&rows[cy as usize], "Cursor session") as u16;
+    assert_eq!(buf[(cx, cy)].fg, focus, "the keyboard row takes the focus colour");
+    assert_eq!(buf[(cx, cy)].bg, sidebar, "and no selection fill");
+    let vy = side_y(&rows, "Viewed session");
+    let vx = col_of(&rows[vy as usize], "Viewed session") as u16;
+    assert_eq!(buf[(vx, vy)].bg, viewed_fill, "the viewed session keeps its fill");
+    assert_ne!(buf[(vx, vy)].fg, focus);
+
+    // Without sidebar focus the cursor row is not marked and the viewed row keeps its fill.
+    app.ui.focus = Focus::Composer;
+    let (buf, rows) = draw(&mut app, 120, 36);
+    let cy = side_y(&rows, "Cursor session");
+    let cx = col_of(&rows[cy as usize], "Cursor session") as u16;
+    assert_ne!(buf[(cx, cy)].fg, focus);
+    let vy = side_y(&rows, "Viewed session");
+    let vx = col_of(&rows[vy as usize], "Viewed session") as u16;
+    assert_eq!(buf[(vx, vy)].bg, viewed_fill);
 }
 
 #[test]
