@@ -505,6 +505,124 @@ fn tools_header_lists_tools_and_the_draft_modal_switches_each_tool() {
 }
 
 #[test]
+fn draft_tools_keep_definition_order_when_one_is_switched_off() {
+    let mut a = empty(opts(Mode::Dark, Tier::TrueColor), (120, 36));
+    a.ui.draft.disabled_tools.push("bash".into());
+    let request = a.draft_request().unwrap();
+    a.state.apply(SyncMsg::DraftContext {
+        request,
+        data: Ok(serde_json::json!({
+            "tools": ["read", "write"],
+            "snapshot": {"tool_order": ["read", "bash", "write"]},
+            "skills": [
+                {"name": "alpha", "description": "A", "scope": "project", "state": "on", "locked": false},
+                {"name": "beta", "description": "B", "scope": "project", "state": "on", "locked": false}
+            ],
+            "mcp": []
+        })),
+    });
+    let tools: Vec<(String, bool)> = a
+        .context_items_for("Tools")
+        .iter()
+        .map(|item| (item.key.clone(), item.on))
+        .collect();
+    assert_eq!(
+        tools,
+        [
+            ("read".to_owned(), true),
+            ("bash".to_owned(), false),
+            ("write".to_owned(), true)
+        ],
+        "a switched-off tool keeps its definition place"
+    );
+    // Switching it back on replans from the old answer until Core replies, and
+    // the row stays where it was. Tools switch in the Tools modal, not the
+    // draft header itself.
+    a.click(Target::ContextSection("Tools".into()));
+    a.click(Target::ContextToggle(1));
+    assert!(a.ui.draft.disabled_tools.is_empty());
+    press(&mut a, &["esc"]);
+    let items = a.context_items_for("Tools");
+    let keys: Vec<&str> = items.iter().map(|item| item.key.as_str()).collect();
+    assert_eq!(keys, ["read", "bash", "write"]);
+    assert!(items.iter().all(|item| item.on), "bash is back on");
+
+    let skills: Vec<String> = a
+        .context_items_for("Skills")
+        .iter()
+        .map(|item| item.key.clone())
+        .collect();
+    assert_eq!(skills, ["skill:alpha", "skill:beta"]);
+    a.click(Target::ContextToggle(3));
+    let skills: Vec<(String, bool)> = a
+        .context_items_for("Skills")
+        .iter()
+        .map(|item| (item.key.clone(), item.on))
+        .collect();
+    assert_eq!(
+        skills,
+        [
+            ("skill:alpha".to_owned(), false),
+            ("skill:beta".to_owned(), true)
+        ],
+        "skills keep their order when one is switched off"
+    );
+}
+
+#[test]
+fn started_tools_keep_definition_order_when_one_is_switched_off() {
+    let mut a = app();
+    a.state.model.selected.as_mut().unwrap().starting = Some(serde_json::json!({
+        "tool_order": ["read", "bash", "write"],
+        "tools": ["read", "write"],
+        "tool_definitions": {},
+        "instruction_file": {"status": "missing"}
+    }));
+    let session = a.state.model.sessions.get_mut(SESSION).unwrap();
+    session
+        .extra
+        .insert("disabled_tools".into(), serde_json::json!(["bash"]));
+    a.effects.clear();
+    let header: Vec<(String, bool)> = a
+        .context_header_tools()
+        .iter()
+        .map(|item| (item.key.clone(), item.on))
+        .collect();
+    assert_eq!(
+        header,
+        [
+            ("read".to_owned(), true),
+            ("bash".to_owned(), false),
+            ("write".to_owned(), true)
+        ],
+        "the started header keeps a switched-off tool in its definition place"
+    );
+    // `/tools` switches a started session; the middle row is still bash.
+    a.execute("tools.configure");
+    assert!(matches!(
+        a.ui.overlay.as_ref().map(|o| &o.kind),
+        Some(OverlayKind::ContextEntries { title, .. }) if title == "Tools"
+    ));
+    let items = a.context_items_for("Tools");
+    let keys: Vec<&str> = items.iter().map(|item| item.key.as_str()).collect();
+    assert_eq!(keys, ["read", "bash", "write"]);
+    a.click(Target::ContextToggle(1));
+    assert!(
+        matches!(
+            a.effects.last(),
+            Some(Effect::Api(ApiCall::SetDisabledTools {
+                disabled_tools,
+                ..
+            })) if disabled_tools.is_empty()
+        ),
+        "the middle row switches bash, not another tool"
+    );
+    let items = a.context_items_for("Tools");
+    let keys: Vec<&str> = items.iter().map(|item| item.key.as_str()).collect();
+    assert_eq!(keys, ["read", "bash", "write"], "the list does not reorder");
+}
+
+#[test]
 fn draft_context_switches_are_sent_with_new_session_fields() {
     let mut a = nexus_tui::app::App::new(
         nexus_tui::state::AppState::new(),
