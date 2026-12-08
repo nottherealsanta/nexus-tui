@@ -351,6 +351,10 @@ pub struct CtxLayout<'a> {
 
 pub type CtxRow = Vec<(String, CtxRole)>;
 
+/// Inventories up to this many rows show their inline grid; longer ones show
+/// only the section heading and its count, and every row lives in its modal.
+pub const INLINE_GRID_LIMIT: usize = 25;
+
 /// Group digits: `17580` is `17,580`.
 pub fn thousands(n: u64) -> String {
     let digits = n.to_string();
@@ -568,7 +572,10 @@ pub fn context_rows(sections: &[CtxSection], total: u64, layout: &CtxLayout) -> 
         }
         if let CtxBody::Inventory(items) = &section.body {
             if layout.columns {
-                grid_rows(items, layout, 4, &mut rows);
+                // A long inventory stays a heading with its count; the modal has every row.
+                if items.len() <= INLINE_GRID_LIMIT {
+                    grid_rows(items, layout, 4, &mut rows);
+                }
                 continue;
             }
             for item in items {
@@ -956,6 +963,46 @@ mod ctx_tests {
         assert!(rows[6]
             .iter()
             .any(|(_, role)| *role == CtxRole::ToggleOff(1)));
+    }
+
+    #[test]
+    fn an_inventory_over_the_inline_limit_shows_only_its_heading_and_count() {
+        let items = |n: usize| {
+            (0..n)
+                .map(|index| CtxItem {
+                    index,
+                    key: format!("tool{index}"),
+                    label: format!("tool{index}"),
+                    on: true,
+                    locked: false,
+                })
+                .collect()
+        };
+        let section = |n| CtxSection {
+            title: "Tools".into(),
+            tokens: None,
+            meta: String::new(),
+            body: CtxBody::Inventory(items(n)),
+        };
+        let mut wide = layout(110);
+        wide.columns = true;
+        let at_limit = context_rows(&[section(INLINE_GRID_LIMIT)], 0, &wide);
+        assert!(
+            at_limit
+                .iter()
+                .any(|row| row.iter().any(|(text, _)| text == "tool0")),
+            "the limit still shows its grid"
+        );
+        let over = context_rows(&[section(INLINE_GRID_LIMIT + 1)], 0, &wide);
+        let t = text(&over);
+        assert_eq!(t[0], format!("Tools [{}]", INLINE_GRID_LIMIT + 1));
+        assert!(
+            !over.iter().any(|row| row.iter().any(|(_, role)| matches!(
+                role,
+                CtxRole::ToggleOn(_) | CtxRole::ToggleOff(_) | CtxRole::ToggleLocked(_)
+            ))),
+            "no inline switches over the limit: {t:?}"
+        );
     }
 
     #[test]

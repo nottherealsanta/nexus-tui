@@ -2447,10 +2447,13 @@ impl App {
     }
 
     fn context_entry(&self, item: &crate::paint::CtxItem) -> crate::ui::ContextEntry {
-        let info = |row: Option<Value>| {
-            row.and_then(|row| row["description"].as_str().map(str::to_owned))
-                .unwrap_or_default()
+        let description_of = |row: &Value| {
+            row["description"]
+                .as_str()
+                .filter(|text| !text.is_empty())
+                .map(str::to_owned)
         };
+        let state = if item.on { "on" } else { "off" }.to_owned();
         let session = self.viewed();
         if let Some(name) = item.key.strip_prefix("skill:") {
             let values = match session {
@@ -2461,9 +2464,22 @@ impl App {
             let row = values
                 .into_iter()
                 .find(|s| s["name"].as_str() == Some(name));
+            let mut meta = Vec::new();
+            if let Some(scope) = row
+                .as_ref()
+                .and_then(|row| row["scope"].as_str())
+                .filter(|scope| !scope.is_empty())
+            {
+                meta.push(scope.to_owned());
+            }
+            meta.push(state);
+            if item.locked {
+                meta.push("locked".to_owned());
+            }
             return crate::ui::ContextEntry {
                 name: name.to_owned(),
-                description: info(row),
+                meta,
+                description: row.as_ref().and_then(description_of).unwrap_or_default(),
                 full: None,
                 markdown: true,
                 fetch: Some("skill"),
@@ -2475,8 +2491,35 @@ impl App {
                 .as_deref()
                 .map(|text| text.lines().next().unwrap_or("").to_owned())
                 .unwrap_or_default();
+            let values = match session {
+                Some(s) => s.extra.get("mcp").and_then(Value::as_array).cloned(),
+                None => Some(self.draft_values("mcp")),
+            }
+            .unwrap_or_default();
+            let row = values
+                .into_iter()
+                .find(|s| s["server"].as_str() == Some(name));
+            let mut meta = Vec::new();
+            if let Some(tools) = row.as_ref().and_then(|row| row["tools"].as_u64()) {
+                meta.push(format!(
+                    "{tools} {}",
+                    if tools == 1 { "tool" } else { "tools" }
+                ));
+            }
+            if let Some(scope) = row
+                .as_ref()
+                .and_then(|row| row["scope"].as_str())
+                .filter(|scope| !scope.is_empty())
+            {
+                meta.push(scope.to_owned());
+            }
+            meta.push(state);
+            if item.locked {
+                meta.push("locked".to_owned());
+            }
             return crate::ui::ContextEntry {
                 name: name.to_owned(),
+                meta,
                 description,
                 full: facts,
                 markdown: false,
@@ -2490,9 +2533,23 @@ impl App {
             .as_ref()
             .and_then(|view| view.starting.as_ref())
             .map(|starting| starting["tool_definitions"][&item.key].clone())
-            .filter(|definition| !definition.is_null());
+            .filter(|definition| !definition.is_null())
+            .or_else(|| {
+                self.draft_context()
+                    .map(|draft| draft["tool_info"][&item.key].clone())
+                    .filter(|definition| !definition.is_null())
+            });
+        let tokens = definition
+            .as_ref()
+            .map(|definition| (definition.to_string().chars().count() as u64).div_ceil(4));
+        let mut meta = Vec::new();
+        if let Some(tokens) = tokens {
+            meta.push(format!("~{tokens} tok"));
+        }
+        meta.push(state);
         crate::ui::ContextEntry {
             name: item.key.clone(),
+            meta,
             description: definition
                 .as_ref()
                 .and_then(|d| d["description"].as_str())
@@ -14990,6 +15047,7 @@ impl App {
             return;
         };
         if !item.key.contains(':')
+            && self.context_fixed()
             && !matches!(self.ui.overlay.as_ref().map(|o| &o.kind),
             Some(OverlayKind::ContextEntries { title, .. }) if title == "Tools")
         {
@@ -15048,22 +15106,16 @@ impl App {
             // new session can change. Open its facts instead of a dead-end
             // toast, especially in the new-session preview where "start a new
             // session" is already true.
-            let informational = item.key.starts_with("mcp:") || self.viewed_id().is_none();
-            if informational {
-                if let Some((title, text)) = self.context_item_info(index) {
-                    self.open_overlay(OverlayKind::ContextDetail {
-                        title,
-                        text,
-                        top: 0,
-                    });
-                    return;
-                }
+            if self.viewed_id().is_none() || item.key.starts_with("mcp:") {
+                let section = match item.key.split_once(':') {
+                    Some(("skill", _)) => "Skills",
+                    Some(("mcp", _)) => "MCP",
+                    _ => "Tools",
+                };
+                self.open_context_section(section, Some(index), None);
+                return;
             }
-            let message = if self.viewed_id().is_none() {
-                "This entry is not switchable from the preview; open its details to see its configuration and state."
-            } else {
-                "This item is locked for this session; start a new session to use it."
-            };
+            let message = "This item is locked for this session; start a new session to use it.";
             self.toast(Level::Info, message);
             return;
         }

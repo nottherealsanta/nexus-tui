@@ -570,6 +570,97 @@ fn draft_tools_keep_definition_order_when_one_is_switched_off() {
 }
 
 #[test]
+fn draft_header_cells_switch_anywhere_and_headings_hover_and_open_their_list() {
+    let mut a = empty(opts(Mode::Dark, Tier::TrueColor), (120, 36));
+    let request = a.draft_request().unwrap();
+    a.state.apply(SyncMsg::DraftContext {
+        request,
+        data: Ok(serde_json::json!({
+            "tools": ["read", "bash"],
+            "snapshot": {"tool_order": ["read", "bash"]},
+            "skills": [{"name": "alpha", "description": "A", "scope": "project", "state": "on", "locked": false}],
+            "mcp": []
+        })),
+    });
+    let (_, lines) = draw(&mut a, 120, 36);
+    let heading = lines
+        .iter()
+        .position(|line| line.contains("Tools ["))
+        .expect("tools heading");
+    let heading_x =
+        nexus_tui::text::width(&lines[heading][..lines[heading].find("Tools").unwrap()]) as u16;
+    assert!(
+        !lines[heading].contains('\u{203a}'),
+        "the chevron is hover-only: {}",
+        lines[heading]
+    );
+    mouse_to(&mut a, heading_x, heading as u16);
+    let (_, lines) = draw(&mut a, 120, 36);
+    assert!(
+        lines[heading].contains('\u{203a}'),
+        "hover shows the heading chevron: {}",
+        lines[heading]
+    );
+
+    // A click anywhere on a draft cell (its name, not only the marker) switches it.
+    let items = a.context_items_for("Tools");
+    let read = items.iter().find(|item| item.key == "read").unwrap().index;
+    let cell = a
+        .hits
+        .rect_of(&Target::ContextToggle(read))
+        .expect("the whole draft cell is a switch");
+    assert!(
+        a.hits.rect_of(&Target::ContextInfo(read)).is_none(),
+        "the name no longer opens an info modal"
+    );
+    click(&mut a, cell.x + cell.width - 2, cell.y);
+    assert_eq!(a.ui.draft.disabled_tools, ["read"]);
+
+    // The heading opens the Tools list, not a text document.
+    click(&mut a, heading_x, heading as u16);
+    assert!(matches!(
+        a.ui.overlay.as_ref().map(|o| &o.kind),
+        Some(OverlayKind::ContextEntries { title, .. }) if title == "Tools"
+    ));
+    press(&mut a, &["esc"]);
+    assert!(a.ui.overlay.is_none());
+}
+
+#[test]
+fn context_list_rows_show_scope_state_and_tool_counts() {
+    let mut a = empty(opts(Mode::Dark, Tier::TrueColor), (120, 36));
+    let request = a.draft_request().unwrap();
+    a.state.apply(SyncMsg::DraftContext {
+        request,
+        data: Ok(serde_json::json!({
+            "tools": [],
+            "snapshot": {"tool_order": []},
+            "skills": [{"name": "alpha", "description": "A", "scope": "project", "state": "on", "locked": false}],
+            "mcp": [{"server": "docs", "description": "Docs server", "state": "on", "tools": 4, "locked": false, "scope": "global"}]
+        })),
+    });
+    for (heading, needle) in [
+        ("Skills [", "alpha \u{b7} project \u{b7} on"),
+        ("MCP [", "docs \u{b7} 4 tools \u{b7} global \u{b7} on"),
+    ] {
+        let (_, rows) = draw(&mut a, 120, 36);
+        let y = rows
+            .iter()
+            .position(|row| row.contains(heading))
+            .expect(heading);
+        let x = rows[y].find(heading).expect("heading") as u16;
+        click(&mut a, x, y as u16);
+        assert!(matches!(
+            a.ui.overlay.as_ref().map(|o| &o.kind),
+            Some(OverlayKind::ContextEntries { .. })
+        ));
+        let text = draw(&mut a, 120, 36).1.join("\n");
+        assert!(text.contains(needle), "missing {needle:?}:\n{text}");
+        press(&mut a, &["esc"]);
+    }
+}
+
+#[test]
 fn started_tools_keep_definition_order_when_one_is_switched_off() {
     let mut a = app();
     a.state.model.selected.as_mut().unwrap().starting = Some(serde_json::json!({

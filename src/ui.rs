@@ -217,6 +217,8 @@ pub struct Palette {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ContextEntry {
     pub name: String,
+    /// Scope, state, tool count or other short facts shown after the name.
+    pub meta: Vec<String>,
     pub description: String,
     /// What opening it shows; `None` until Core has answered.
     pub full: Option<String>,

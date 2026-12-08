@@ -4583,10 +4583,11 @@ fn draw_new_session_context(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMa
         if let Some((title, _)) = row.iter().find(|(_, role)| *role == paint::CtxRole::Title) {
             let content_width: usize = row.iter().map(|(text, _)| width(text)).sum();
             let start = r.x.saturating_sub(1);
+            // The hover also covers the chevron that appears after the heading.
             let header = Rect::new(
                 start,
                 y,
-                (content_width as u16 + 2).min(end.saturating_sub(start)),
+                (content_width as u16 + 4).min(end.saturating_sub(start)),
                 1,
             );
             hovered_header = cx.hovered(header);
@@ -4614,7 +4615,7 @@ fn draw_new_session_context(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMa
         }
         // Each switch is a cell: its `●` marker and name. Only the hovered or
         // selected cell is lifted, not the row.
-        let mut cells: Vec<(usize, Rect, Rect)> = Vec::new();
+        let mut cells: Vec<(usize, Rect)> = Vec::new();
         let mut cx_x = r.x;
         let mut marker_x = r.x;
         for (text, role) in row {
@@ -4629,8 +4630,6 @@ fn draw_new_session_context(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMa
                         ((cx_x - marker_x) as usize + width(text) + 2) as u16,
                         1,
                     ),
-                    // The name opens its info; the marker before it switches.
-                    Rect::new(cx_x, y, (width(text) + 2) as u16, 1),
                 )),
                 _ => marker_x = cx_x,
             }
@@ -4639,11 +4638,11 @@ fn draw_new_session_context(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMa
         let lifted = |index: usize, rect: Rect| {
             (a.ui.focus == Focus::Timeline && a.ui.context_cursor == index) || cx.hovered(rect)
         };
-        for (_, rect, _) in cells.iter().filter(|(i, rect, _)| lifted(*i, *rect)) {
+        for (_, rect) in cells.iter().filter(|(i, rect)| lifted(*i, *rect)) {
             clear(buf, *rect, cx.st(PRIMARY, RAISED));
         }
         let lifted_index = |index: Option<usize>| {
-            index.is_some_and(|i| cells.iter().any(|(c, rect, _)| *c == i && lifted(i, *rect)))
+            index.is_some_and(|i| cells.iter().any(|(c, rect)| *c == i && lifted(i, *rect)))
         };
         for (text, role) in row {
             let own = match role {
@@ -4658,7 +4657,7 @@ fn draw_new_session_context(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMa
                 // The marker before a switch belongs to its cell.
                 cells
                     .iter()
-                    .any(|(i, rect, _)| x >= rect.x && x < rect.right() && lifted(*i, *rect))
+                    .any(|(i, rect)| x >= rect.x && x < rect.right() && lifted(*i, *rect))
             };
             let bg = if on_cell { RAISED } else { surface };
             let mut style = match role {
@@ -4688,6 +4687,17 @@ fn draw_new_session_context(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMa
             if counts && cx.hovered(Rect::new(start, y, x - start, 1)) {
                 tip = Some((start, y));
             }
+        }
+        if hovered_header {
+            let chevron = if cx.t.opts.ascii { ">" } else { "\u{203a}" };
+            put(
+                buf,
+                x,
+                y,
+                &format!(" {chevron}"),
+                cx.st(PRIMARY, RAISED),
+                end.saturating_sub(x),
+            );
         }
         let mut detail_x = r.x;
         for (text, role) in row {
@@ -4720,11 +4730,10 @@ fn draw_new_session_context(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMa
             }
             detail_x += width(text) as u16;
         }
-        for (index, rect, name) in &cells {
+        for (index, rect) in &cells {
             if !fixed {
                 hits.add(*rect, Target::ContextToggle(*index));
             }
-            hits.add(*name, Target::ContextInfo(*index));
         }
     }
     // Hovering an estimated count says so.
@@ -5024,11 +5033,13 @@ fn draw_timeline(
                 .iter()
                 .any(|b| b.kind == crate::timeline::BlockKind::Context && b.start == top + i);
         let content_width: usize = line.spans.iter().map(|span| width(&span.content)).sum();
+        let chevron = line.context_section.is_some();
         let start = inner.x + 1;
         let header = Rect::new(
             start,
             r.y + i as u16,
-            (content_width.saturating_sub(2) as u16 + 2).min(inner.right().saturating_sub(start)),
+            (content_width.saturating_sub(2) as u16 + 2 + if chevron { 2 } else { 0 })
+                .min(inner.right().saturating_sub(start)),
             1,
         );
         if is_header && cx.hovered(header) {
@@ -5036,6 +5047,19 @@ fn draw_timeline(
                 for x in header.x..header.right() {
                     buf[(x, header.y)].set_bg(bg);
                 }
+            }
+            if chevron {
+                let chevron = if cx.t.opts.ascii { ">" } else { "\u{203a}" };
+                put(
+                    buf,
+                    inner.x.saturating_add(content_width as u16),
+                    r.y + i as u16,
+                    &format!(" {chevron}"),
+                    cx.st(PRIMARY, RAISED),
+                    inner
+                        .right()
+                        .saturating_sub(inner.x.saturating_add(content_width as u16)),
+                );
             }
         }
     }
@@ -5295,18 +5319,6 @@ fn draw_timeline(
                     Target::ContextSection(title.clone()),
                 );
             }
-        }
-    }
-    for (n, line) in lines.iter().enumerate().take(top + h).skip(top) {
-        // The header of a started session is fixed (plan 48): a name opens its details, nothing switches.
-        for &(index, _, name, end) in &line.context_items {
-            let name = inner.x.saturating_add(name as u16).min(inner.right());
-            let end = inner.x.saturating_add((end + 2) as u16).min(inner.right());
-            let y = r.y + (n - top) as u16;
-            hits.add(
-                Rect::new(name, y, end.saturating_sub(name), 1),
-                Target::ContextInfo(index),
-            );
         }
     }
     a.sticky_rows.set(0);
@@ -13058,13 +13070,19 @@ fn draw_context_entries(
                 Some((false, false)) => "\u{25cb} ",
                 _ => "  ",
             };
+            let quiet = cx.st(MUTED, RAISED);
+            let meta = entry
+                .meta
+                .iter()
+                .map(|fact| Span::styled(format!(" \u{b7} {fact}"), quiet))
+                .collect();
             ListBlock::Entry(ListEntry {
                 marker: Some(marker),
                 toggle: item
                     .filter(|item| !item.locked && switchable)
                     .map(|item| Target::ContextToggle(item.index)),
                 name: entry.name.clone(),
-                meta: Vec::new(),
+                meta,
                 description: entry.description.clone(),
                 action: None,
                 action_extra: None,
