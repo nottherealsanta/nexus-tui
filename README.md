@@ -1105,8 +1105,8 @@ TUI can be driven by hand in a browser.
   an edit to the marker restores its backing text. Sending
   sends the marker and the full text separately: Core stores the text as a
   collapsed part, so the model reads it while the user message shows only the
-  marker. In the message the marker is a clickable chip above the text, with no
-  inline content; clicking it opens the full text in a modal. A failed send
+  marker. In the message the marker is a clickable chip inline at its position in the
+  text, with no pasted content shown; clicking it opens the full text in a modal. A failed send
   restores the marker. Smaller pastes stay inline.
 - The top header omits the busy spinner, working label and elapsed time.
 - The inline model list shows favorite stars in a dedicated column to the left of
