@@ -5436,7 +5436,7 @@ fn a_focused_session_row_has_no_bar_and_worktree_labels_are_on_rows() {
 }
 
 #[test]
-fn sidebar_focus_colours_the_divider_and_mutes_the_composer() {
+fn sidebar_focus_colours_the_divider_and_fills_the_composer() {
     use nexus_tui::ui::Focus;
     let mut app = with_turn(opts(Mode::Dark, Tier::TrueColor), (160, 48));
     app.composer().set_text("draft text");
@@ -5455,6 +5455,8 @@ fn sidebar_focus_colours_the_divider_and_mutes_the_composer() {
     let focus_edge = app.theme.color("border.focus").unwrap();
     let primary = app.theme.color("text.primary").unwrap();
     let muted = app.theme.color("text.muted").unwrap();
+    let selected_fill = app.theme.color("interactive.row_selected").unwrap();
+    let panel = app.theme.color("surface.panel").unwrap();
 
     let (buf, rows) = draw(&mut app, 160, 48);
     let left = app.regions.left.expect("sidebar");
@@ -5466,6 +5468,7 @@ fn sidebar_focus_colours_the_divider_and_mutes_the_composer() {
     let draft_x = col_of(&rows[draft_y], "draft text") as u16;
     assert_ne!(buf[(left.right() - 1, edge_y)].fg, focus_edge);
     assert_eq!(buf[(draft_x, draft_y as u16)].fg, primary);
+    assert_eq!(buf[(draft_x, draft_y as u16)].bg, panel);
     assert_eq!(app.ui.focus, Focus::Composer);
     // Every control-row foreground keeps its normal colour while typing.
     let controls = [
@@ -5488,6 +5491,12 @@ fn sidebar_focus_colours_the_divider_and_mutes_the_composer() {
             "{:?} is coloured while the composer is focused",
             controls[i]
         );
+        assert_eq!(
+            buf[(*x, *y)].bg,
+            panel,
+            "{:?} sits on the normal composer surface",
+            controls[i]
+        );
     }
 
     app.ui.focus = Focus::Sidebar;
@@ -5499,7 +5508,7 @@ fn sidebar_focus_colours_the_divider_and_mutes_the_composer() {
     let draft_x = col_of(&rows[draft_y], "draft text") as u16;
     let edge = &buf[(left.right() - 1, edge_y)];
     assert_eq!(edge.fg, focus_edge, "the divider carries the focus ring");
-    assert_eq!(edge.symbol(), app.theme.structure("rail_heavy"));
+    assert_eq!(edge.symbol(), app.theme.structure("rail"));
     let (fr, fg, fb) = match focus_edge {
         Color::Rgb(r, g, b) => (r, g, b),
         other => panic!("truecolor focus colour: {other:?}"),
@@ -5518,8 +5527,13 @@ fn sidebar_focus_colours_the_divider_and_mutes_the_composer() {
     );
     assert_eq!(
         buf[(draft_x, draft_y as u16)].fg,
-        muted,
-        "the draft is quiet while the sidebar has the keyboard"
+        primary,
+        "the draft keeps its normal colour on the gray card"
+    );
+    assert_eq!(
+        buf[(draft_x, draft_y as u16)].bg,
+        selected_fill,
+        "the unfocused composer card is the selected fill"
     );
     let control_cells: Vec<(u16, u16)> = controls
         .iter()
@@ -5529,10 +5543,16 @@ fn sidebar_focus_colours_the_divider_and_mutes_the_composer() {
         })
         .collect();
     for (i, (x, y)) in control_cells.iter().enumerate() {
-        assert_eq!(
+        assert_ne!(
             buf[(*x, *y)].fg,
             muted,
-            "{:?} is quiet while the sidebar has the keyboard",
+            "{:?} keeps its normal colour on the gray card",
+            controls[i]
+        );
+        assert_eq!(
+            buf[(*x, *y)].bg,
+            selected_fill,
+            "{:?} sits on the gray card",
             controls[i]
         );
     }
@@ -5546,6 +5566,7 @@ fn sidebar_focus_colours_the_divider_and_mutes_the_composer() {
     let draft_x = col_of(&rows[draft_y], "draft text") as u16;
     assert_ne!(buf[(left.right() - 1, edge_y)].fg, focus_edge);
     assert_eq!(buf[(draft_x, draft_y as u16)].fg, primary);
+    assert_eq!(buf[(draft_x, draft_y as u16)].bg, panel);
     for (i, target) in controls.iter().enumerate() {
         let r = app.hits.rect_of(target).expect("composer control");
         assert_ne!(
@@ -5598,7 +5619,7 @@ fn the_keyboard_row_is_not_the_viewed_session_fill() {
     // The divider sits on top of the row at the same height.
     let edge = &buf[(left.right() - 1, vy)];
     assert_eq!(edge.fg, focus);
-    assert_eq!(edge.symbol(), app.theme.structure("rail_heavy"));
+    assert_eq!(edge.symbol(), app.theme.structure("rail"));
     assert_ne!(edge.bg, viewed_fill, "the row fill never covers the divider");
 
     // With the cursor on the viewed row it keeps its fill and takes the focus colour.

@@ -1778,8 +1778,8 @@ fn draw_toasts(cx: &Cx, buf: &mut Buffer, g: &Regions, hits: &mut HitMap) {
 
 /// The sidebar's edge column. The surface step is the edge; only where the
 /// surfaces collapse (ANSI-16, monochrome) is a `│` drawn. While the sidebar
-/// (or the project rail feeding it) has keyboard focus, the edge is a heavy
-/// `┃` in `border.focus`, with a faint focus-tinted background in truecolor.
+/// (or the project rail feeding it) has keyboard focus, the edge is a `│` in
+/// `border.focus`, with a faint focus-tinted background in truecolor.
 fn draw_sidebar_edge(cx: &Cx, buf: &mut Buffer, x: u16, r: Rect) {
     if r.width <= crate::layout::RAIL_WIDTH {
         let canvas = cx.st(PRIMARY, CANVAS).bg.unwrap_or(Color::Reset);
@@ -1816,7 +1816,7 @@ fn draw_sidebar_edge(cx: &Cx, buf: &mut Buffer, x: u16, r: Rect) {
             }
         }
         for y in r.y..r.bottom() {
-            put(buf, x, y, cx.t.structure("rail_heavy"), style, 1);
+            put(buf, x, y, cx.t.structure("rail"), style, 1);
         }
         return;
     }
@@ -6866,11 +6866,19 @@ fn composer_usage(cx: &Cx, session: &crate::api::Session) -> Option<ComposerUsag
 
 /// The card's half-row edge (`▄` above, `▀` below, in the panel colour over
 /// the canvas); mono and ASCII draw a `─` rule instead (DESIGN_PLAN.md D11).
-/// Without composer focus the edge is a `text.muted` rule over the canvas.
-fn card_edge(cx: &Cx, buf: &mut Buffer, panel: Rect, y: u16, glyph: &str, focused: bool) {
+/// Without composer focus the edge is a `text.muted` rule over `bg`.
+fn card_edge(
+    cx: &Cx,
+    buf: &mut Buffer,
+    panel: Rect,
+    y: u16,
+    glyph: &str,
+    focused: bool,
+    bg: &str,
+) {
     let plain = cx.t.opts.ascii || !focused || cx.t.mono();
     let style = if !focused {
-        cx.st(MUTED, CANVAS)
+        cx.st(MUTED, bg)
     } else {
         match (cx.t.color(PANEL), cx.t.color(CANVAS)) {
             (Some(fg), Some(bg)) if !plain => Style::default().fg(fg).bg(bg),
@@ -7266,17 +7274,11 @@ fn draw_composer(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
     let full_r = r;
     let r = composer_content(r);
     let a = cx.app;
-    let base = cx.st(PRIMARY, PANEL);
     let ask = a.ask_current().filter(|_| ask_docked(a));
-    // The draft is quiet unless the composer (or a docked question's field) is
-    // where the keyboard is.
     let typing_here = a.ui.focus == Focus::Composer
         || (a.ui.focus == Focus::Waiting && ask.is_some());
-    let draft = if typing_here {
-        base
-    } else {
-        cx.st(MUTED, PANEL)
-    };
+    let card_bg = if typing_here { PANEL } else { SELECTED };
+    let base = cx.st(PRIMARY, card_bg);
     let comp_view = match ask.as_ref().and_then(|c| c.pick()) {
         Some(pick) => std::borrow::Cow::Owned(pick.input.clone()),
         None if ask.is_some() => std::borrow::Cow::Owned(crate::composer::Composer::new()),
@@ -7311,9 +7313,9 @@ fn draw_composer(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
             _ => ACCENT,
         };
         let rail = if a.ui.focus == Focus::Waiting {
-            cx.st(token, PANEL).add_modifier(Modifier::BOLD)
+            cx.st(token, card_bg).add_modifier(Modifier::BOLD)
         } else {
-            cx.st(token, PANEL)
+            cx.st(token, card_bg)
         };
         let top = panel.y.saturating_sub(1);
         clear(buf, Rect::new(panel.x, top, panel.width, 1), base);
@@ -7328,6 +7330,7 @@ fn draw_composer(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
         panel.bottom() - 1,
         cx.t.structure("card_bottom"),
         typing_here,
+        card_bg,
     );
     let inner = composer_inner_with(full_r, comp.images.len());
     let input_height = inner.height as usize;
@@ -7342,9 +7345,9 @@ fn draw_composer(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
         )
     {
         let style = if a.ui.focus == Focus::Composer {
-            cx.st("interactive.focus", PANEL)
+            cx.st("interactive.focus", card_bg)
         } else {
-            cx.st(MUTED, PANEL)
+            cx.st(MUTED, card_bg)
         };
         for y in inner.y..=cy {
             put(
@@ -7373,7 +7376,7 @@ fn draw_composer(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
             inner.x,
             inner.y,
             "Listening…",
-            cx.st(MUTED, PANEL),
+            cx.st(MUTED, card_bg),
             inner.width,
         );
     }
@@ -7410,7 +7413,7 @@ fn draw_composer(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
         } else {
             "Type a message\u{2026}".replace('\u{2026}', cx.ell())
         };
-        put(buf, inner.x, inner.y, &ph, cx.st(MUTED, PANEL), inner.width);
+        put(buf, inner.x, inner.y, &ph, cx.st(MUTED, card_bg), inner.width);
     } else if !comp.is_empty() {
         let (rows, (cr, _)) = comp.display_rows(inner.width as usize);
         let first = a.ui.composer_drag.map_or_else(
@@ -7421,9 +7424,9 @@ fn draw_composer(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
             let mut x = inner.x;
             for (text, selected) in row {
                 let style = if *selected {
-                    draft.add_modifier(Modifier::REVERSED)
+                    base.add_modifier(Modifier::REVERSED)
                 } else {
-                    draft
+                    base
                 };
                 x = put(
                     buf,
@@ -7449,7 +7452,7 @@ fn draw_composer(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
                     x,
                     inner.y + (offset + y) as u16,
                     cx.t.structure("rail"),
-                    cx.st(MUTED, PANEL),
+                    cx.st(MUTED, card_bg),
                     1,
                 );
             }
@@ -7631,7 +7634,7 @@ fn draw_composer(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
                 x,
                 cy,
                 label,
-                cx.st(if enabled { PRIMARY } else { MUTED }, PANEL),
+                cx.st(if enabled { PRIMARY } else { MUTED }, card_bg),
                 w,
             );
             if enabled {
@@ -7639,12 +7642,12 @@ fn draw_composer(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
             }
         }
     } else if let Some((label, target)) = action {
-        put(buf, right_x, cy, label, cx.st(MUTED, PANEL), rw);
+        put(buf, right_x, cy, label, cx.st(MUTED, card_bg), rw);
         hits.add(Rect::new(right_x, cy, rw, 1), target);
     } else {
         let mut x = right_x;
         if let (true, Some(fraction)) = (meter_on, fraction) {
-            let filled = cx.st(PRIMARY, PANEL).patch(cx.t.agent_style(agent_name));
+            let filled = cx.st(PRIMARY, card_bg).patch(cx.t.agent_style(agent_name));
             crate::paint::meter(
                 cx.t,
                 buf,
@@ -7652,7 +7655,7 @@ fn draw_composer(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
                 METER_CELLS,
                 fraction,
                 filled,
-                cx.st("border.default", PANEL),
+                cx.st("border.default", card_bg),
             );
             x += METER_CELLS + 2;
         }
@@ -7661,7 +7664,7 @@ fn draw_composer(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
             x,
             cy,
             &summary,
-            cx.st(SECONDARY, PANEL),
+            cx.st(SECONDARY, card_bg),
             end.saturating_sub(x),
         );
         if usage.is_some() || a.viewed_id().is_none() {
@@ -7677,7 +7680,7 @@ fn draw_composer(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
         crate::dictation::Phase::Recording | crate::dictation::Phase::Stopping
     ) {
         let lit = cx.t.opts.reduced_motion || (a.frame / 4).is_multiple_of(2);
-        let style = cx.st("status.error", PANEL);
+        let style = cx.st("status.error", card_bg);
         let style = if lit {
             style
         } else {
@@ -7711,7 +7714,7 @@ fn draw_composer(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
                 break;
             }
             if !first {
-                x = put(buf, x, cy, &cx.sep(), cx.st(MUTED, PANEL), selector_end - x);
+                x = put(buf, x, cy, &cx.sep(), cx.st(MUTED, card_bg), selector_end - x);
             }
             first = false;
             let start = x;
@@ -7732,26 +7735,23 @@ fn draw_composer(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
                 truncate(&label, room as usize, cx.ell())
             };
             let style = if shell_mode {
-                cx.st("status.warning", PANEL).add_modifier(Modifier::BOLD)
+                cx.st("status.warning", card_bg).add_modifier(Modifier::BOLD)
             } else if target == Target::ComposerAgent {
-                cx.st(token, PANEL).patch(cx.t.agent_style(agent_name))
+                cx.st(token, card_bg).patch(cx.t.agent_style(agent_name))
             } else {
-                cx.st(token, PANEL)
+                cx.st(token, card_bg)
             };
             x = put(buf, x, cy, &label, style, room);
             // The provider is a muted suffix of the same model control: no separate label, and the
             // whole `model · provider` run is one hit target.
             if index == 1 && show_provider && x < selector_end {
-                x = put(buf, x, cy, &cx.sep(), cx.st(MUTED, PANEL), selector_end - x);
-                x = put(buf, x, cy, &provider, cx.st(MUTED, PANEL), selector_end - x);
+                x = put(buf, x, cy, &cx.sep(), cx.st(MUTED, card_bg), selector_end - x);
+                x = put(buf, x, cy, &provider, cx.st(MUTED, card_bg), selector_end - x);
             }
             if x > start {
                 hits.add(Rect::new(start, cy, x - start, 1), target);
             }
         }
-    }
-    if !typing_here {
-        mute_foreground(cx, buf, r);
     }
     draw_strip(cx, buf, r, hits);
     if busy {
@@ -7771,26 +7771,6 @@ fn draw_composer(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
                 Rect::new(r.x, r.y + 1, r.width, r.height - 1),
                 usage,
             );
-        }
-    }
-}
-
-/// One quiet foreground for every glyph in the composer card while the keyboard
-/// is elsewhere. Backgrounds stay; the recording square keeps `status.error`.
-fn mute_foreground(cx: &Cx, buf: &mut Buffer, r: Rect) {
-    let muted = cx.t.fg(MUTED);
-    let error = cx.st("status.error", PANEL).fg.unwrap_or(Color::Reset);
-    let r = r.intersection(buf.area);
-    for y in r.y..r.bottom() {
-        for x in r.x..r.right() {
-            let cell = &mut buf[(x, y)];
-            if cell.fg == error && matches!(cell.symbol(), "■" | "#") {
-                continue;
-            }
-            if let Some(fg) = muted.fg {
-                cell.fg = fg;
-            }
-            cell.modifier.insert(muted.add_modifier);
         }
     }
 }
