@@ -449,7 +449,7 @@ impl Diff {
                     Kind::Del => (look.del_tint, "-", look.text, look.del),
                     Kind::Context => (Style::default(), " ", look.muted, look.muted),
                 };
-                for (i, part) in wrap_line(&row.text.replace('\t', "    "), text_w)
+                for (i, part) in wrap_code(&row.text.replace('\t', "    "), text_w)
                     .into_iter()
                     .enumerate()
                 {
@@ -550,7 +550,7 @@ fn side(
         Kind::Context => (Style::default(), " ", look.muted, look.muted),
     };
     let text_w = side_w.saturating_sub(gutter).max(1);
-    let rows = wrap_line(&row.text.replace('\t', "    "), text_w)
+    let rows = wrap_code(&row.text.replace('\t', "    "), text_w)
         .into_iter()
         .enumerate()
         .map(|(i, part)| {
@@ -603,6 +603,22 @@ fn push_pair(
         spans.extend(fill(&r, k, right_w, r_tint));
         out.push(spans);
     }
+}
+
+/// Wrap one code line at `w` cells; every row, continuation included, keeps the line's own
+/// leading spaces, so a wrapped line hangs under where its code begins. An indent of half the
+/// width or more is not kept (the code would have no room).
+fn wrap_code(line: &str, w: usize) -> Vec<String> {
+    let body = line.trim_start_matches(' ');
+    let indent = line.len() - body.len();
+    if indent == 0 || indent * 2 >= w || width(line) <= w {
+        return wrap_line(line, w);
+    }
+    let pad = " ".repeat(indent);
+    wrap_line(body, w - indent)
+        .into_iter()
+        .map(|part| format!("{pad}{part}"))
+        .collect()
 }
 
 /// Row text without styles, for tests and plain output.
@@ -670,6 +686,82 @@ mod tests {
         assert_eq!(ap.files[0].hunks[0].rows[0].new, None);
         assert_eq!(ap.files[1].path, "n.txt");
         assert_eq!(ap.counts(), (2, 1));
+    }
+
+    const MULTI: &str = "diff --git a/new.txt b/new.txt\n--- /dev/null\n+++ b/new.txt\n@@ -0,0 +1 @@\n+hello\ndiff --git a/keep.py b/keep.py\n--- a/keep.py\n+++ b/keep.py\n@@ -10,5 +10,5 @@\n line 10\n line 11\n line 12\n-    def deep(self):\n-        return some.long.call(argument_one, argument_two, argument_three)\n+    def deep(self, extra):\n+        return some.other.long.call(argument_one, argument_two, argument_three, argument_seven)\ndiff --git a/old.txt b/moved.txt\n--- a/old.txt\n+++ b/moved.txt\n@@ -1,2 +1,2 @@\n a\n-b\n+c\ndiff --git a/gone.txt b/gone.txt\n--- a/gone.txt\n+++ /dev/null\n@@ -1 +0,0 @@\n-x\n";
+
+    #[test]
+    fn multi_file_unified_diff_renders_sections_with_real_line_numbers() {
+        let diff = Diff::from_patch(MULTI);
+        let paths: Vec<&str> = diff.files.iter().map(|f| f.path.as_str()).collect();
+        assert_eq!(paths, ["new.txt", "keep.py", "moved.txt", "gone.txt"]);
+        assert_eq!(diff.counts(), (4, 4));
+        let rows = text(&diff.unified(100, &look()));
+        assert!(!rows
+            .iter()
+            .any(|r| r.contains("***") || r.contains("diff --git")));
+        for header in [
+            "new.txt  +1 −0",
+            "keep.py  +2 −2",
+            "moved.txt  +1 −1",
+            "gone.txt  +0 −1",
+        ] {
+            assert!(
+                rows.iter().any(|r| r.trim_end() == header),
+                "{header}: {rows:?}"
+            );
+        }
+        let at = |needle: &str| {
+            rows.iter()
+                .find(|r| r.contains(needle))
+                .unwrap_or_else(|| panic!("{needle}: {rows:#?}"))
+                .clone()
+        };
+        assert!(at("line 10").starts_with("10 "));
+        assert!(at("hello").starts_with(" 1 + "));
+        assert!(at("def deep(self, extra)").starts_with("13 + "));
+        assert!(at("some.other.long").starts_with("14 + "));
+        assert!(at("def deep(self):").starts_with("   - "));
+        assert!(at("@@ -1 +0,0 @@").starts_with("⋯ "));
+    }
+
+    #[test]
+    fn wrapped_code_lines_hang_under_their_own_indent() {
+        let diff = Diff::from_patch(MULTI);
+        let l = look();
+        let unified = text(&diff.unified(50, &l));
+        let start = unified.iter().position(|r| r.starts_with("14 +")).unwrap();
+        // gutter "13 " + "+ " = 5 cells, then 8 spaces of code indent.
+        let lead = |r: &str| r.chars().skip(5).take_while(|c| *c == ' ').count();
+        assert_eq!(lead(&unified[start]), 8, "{:?}", unified[start]);
+        let rest: Vec<&String> = unified[start + 1..]
+            .iter()
+            .take_while(|r| !r.is_empty())
+            .collect();
+        assert!(rest.len() >= 2, "{unified:?}");
+        for row in rest {
+            assert!(row.starts_with("     "), "{row:?}");
+            assert_eq!(lead(row), 8, "continuation hangs under the code: {row:?}");
+        }
+        let split = text(&diff.split(110, &l));
+        let cells = |r: &str| r.chars().collect::<Vec<char>>();
+        let start = split
+            .iter()
+            .position(|r| r.contains("+         return"))
+            .unwrap();
+        let first = cells(&split[start]);
+        let right = first.iter().position(|c| *c == '│').unwrap();
+        let code = |row: &[char]| {
+            row.iter()
+                .enumerate()
+                .skip(right + 1 + 5)
+                .find(|(_, c)| **c != ' ')
+                .map(|(i, _)| i)
+                .unwrap()
+        };
+        let col = code(&first);
+        let next = cells(&split[start + 1]);
+        assert_eq!(code(&next), col, "{split:?}");
     }
 
     #[test]
