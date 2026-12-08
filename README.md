@@ -205,16 +205,16 @@ activity group), medium (each tool on a collapsed line, the default) and high
 Turn footer token counts use `K` for thousands and `M` for millions.
 The starting context is a list of `◆` sections (DESIGN_PLAN D10, `paint::context_rows`, one
 renderer for the timeline and the new-session view): System prompt, AGENTS.md, Tools, Skills,
-MCP and Child agents or Workspace tools when present. Tools shows only its counts and token estimate.
-Open **Tools** in the draft header or type `/tools` to switch individual tools in the modal
-(↑/↓ to move, Space to switch, Enter for schema details). Skill and MCP rows show their
-on/off state inline. In a draft, click a row or focus the timeline and use ↑/↓ then Enter/Space to switch
+MCP and Child agents or Workspace tools when present. Tools, Skills, MCP and other
+inventories show their names inline in up to four columns (fewer when the width
+does not fit them), each with its on/off marker and its switch. Open **Tools** in the draft header or type `/tools` to switch individual tools in the modal
+(↑/↓ to move, Space to switch, Enter for schema details) and the same applies to
+Skills and MCP. In a draft, click a row or focus the timeline and use ↑/↓ then Enter/Space to switch
 it; the regular-weight `Worktree` row above `total`, aligned with the section headings (Git checkouts only; the switch index after the last inventory row is the last
 cursor stop) asks the agent to start in a new worktree (its `›` opens the notice; when on, the row shows the notice's estimated tokens). From the first send the header is fixed
 (plan 48): no `PANEL` background, no inline switches, and read-only header dialogs.
 Use `/tools`, `/skills` or `/mcp` to switch the started session. Tests: `behaviour.rs` `draft_worktree_*`,
 `the_header_is_fixed_from_the_first_send`, `started_header_is_fixed_and_slash_skills_switches_the_session`.
-Skills stay inline through 12 entries; above 12 only the clickable `Skills [N]` heading remains.
 The heading opens the Skills list at any count. Tools, Skills, MCP and Kernels and shells share one list modal: each entry is a switch (where the list has switches), a fold chevron, its name and facts, and one description line cut off with an ellipsis. ↑/↓ move, Enter or a click opens the entry's details under it (schema, `SKILL.md`, server facts, or a kernel's variables / a shell's full command, session, directory, output and timeout) and closes them again, Space flips the switch, and Esc closes the list. For a skill the details are
 
 The `/resources` command ("Kernels, shells and browser tabs") also lists **Browser tabs** the agent opened in the viewed session tree (`GET /api/browser/tabs`, filtered like kernels and shells; the `browser.tabs` event reloads the list). The location strip shows `N tabs` after the shell count (absent at zero) and a click opens the modal filtered to them. Each entry shows its title and URL; Enter or a click expands the URL, session and browser plus a screenshot preview (`GET /api/browser/tabs/{id}/screenshot`, half-block cells, or the terminal's image protocol), refreshed about every 2 s only while it is expanded and the modal is open. `x` closes the selected tab and `f` brings it to the front; Core refuses the front call while its own browser is hidden and its message ("turn on Show browser window") is shown as is.

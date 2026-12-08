@@ -567,11 +567,8 @@ pub fn context_rows(sections: &[CtxSection], total: u64, layout: &CtxLayout) -> 
             );
         }
         if let CtxBody::Inventory(items) = &section.body {
-            if section.title == "Tools" || (section.title == "Skills" && items.len() > 12) {
-                continue;
-            }
             if layout.columns {
-                grid_rows(items, layout, 2, &mut rows);
+                grid_rows(items, layout, 4, &mut rows);
                 continue;
             }
             for item in items {
@@ -859,7 +856,8 @@ mod ctx_tests {
                 .iter()
                 .filter(|(_, role)| matches!(role, CtxRole::ToggleOn(_) | CtxRole::ToggleOff(_)))
                 .count(),
-            2
+            4,
+            "four short names fit in four columns: {rows:?}"
         );
         assert!(rows
             .iter()
@@ -895,7 +893,69 @@ mod ctx_tests {
         let rows = context_rows(&[s], 100, &layout(60));
         let t = text(&rows);
         assert!(t.iter().any(|l| l.contains("Tools [1] ~100")), "{t:?}");
-        assert!(!t.iter().any(|l| l.contains("read")), "{t:?}");
+        assert!(
+            rows.iter()
+                .flatten()
+                .any(|(label, role)| label == "read" && *role == CtxRole::ToggleOn(0)),
+            "tools list inline: {t:?}"
+        );
+    }
+
+    #[test]
+    fn tools_and_skills_fill_four_columns_at_wide_widths() {
+        let items = |prefix: &str| {
+            (0..8)
+                .map(|index| CtxItem {
+                    index,
+                    key: format!("{prefix}{index}"),
+                    label: format!("{prefix}{index}"),
+                    on: index % 2 == 0,
+                    locked: false,
+                })
+                .collect()
+        };
+        let sections = [
+            CtxSection {
+                title: "Tools".into(),
+                tokens: None,
+                meta: String::new(),
+                body: CtxBody::Inventory(items("tool")),
+            },
+            CtxSection {
+                title: "Skills".into(),
+                tokens: None,
+                meta: String::new(),
+                body: CtxBody::Inventory(items("skill")),
+            },
+        ];
+        let mut wide = layout(110);
+        wide.columns = true;
+        let rows = context_rows(&sections, 0, &wide);
+        let toggle_count = |row: &CtxRow| {
+            row.iter()
+                .filter(|(_, role)| matches!(role, CtxRole::ToggleOn(_) | CtxRole::ToggleOff(_)))
+                .count()
+        };
+        // Each section's heading is followed by two grid rows of four, because
+        // eight items fill four columns column-major (four and four).
+        let headings: Vec<_> = rows
+            .iter()
+            .enumerate()
+            .filter(|(_, row)| row.iter().any(|(_, role)| *role == CtxRole::Title))
+            .map(|(i, _)| i)
+            .collect();
+        assert_eq!(headings, vec![0, 4], "{:?}", text(&rows));
+        assert_eq!(toggle_count(&rows[1]), 4);
+        assert_eq!(toggle_count(&rows[2]), 4);
+        assert_eq!(toggle_count(&rows[5]), 4);
+        assert_eq!(toggle_count(&rows[6]), 4);
+        // The switch index still names its own item in each cell.
+        assert!(rows[2]
+            .iter()
+            .any(|(_, role)| *role == CtxRole::ToggleOff(1)));
+        assert!(rows[6]
+            .iter()
+            .any(|(_, role)| *role == CtxRole::ToggleOff(1)));
     }
 
     #[test]
