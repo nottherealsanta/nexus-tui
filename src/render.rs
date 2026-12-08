@@ -7492,8 +7492,8 @@ fn draw_composer(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
             } else {
                 0
             }
-            + if provider_on && pending.is_none() && !model_id.is_empty() {
-                1 + width(&provider)
+            + if provider_on && pending.is_none() && !model_id.is_empty() && !provider.is_empty() {
+                width(&cx.sep()) + width(&provider)
             } else {
                 0
             };
@@ -7502,7 +7502,7 @@ fn draw_composer(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
         }
         if effort_on {
             effort_on = false;
-        } else if provider_on && pending.is_none() && !model_id.is_empty() {
+        } else if provider_on && pending.is_none() && !model_id.is_empty() && !provider.is_empty() {
             provider_on = false;
         } else if meter_on {
             meter_on = false;
@@ -7610,60 +7610,30 @@ fn draw_composer(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
     }
     let mut x = panel.x + 2;
     {
-        let fields: Vec<(String, Target, Modifier, &str)> = vec![
-            (
-                agent_label,
-                Target::ComposerAgent,
-                Modifier::empty(),
-                PRIMARY,
-            ),
+        let show_provider =
+            provider_on && pending.is_none() && !model_id.is_empty() && !provider.is_empty();
+        let fields: Vec<(String, Target, &str)> = vec![
+            (agent_label, Target::ComposerAgent, PRIMARY),
             (
                 model_label,
                 Target::ComposerModel,
-                Modifier::empty(),
                 if model_id.is_empty() { ACCENT } else { PRIMARY },
             ),
-            (
-                provider.clone(),
-                Target::ComposerModel,
-                Modifier::empty(),
-                MUTED,
-            ),
-            (
-                effort.to_owned(),
-                Target::ComposerEffort,
-                Modifier::empty(),
-                SECONDARY,
-            ),
+            (effort.to_owned(), Target::ComposerEffort, SECONDARY),
         ];
         let mut first = true;
-        for (index, (label, target, modifier, token)) in fields.into_iter().enumerate() {
+        for (index, (label, target, token)) in fields.into_iter().enumerate() {
             if shell_mode && index != 0 {
                 continue;
             }
-            if index == 3 && !effort_on {
-                continue;
-            }
-            if index == 2 && (!provider_on || pending.is_some() || model_id.is_empty()) {
+            if index == 2 && !effort_on {
                 continue;
             }
             if x >= selector_end {
                 break;
             }
             if !first {
-                let separator = if index == 1 || index == 3 {
-                    cx.sep()
-                } else {
-                    " ".to_owned()
-                };
-                x = put(
-                    buf,
-                    x,
-                    cy,
-                    &separator,
-                    cx.st(MUTED, PANEL),
-                    selector_end - x,
-                );
+                x = put(buf, x, cy, &cx.sep(), cx.st(MUTED, PANEL), selector_end - x);
             }
             first = false;
             let start = x;
@@ -7686,13 +7656,17 @@ fn draw_composer(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
             let style = if shell_mode {
                 cx.st("status.warning", PANEL).add_modifier(Modifier::BOLD)
             } else if target == Target::ComposerAgent {
-                cx.st(token, PANEL)
-                    .patch(cx.t.agent_style(agent_name))
-                    .add_modifier(modifier)
+                cx.st(token, PANEL).patch(cx.t.agent_style(agent_name))
             } else {
-                cx.st(token, PANEL).add_modifier(modifier)
+                cx.st(token, PANEL)
             };
             x = put(buf, x, cy, &label, style, room);
+            // The provider is a muted suffix of the same model control: no separate label, and the
+            // whole `model · provider` run is one hit target.
+            if index == 1 && show_provider && x < selector_end {
+                x = put(buf, x, cy, &cx.sep(), cx.st(MUTED, PANEL), selector_end - x);
+                x = put(buf, x, cy, &provider, cx.st(MUTED, PANEL), selector_end - x);
+            }
             if x > start {
                 hits.add(Rect::new(start, cy, x - start, 1), target);
             }

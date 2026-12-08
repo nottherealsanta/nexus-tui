@@ -1378,13 +1378,16 @@ fn composer_uses_latest_usage_and_catalog_window() {
     summarize(&mut app, 100, turn);
     let (_, rows) = draw(&mut app, 160, 48);
     let all = joined(&rows);
-    assert!(all.contains("Example Model codex \u{b7} default"), "{all}");
+    assert!(
+        all.contains("Example Model \u{b7} codex \u{b7} default"),
+        "{all}"
+    );
     assert!(all.contains("10.0K \u{b7} 5.0%"), "{all}");
     app.state.models.clear();
     let (_, rows) = draw(&mut app, 160, 48);
     let all = joined(&rows);
     assert!(
-        all.contains("example codex \u{b7} default") && all.contains("10.0K"),
+        all.contains("example \u{b7} codex \u{b7} default") && all.contains("10.0K"),
         "{all}"
     );
     assert!(!all.contains("5%"), "no window, no share: {all}");
@@ -1411,7 +1414,7 @@ fn composer_capitalises_the_agent_and_shows_price_tier_occupancy() {
     let (_, rows) = draw(&mut app, 160, 48);
     let row = rows
         .iter()
-        .find(|row| row.contains("Example Model codex \u{b7} default"))
+        .find(|row| row.contains("Example Model \u{b7} codex \u{b7} default"))
         .expect("composer control row");
     assert!(row.contains("Orchestrate"), "{row}");
     assert!(!row.contains("orchestrate"), "{row}");
@@ -1439,6 +1442,33 @@ fn composer_capitalises_the_agent_and_shows_price_tier_occupancy() {
 
 fn all_contains(rows: &[String], needle: &str) -> bool {
     rows.iter().any(|row| row.contains(needle))
+}
+
+#[test]
+fn the_composer_model_control_carries_its_provider_as_one_target() {
+    let mut app = with_turn(opts(Mode::Dark, Tier::TrueColor), (120, 36));
+    app.state.model.sessions.get_mut(SESSION).unwrap().model = Some("codex/new".into());
+    app.state.models = vec![serde_json::json!({
+        "ref": "codex/new", "name": "New Model", "context": 200000
+    })];
+    let (_, rows) = draw(&mut app, 120, 36);
+    let all = joined(&rows);
+    assert!(all.contains("New Model \u{b7} codex"), "{all}");
+    let hit = app
+        .hits
+        .rect_of(&Target::ComposerModel)
+        .expect("the model control is a hit target");
+    let row = rows
+        .iter()
+        .position(|row| row.contains("Build") && row.contains("New Model"))
+        .expect("the composer control row");
+    let model_x = col_of(&rows[row], "New Model");
+    let provider_x = col_of(&rows[row], "codex");
+    assert_eq!(hit.y as usize, row);
+    assert!(
+        hit.x <= model_x as u16 && hit.x + hit.width >= (provider_x + "codex".len()) as u16,
+        "one target spans the model and its provider: {hit:?}"
+    );
 }
 
 #[test]
