@@ -4720,11 +4720,12 @@ impl Builder<'_> {
             self.out.pop();
         }
         let key = key.to_owned();
-        let (glyph, _label, token) = match level {
+        let (_glyph, _label, token) = match level {
             "error" => self.t.status("error"),
             "warning" => self.t.status("interrupted"),
             _ => ("i", "info", "status.info"),
         };
+        let glyph = if self.t.opts.ascii { "!" } else { "⚠" };
         // Old Nexus look: one plain line, indented like body text, the glyph
         // in the level's colour; errors read in the error colour, retries stay
         // quiet. The detail follows on the same line.
