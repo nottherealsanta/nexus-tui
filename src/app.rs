@@ -9561,6 +9561,7 @@ impl App {
             self.toast(Level::Info, "Preparing clipboard image…");
             return;
         }
+        self.composer().reconcile_images();
         let text = self.composer_ref().text();
         if text.trim().is_empty() && self.composer_ref().images.is_empty() {
             // With a question waiting, Enter confirms the highlighted option
