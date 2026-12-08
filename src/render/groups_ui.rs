@@ -447,6 +447,7 @@ fn draw_peer_composer(
         panel.bottom() - 1,
         cx.t.structure("card_bottom"),
         false,
+        PANEL,
     );
     let x = panel.x + 3;
     let w = panel.width.saturating_sub(6);
