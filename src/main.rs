@@ -448,7 +448,9 @@ impl Interactive {
             return Ok(Applied::dirty(false));
         }
         match ev {
-            Event::Key(k) if k.kind != KeyEventKind::Release => self.app.handle_key(k),
+            Event::Key(k) if k.kind != KeyEventKind::Release || keys::is_option_modifier(&k) => {
+                self.app.handle_key(k)
+            }
             Event::Mouse(m) => self.app.handle_mouse(m),
             Event::Paste(s) => self.app.handle_paste(&s),
             Event::Resize(w, h) => self.app.set_size(w, h),

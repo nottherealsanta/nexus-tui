@@ -121,62 +121,115 @@ impl PreviewPacer {
     }
 }
 
-/// Holding Ctrl+Space dictates until it is let go. Terminals
-/// report no key release, so a hold is the auto-repeat: the first repeat comes
-/// after the keyboard's delay, the rest in quick succession, and silence ends it.
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
-pub struct SpaceHold {
-    count: u8,
-    last: Option<Instant>,
-    pub active: bool,
+/// Either Option key is the dictation gesture: held it is push-to-talk, and
+/// two quick taps toggle. The terminal reports bare modifier presses and
+/// releases under the kitty keyboard protocol; the timing lives here so it can
+/// be tested without a terminal.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct OptionGesture {
+    press: Option<Instant>,
+    /// This press follows a completed tap, so completing it toggles.
+    double: bool,
+    /// The last completed tap's release, until the double-tap window closes.
+    last_tap: Option<Instant>,
+    /// This press started a hold; its release stops dictation.
+    hold: bool,
 }
 
-pub const HOLD_FIRST_REPEAT: Duration = Duration::from_millis(1200);
-pub const HOLD_REPEAT: Duration = Duration::from_millis(250);
-pub const HOLD_RELEASE: Duration = Duration::from_millis(400);
+/// How long Option must stay down, with no other key, before it dictates.
+pub const OPTION_HOLD_DELAY: Duration = Duration::from_millis(300);
+/// A press released within this long, with no other key, is a tap.
+pub const OPTION_TAP_MAX: Duration = Duration::from_millis(300);
+/// A second press within this long of the first tap's release makes it a double-tap.
+pub const OPTION_DOUBLE_TAP_GAP: Duration = Duration::from_millis(400);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum HoldStep {
-    /// Not yet a hold; the space is swallowed.
-    Pending,
-    /// The hold just began: start dictating.
-    Start,
-    /// Dictation already runs from this hold.
-    Held,
+pub enum OptionAction {
+    /// Nothing to do (a tap, a slow press, or a press still waiting).
+    None,
+    /// The hold delay passed: start quick-edit dictation at the cursor.
+    StartHold,
+    /// The held key came up: stop and keep the words.
+    StopHold,
+    /// Another key arrived during a hold: cancel, leaving the draft unchanged.
+    CancelHold,
+    /// The second tap completed: start, or stop and keep, like `voice.dictate`.
+    Toggle,
 }
 
-impl SpaceHold {
-    pub fn press(&mut self, now: Instant) -> HoldStep {
-        if self.active {
-            self.last = Some(now);
-            return HoldStep::Held;
+impl OptionGesture {
+    pub fn press(&mut self, now: Instant) -> OptionAction {
+        if self.hold {
+            return OptionAction::None;
         }
-        let within = |gap: Duration| {
-            self.last
-                .is_some_and(|l| now.saturating_duration_since(l) <= gap)
-        };
-        self.count = if (self.count == 1 && within(HOLD_FIRST_REPEAT))
-            || (self.count >= 2 && within(HOLD_REPEAT))
-        {
-            self.count + 1
-        } else {
-            1
-        };
-        self.last = Some(now);
-        if self.count >= 3 {
-            self.active = true;
-            HoldStep::Start
-        } else {
-            HoldStep::Pending
+        let double = self
+            .last_tap
+            .is_some_and(|tap| now.saturating_duration_since(tap) <= OPTION_DOUBLE_TAP_GAP);
+        if !double {
+            self.last_tap = None;
         }
+        self.press = Some(now);
+        self.double = double;
+        OptionAction::None
     }
 
-    /// The repeats stopped: the key is up.
-    pub fn released(&self, now: Instant) -> bool {
-        self.active
-            && self
-                .last
-                .is_some_and(|l| now.saturating_duration_since(l) >= HOLD_RELEASE)
+    /// Advance the clock; `allow_hold` is false while dictation already runs
+    /// (or the composer cannot take it), when a hold must do nothing.
+    pub fn tick(&mut self, now: Instant, allow_hold: bool) -> OptionAction {
+        let Some(press) = self.press else {
+            return OptionAction::None;
+        };
+        if self.hold || now.saturating_duration_since(press) < OPTION_HOLD_DELAY {
+            return OptionAction::None;
+        }
+        if !allow_hold {
+            // A long press with nothing to start is neither a hold nor a tap.
+            self.press = None;
+            self.double = false;
+            self.last_tap = None;
+            return OptionAction::None;
+        }
+        self.hold = true;
+        self.double = false;
+        self.last_tap = None;
+        OptionAction::StartHold
+    }
+
+    pub fn release(&mut self, now: Instant) -> OptionAction {
+        let Some(press) = self.press.take() else {
+            return OptionAction::None;
+        };
+        if self.hold {
+            self.hold = false;
+            self.double = false;
+            self.last_tap = None;
+            return OptionAction::StopHold;
+        }
+        if now.saturating_duration_since(press) > OPTION_TAP_MAX {
+            self.double = false;
+            self.last_tap = None;
+            return OptionAction::None;
+        }
+        if self.double {
+            self.double = false;
+            self.last_tap = None;
+            return OptionAction::Toggle;
+        }
+        self.last_tap = Some(now);
+        OptionAction::None
+    }
+
+    /// Another key was pressed: Option chords never dictate, and a key during
+    /// a hold cancels it (the key itself is handled normally).
+    pub fn other_key(&mut self) -> OptionAction {
+        self.press = None;
+        self.double = false;
+        self.last_tap = None;
+        if self.hold {
+            self.hold = false;
+            return OptionAction::CancelHold;
+        }
+        OptionAction::None
     }
 
     pub fn reset(&mut self) {
@@ -212,8 +265,8 @@ pub struct DictationUi {
     /// The stopped recording waits here if a partial request is still in flight.
     pub final_wav: Option<Vec<u8>>,
     pub download: Option<DownloadProgress>,
-    pub hold: SpaceHold,
-    /// A quick edit (Ctrl+Space held): the words go in without the voice-transcript note.
+    pub option: OptionGesture,
+    /// A quick edit (Option held): the words go in without the voice-transcript note.
     pub plain: bool,
     /// An edit during Recording before any preview arrived triggered Stop;
     /// further edits while finalizing keep mapping `anchor` instead of cancelling.
@@ -236,7 +289,7 @@ impl Default for DictationUi {
             pacer: PreviewPacer::default(),
             final_wav: None,
             download: None,
-            hold: SpaceHold::default(),
+            option: OptionGesture::default(),
             plain: false,
             keep_final_on_edit: false,
         }
@@ -801,27 +854,93 @@ mod tests {
     use crate::audio_capture::stream_error_is_fatal;
 
     #[test]
-    fn space_hold_starts_on_repeats_and_ends_on_silence() {
+    fn option_hold_starts_after_the_delay_and_release_stops() {
         let t0 = Instant::now();
         let ms = Duration::from_millis;
-        let mut hold = SpaceHold::default();
-        assert_eq!(hold.press(t0), HoldStep::Pending);
-        assert_eq!(hold.press(t0 + ms(500)), HoldStep::Pending);
-        assert_eq!(hold.press(t0 + ms(530)), HoldStep::Start);
-        assert_eq!(hold.press(t0 + ms(560)), HoldStep::Held);
-        assert!(!hold.released(t0 + ms(700)));
-        assert!(hold.released(t0 + ms(960)));
+        let mut g = OptionGesture::default();
+        assert_eq!(g.press(t0), OptionAction::None);
+        assert_eq!(g.tick(t0 + ms(299), true), OptionAction::None);
+        assert_eq!(g.tick(t0 + ms(300), true), OptionAction::StartHold);
+        assert_eq!(g.tick(t0 + ms(500), true), OptionAction::None);
+        assert_eq!(g.release(t0 + ms(520)), OptionAction::StopHold);
+        assert_eq!(g.release(t0 + ms(540)), OptionAction::None);
     }
 
     #[test]
-    fn slow_taps_are_not_a_hold() {
+    fn a_long_press_without_a_tick_is_neither_hold_nor_tap() {
         let t0 = Instant::now();
         let ms = Duration::from_millis;
-        let mut hold = SpaceHold::default();
-        assert_eq!(hold.press(t0), HoldStep::Pending);
-        assert_eq!(hold.press(t0 + ms(2000)), HoldStep::Pending);
-        assert_eq!(hold.press(t0 + ms(2900)), HoldStep::Pending);
-        assert!(!hold.active);
+        let mut g = OptionGesture::default();
+        g.press(t0);
+        assert_eq!(g.release(t0 + ms(350)), OptionAction::None);
+    }
+
+    #[test]
+    fn a_single_tap_does_nothing() {
+        let t0 = Instant::now();
+        let ms = Duration::from_millis;
+        let mut g = OptionGesture::default();
+        g.press(t0);
+        assert_eq!(g.release(t0 + ms(120)), OptionAction::None);
+        assert_eq!(g.tick(t0 + ms(320), true), OptionAction::None);
+    }
+
+    #[test]
+    fn a_second_tap_within_the_gap_toggles() {
+        let t0 = Instant::now();
+        let ms = Duration::from_millis;
+        let mut g = OptionGesture::default();
+        g.press(t0);
+        g.release(t0 + ms(100));
+        // The second press is within 400 ms of the first release.
+        g.press(t0 + ms(300));
+        assert_eq!(g.release(t0 + ms(400)), OptionAction::Toggle);
+        // Once toggled, the sequence starts over.
+        g.press(t0 + ms(500));
+        assert_eq!(g.release(t0 + ms(600)), OptionAction::None);
+    }
+
+    #[test]
+    fn a_slow_second_tap_does_nothing() {
+        let t0 = Instant::now();
+        let ms = Duration::from_millis;
+        let mut g = OptionGesture::default();
+        g.press(t0);
+        g.release(t0 + ms(100));
+        g.press(t0 + ms(501));
+        assert_eq!(g.release(t0 + ms(600)), OptionAction::None);
+    }
+
+    #[test]
+    fn another_key_before_the_delay_is_an_alt_chord_not_a_tap() {
+        let t0 = Instant::now();
+        let ms = Duration::from_millis;
+        let mut g = OptionGesture::default();
+        g.press(t0);
+        assert_eq!(g.other_key(), OptionAction::None);
+        assert_eq!(g.release(t0 + ms(100)), OptionAction::None);
+        assert_eq!(g.tick(t0 + ms(400), true), OptionAction::None);
+    }
+
+    #[test]
+    fn another_key_during_a_hold_cancels_it() {
+        let t0 = Instant::now();
+        let ms = Duration::from_millis;
+        let mut g = OptionGesture::default();
+        g.press(t0);
+        assert_eq!(g.tick(t0 + ms(300), true), OptionAction::StartHold);
+        assert_eq!(g.other_key(), OptionAction::CancelHold);
+        assert_eq!(g.release(t0 + ms(400)), OptionAction::None);
+    }
+
+    #[test]
+    fn a_hold_does_nothing_while_dictation_already_runs() {
+        let t0 = Instant::now();
+        let ms = Duration::from_millis;
+        let mut g = OptionGesture::default();
+        g.press(t0);
+        assert_eq!(g.tick(t0 + ms(300), false), OptionAction::None);
+        assert_eq!(g.release(t0 + ms(1200)), OptionAction::None);
     }
 
     #[test]

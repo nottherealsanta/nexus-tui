@@ -32,19 +32,40 @@ fn setup() -> io::Result<()> {
         EnableBracketedPaste
     )?;
     // Lets shift+enter and ctrl+enter be told apart where the terminal can.
-    // Push unconditionally: a terminal without the protocol ignores the
-    // sequence, and asking first (`supports_keyboard_enhancement`) can block the
-    // first frame for up to two seconds while it waits for an answer.
-    if execute!(
-        out,
-        PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES)
-    )
-    .is_ok()
-    {
+    // The event-type and all-keys flags also report bare Option presses and
+    // releases (the dictation gesture), but they change how every key is
+    // reported, so only ask for them where the terminal speaks the protocol.
+    // A terminal without it keeps the disambiguation flags only and reports
+    // keys exactly as before.
+    let flags = enhancement_flags(keyboard_enhancement_supported());
+    if execute!(out, PushKeyboardEnhancementFlags(flags)).is_ok() {
         ENHANCED.store(true, Ordering::SeqCst);
     }
     ACTIVE.store(true, Ordering::SeqCst);
     Ok(())
+}
+
+/// The flags pushed to the terminal: disambiguation always, and the report
+/// flags only when the kitty keyboard protocol was detected.
+fn enhancement_flags(supported: bool) -> KeyboardEnhancementFlags {
+    let mut flags = KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES;
+    if supported {
+        flags |= KeyboardEnhancementFlags::REPORT_EVENT_TYPES;
+        flags |= KeyboardEnhancementFlags::REPORT_ALL_KEYS_AS_ESCAPE_CODES;
+    }
+    flags
+}
+
+/// Ask the terminal whether it supports progressive keyboard enhancement.
+/// Terminals known not to are skipped: asking costs up to two seconds while
+/// the query goes unanswered. Everything else is probed as kitty recommends.
+fn keyboard_enhancement_supported() -> bool {
+    let program = std::env::var("TERM_PROGRAM").unwrap_or_default();
+    let term = std::env::var("TERM").unwrap_or_default();
+    if matches!(term.as_str(), "dumb" | "linux" | "vt100" | "ansi") || program == "Apple_Terminal" {
+        return false;
+    }
+    crossterm::terminal::supports_keyboard_enhancement().unwrap_or(false)
 }
 
 /// Enter the TUI screen and install the panic hook that undoes it.
@@ -161,7 +182,8 @@ impl Drop for Guard {
 
 #[cfg(test)]
 mod tests {
-    use super::{notify_sequence, synchronized_update};
+    use super::{enhancement_flags, notify_sequence, synchronized_update};
+    use crossterm::event::KeyboardEnhancementFlags;
 
     #[test]
     fn synchronized_update_ends_even_on_draw_error() {
@@ -209,6 +231,20 @@ mod tests {
         assert_eq!(
             notify_sequence("a;b\x07", "foot", ""),
             "\x1b]777;notify;Nexus;a,b\x07"
+        );
+    }
+
+    #[test]
+    fn report_flags_are_pushed_only_where_the_protocol_is_supported() {
+        assert_eq!(
+            enhancement_flags(false),
+            KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES
+        );
+        assert_eq!(
+            enhancement_flags(true),
+            KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES
+                | KeyboardEnhancementFlags::REPORT_EVENT_TYPES
+                | KeyboardEnhancementFlags::REPORT_ALL_KEYS_AS_ESCAPE_CODES
         );
     }
 }

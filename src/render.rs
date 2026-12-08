@@ -8496,7 +8496,7 @@ fn settings_value(cx: &Cx, row: &crate::manifest::Row) -> (String, bool) {
             a.manager_setting_value(&row.id)
         }
         "manager.privacy" => Some("enter".into()),
-        "dictation.push_to_talk" => Some("enter".into()),
+        "dictation.option_key" => Some(on_off(a.ui.option_key)),
         "about.inspector" | "about.onboarding" => Some("enter".into()),
         "appearance.theme" if a.theme_system => Some("system".into()),
         "appearance.theme" => Some(match a.theme.opts.mode {
