@@ -14,7 +14,7 @@ fn shared_direct_model_name_has_no_redundant_prefix_in_composer() {
     app.state.models = vec![scenario["model"].clone()];
     let (_, rows) = draw(&mut app, 160, 48);
     let all = rows.join("\n");
-    assert!(all.contains("Claude Haiku 4.5 claude"), "{all}");
+    assert!(all.contains("Claude Haiku 4.5 \u{b7} claude"), "{all}");
     assert!(!all.contains("Direct · Claude Haiku"), "{all}");
 }
 
