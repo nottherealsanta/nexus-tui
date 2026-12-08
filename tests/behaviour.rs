@@ -810,6 +810,11 @@ fn started_tools_keep_definition_order_when_one_is_switched_off() {
         a.ui.overlay.as_ref().map(|o| &o.kind),
         Some(OverlayKind::ContextEntries { title, .. }) if title == "Tools"
     ));
+    let footer = draw(&mut a, 120, 36).1.join("\n");
+    assert!(
+        footer.contains("space toggle"),
+        "the /tools route stays live in a started session: {footer}"
+    );
     let items = a.context_items_for("Tools");
     let keys: Vec<&str> = items.iter().map(|item| item.key.as_str()).collect();
     assert_eq!(keys, ["read", "bash", "write"]);
