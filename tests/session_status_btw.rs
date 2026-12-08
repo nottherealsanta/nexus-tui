@@ -47,21 +47,23 @@ fn status_is_not_context_and_clears_when_busy() {
         })
         .collect::<Vec<_>>()
         .join("\n");
-    // The interrupt itself is a timeline row now (as in Rune); the scenario
-    // still describes it as a status line, so only its other facts apply.
-    let interrupt = |fact: &str| fact.to_lowercase() == "interrupted by the user";
     for fact in data["timeline_absent"].as_array().unwrap() {
-        let fact = fact.as_str().unwrap();
-        assert!(interrupt(fact) || !text.contains(fact), "{text}");
+        assert!(!text.contains(fact.as_str().unwrap()), "{text}");
     }
-    assert!(text.contains("⚠ Interrupted by the user"), "{text}");
-    let shown = draw(&mut a, 160, 50).1.join("\n");
+    for fact in data["timeline_expect"].as_array().unwrap() {
+        assert!(text.contains(fact.as_str().unwrap()), "{text}");
+    }
+    let shown = draw(&mut a, 160, 50).1;
+    let strip = shown
+        .iter()
+        .find(|l| l.contains("/continue"))
+        .expect("the strip")
+        .clone();
     for fact in data["status_expect"].as_array().unwrap() {
-        let fact = fact.as_str().unwrap();
-        if interrupt(fact) {
-            continue;
-        }
-        assert!(shown.contains(fact), "{shown}");
+        assert!(strip.contains(fact.as_str().unwrap()), "{strip}");
+    }
+    for fact in data["status_absent"].as_array().unwrap() {
+        assert!(!strip.contains(fact.as_str().unwrap()), "{strip}");
     }
     a.state
         .model
