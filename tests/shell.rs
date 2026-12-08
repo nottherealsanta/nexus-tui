@@ -5497,10 +5497,24 @@ fn sidebar_focus_colours_the_divider_and_mutes_the_composer() {
         .position(|row| row.contains("draft text"))
         .expect("draft row");
     let draft_x = col_of(&rows[draft_y], "draft text") as u16;
+    let edge = &buf[(left.right() - 1, edge_y)];
+    assert_eq!(edge.fg, focus_edge, "the divider carries the focus ring");
+    assert_eq!(edge.symbol(), app.theme.structure("rail_heavy"));
+    let (fr, fg, fb) = match focus_edge {
+        Color::Rgb(r, g, b) => (r, g, b),
+        other => panic!("truecolor focus colour: {other:?}"),
+    };
+    let (sr, sg, sb) = match app.theme.color("surface.sidebar").unwrap() {
+        Color::Rgb(r, g, b) => (r, g, b),
+        other => panic!("truecolor sidebar surface: {other:?}"),
+    };
+    let fade = |focus: u8, base: u8| {
+        (f32::from(focus) * 0.2 + f32::from(base) * 0.8).round() as u8
+    };
     assert_eq!(
-        buf[(left.right() - 1, edge_y)].fg,
-        focus_edge,
-        "the divider facing the timeline carries the focus ring"
+        edge.bg,
+        Color::Rgb(fade(fr, sr), fade(fg, sg), fade(fb, sb)),
+        "the divider cell fades focus into the sidebar surface"
     );
     assert_eq!(
         buf[(draft_x, draft_y as u16)].fg,
@@ -5581,6 +5595,24 @@ fn the_keyboard_row_is_not_the_viewed_session_fill() {
     let vx = col_of(&rows[vy as usize], "Viewed session") as u16;
     assert_eq!(buf[(vx, vy)].bg, viewed_fill, "the viewed session keeps its fill");
     assert_ne!(buf[(vx, vy)].fg, focus);
+    // The divider sits on top of the row at the same height.
+    let edge = &buf[(left.right() - 1, vy)];
+    assert_eq!(edge.fg, focus);
+    assert_eq!(edge.symbol(), app.theme.structure("rail_heavy"));
+    assert_ne!(edge.bg, viewed_fill, "the row fill never covers the divider");
+
+    // With the cursor on the viewed row it keeps its fill and takes the focus colour.
+    let cursor = app
+        .side_entries()
+        .iter()
+        .position(|e| e.id == SESSION)
+        .expect("viewed session entry");
+    app.ui.cursor.insert(Tab::Sessions, cursor);
+    let (buf, rows) = draw(&mut app, 120, 36);
+    let vy = side_y(&rows, "Viewed session");
+    let vx = col_of(&rows[vy as usize], "Viewed session") as u16;
+    assert_eq!(buf[(vx, vy)].fg, focus, "orange text on the viewed row");
+    assert_eq!(buf[(vx, vy)].bg, viewed_fill, "the viewed row keeps its fill");
 
     // Without sidebar focus the cursor row is not marked and the viewed row keeps its fill.
     app.ui.focus = Focus::Composer;
