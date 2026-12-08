@@ -7747,6 +7747,9 @@ fn draw_composer(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
             }
         }
     }
+    if !typing_here {
+        mute_foreground(cx, buf, r);
+    }
     draw_strip(cx, buf, r, hits);
     if busy {
         draw_working(
@@ -7765,6 +7768,26 @@ fn draw_composer(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
                 Rect::new(r.x, r.y + 1, r.width, r.height - 1),
                 usage,
             );
+        }
+    }
+}
+
+/// One quiet foreground for every glyph in the composer card while the keyboard
+/// is elsewhere. Backgrounds stay; the recording square keeps `status.error`.
+fn mute_foreground(cx: &Cx, buf: &mut Buffer, r: Rect) {
+    let muted = cx.t.fg(MUTED);
+    let error = cx.st("status.error", PANEL).fg.unwrap_or(Color::Reset);
+    let r = r.intersection(buf.area);
+    for y in r.y..r.bottom() {
+        for x in r.x..r.right() {
+            let cell = &mut buf[(x, y)];
+            if cell.fg == error && matches!(cell.symbol(), "■" | "#") {
+                continue;
+            }
+            if let Some(fg) = muted.fg {
+                cell.fg = fg;
+            }
+            cell.modifier.insert(muted.add_modifier);
         }
     }
 }
