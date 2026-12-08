@@ -1,7 +1,23 @@
 //! Key names in the manifest's syntax (`ctrl+p`, `alt+enter`, `esc`) and the
 //! conversion from terminal key events.
 
-use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers, ModifierKeyCode};
+
+/// The bare modifier a key event reports under the kitty keyboard protocol.
+pub fn modifier(ev: &KeyEvent) -> Option<ModifierKeyCode> {
+    match ev.code {
+        KeyCode::Modifier(which) => Some(which),
+        _ => None,
+    }
+}
+
+/// Either Option/Alt key pressed alone (left or right).
+pub fn is_option_modifier(ev: &KeyEvent) -> bool {
+    matches!(
+        modifier(ev),
+        Some(ModifierKeyCode::LeftAlt | ModifierKeyCode::RightAlt)
+    )
+}
 
 /// Canonical name of a key event, or `None` for releases and unnamed keys.
 /// Modifier order is `cmd ctrl alt shift`, then the key; `shift` is implicit in

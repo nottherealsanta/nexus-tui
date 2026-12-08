@@ -1079,6 +1079,9 @@ pub struct Ui {
     pub notify: Notify,
     /// The local notification cues; `notifications.sound` in `tui.json`.
     pub sound: bool,
+    /// Holding either Option key is push-to-talk and double-tapping toggles
+    /// (`dictation.option_key` in `tui.json`).
+    pub option_key: bool,
     pub view: View,
     /// The first-run tour's position, and whether Core's `ui.onboarded` has been seen false this run.
     pub onboarding: crate::onboarding::Onboarding,
@@ -1771,6 +1774,7 @@ impl App {
                 failed_sessions: HashSet::new(),
                 notify: Notify::default(),
                 sound: true,
+                option_key: true,
                 view: View::Session,
                 onboarding: crate::onboarding::Onboarding::default(),
                 onboarding_offered: false,
@@ -6885,49 +6889,104 @@ impl App {
         }
     }
 
-    /// Ctrl+Space held dictates. Returns whether the key was consumed.
-    fn space_hold_key(&mut self) -> bool {
-        use crate::dictation::{HoldStep, Phase};
-        let holding = self.ui.dictation.hold.active
-            && matches!(self.ui.dictation.phase, Phase::Starting | Phase::Recording);
-        let may_begin = self.ui.dictation.phase == Phase::Idle
+    /// The composer scope the dictation gesture works in (the old Ctrl+Space
+    /// hold's conditions).
+    fn option_can_begin(&self) -> bool {
+        use crate::dictation::Phase;
+        self.ui.option_key
+            && self.ui.dictation.phase == Phase::Idle
             && self.ui.focus == Focus::Composer
             && self.ui.view == View::Session
             && self.ui.overlay.is_none()
             && self.ui.dialog.is_none()
             && self.ui.edit.is_none()
-            && self.writable();
-        if !holding && !may_begin {
-            self.ui.dictation.hold.reset();
+            && self.writable()
+    }
+
+    /// A bare Option press or release drives the dictation gesture. Every
+    /// modifier event is consumed here; it is never a typed key.
+    fn option_modifier_key(&mut self, ev: &KeyEvent) -> bool {
+        use crate::dictation::OptionAction;
+        if !keys::is_option_modifier(ev) {
             return false;
         }
-        if self.ui.dictation.hold.press(Instant::now()) == HoldStep::Start {
-            self.begin_dictation();
-            if self.ui.dictation.phase == Phase::Idle {
-                self.ui.dictation.hold.reset();
-            } else {
-                self.ui.dictation.plain = true;
+        if !self.ui.option_key {
+            self.ui.dictation.option.reset();
+            return true;
+        }
+        let now = Instant::now();
+        match ev.kind {
+            crossterm::event::KeyEventKind::Press => {
+                self.ui.dictation.option.press(now);
             }
+            crossterm::event::KeyEventKind::Release => {
+                match self.ui.dictation.option.release(now) {
+                    OptionAction::StopHold => self.finish_option_hold(),
+                    OptionAction::Toggle => self.option_toggle(),
+                    _ => {}
+                }
+            }
+            crossterm::event::KeyEventKind::Repeat => {}
         }
         true
     }
 
-    /// The key repeats stopped: the held Space came up.
-    fn space_hold_tick(&mut self, now: Instant) -> bool {
+    /// The Option key stayed down past the hold delay: dictate at the cursor.
+    fn option_tick(&mut self, now: Instant) -> bool {
+        use crate::dictation::{OptionAction, Phase};
+        if !self.ui.option_key {
+            self.ui.dictation.option.reset();
+            return false;
+        }
+        let allow = self.option_can_begin();
+        if self.ui.dictation.option.tick(now, allow) != OptionAction::StartHold {
+            return false;
+        }
+        self.begin_dictation();
+        if self.ui.dictation.phase == Phase::Idle {
+            self.ui.dictation.option.reset();
+        } else {
+            self.ui.dictation.plain = true;
+        }
+        true
+    }
+
+    /// Another key arrived: while a hold was dictating it cancels (the key
+    /// itself still acts normally); otherwise it just ends the tap sequence.
+    fn option_other_key(&mut self) {
+        use crate::dictation::OptionAction;
+        if !self.ui.option_key {
+            self.ui.dictation.option.reset();
+            return;
+        }
+        if self.ui.dictation.option.other_key() == OptionAction::CancelHold {
+            self.cancel_dictation();
+        }
+    }
+
+    fn finish_option_hold(&mut self) {
         use crate::dictation::Phase;
-        if !self.ui.dictation.hold.active {
-            return false;
-        }
-        if !matches!(self.ui.dictation.phase, Phase::Starting | Phase::Recording) {
-            self.ui.dictation.hold.reset();
-            return false;
-        }
-        if self.ui.dictation.hold.released(now) {
-            self.ui.dictation.hold.reset();
+        if matches!(self.ui.dictation.phase, Phase::Starting | Phase::Recording) {
             self.stop_dictation();
-            return true;
+        } else {
+            self.ui.dictation.option.reset();
         }
-        false
+    }
+
+    /// The second tap: start, or stop and keep, exactly like `voice.dictate`.
+    fn option_toggle(&mut self) {
+        use crate::dictation::Phase;
+        if self.composer_dictation_phase() == Phase::Recording {
+            self.stop_dictation();
+            return;
+        }
+        if !self.option_can_begin() {
+            return;
+        }
+        self.begin_dictation();
+        if self.ui.dictation.phase == Phase::Idle {
+            self.ui.dictation.option.reset();
+        }
     }
 
     /// Stop capturing; `send` sends the draft once the final words are in.
@@ -12171,7 +12230,7 @@ impl App {
             }
         }
         self.renew_file_watch(now);
-        let mut changed = self.space_hold_tick(now);
+        let mut changed = self.option_tick(now);
         if self.writable() {
             let queued: Vec<(String, crate::api::RequestId)> = self
                 .ui
@@ -12914,6 +12973,15 @@ impl App {
     }
 
     pub fn handle_key(&mut self, ev: KeyEvent) {
+        if self.option_modifier_key(&ev) {
+            return;
+        }
+        // Other modifier keys are reported bare under the kitty protocol and
+        // are not keys of their own; releases never type or act.
+        if keys::modifier(&ev).is_some() || ev.kind == crossterm::event::KeyEventKind::Release {
+            return;
+        }
+        self.option_other_key();
         let name = keys::name(&ev);
         if let Some(guarded) = self.dictation_enter_guard.as_deref() {
             if name.as_deref() == Some(guarded) && ev.kind == crossterm::event::KeyEventKind::Repeat
@@ -12946,15 +13014,10 @@ impl App {
                 && self.ui.edit.is_none()
                 && !self.terminal_focused
                 && !manager_owns;
-            let is_ctrl_space = name.as_deref() == Some("ctrl+space") && d.hold.active;
             let sending =
                 name.as_deref() == Some("enter") && d.phase == crate::dictation::Phase::Recording;
-            let stop_on_any = capturing
-                && same_draft
-                && ordinary_composer
-                && name.is_some()
-                && !is_ctrl_space
-                && !sending;
+            let stop_on_any =
+                capturing && same_draft && ordinary_composer && name.is_some() && !sending;
             (d.generation, key, text, stop_on_any)
         });
         self.handle_key_inner(ev);
@@ -13078,9 +13141,6 @@ impl App {
         }
         // The Manager's shortcuts always, its other keys only while it is engaged.
         if self.manager_key(&ev, &name) {
-            return;
-        }
-        if name == "ctrl+space" && self.space_hold_key() {
             return;
         }
         if self.ui.dialog.is_none() && self.ui.dictation.phase != crate::dictation::Phase::Idle {
@@ -16296,7 +16356,7 @@ impl App {
                 | "manager.model"
                 | "manager.proactive"
                 | "manager.privacy"
-                | "dictation.push_to_talk"
+                | "dictation.option_key"
                 | "dictation.stt_model"
                 | "dictation.stt_download"
                 | "dictation.stt_remove"
@@ -16387,6 +16447,7 @@ impl App {
             "appearance.scrollbar" => pair(&["off", "on"], on_off(self.ui.scrollbar)),
             "appearance.turn_rail" => pair(&["off", "on"], on_off(self.ui.turn_rail)),
             "notifications.sound" => pair(&["off", "on"], on_off(self.ui.sound)),
+            "dictation.option_key" => pair(&["off", "on"], on_off(self.ui.option_key)),
             "notifications.terminal" => pair(
                 &["off", "waiting", "all"],
                 match self.ui.notify {
@@ -16553,6 +16614,7 @@ impl App {
             }
             "appearance.turn_rail" => self.ui.turn_rail = chosen == "on",
             "notifications.sound" => self.ui.sound = chosen == "on",
+            "dictation.option_key" => self.ui.option_key = chosen == "on",
             "notifications.terminal" => {
                 self.ui.notify = match chosen {
                     "off" => Notify::Off,
@@ -17040,7 +17102,7 @@ impl App {
             "appearance.show_archived" => self.run_command("sessions.archived_filter"),
             "appearance.show_automation_runs" => self.run_command("sessions.automation_filter"),
             "keybindings.list" => self.execute("app.help_keys"),
-            "dictation.push_to_talk" => self.run_command("voice.dictate"),
+            "dictation.option_key" => self.settings_change_row(row, 1),
             "about.inspector" => self.open_inspector(),
             "about.onboarding" => self.run_command("app.onboarding"),
             _ => {}
@@ -18221,7 +18283,7 @@ impl App {
     // ---- preferences ----------------------------------------------------------------------------
 
     fn prefs_now(&self) -> crate::prefs::Prefs {
-        use crate::prefs::{NotificationsPrefs, Prefs, ThemePrefs, UiPrefs};
+        use crate::prefs::{DictationPrefs, NotificationsPrefs, Prefs, ThemePrefs, UiPrefs};
         Prefs {
             ui: UiPrefs {
                 left_width: Some(self.ui.left_width),
@@ -18249,6 +18311,9 @@ impl App {
             },
             notifications: NotificationsPrefs {
                 sound: Some(self.ui.sound),
+            },
+            dictation: DictationPrefs {
+                option_key: Some(self.ui.option_key),
             },
             layouts: self.layouts_to_save(),
         }
@@ -18293,6 +18358,9 @@ impl App {
         }
         if let Some(sound) = prefs.notifications.sound {
             self.ui.sound = sound;
+        }
+        if let Some(option_key) = prefs.dictation.option_key {
+            self.ui.option_key = option_key;
         }
         self.load_layouts(prefs.layouts.clone());
         let mut options = self.theme.opts;

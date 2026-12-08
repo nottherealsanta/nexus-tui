@@ -8,6 +8,7 @@
 //! {"ui": {"left_width": 44, "left_rail": false, "left_open": true, "right_open": true, "scrollbar": true},
 //!  "theme": {"mode": "dark", "monochrome": false, "animations": true},
 //!  "notifications": {"sound": true},
+//!  "dictation": {"option_key": true},
 //!  "layouts": {"<project>\u{1f}<worktree>": {"root": {"node": "group", "id": 1, "tabs": [], "active": 0}, "focused": 1, "next_id": 2}}}
 //! ```
 //!
@@ -74,10 +75,19 @@ pub struct NotificationsPrefs {
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
+pub struct DictationPrefs {
+    /// Either Option key holds to talk and double-taps to toggle.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub option_key: Option<bool>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Prefs {
     pub ui: UiPrefs,
     pub theme: ThemePrefs,
     pub notifications: NotificationsPrefs,
+    pub dictation: DictationPrefs,
     /// The tab layout of each project worktree (plan 45), keyed by
     /// `groups::key`. A layout that fails to parse is dropped, not the file.
     #[serde(
@@ -156,6 +166,7 @@ pub fn merge_changes(stored: &mut Prefs, seen: &Prefs, now: &Prefs) {
     field!(theme.monochrome);
     field!(theme.animations);
     field!(notifications.sound);
+    field!(dictation.option_key);
     // Layouts merge per key: another run's other projects survive.
     for (key, layout) in &now.layouts {
         if seen.layouts.get(key) != Some(layout) {
@@ -206,6 +217,9 @@ mod tests {
                 animations: Some(false),
             },
             notifications: NotificationsPrefs { sound: Some(false) },
+            dictation: DictationPrefs {
+                option_key: Some(false),
+            },
             layouts: BTreeMap::new(),
         }
     }
@@ -297,6 +311,21 @@ mod tests {
         assert_eq!(p.ui.left_width, Some(50));
         assert_eq!(p.ui.left_open, None);
         assert_eq!(p.theme, ThemePrefs::default());
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn the_old_push_to_talk_value_is_ignored() {
+        let d = dir("old-dictation");
+        std::fs::write(
+            path(&d),
+            r#"{"dictation": {"push_to_talk": "ctrl+space", "option_key": false}}"#,
+        )
+        .unwrap();
+        let p = load(&d);
+        assert_eq!(p.dictation.option_key, Some(false));
+        std::fs::write(path(&d), r#"{"dictation": {"push_to_talk": "ctrl+space"}}"#).unwrap();
+        assert_eq!(load(&d).dictation, DictationPrefs::default());
         let _ = std::fs::remove_dir_all(d);
     }
 
