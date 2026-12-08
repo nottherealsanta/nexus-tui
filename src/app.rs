@@ -590,11 +590,10 @@ pub struct SettingsSearchResult {
 }
 
 /// The task tools a new session can be given, in the order the Tools row lists them.
-pub const TOOLS: [&str; 13] = [
+pub const TOOLS: [&str; 12] = [
     "read",
     "grep",
     "glob",
-    "ls",
     "bash",
     "edit",
     "patch",
