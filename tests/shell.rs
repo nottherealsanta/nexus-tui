@@ -5438,13 +5438,25 @@ fn a_focused_session_row_has_no_bar_and_worktree_labels_are_on_rows() {
 #[test]
 fn sidebar_focus_colours_the_divider_and_mutes_the_composer() {
     use nexus_tui::ui::Focus;
-    let mut app = with_turn(opts(Mode::Dark, Tier::TrueColor), (120, 36));
+    let mut app = with_turn(opts(Mode::Dark, Tier::TrueColor), (160, 48));
     app.composer().set_text("draft text");
+    app.state.model.sessions.get_mut(SESSION).unwrap().model = Some("codex/example".into());
+    app.state.models = vec![serde_json::json!({
+        "ref": "codex/example", "name": "Example Model", "context": 200000
+    })];
+    summarize(
+        &mut app,
+        100,
+        fixture_summary(
+            "codex/example",
+            serde_json::json!({"input": 1000, "cached": 0, "output": 100, "reasoning": 0}),
+        ),
+    );
     let focus_edge = app.theme.color("border.focus").unwrap();
     let primary = app.theme.color("text.primary").unwrap();
     let muted = app.theme.color("text.muted").unwrap();
 
-    let (buf, rows) = draw(&mut app, 120, 36);
+    let (buf, rows) = draw(&mut app, 160, 48);
     let left = app.regions.left.expect("sidebar");
     let edge_y = left.y + 2;
     let draft_y = rows
@@ -5455,9 +5467,31 @@ fn sidebar_focus_colours_the_divider_and_mutes_the_composer() {
     assert_ne!(buf[(left.right() - 1, edge_y)].fg, focus_edge);
     assert_eq!(buf[(draft_x, draft_y as u16)].fg, primary);
     assert_eq!(app.ui.focus, Focus::Composer);
+    // Every control-row foreground keeps its normal colour while typing.
+    let controls = [
+        Target::ComposerAgent,
+        Target::ComposerModel,
+        Target::ComposerEffort,
+        Target::ComposerContext,
+    ];
+    let control_cells: Vec<(u16, u16)> = controls
+        .iter()
+        .map(|target| {
+            let r = app.hits.rect_of(target).unwrap_or_else(|| panic!("missing {target:?}"));
+            (r.x, r.y)
+        })
+        .collect();
+    for (i, (x, y)) in control_cells.iter().enumerate() {
+        assert_ne!(
+            buf[(*x, *y)].fg,
+            muted,
+            "{:?} is coloured while the composer is focused",
+            controls[i]
+        );
+    }
 
     app.ui.focus = Focus::Sidebar;
-    let (buf, rows) = draw(&mut app, 120, 36);
+    let (buf, rows) = draw(&mut app, 160, 48);
     let draft_y = rows
         .iter()
         .position(|row| row.contains("draft text"))
@@ -5473,9 +5507,24 @@ fn sidebar_focus_colours_the_divider_and_mutes_the_composer() {
         muted,
         "the draft is quiet while the sidebar has the keyboard"
     );
+    let control_cells: Vec<(u16, u16)> = controls
+        .iter()
+        .map(|target| {
+            let r = app.hits.rect_of(target).unwrap_or_else(|| panic!("missing {target:?}"));
+            (r.x, r.y)
+        })
+        .collect();
+    for (i, (x, y)) in control_cells.iter().enumerate() {
+        assert_eq!(
+            buf[(*x, *y)].fg,
+            muted,
+            "{:?} is quiet while the sidebar has the keyboard",
+            controls[i]
+        );
+    }
 
     app.ui.focus = Focus::Composer;
-    let (buf, rows) = draw(&mut app, 120, 36);
+    let (buf, rows) = draw(&mut app, 160, 48);
     let draft_y = rows
         .iter()
         .position(|row| row.contains("draft text"))
@@ -5483,6 +5532,15 @@ fn sidebar_focus_colours_the_divider_and_mutes_the_composer() {
     let draft_x = col_of(&rows[draft_y], "draft text") as u16;
     assert_ne!(buf[(left.right() - 1, edge_y)].fg, focus_edge);
     assert_eq!(buf[(draft_x, draft_y as u16)].fg, primary);
+    for (i, target) in controls.iter().enumerate() {
+        let r = app.hits.rect_of(target).expect("composer control");
+        assert_ne!(
+            buf[(r.x, r.y)].fg,
+            muted,
+            "{:?} returns to its colour after focus",
+            controls[i]
+        );
+    }
 }
 
 #[test]
