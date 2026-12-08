@@ -770,11 +770,11 @@ keeps a static dot ribbon and displays the words immediately; ASCII mode uses pl
 dots and immediate text. Previews are requested
 only after at least 0.4 seconds of new audio, with
 one transcription request in flight. A keypress in the composer stops recording
-and keeps the transcript in the editable draft. Typed text still applies; Esc stops
-without sending. Enter and the **Send** button finish transcription and
+and keeps the transcript in the editable draft. Typed text still applies; Esc cancels
+dictation and discards its transcript. Enter and the **Send** button finish transcription and
 submits it; **Stop** finishes it without sending. When dictation finishes normally,
 the final transcript replaces the preview at the position where recording
-began. Capture is capped at 120 seconds.
+began. Capture is capped at 60 minutes; Core transcribes recordings longer than a minute in windows.
 
 ## Standalone recorder
 

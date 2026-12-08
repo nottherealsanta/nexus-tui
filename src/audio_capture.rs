@@ -2,7 +2,7 @@
 //!
 //! The device is opened on a dedicated capture thread, and every callback block
 //! is downmixed to mono, resampled to [`TARGET_RATE`] and handed to a
-//! [`FrameSink`] as it arrives. Dictation caps its own sink at two minutes; a
+//! [`FrameSink`] as it arrives. Dictation caps its own sink at 60 minutes; a
 //! long-running recorder can use the same primitives without a cap.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};

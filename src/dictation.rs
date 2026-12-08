@@ -22,7 +22,8 @@ use crate::audio_capture::{
 pub(crate) use crate::audio_capture::{open_input, AudioMessage};
 pub use crate::audio_capture::{Resampler, TARGET_RATE};
 
-pub const MAX_SECONDS: usize = 120;
+/// Matches Core's dictation limit (60 minutes; Core transcribes long audio in windows).
+pub const MAX_SECONDS: usize = 3600;
 pub const MIN_SECONDS: f64 = 0.2;
 pub const PREVIEW_STEP_SECONDS: f64 = 0.4;
 const MAX_SAMPLES: usize = MAX_SECONDS * TARGET_RATE as usize;
@@ -1013,7 +1014,10 @@ mod tests {
         );
 
         let mut bounded = PcmRecorder::new(TARGET_RATE, 1).unwrap();
-        bounded.push(&vec![0.25; MAX_SAMPLES + 100]);
+        let second = vec![0.25; TARGET_RATE as usize];
+        for _ in 0..=MAX_SECONDS {
+            bounded.push(&second);
+        }
         assert!(bounded.is_full());
         assert_eq!(bounded.seconds(), MAX_SECONDS as f64);
     }
