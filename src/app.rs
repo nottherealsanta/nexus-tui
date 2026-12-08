@@ -13062,7 +13062,9 @@ impl App {
                         .modifiers
                         .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
                 {
-                    self.ui.sidebar_query.push(c);
+                    self.ui
+                        .sidebar_query
+                        .push(keys::shifted(c, ev.modifiers.contains(KeyModifiers::SHIFT)));
                     self.sidebar_query_changed();
                 }
                 _ => {}
@@ -16088,7 +16090,9 @@ impl App {
             }
             _ => match code {
                 KeyCode::Char(c) if mods.is_empty() || mods == KeyModifiers::SHIFT => {
-                    self.ui.settings_search.insert_char(c);
+                    self.ui
+                        .settings_search
+                        .insert_char(keys::shifted(c, mods.contains(KeyModifiers::SHIFT)));
                     self.ui.settings_search_row = 0;
                 }
                 _ => return false,
@@ -20379,7 +20383,8 @@ impl App {
                     }
                     KeyCode::Char(c) if plain => {
                         if let Some(own) = self.ui.inline_own.as_mut() {
-                            own.query.push(c);
+                            own.query
+                                .push(keys::shifted(c, ev.modifiers.contains(KeyModifiers::SHIFT)));
                         }
                         self.ui.completion.index = 0;
                     }

@@ -6,7 +6,9 @@ mod common;
 use std::time::{Duration, Instant};
 
 use common::*;
-use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers, ModifierKeyCode};
+use crossterm::event::{
+    KeyCode, KeyEvent, KeyEventKind, KeyEventState, KeyModifiers, ModifierKeyCode,
+};
 use nexus_tui::app::{App, SettingsItem};
 use nexus_tui::dictation::Phase;
 use nexus_tui::theme::{Mode, Tier};
@@ -36,6 +38,121 @@ fn option_release(a: &mut App) {
 fn tap(a: &mut App, right: bool) {
     a.handle_key(option(KeyEventKind::Press, right));
     a.handle_key(option(KeyEventKind::Release, right));
+}
+
+/// The KeyEvent crossterm 0.28 builds for a kitty `CSI ... u` sequence
+/// (`parse_csi_u_encoded_key_code` in `event/sys/unix/parse.rs`), including the
+/// alternate-key field and the event-type suffix. Only the keys these tests
+/// send are translated.
+fn csi_u(sequence: &str) -> KeyEvent {
+    let body = sequence
+        .strip_prefix("\x1b[")
+        .and_then(|s| s.strip_suffix('u'))
+        .expect("a CSI-u sequence");
+    let mut parts = body.split(';');
+    let mut codepoints = parts.next().unwrap().split(':');
+    let codepoint: u32 = codepoints.next().unwrap().parse().unwrap();
+    let mut modifiers = KeyModifiers::NONE;
+    let mut kind = KeyEventKind::Press;
+    if let Some(spec) = parts.next() {
+        let mut fields = spec.split(':');
+        // Kitty's mask is one plus the modifier bitfield.
+        let mask: u8 = fields.next().unwrap().parse().unwrap();
+        let bits = mask.saturating_sub(1);
+        for (bit, modifier) in [
+            (1, KeyModifiers::SHIFT),
+            (2, KeyModifiers::ALT),
+            (4, KeyModifiers::CONTROL),
+            (8, KeyModifiers::SUPER),
+        ] {
+            if bits & bit != 0 {
+                modifiers |= modifier;
+            }
+        }
+        kind = match fields.next().and_then(|k| k.parse::<u8>().ok()) {
+            Some(3) => KeyEventKind::Release,
+            Some(2) => KeyEventKind::Repeat,
+            _ => KeyEventKind::Press,
+        };
+    }
+    let mut code = match codepoint {
+        57441 => KeyCode::Modifier(ModifierKeyCode::LeftShift),
+        57443 => KeyCode::Modifier(ModifierKeyCode::LeftAlt),
+        57449 => KeyCode::Modifier(ModifierKeyCode::RightAlt),
+        _ => KeyCode::Char(char::from_u32(codepoint).unwrap()),
+    };
+    if let KeyCode::Modifier(which) = code {
+        modifiers |= match which {
+            ModifierKeyCode::LeftShift => KeyModifiers::SHIFT,
+            ModifierKeyCode::LeftAlt | ModifierKeyCode::RightAlt => KeyModifiers::ALT,
+            _ => KeyModifiers::NONE,
+        };
+    }
+    // With REPORT_ALTERNATE_KEYS crossterm swaps in the shifted character and
+    // clears SHIFT; without an alternate field it leaves the unshifted code.
+    if modifiers.contains(KeyModifiers::SHIFT) {
+        if let Some(shifted) = codepoints
+            .next()
+            .and_then(|c| c.parse::<u32>().ok())
+            .and_then(char::from_u32)
+        {
+            code = KeyCode::Char(shifted);
+            modifiers.remove(KeyModifiers::SHIFT);
+        }
+    }
+    KeyEvent::new_with_kind_and_state(code, modifiers, kind, KeyEventState::empty())
+}
+
+#[test]
+fn kitty_unshifted_and_alternate_sequences_type_the_shifted_character() {
+    let mut a = app();
+    // Shift+a without REPORT_ALTERNATE_KEYS.
+    a.handle_key(csi_u("\x1b[97;2u"));
+    assert_eq!(a.composer_ref().text(), "A");
+    // Shift+a with REPORT_ALTERNATE_KEYS.
+    a.handle_key(csi_u("\x1b[97:65;2u"));
+    assert_eq!(a.composer_ref().text(), "AA");
+    // Shift+1 with REPORT_ALTERNATE_KEYS.
+    a.handle_key(csi_u("\x1b[49:33;2u"));
+    assert_eq!(a.composer_ref().text(), "AA!");
+    // Key matching still sees the unshifted key name.
+    assert_eq!(
+        nexus_tui::keys::name(&csi_u("\x1b[97;2u")).as_deref(),
+        Some("a")
+    );
+    assert_eq!(
+        nexus_tui::keys::name(&csi_u("\x1b[97:65;2u")).as_deref(),
+        Some("a")
+    );
+}
+
+#[test]
+fn a_bare_shift_reported_by_the_protocol_is_neither_text_nor_a_dictation_stop() {
+    let mut a = app();
+    a.ui.dictation.begin(SESSION.to_owned());
+    a.ui.dictation.phase = Phase::Recording;
+    a.handle_key(csi_u("\x1b[57441;2u"));
+    a.handle_key(csi_u("\x1b[57441;2:3u"));
+    assert!(a.composer_ref().text().is_empty());
+    assert_eq!(a.ui.dictation.phase, Phase::Recording);
+}
+
+#[test]
+fn option_composition_reported_as_alt_e_is_an_alt_chord_not_text() {
+    // A terminal in Option-as-Alt mode reports ⌥e as CSI 101;3u: crossterm
+    // yields Char('e') + ALT, which is an Alt chord (and no dictation). A
+    // composed "é" sent this way is therefore lost; see the findings in the
+    // change that added the gesture.
+    let mut a = app();
+    a.handle_key(csi_u("\x1b[101;3u"));
+    assert!(a.composer_ref().text().is_empty());
+    assert_eq!(a.ui.dictation.phase, Phase::Idle);
+
+    option_press(&mut a);
+    a.handle_key(csi_u("\x1b[101;3u"));
+    option_release(&mut a);
+    a.tick(Instant::now() + Duration::from_millis(400));
+    assert_eq!(a.ui.dictation.phase, Phase::Idle);
 }
 
 #[test]

@@ -83,6 +83,11 @@ pub fn name(ev: &KeyEvent) -> Option<String> {
 }
 
 /// The printable character of an unmodified (or shifted) key press.
+///
+/// Kitty-protocol terminals report the unshifted key code; the shifted
+/// character comes from the alternate-key field (`REPORT_ALTERNATE_KEYS`),
+/// which crossterm applies by clearing SHIFT. Terminals that ignore that flag
+/// only give `Char('a') + SHIFT`, so the ASCII letters fall back here.
 pub fn printable(ev: &KeyEvent) -> Option<char> {
     match ev.code {
         KeyCode::Char(c)
@@ -90,9 +95,20 @@ pub fn printable(ev: &KeyEvent) -> Option<char> {
                 .modifiers
                 .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::SUPER) =>
         {
-            Some(c)
+            Some(shifted(c, ev.modifiers.contains(KeyModifiers::SHIFT)))
         }
         _ => None,
+    }
+}
+
+/// The character a shifted ASCII letter stands for when the terminal did not
+/// report the alternate key. Other keys keep their code: a shifted digit's
+/// symbol depends on the layout and must come from the terminal.
+pub fn shifted(c: char, shift: bool) -> char {
+    if shift && c.is_ascii_lowercase() {
+        c.to_ascii_uppercase()
+    } else {
+        c
     }
 }
 
