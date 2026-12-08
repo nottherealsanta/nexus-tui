@@ -31,7 +31,30 @@ fn session_context_meter_opens_refreshes_and_closes() {
         .effects
         .iter()
         .any(|e| matches!(e, Effect::Sync(Command::ContextBreakdown(id)) if id == SESSION)));
-    let screen = draw(&mut app, 160, 50).1.join("\n");
+    let (buffer, rows) = draw(&mut app, 160, 50);
+    let screen = rows.join("\n");
+    let panel = app
+        .hits
+        .rect_of(&Target::Swallow)
+        .expect("panel hit target");
+    assert_eq!(panel.right(), meter.right());
+    assert_eq!(panel.bottom(), app.regions.composer.y);
+    assert_eq!(
+        buffer[(panel.x, panel.y)].symbol(),
+        app.theme.border_set().top_left
+    );
+    assert_eq!(
+        buffer[(panel.right() - 1, panel.y)].symbol(),
+        app.theme.border_set().top_right
+    );
+    let footer_y = rows
+        .iter()
+        .position(|row| row.contains("Breakdown is estimated"))
+        .unwrap() as u16;
+    assert_eq!(
+        buffer[(panel.x + 2, footer_y)].fg,
+        app.theme.fg("text.muted").fg.unwrap()
+    );
     let mut last = 0;
     for label in [
         "Context",
