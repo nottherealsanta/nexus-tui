@@ -9936,7 +9936,7 @@ fn draw_overlay(cx: &Cx, buf: &mut Buffer, area: Rect, o: &Overlay, hits: &mut H
             if let Some(rect) = context_target {
                 hits.add(rect, Target::ComposerContext);
             }
-            draw_context_meter(cx, buf, area, *top, hits)
+            draw_context_meter(cx, buf, area, context_target, *top, hits)
         }
     }
 }
@@ -10047,11 +10047,63 @@ fn context_meter_rows(cx: &Cx) -> Option<Vec<(String, String, bool)>> {
 }
 
 /// The composer context meter's popover (Rune's `composer_usage::panel`).
-fn draw_context_meter(cx: &Cx, buf: &mut Buffer, area: Rect, top: usize, hits: &mut HitMap) {
+fn draw_context_meter(
+    cx: &Cx,
+    buf: &mut Buffer,
+    area: Rect,
+    anchor: Option<Rect>,
+    top: usize,
+    hits: &mut HitMap,
+) {
     let rows = context_meter_rows(cx);
     let len = rows.as_ref().map_or(1, Vec::len);
-    let b = modal_box(area, MODAL_SMALL, len as u16 + 6);
-    let m = modal(cx, buf, area, b, "Context", hits);
+    let right = anchor.map_or(area.right(), |r| r.right()).min(area.right());
+    let bottom = cx.app.regions.composer.y.min(area.bottom());
+    let w = MODAL_SMALL.min(right.saturating_sub(area.x));
+    let h = (len as u16 + 6).min(bottom.saturating_sub(area.y));
+    if w < 8 || h < 7 {
+        return;
+    }
+    let b = Rect::new(right - w, bottom - h, w, h);
+    // A wide glyph may start outside the panel and occupy its first cell.
+    // Likewise a glyph starting at the last cell can extend outside it.
+    for y in b.y..b.bottom() {
+        if b.x > area.x && width(buf[(b.x - 1, y)].symbol()) > 1 {
+            buf[(b.x - 1, y)].reset();
+        }
+        if b.right() < area.right() && width(buf[(b.right() - 1, y)].symbol()) > 1 {
+            buf[(b.right(), y)].reset();
+        }
+    }
+    clear(buf, b, cx.st(PRIMARY, RAISED));
+    hits.add(b, Target::Swallow);
+    let border = cx.t.border_set();
+    let style = cx.st("border.default", RAISED);
+    for x in b.x + 1..b.right() - 1 {
+        put(buf, x, b.y, border.horizontal_top, style, 1);
+        put(buf, x, b.bottom() - 1, border.horizontal_bottom, style, 1);
+    }
+    for y in b.y + 1..b.bottom() - 1 {
+        put(buf, b.x, y, border.vertical_left, style, 1);
+        put(buf, b.right() - 1, y, border.vertical_right, style, 1);
+    }
+    for (x, y, glyph) in [
+        (b.x, b.y, border.top_left),
+        (b.right() - 1, b.y, border.top_right),
+        (b.x, b.bottom() - 1, border.bottom_left),
+        (b.right() - 1, b.bottom() - 1, border.bottom_right),
+    ] {
+        put(buf, x, y, glyph, style, 1);
+    }
+    let m = Modal::of(b);
+    put(
+        buf,
+        m.x,
+        b.y + 1,
+        "Context",
+        cx.st(PRIMARY, RAISED).add_modifier(Modifier::BOLD),
+        m.w,
+    );
     if let Some(v) = cx
         .app
         .viewed_id()
@@ -10096,7 +10148,7 @@ fn draw_context_meter(cx: &Cx, buf: &mut Buffer, area: Rect, top: usize, hits: &
         };
         put(buf, m.x, y, label, style, m.w);
         if !value.is_empty() {
-            let w = text::width(value) as u16;
+            let w = (text::width(value) as u16).min(m.w);
             let x = m.x + m.w.saturating_sub(w);
             let style = if *heading {
                 cx.st(MUTED, RAISED)
