@@ -1494,6 +1494,60 @@ fn session_tools_summary_opens_read_only_details() {
 }
 
 #[test]
+fn started_header_headings_hover_but_their_cells_are_inert() {
+    use nexus_tui::ui::Target;
+    let mut a = app();
+    a.state.model.selected.as_mut().unwrap().starting = Some(starting_context());
+    a.ui.scroll.follow = false;
+    a.ui.scroll.top = 0;
+    let (_, lines) = draw(&mut a, 120, 36);
+    let y = lines
+        .iter()
+        .position(|line| line.contains("Tools [3]"))
+        .expect("tools heading");
+    let x = nexus_tui::text::width(&lines[y][..lines[y].find("Tools").unwrap()]) as u16;
+    assert!(
+        !lines[y].contains('\u{203a}'),
+        "the chevron is hover-only: {}",
+        lines[y]
+    );
+    a.handle_mouse(crossterm::event::MouseEvent {
+        kind: crossterm::event::MouseEventKind::Moved,
+        column: x,
+        row: y as u16,
+        modifiers: crossterm::event::KeyModifiers::NONE,
+    });
+    let (_, lines) = draw(&mut a, 120, 36);
+    assert!(
+        lines[y].contains('\u{203a}'),
+        "hover shows the heading chevron: {}",
+        lines[y]
+    );
+
+    // The started header's cells do nothing: no switch target and no info target.
+    let items = a.context_items_for("Tools");
+    let read = items.iter().find(|item| item.key == "read").unwrap().index;
+    assert!(a.hits.rect_of(&Target::ContextToggle(read)).is_none());
+    assert!(a.hits.rect_of(&Target::ContextInfo(read)).is_none());
+    let row = lines
+        .iter()
+        .position(|line| line.contains("read") && line.contains("bash"))
+        .expect("tools grid");
+    let rx = nexus_tui::text::width(&lines[row][..lines[row].find("read").unwrap()]) as u16;
+    a.effects.clear();
+    click(&mut a, rx, row as u16);
+    assert!(
+        !a.effects.iter().any(|e| matches!(
+            e,
+            nexus_tui::app::Effect::Api(nexus_tui::actions::ApiCall::SetDisabledTools { .. })
+        )),
+        "a started header cell must not switch: {:?}",
+        a.effects
+    );
+    assert!(a.ui.overlay.is_none());
+}
+
+#[test]
 fn the_context_section_without_an_instruction_file_says_so() {
     let mut a = empty(opts(Mode::Dark, Tier::TrueColor), (120, 36));
     a.open_session(SESSION);

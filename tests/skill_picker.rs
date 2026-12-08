@@ -147,7 +147,7 @@ fn shared_skill_grid_and_inline_details() {
 }
 
 #[test]
-fn inline_skill_name_opens_details_below_overflow_limit() {
+fn inline_skill_name_is_a_switch_below_the_overflow_limit() {
     let mut app = setup(12);
     let (_, rows) = draw(&mut app, 170, 50);
     let y = rows
@@ -156,10 +156,10 @@ fn inline_skill_name_opens_details_below_overflow_limit() {
         .unwrap();
     let x = rows[y].find("accessibility").unwrap();
     click(&mut app, x as u16, y as u16);
-    assert!(matches!(
-        app.ui.overlay.as_ref().map(|o| &o.kind),
-        Some(OverlayKind::ContextEntries { open: Some(0), .. })
-    ));
-    press(&mut app, &["esc"]);
+    assert_eq!(
+        app.ui.draft.disabled_tools,
+        ["skill:accessibility"],
+        "a draft cell's name switches it, it does not open a modal"
+    );
     assert!(app.ui.overlay.is_none());
 }

@@ -6517,6 +6517,7 @@ fn a_skill_entry_asks_core_for_its_full_text() {
         title: "Skills".into(),
         entries: vec![ContextEntry {
             name: "design".into(),
+            meta: vec!["project".into(), "on".into()],
             description: "Draws things.".into(),
             full: None,
             markdown: true,
