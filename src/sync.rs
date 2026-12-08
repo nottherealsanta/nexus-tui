@@ -288,6 +288,7 @@ pub enum Command {
     Resync,
     Config,
     Context(String),
+    ContextBreakdown(String),
     /// The starting context a new session would have: `project` plus the draft's fields.
     DraftContext(Value),
     PatchConfig {
@@ -396,7 +397,7 @@ struct Ctx {
     /// A model/agent picker asked for the catalog of this project.
     catalog: Option<Option<String>>,
     config: bool,
-    context: Option<String>,
+    context: Option<(String, bool)>,
     /// Context reads run beside the stream, one at a time; requests made
     /// meanwhile wait here, one per session.
     context_reads: std::sync::Arc<std::sync::Mutex<ContextReads>>,
@@ -434,7 +435,7 @@ impl Ctx {
     fn handle(&mut self, cmd: Command) {
         match cmd {
             Command::Select(s) => {
-                self.context = s.clone();
+                self.context = s.clone().map(|id| (id, false));
                 self.inputs = s.clone();
                 self.history = s.clone();
                 self.selected = s;
@@ -457,7 +458,8 @@ impl Ctx {
             }
             Command::Resync => self.resync = Some(ResyncCause::Requested),
             Command::Config => self.config = true,
-            Command::Context(session) => self.context = Some(session),
+            Command::Context(session) => self.context = Some((session, false)),
+            Command::ContextBreakdown(session) => self.context = Some((session, true)),
             Command::DraftContext(request) => self.draft = Some(request),
             Command::PatchConfig {
                 revision,
@@ -1617,21 +1619,21 @@ async fn load_inputs(cx: &mut Ctx, api: &CoreApi) {
 #[derive(Default)]
 struct ContextReads {
     running: bool,
-    waiting: Vec<String>,
+    waiting: Vec<(String, bool)>,
 }
 
 /// Start the requested context read without waiting for it. Core builds the
 /// whole request body for one, so a burst of events coalesces into one read
 /// per session, and a switch is never held up behind them.
 fn load_context(cx: &mut Ctx, api: &CoreApi) {
-    let Some(session) = cx.context.take() else {
+    let Some(request) = cx.context.take() else {
         return;
     };
     {
         let mut reads = cx.context_reads.lock().unwrap();
         if reads.running {
-            if !reads.waiting.contains(&session) {
-                reads.waiting.push(session);
+            if !reads.waiting.contains(&request) {
+                reads.waiting.push(request);
             }
             return;
         }
@@ -1639,24 +1641,29 @@ fn load_context(cx: &mut Ctx, api: &CoreApi) {
     }
     let (api, out, reads) = (api.clone(), cx.out.clone(), cx.context_reads.clone());
     tokio::spawn(async move {
-        let mut session = session;
+        let mut request = request;
         loop {
+            let (session, breakdown) = &request;
+            let mut query = vec![("summary", "1".to_owned())];
+            if *breakdown {
+                query.push(("breakdown", "1".to_owned()));
+            }
             if let Ok(data) = api
                 .http
-                .get(
-                    &format!("/api/session/{session}/context"),
-                    &[("summary", "1".to_owned())],
-                )
+                .get(&format!("/api/session/{session}/context"), &query)
                 .await
             {
-                let _ = out.send(SyncMsg::Context { session, data });
+                let _ = out.send(SyncMsg::Context {
+                    session: session.clone(),
+                    data,
+                });
             }
             let mut r = reads.lock().unwrap();
             if r.waiting.is_empty() {
                 r.running = false;
                 return;
             }
-            session = r.waiting.remove(0);
+            request = r.waiting.remove(0);
         }
     });
 }
@@ -2084,7 +2091,7 @@ async fn stream(
                         let resources_changed = matches!(e.kind.as_str(), "code.cell" | "kernel.deleted" | "bash.started" | "bash.finished" | "browser.tabs");
                         if matches!(e.kind.as_str(), "turn.summary" | "message.added" | "session.updated") {
                             if let Some(id) = e.session_id.as_ref().filter(|id| cx.selected.as_ref() == Some(*id)) {
-                                cx.context = Some(id.clone());
+                                cx.context = Some((id.clone(), false));
                                 load_context(cx, api);
                             }
                         }
@@ -2123,7 +2130,7 @@ async fn stream(
                     }
                     Some(c) => {
                         let view_changed = matches!(&c, Command::View(_));
-                        let was_catalog = matches!(c, Command::Config | Command::Context(_) | Command::DraftContext(_) | Command::PatchConfig { .. } | Command::Catalog(_) | Command::Worktrees(_) | Command::ProjectWorktrees(_) | Command::Artifact(_) | Command::TabPreview(_) | Command::Resources | Command::SkillMcp(_) | Command::Files { .. } | Command::Complete { .. });
+                        let was_catalog = matches!(c, Command::Config | Command::Context(_) | Command::ContextBreakdown(_) | Command::DraftContext(_) | Command::PatchConfig { .. } | Command::Catalog(_) | Command::Worktrees(_) | Command::ProjectWorktrees(_) | Command::Artifact(_) | Command::TabPreview(_) | Command::Resources | Command::SkillMcp(_) | Command::Files { .. } | Command::Complete { .. });
                         cx.handle(c);
                         if cx.shutdown { return StreamEnd::Stop; }
                         if view_changed {
