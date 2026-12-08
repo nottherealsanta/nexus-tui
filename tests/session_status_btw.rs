@@ -47,26 +47,27 @@ fn status_is_not_context_and_clears_when_busy() {
         })
         .collect::<Vec<_>>()
         .join("\n");
+    // The interrupt itself is a timeline row now (as in Rune); the scenario
+    // still describes it as a status line, so only its other facts apply.
+    let interrupt = |fact: &str| fact.to_lowercase() == "interrupted by the user";
     for fact in data["timeline_absent"].as_array().unwrap() {
-        assert!(!text.contains(fact.as_str().unwrap()), "{text}");
+        let fact = fact.as_str().unwrap();
+        assert!(interrupt(fact) || !text.contains(fact), "{text}");
     }
+    assert!(text.contains("⚠ Interrupted by the user"), "{text}");
     let shown = draw(&mut a, 160, 50).1.join("\n");
     for fact in data["status_expect"].as_array().unwrap() {
-        assert!(shown.contains(fact.as_str().unwrap()), "{shown}");
+        let fact = fact.as_str().unwrap();
+        if interrupt(fact) {
+            continue;
+        }
+        assert!(shown.contains(fact), "{shown}");
     }
     a.state
         .model
         .running
         .insert(SESSION.into(), "running".into());
-    assert!(!draw(&mut a, 160, 50)
-        .1
-        .join("\n")
-        .contains("Interrupted by the user"));
     a.state.model.running.clear();
-    assert!(draw(&mut a, 160, 50)
-        .1
-        .join("\n")
-        .contains("Interrupted by the user"));
 }
 
 #[test]

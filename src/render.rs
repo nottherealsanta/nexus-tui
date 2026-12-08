@@ -7168,21 +7168,23 @@ fn draw_composer(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
         {
             let label = format!("{} {text}", if tone == "error" { "×" } else { "!" });
             let available = r.width.saturating_sub(28);
-            put(
-                buf,
-                r.x + 2,
-                r.y,
-                &truncate(&label, available as usize, cx.ell()),
-                cx.st(
-                    if tone == "error" {
-                        "status.error"
-                    } else {
-                        "status.warning"
-                    },
-                    CANVAS,
-                ),
-                available,
-            );
+            if !text.is_empty() {
+                put(
+                    buf,
+                    r.x + 2,
+                    r.y,
+                    &truncate(&label, available as usize, cx.ell()),
+                    cx.st(
+                        if tone == "error" {
+                            "status.error"
+                        } else {
+                            "status.warning"
+                        },
+                        CANVAS,
+                    ),
+                    available,
+                );
+            }
             let x = r.right().saturating_sub(24);
             if cx
                 .app
