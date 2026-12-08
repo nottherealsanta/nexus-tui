@@ -1647,7 +1647,7 @@ fn dictation_shortcuts_check_status_before_starting_capture() {
 }
 
 #[test]
-fn enter_sends_and_escape_stops_and_keeps() {
+fn enter_sends_and_escape_cancels_dictation() {
     let mut kept_enter = app();
     kept_enter.composer().set_text("typed already");
     let generation = kept_enter.ui.dictation.begin(SESSION.to_owned());
@@ -1667,19 +1667,78 @@ fn enter_sends_and_escape_stops_and_keeps() {
 
     let mut kept = app();
     kept.composer().set_text("keep this draft");
-    kept.ui.dictation.begin(SESSION.to_owned());
+    let generation = kept.ui.dictation.begin(SESSION.to_owned());
     kept.ui.dictation.phase = Phase::Recording;
-    press(&mut kept, &["esc"]);
-    assert_eq!(kept.ui.dictation.phase, Phase::Stopping);
-    assert!(!kept.ui.dictation.send_after);
-    // Repeating the stop key cannot discard speech while the fallback finalizes.
-    let generation = kept.ui.dictation.generation;
+    kept.ui.dictation.preview = "discard speech".into();
     kept.effects.clear();
     press(&mut kept, &["esc"]);
-    assert_eq!(kept.ui.dictation.phase, Phase::Stopping);
-    assert!(!kept
+    assert_eq!(kept.ui.dictation.phase, Phase::Idle);
+    assert!(!kept.ui.dictation.send_after);
+    assert!(kept.ui.dictation.preview.is_empty());
+    assert!(kept
         .effects
         .contains(&Effect::Dictation(CaptureCommand::Cancel { generation })));
+    for partial in [true, false] {
+        kept.apply_done(ActionDone {
+            call: ApiCall::VoiceTranscribe {
+                generation,
+                partial,
+                wav: vec![],
+            },
+            result: Ok(Done {
+                transcript: Some("late speech".into()),
+                ..Done::default()
+            }),
+        });
+    }
+    assert_eq!(kept.composer_ref().text(), "keep this draft");
+    assert!(!kept
+        .effects
+        .iter()
+        .any(|e| matches!(e, Effect::Api(ApiCall::Interrupt { .. }))));
+}
+
+#[test]
+fn escape_cancels_pending_final_after_dictation_key_stop() {
+    use nexus_tui::dictation::CaptureEvent;
+    for transcribing in [false, true] {
+        let mut a = app();
+        a.composer().set_text("typed ");
+        let generation = a.ui.dictation.begin(SESSION.to_owned());
+        a.ui.dictation.phase = Phase::Recording;
+        a.ui.dictation.anchor = a.composer_ref().text().len();
+        press(&mut a, &["x"]);
+        assert_eq!(a.ui.dictation.phase, Phase::Stopping);
+        assert!(a.ui.dictation.keep_final_on_edit);
+        if transcribing {
+            a.apply_capture_event(CaptureEvent::Stopped {
+                generation,
+                seconds: 1.0,
+                wav: vec![],
+            });
+            assert_eq!(a.ui.dictation.phase, Phase::Transcribing);
+        }
+        a.effects.clear();
+        press(&mut a, &["esc"]);
+        assert_eq!(a.ui.dictation.phase, Phase::Idle);
+        assert!(!a.ui.dictation.keep_final_on_edit);
+        a.apply_done(ActionDone {
+            call: ApiCall::VoiceTranscribe {
+                generation,
+                partial: false,
+                wav: vec![],
+            },
+            result: Ok(Done {
+                transcript: Some("late speech".into()),
+                ..Done::default()
+            }),
+        });
+        assert_eq!(a.composer_ref().text(), "typed x");
+        assert!(!a
+            .effects
+            .iter()
+            .any(|e| matches!(e, Effect::Api(ApiCall::Interrupt { .. }))));
+    }
 }
 
 #[test]
@@ -1868,7 +1927,7 @@ fn non_editing_key_and_enter_variants_stop_dictation_and_keep_draft() {
         serde_json::from_str(nexus_interface::scenarios::get("voice-transcript").unwrap()).unwrap();
     let key_stop = &scenario["keyStop"];
 
-    // 1. End key while preview exists: stops immediately, keeps preview as editable draft, no prompt.
+    // 1. Arrow key while preview exists: stops immediately and keeps the preview.
     let mut a = app();
     a.composer().set_text(key_stop["draft"].as_str().unwrap());
     let generation = a.ui.dictation.begin(SESSION.to_owned());
@@ -1877,7 +1936,7 @@ fn non_editing_key_and_enter_variants_stop_dictation_and_keep_draft() {
     a.ui.dictation.anchor = a.composer_ref().text().len();
     a.ui.dictation.preview = key_stop["preview"].as_str().unwrap().into();
     a.effects.clear();
-    press(&mut a, &[key_stop["key"].as_str().unwrap()]);
+    press(&mut a, &["left"]);
     assert_eq!(a.ui.dictation.phase, Phase::Idle);
     assert!(a.ui.dictation.preview.is_empty());
     assert!(a
@@ -2050,14 +2109,14 @@ fn non_editing_key_and_enter_variants_stop_dictation_and_keep_draft() {
     press(&mut early, &["y"]);
     assert_eq!(early.ui.dictation.phase, Phase::Stopping);
     press(&mut early, &["esc"]);
-    assert_eq!(early.ui.dictation.phase, Phase::Stopping);
+    assert_eq!(early.ui.dictation.phase, Phase::Idle);
     assert!(!early.ui.dictation.send_after);
     early.apply_capture_event(CaptureEvent::Stopped {
         generation: gen,
         seconds: scenario["minSeconds"].as_f64().unwrap(),
         wav: vec![],
     });
-    assert_eq!(early.ui.dictation.phase, Phase::Transcribing);
+    assert_eq!(early.ui.dictation.phase, Phase::Idle);
     early.apply_done(ActionDone {
         call: ApiCall::VoiceTranscribe {
             generation: gen,
@@ -2072,7 +2131,7 @@ fn non_editing_key_and_enter_variants_stop_dictation_and_keep_draft() {
     assert_eq!(early.ui.dictation.phase, Phase::Idle);
     assert_eq!(
         early.composer_ref().text(),
-        format!("{} xy", key_stop["result"].as_str().unwrap())
+        format!("{}xy", key_stop["draft"].as_str().unwrap())
     );
     assert!(!early
         .effects
