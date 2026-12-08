@@ -177,6 +177,33 @@ fn accepting_a_draft_choice_sets_the_creation_fields() {
 }
 
 #[test]
+fn changing_the_draft_model_drops_the_effort_chosen_for_the_old_one() {
+    let mut a = app();
+    a.state.model.select(None);
+    press(&mut a, &["ctrl+m", "down", "enter"]);
+    assert_eq!(a.ui.draft.model.as_deref(), Some("claude/sonnet"));
+    a.run_command("model.effort");
+    typing(&mut a, "high");
+    press(&mut a, &["enter"]);
+    assert_eq!(a.ui.draft.effort.as_deref(), Some("high"));
+    // The effort belonged to the old model; the new model's remembered effort takes over.
+    press(&mut a, &["ctrl+m", "up", "enter"]);
+    assert_eq!(a.ui.draft.model.as_deref(), Some("codex/gpt-6"));
+    assert_eq!(
+        a.ui.draft.effort, None,
+        "stale explicit effort survives a model change"
+    );
+    // An explicit choice after the switch still wins.
+    a.run_command("model.effort");
+    typing(&mut a, "low");
+    press(&mut a, &["enter"]);
+    assert_eq!(a.ui.draft.effort.as_deref(), Some("low"));
+    // Re-choosing the same model is not a change and keeps the explicit choice.
+    press(&mut a, &["ctrl+m", "enter"]);
+    assert_eq!(a.ui.draft.effort.as_deref(), Some("low"));
+}
+
+#[test]
 fn model_argument_completion_filters_and_accepting_removes_the_command_text() {
     let mut a = app();
     typing(&mut a, "/model ");

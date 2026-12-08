@@ -5793,7 +5793,12 @@ impl App {
                         self.toast(Level::Warning, READ_ONLY);
                     }
                 } else {
-                    self.ui.draft.model = Some(model);
+                    // The draft's effort was chosen for the old model; clear it so Core's remembered
+                    // effort for the new model shows (and can be overridden again).
+                    if self.ui.draft.model.as_deref() != Some(model.as_str()) {
+                        self.ui.draft.model = Some(model);
+                        self.ui.draft.effort = None;
+                    }
                 }
             }
             PaletteKind::Agent(agent) => self.apply_agent(agent),

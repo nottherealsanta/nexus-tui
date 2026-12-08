@@ -975,7 +975,9 @@ Keys come from the manifest (`F1` lists them; the palette shows each command's
 key). `Shift+Tab` cycles the composer's eligible agents (primary agents, or subagents
 in a child) and wraps; an existing session uses the same next-call switch and cache
 warning as the agent picker. New-session draft selections of agent, model and effort
-update silently, without a toast.
+update silently, without a toast; changing the draft's model clears its explicit effort
+so Core's remembered effort for the newly selected model applies, and picking an effort
+afterwards still wins.
 Beyond the manifest: `F6`/`Shift+F6` cycle focus, `Ctrl+J` inserts a
 newline where `Shift+Enter` is not reported, `Ctrl+C` copies a composer
 selection, or clears the draft and keeps the cleared text in Up history; twice
