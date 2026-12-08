@@ -7367,17 +7367,61 @@ fn clicking_the_timeline_focuses_the_composer_unless_a_modal_is_open() {
         });
     };
     let mut app = with_turn(opts(Mode::Dark, Tier::TrueColor), (120, 36));
-    draw(&mut app, 120, 36);
+    let (buf, _) = draw(&mut app, 120, 36);
     let t = app.regions.timeline;
+    let blank = (t.y..t.bottom())
+        .flat_map(|y| (t.x..t.right()).map(move |x| (x, y)))
+        .find(|(x, y)| {
+            matches!(app.hits.at(*x, *y), Some(Target::Timeline))
+                && buf[(*x, *y)].symbol() == " "
+        })
+        .expect("a blank timeline cell");
     app.run_command("timeline.focus");
     assert_eq!(app.ui.focus, Focus::Timeline);
-    click(&mut app, t.x + 10, t.y + 3);
+    click(&mut app, blank.0, blank.1);
     assert_eq!(app.ui.focus, Focus::Composer);
 
     app.run_command("palette.open");
     app.ui.focus = Focus::Timeline;
-    click(&mut app, t.x + 10, t.y + 3);
+    click(&mut app, blank.0, blank.1);
     assert_ne!(app.ui.focus, Focus::Composer, "a modal keeps its own focus");
+}
+
+#[test]
+fn clicking_blank_main_area_focuses_the_composer_but_text_does_not() {
+    use nexus_tui::ui::Focus;
+    let mut app = with_turn(opts(Mode::Dark, Tier::TrueColor), (120, 36));
+    let (buf, _) = draw(&mut app, 120, 36);
+    let t = app.regions.timeline;
+    let cell = |blank: bool| {
+        (t.y..t.bottom())
+            .flat_map(|y| (t.x..t.right()).map(move |x| (x, y)))
+            .find(|(x, y)| {
+                (blank && matches!(app.hits.at(*x, *y), Some(Target::Timeline))
+                    || !blank
+                        && matches!(
+                            app.hits.at(*x, *y),
+                            Some(Target::Timeline | Target::Block(_))
+                        ))
+                    && (buf[(*x, *y)].symbol() == " ") == blank
+            })
+            .unwrap_or_else(|| panic!("a {} timeline cell", if blank { "blank" } else { "text" }))
+    };
+    let blank = cell(true);
+    let text = cell(false);
+
+    app.ui.focus = Focus::Sidebar;
+    click(&mut app, blank.0, blank.1);
+    assert_eq!(app.ui.focus, Focus::Composer, "a blank click takes the composer");
+
+    app.ui.focus = Focus::Sidebar;
+    click(&mut app, text.0, text.1);
+    assert_ne!(app.ui.focus, Focus::Composer, "text stays for selection");
+
+    let before = app.ui.left_open;
+    let toggle = app.hits.rect_of(&Target::ToggleLeft).expect("header toggle");
+    click(&mut app, toggle.x + 1, toggle.y);
+    assert_ne!(app.ui.left_open, before, "a toggle keeps its action");
 }
 
 #[test]
