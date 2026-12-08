@@ -299,7 +299,9 @@ Modal widths use three classes: small 60, medium 72 and large 88 cells, clamped 
 the frame. All are centred, including the command palette. Model information stays
 inside its picker above the footer. Long confirmations retain the existing height
 fallback until their bodies can scroll. See `interface/design-language.md` for the
-shared rules.
+shared rules. The pasted-text detail modal is the exception: 90% of the frame's
+width and 85% of its height, with the body in the user message's text style and a
+scroll bar in its last column when the text overflows.
 
 Settings is that modal, 120 cells wide and up to 90% of the terminal's height (other modals keep
 the 70% cap), with a grouped section rail (a blank line between groups) and the actual selected page
@@ -851,7 +853,7 @@ Lower layers know nothing of higher ones.
 | `recorder_spool` | Durable 30-second client spool under `<Nexus home>/recorder-spool/`, private files, crash reconciliation and recovery planning. |
 | `recorder_view` | Pure recorder view-model: header, status rows, actions, focus, Esc outcome and Recent list, shared with NSH through `interface/scenarios/recorder-view.json`. |
 | `text`, `keys`, `composer`, `editor` | Display-width helpers, key names, and the multi-line composer. The grapheme editor and visual layout are adapted from old Nexus; composer movement and deletion respect grapheme boundaries. The composer uses the editor
-for selection, undo/redo and collapsed large pastes; a send keeps the marker and sends the full text separately, and the message renders the marker as a clickable chip. |
+for selection, undo/redo and collapsed large pastes; a send keeps the marker and sends the full text separately, and the message renders the marker as plain accent text that opens the pasted text. |
 | `ui`, `layout` | View-state types (focus, overlays, dialogs, alerts, mouse targets). `Regions::compute` is the one geometry function; the renderer registers every clickable rect in a `HitMap` as it draws it and the map is rebuilt each frame. |
 | `app` | Focus model, `when`-term evaluation, command availability, the palette, the Esc chain, keyboard/mouse/paste handling. Produces `Effect`s (API call, microphone capture, supervisor command, clipboard, quit, suspend). |
 | `actions` | Core actions (prompt, session changes, voice status/download/transcription, and others), each with its own `RequestId` where applicable; failed sends restore their draft. |
@@ -1105,8 +1107,11 @@ TUI can be driven by hand in a browser.
   an edit to the marker restores its backing text. Sending
   sends the marker and the full text separately: Core stores the text as a
   collapsed part, so the model reads it while the user message shows only the
-  marker. In the message the marker is a clickable chip inline at its position in the
-  text, with no pasted content shown; clicking it opens the full text in a modal. A failed send
+  marker. In the message the marker is plain accent-coloured text inline at its
+  position in the text (no chip or padding; it takes the focus treatment when
+  selected), with no pasted content shown; clicking it opens the full text in a
+  modal that fills 90% of the frame's width and 85% of its height, in the user
+  message's text style and with a scroll bar when the text overflows. A failed send
   restores the marker. Smaller pastes stay inline.
 - The top header omits the busy spinner, working label and elapsed time.
 - The inline model list shows favorite stars in a dedicated column to the left of

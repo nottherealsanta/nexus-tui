@@ -3892,3 +3892,55 @@ fn a_multi_file_patch_opens_as_per_file_sections_without_scaffolding() {
     assert_eq!(code(&body[at]), 8, "{}", body[at]);
     assert!(cont.contains("             argument_seven)"), "{cont}");
 }
+
+#[test]
+fn a_read_preview_hangs_wrapped_lines_under_the_code_indent() {
+    use nexus_tui::timeline::build;
+    let args = (1..=12)
+        .map(|i| format!("argument_{i}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let output = format!("13\t        return some.long.call({args})");
+    let mut a = app();
+    a.ui.detail = nexus_tui::ui::Detail::High;
+    a.state.model.selected.as_mut().unwrap().messages = serde_json::from_value(serde_json::json!([
+        {"id":"u", "session_id":SESSION, "seq":1, "created":1.0, "role":"user", "parts":[{"type":"text","text":"go"}]},
+        {"id":"a", "session_id":SESSION, "seq":2, "created":2.0, "role":"assistant", "parts":[
+            {"type":"tool_call","id":"c1","name":"read","arguments":"{\"path\":\"keep.py\"}"}]},
+        {"id":"t", "session_id":SESSION, "seq":3, "created":3.0, "role":"tool", "parts":[
+            {"type":"tool_result","call_id":"c1","output":output,"is_error":false}]}
+    ])).unwrap();
+    a.state.model.selected.as_mut().unwrap().scratch.clear();
+    let group = build(&a, &a.theme, 0, 100)
+        .blocks
+        .into_iter()
+        .find(|b| b.kind == nexus_tui::timeline::BlockKind::Group)
+        .expect("one activity group");
+    a.ui.timeline_open.insert(group.key, true);
+    a.ui.timeline_open.insert("tool:c1".into(), true);
+    let t = build(&a, &a.theme, 0, 100);
+    let body: Vec<String> = t.lines.iter().map(|l| line_text(l)).collect();
+    let at = body
+        .iter()
+        .position(|row| row.contains("argument_1"))
+        .unwrap_or_else(|| panic!("{body:#?}"));
+    let first = &body[at];
+    let code = |row: &str, needle: &str| {
+        row[..row.find(needle).unwrap()]
+            .chars()
+            .rev()
+            .take_while(|c| *c == ' ')
+            .count()
+    };
+    assert_eq!(code(first, "return"), 10, "{}", first);
+    let cont = &body[at + 1];
+    assert!(
+        cont.contains("argument_"),
+        "the line wraps to a continuation: {cont:?}"
+    );
+    assert_eq!(
+        code(cont, "argument_"),
+        13,
+        "the continuation hangs under the code indent: {cont:?}"
+    );
+}

@@ -11671,23 +11671,37 @@ fn draw_inspector(
     );
 }
 
-fn context_detail_layout(area: Rect, text: &str) -> (Rect, Vec<String>) {
-    let wide = MODAL_LARGE;
-    let actual_width = modal_box(area, wide, 10).width.saturating_sub(4) as usize;
-    let rows: Vec<String> = text
-        .split('\n')
+/// The pasted-text modal fills most of the frame: 90% of its width and 85%
+/// of its height.
+fn context_detail_box(area: Rect) -> Rect {
+    let width = (u32::from(area.width) * 90 / 100) as u16;
+    let height = (u32::from(area.height) * 85 / 100) as u16;
+    paint::modal_rect_capped(area, width, height, 85)
+}
+
+fn context_detail_rows(text: &str, width: usize) -> Vec<String> {
+    text.split('\n')
         .flat_map(|line| {
             if line.is_empty() {
                 vec![String::new()]
             } else {
-                text::wrap(line, actual_width.max(1))
+                text::wrap(line, width.max(1))
             }
         })
-        .collect();
-    (
-        modal_box(area, wide, (rows.len() + 6).clamp(10, 40) as u16),
-        rows,
-    )
+        .collect()
+}
+
+fn context_detail_layout(area: Rect, text: &str) -> (Rect, Vec<String>) {
+    let rect = context_detail_box(area);
+    let body = Modal::of(rect).body;
+    let width = body.width as usize;
+    let mut rows = context_detail_rows(text, width);
+    // A scroll bar needs the last body cell, so rewrap inside it when the
+    // text overflows.
+    if rows.len() > body.height as usize && width > 1 {
+        rows = context_detail_rows(text, width - 1);
+    }
+    (rect, rows)
 }
 
 fn draw_image_preview(
@@ -11917,17 +11931,37 @@ fn draw_context_detail(
     let m = modal(cx, buf, area, b, title, hits);
     let h = m.body.height as usize;
     let top = top.min(rows.len().saturating_sub(h));
+    // The same body text as a user's timeline message.
+    let style = cx.t.role_style("user_text");
     for (i, row) in rows.iter().skip(top).take(h).enumerate() {
+        put(buf, m.x, m.body.y + i as u16, row, style, m.w);
+    }
+    draw_modal_scroll_bar(cx, buf, m.body, top, rows.len());
+    hint_row(cx, buf, &m, &[(updown(cx), "scroll"), ("esc", "close")]);
+}
+
+/// A quiet scroll bar in a modal body's last column while the text overflows.
+fn draw_modal_scroll_bar(cx: &Cx, buf: &mut Buffer, body: Rect, top: usize, total: usize) {
+    let h = body.height as usize;
+    if total <= h || body.width == 0 || h == 0 {
+        return;
+    }
+    let track = h as u32;
+    let thumb = (track * track).div_ceil(total as u32).max(1).min(track) as u16;
+    let max_top = (total - h) as u32;
+    let travel = track.saturating_sub(thumb as u32);
+    let offset = ((top.min(total - h) as u32) * travel / max_top.max(1)) as u16;
+    let style = cx.st("interactive.scrollbar", RAISED);
+    for y in body.y + offset..body.y + offset + thumb {
         put(
             buf,
-            m.x,
-            m.body.y + i as u16,
-            row,
-            cx.st(PRIMARY, RAISED),
-            m.w,
+            body.right() - 1,
+            y,
+            cx.t.structure("rail_heavy"),
+            style,
+            1,
         );
     }
-    hint_row(cx, buf, &m, &[(updown(cx), "scroll"), ("esc", "close")]);
 }
 
 /// The `Subagent done` modal: fixed facts, then the exact notice text the model

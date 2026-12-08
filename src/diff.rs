@@ -608,7 +608,7 @@ fn push_pair(
 /// Wrap one code line at `w` cells; every row, continuation included, keeps the line's own
 /// leading spaces, so a wrapped line hangs under where its code begins. An indent of half the
 /// width or more is not kept (the code would have no room).
-fn wrap_code(line: &str, w: usize) -> Vec<String> {
+pub(crate) fn wrap_code(line: &str, w: usize) -> Vec<String> {
     let body = line.trim_start_matches(' ');
     let indent = line.len() - body.len();
     if indent == 0 || indent * 2 >= w || width(line) <= w {

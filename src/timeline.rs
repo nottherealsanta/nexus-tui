@@ -2884,7 +2884,7 @@ impl Builder<'_> {
                             Span::styled(" ", bg),
                             Span::styled(" ", gutter),
                             Span::styled(" ", bg),
-                            Span::styled(format!(" {} ", paste.marker), b.st(PRIMARY, raised)),
+                            Span::styled(paste.marker.clone(), b.st(ACCENT, raised)),
                         ],
                         bg: Some(bg),
                         rail: Some(rail),
@@ -2983,6 +2983,9 @@ impl Builder<'_> {
                         let style = if selected {
                             b.st("interactive.focus", "surface.panel")
                                 .add_modifier(Modifier::BOLD)
+                        } else if chip.label.is_none() {
+                            // A collapsed paste is plain accent text, not a chip.
+                            b.st(ACCENT, raised)
                         } else {
                             b.st(PRIMARY, "surface.panel")
                         };
@@ -4333,7 +4336,8 @@ impl Builder<'_> {
                                     .bw
                                     .saturating_sub(ACTIVITY_INDENT + 2 + width(&lead))
                                     .max(1);
-                                for (i, part) in text::wrap_line(body, room).into_iter().enumerate()
+                                for (i, part) in
+                                    crate::diff::wrap_code(body, room).into_iter().enumerate()
                                 {
                                     let prefix = if i == 0 {
                                         lead.clone()
