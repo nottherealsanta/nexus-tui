@@ -54,7 +54,23 @@ fn marker_with_space(text: &str, start: usize, end: usize) -> (usize, usize) {
 
 impl Composer {
     fn refresh(&mut self) {
+        self.reconcile_images();
+        self.refresh_lines();
+    }
+    fn refresh_lines(&mut self) {
         self.lines = self.editor.text.split('\n').map(str::to_owned).collect();
+    }
+    pub fn reconcile_images(&mut self) {
+        let missing: Vec<String> = self
+            .images
+            .iter()
+            .filter(|image| !self.editor.text.contains(&format!("[{}]", image.name)))
+            .map(|image| image.name.clone())
+            .collect();
+        for name in missing.iter().rev() {
+            self.forget_image(name);
+        }
+        self.refresh_lines();
     }
     pub fn new() -> Self {
         Self::default()
@@ -235,7 +251,17 @@ impl Composer {
         for (n, image) in self.images.iter_mut().enumerate().skip(at) {
             let from = format!("[{}]", old[n + 1]);
             let to = format!("Image {}", (b'A' + (n % 26) as u8) as char);
-            self.editor.text = self.editor.text.replacen(&from, &format!("[{to}]"), 1);
+            if let Some(start) = self.editor.text.find(&from) {
+                let replacement = format!("[{to}]");
+                self.editor
+                    .text
+                    .replace_range(start..start + from.len(), &replacement);
+                if self.editor.cursor > start {
+                    self.editor.cursor = (self.editor.cursor as isize + replacement.len() as isize
+                        - from.len() as isize)
+                        .max(start as isize) as usize;
+                }
+            }
             image.name = to;
         }
     }
@@ -245,26 +271,22 @@ impl Composer {
     }
     pub fn backspace(&mut self) {
         if self.editor.selection().is_none() {
-            let before = &self.editor.text[..self.editor.cursor];
             let found = self.images.iter().find_map(|image| {
                 let marker = format!("[{}]", image.name);
-                let after_space = format!("{marker} ");
-                if before.ends_with(&after_space) {
-                    Some((
-                        image.clone(),
-                        self.editor.cursor - after_space.len(),
-                        self.editor.cursor,
-                    ))
-                } else if before.ends_with(&marker) {
-                    let start = self.editor.cursor - marker.len();
-                    let (start, end) =
-                        marker_with_space(&self.editor.text, start, self.editor.cursor);
-                    Some((image.clone(), start, end))
-                } else {
-                    None
-                }
+                self.editor
+                    .text
+                    .match_indices(&marker)
+                    .find_map(|(start, _)| {
+                        let end = start + marker.len();
+                        let cursor = self.editor.cursor;
+                        (cursor > start
+                            && (cursor <= end
+                                || (cursor == end + 1 && self.editor.text[end..].starts_with(' '))))
+                        .then(|| (image.clone(), start, end))
+                    })
             });
             if let Some((image, start, end)) = found {
+                let (start, end) = marker_with_space(&self.editor.text, start, end);
                 self.editor.select_range(start, end);
                 self.editor.backspace();
                 self.forget_image(&image.name);
@@ -276,6 +298,27 @@ impl Composer {
         self.refresh();
     }
     pub fn delete(&mut self) {
+        if self.editor.selection().is_none() {
+            let found = self.images.iter().find_map(|image| {
+                let marker = format!("[{}]", image.name);
+                self.editor
+                    .text
+                    .match_indices(&marker)
+                    .find_map(|(start, _)| {
+                        let end = start + marker.len();
+                        (self.editor.cursor >= start && self.editor.cursor < end)
+                            .then(|| (image.name.clone(), start, end))
+                    })
+            });
+            if let Some((name, start, end)) = found {
+                let (start, end) = marker_with_space(&self.editor.text, start, end);
+                self.editor.select_range(start, end);
+                self.editor.backspace();
+                self.forget_image(&name);
+                self.refresh();
+                return;
+            }
+        }
         self.editor.delete();
         self.refresh();
     }
@@ -364,7 +407,7 @@ impl Composer {
     }
     pub fn take(&mut self) -> String {
         let text = self.editor.take();
-        self.refresh();
+        self.refresh_lines();
         text
     }
     pub fn has_history(&self) -> bool {
@@ -566,6 +609,50 @@ mod tests {
         c.backspace();
         assert_eq!(c.text(), "[Image A] ");
         assert_eq!(c.images, vec![image("Image A")]);
+    }
+
+    #[test]
+    fn atomic_image_deletion_at_and_inside_markers() {
+        for (position, forward) in [(9, false), (10, false), (4, false), (0, true), (4, true)] {
+            let mut c = Composer::new();
+            c.insert_image_marker("[Image A]");
+            c.images.push(image("Image A"));
+            c.insert_str("tail");
+            c.select_range(position, position);
+            if forward {
+                c.delete();
+            } else {
+                c.backspace();
+            }
+            assert_eq!(c.text(), "tail", "position {position}, forward {forward}");
+            assert!(c.images.is_empty());
+            assert_eq!(c.cursor(), (0, 0));
+        }
+    }
+
+    #[test]
+    fn selection_deletion_reconciles_and_renames_remaining_image() {
+        let mut c = Composer::new();
+        c.insert_image_marker("[Image A]");
+        c.images.push(image("Image A"));
+        c.insert_image_marker("[Image B]");
+        c.images.push(image("Image B"));
+        c.select_range(0, 9);
+        c.delete();
+        assert_eq!(c.text(), " [Image A] ");
+        assert_eq!(c.images, vec![image("Image A")]);
+    }
+
+    #[test]
+    fn submit_reconciliation_drops_only_unreferenced_images() {
+        let mut c = Composer::new();
+        c.insert_str("[Image B] and ordinary text");
+        c.images = vec![image("Image A"), image("Image B")];
+        c.reconcile_images();
+        assert_eq!(c.text(), "[Image A] and ordinary text");
+        c.take();
+        let submitted = std::mem::take(&mut c.images);
+        assert_eq!(submitted, vec![image("Image A")]);
     }
 
     #[test]
