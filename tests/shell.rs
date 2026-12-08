@@ -2801,7 +2801,13 @@ fn queued_messages_do_not_add_message_rail_marks() {
         },
     );
     assert_eq!(app.pending_inputs().len(), 2);
-    let (_, rows) = draw(&mut app, 120, 36);
+    // The pending-input cards overlay the timeline's bottom rows, so read the row from the
+    // timeline itself.
+    let rows: Vec<String> = nexus_tui::timeline::build(&app, &app.theme, 0, 100)
+        .lines
+        .iter()
+        .map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect())
+        .collect();
     assert!(
         rows.iter().any(|row| row.contains("Waiting for Core")),
         "the queued turn's pending row is shown:\n{rows:#?}"

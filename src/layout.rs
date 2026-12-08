@@ -75,6 +75,9 @@ pub struct Heights {
     pub banner: u16,
     pub waiting: u16,
     pub composer: u16,
+    /// Pending inputs: their cards fill the top rows of `composer`, drawn over the timeline
+    /// instead of taking its rows (unless a waiting card is showing).
+    pub overlay: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -368,11 +371,16 @@ pub fn session_rects(body: Rect, mut h: Heights) -> (Rect, Rect, Rect, Rect, Rec
     );
     let waiting = r(col.x, composer.y - h.waiting, col.width, h.waiting);
     let timeline_y = banner.y + banner.height;
+    let overlay = if h.waiting == 0 {
+        crate::render::composer_without_pending(r(0, 0, col.width, h.composer), h.overlay).y
+    } else {
+        0
+    };
     let timeline = r(
         col.x,
         timeline_y,
         col.width,
-        waiting.y.saturating_sub(timeline_y),
+        (waiting.y + overlay).saturating_sub(timeline_y),
     );
     (heading, banner, timeline, waiting, composer)
 }
@@ -647,6 +655,39 @@ mod tests {
         // anchors stay put
         assert_eq!(g.toggle_left.x, 0);
         assert_eq!(g.toggle_right.x + g.toggle_right.width, 80);
+    }
+
+    #[test]
+    fn pending_cards_overlay_the_timeline_without_resizing_it() {
+        let body = Rect::new(0, 0, 80, 40);
+        let at = |pending: usize, waiting: u16| {
+            let composer = 9 + if pending == 0 {
+                0
+            } else {
+                pending.min(4) as u16 + 2
+            };
+            session_rects(
+                body,
+                Heights {
+                    composer,
+                    waiting,
+                    overlay: pending,
+                    ..Default::default()
+                },
+            )
+        };
+        let (_, _, base, _, c0) = at(0, 0);
+        for n in 1..=6 {
+            let (_, _, t, _, c) = at(n, 0);
+            assert_eq!(t, base, "{n} pending");
+            assert_eq!(c.bottom(), c0.bottom());
+            assert!(c.y < c0.y, "the cards sit above the old composer top");
+            assert!(t.bottom() > c.y, "the timeline runs under the cards");
+        }
+        // With a waiting card showing, rows are reserved as before.
+        let (_, _, t, w, c) = at(2, 5);
+        assert_eq!(t.bottom(), w.y);
+        assert_eq!(w.bottom(), c.y);
     }
 
     #[test]
