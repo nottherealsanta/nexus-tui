@@ -4323,6 +4323,27 @@ impl Builder<'_> {
                 }
                 if let Some(d) = done {
                     for line in d.output.lines() {
+                        if name == "read" && !d.is_error {
+                            if let Some((number, body)) = line.split_once('\t').filter(|(n, _)| {
+                                !n.trim().is_empty() && n.trim().bytes().all(|b| b.is_ascii_digit())
+                            }) {
+                                let lead = format!("{number}  ");
+                                let room = self
+                                    .bw
+                                    .saturating_sub(ACTIVITY_INDENT + 2 + width(&lead))
+                                    .max(1);
+                                for (i, part) in text::wrap_line(body, room).into_iter().enumerate()
+                                {
+                                    let prefix = if i == 0 {
+                                        lead.clone()
+                                    } else {
+                                        " ".repeat(width(&lead))
+                                    };
+                                    out.push((format!("{prefix}{part}"), self.secondary()));
+                                }
+                                continue;
+                            }
+                        }
                         out.push((expand_tabs(line), self.secondary()));
                     }
                     for label in &d.media {
