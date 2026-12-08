@@ -1172,6 +1172,8 @@ pub enum Target {
     ContextSection(String),
     /// One switch row in the starting-context inventory.
     ContextToggle(usize),
+    /// The list modal's detail pane; the wheel scrolls it.
+    ContextDetailPane,
     /// The name of a tool, skill or MCP server in the context: show what it is.
     ContextInfo(usize),
     ContextPreview {

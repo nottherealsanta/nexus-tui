@@ -6167,10 +6167,8 @@ fn new_session_preview_names_disabled_project_mcp_and_opens_its_details() {
     click(&mut app, x as u16, y);
     let detail = match app.ui.overlay.as_ref().map(|o| &o.kind) {
         Some(OverlayKind::ContextEntries {
-            entries,
-            open: Some(i),
-            ..
-        }) => entries[*i].full.clone().unwrap_or_default(),
+            entries, cursor, ..
+        }) => entries[*cursor].full.clone().unwrap_or_default(),
         other => panic!("disabled row must open its details, got {other:?}"),
     };
     assert!(detail.contains("State: disabled"), "{detail}");
@@ -6584,27 +6582,31 @@ fn context_prompts_render_as_markdown_and_tools_list_their_descriptions() {
     app.click(Target::ContextSection("Tools".into()));
     let (_, rows) = draw(&mut app, 120, 36);
     let shown = joined(&rows);
+    // The master list has names; the selected tool's details fill the right pane.
+    assert!(shown.contains("Read a file."), "{shown}");
     assert!(
-        shown.contains("Read a file.") && shown.contains("Run a command."),
-        "{shown}"
+        shown.contains("schema-marker"),
+        "the selected tool's parameters schema is shown: {shown}"
     );
     assert!(
-        !shown.contains("schema-marker"),
-        "the schema waits to be opened: {shown}"
+        !shown.contains("Run a command."),
+        "only the selected tool's details: {shown}"
     );
     let row = app
         .hits
-        .rect_of(&Target::ContextEntry(0))
+        .rect_of(&Target::ContextEntry(1))
         .expect("an entry row");
-    click(&mut app, row.x + 1, row.y);
+    click(&mut app, row.x + 6, row.y);
     let (_, rows) = draw(&mut app, 120, 36);
-    assert!(
-        joined(&rows).contains("schema-marker"),
-        "opening shows the schema"
-    );
+    let shown = joined(&rows);
+    assert!(shown.contains("Run a command."), "{shown}");
     assert!(matches!(
         app.ui.overlay.as_ref().map(|o| &o.kind),
-        Some(OverlayKind::ContextEntries { open: Some(_), .. })
+        Some(OverlayKind::ContextEntries {
+            cursor: 1,
+            open: None,
+            ..
+        })
     ));
     let _ = App::viewed_id;
 }

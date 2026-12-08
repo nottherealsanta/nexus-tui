@@ -640,8 +640,8 @@ fn context_list_rows_show_scope_state_and_tool_counts() {
         })),
     });
     for (heading, needle) in [
-        ("Skills [", "alpha \u{b7} project \u{b7} on"),
-        ("MCP [", "docs \u{b7} 4 tools \u{b7} global \u{b7} on"),
+        ("Skills [", "project \u{b7} on"),
+        ("MCP [", "4 tools \u{b7} on"),
     ] {
         let (_, rows) = draw(&mut a, 120, 36);
         let y = rows
@@ -658,6 +658,122 @@ fn context_list_rows_show_scope_state_and_tool_counts() {
         assert!(text.contains(needle), "missing {needle:?}:\n{text}");
         press(&mut a, &["esc"]);
     }
+}
+
+#[test]
+fn context_list_modal_selects_rows_and_shows_their_details_beside_them() {
+    let mut a = empty(opts(Mode::Dark, Tier::TrueColor), (120, 36));
+    let request = a.draft_request().unwrap();
+    a.state.apply(SyncMsg::DraftContext {
+        request,
+        data: Ok(serde_json::json!({
+            "tools": ["read", "bash"],
+            "snapshot": {"tool_order": ["read", "bash"]},
+            "tool_info": {
+                "read": {"description": "Read a file.", "parameters": {"type": "object", "title": "read-schema"}},
+                "bash": {"description": "Run a command.", "parameters": {"type": "object", "title": "bash-schema"}}
+            },
+            "skills": [],
+            "mcp": []
+        })),
+    });
+    let (_, rows) = draw(&mut a, 120, 36);
+    let y = rows
+        .iter()
+        .position(|row| row.contains("Tools ["))
+        .expect("tools heading");
+    let x = rows[y].find("Tools [").unwrap() as u16;
+    click(&mut a, x, y as u16);
+    assert!(matches!(
+        a.ui.overlay.as_ref().map(|o| &o.kind),
+        Some(OverlayKind::ContextEntries { cursor: 0, .. })
+    ));
+
+    let text = draw(&mut a, 120, 36).1.join("\n");
+    assert!(text.contains("Tools [2]"), "{text}");
+    assert!(
+        text.contains("read-schema") && !text.contains("bash-schema"),
+        "the selected tool's schema is in the detail pane: {text}"
+    );
+    assert!(text.contains("space toggle"), "{text}");
+    assert!(text.contains("2 entries"), "{text}");
+
+    // The arrows move the selection and the detail pane follows it.
+    press(&mut a, &["down"]);
+    assert!(matches!(
+        a.ui.overlay.as_ref().map(|o| &o.kind),
+        Some(OverlayKind::ContextEntries { cursor: 1, .. })
+    ));
+    let text = draw(&mut a, 120, 36).1.join("\n");
+    assert!(
+        text.contains("bash-schema") && !text.contains("read-schema"),
+        "{text}"
+    );
+
+    // A click on a row selects it; Space switches the selected tool.
+    let row = a
+        .hits
+        .rect_of(&Target::ContextEntry(0))
+        .expect("the read row");
+    click(&mut a, row.x + 6, row.y);
+    assert!(matches!(
+        a.ui.overlay.as_ref().map(|o| &o.kind),
+        Some(OverlayKind::ContextEntries { cursor: 0, .. })
+    ));
+    press(&mut a, &["space"]);
+    assert_eq!(a.ui.draft.disabled_tools, ["read"]);
+}
+
+#[test]
+fn narrow_context_list_pages_to_the_detail_and_back() {
+    let mut a = empty(opts(Mode::Dark, Tier::TrueColor), (60, 40));
+    let request = a.draft_request().unwrap();
+    a.state.apply(SyncMsg::DraftContext {
+        request,
+        data: Ok(serde_json::json!({
+            "tools": ["read"],
+            "snapshot": {"tool_order": ["read"]},
+            "tool_info": {"read": {"description": "Read a file.", "parameters": {"type": "object", "title": "read-schema"}}},
+            "skills": [],
+            "mcp": []
+        })),
+    });
+    let (_, rows) = draw(&mut a, 60, 40);
+    let y = rows
+        .iter()
+        .position(|row| row.contains("Tools ["))
+        .expect("tools heading");
+    let x = rows[y].find("Tools [").unwrap() as u16;
+    click(&mut a, x, y as u16);
+    assert!(matches!(
+        a.ui.overlay.as_ref().map(|o| &o.kind),
+        Some(OverlayKind::ContextEntries {
+            cursor: 0,
+            open: None,
+            ..
+        })
+    ));
+    let text = draw(&mut a, 60, 40).1.join("\n");
+    assert!(text.contains("enter details"), "{text}");
+    assert!(
+        !text.contains("read-schema"),
+        "the list is one column: {text}"
+    );
+    press(&mut a, &["enter"]);
+    assert!(matches!(
+        a.ui.overlay.as_ref().map(|o| &o.kind),
+        Some(OverlayKind::ContextEntries { open: Some(0), .. })
+    ));
+    let text = draw(&mut a, 60, 40).1.join("\n");
+    assert!(text.contains("read-schema"), "{text}");
+    assert!(text.contains("esc back"), "{text}");
+    press(&mut a, &["esc"]);
+    assert!(matches!(
+        a.ui.overlay.as_ref().map(|o| &o.kind),
+        Some(OverlayKind::ContextEntries { open: None, .. })
+    ));
+    press(&mut a, &["esc"]);
+    assert!(a.ui.overlay.is_none());
 }
 
 #[test]

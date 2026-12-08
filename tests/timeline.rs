@@ -1480,6 +1480,12 @@ fn session_tools_summary_opens_read_only_details() {
         a.ui.overlay.as_ref().map(|o| &o.kind),
         Some(nexus_tui::ui::OverlayKind::ContextEntries { title, .. }) if title == "Tools"
     ));
+    let footer = draw(&mut a, 120, 36).1.join("\n");
+    assert!(
+        !footer.contains("space toggle"),
+        "a started session's list is read-only: {footer}"
+    );
+    assert!(footer.contains("3 entries"), "{footer}");
     a.effects.clear();
     press(&mut a, &["space"]);
     assert!(!a.effects.iter().any(|e| matches!(
@@ -1487,10 +1493,16 @@ fn session_tools_summary_opens_read_only_details() {
         nexus_tui::app::Effect::Api(nexus_tui::actions::ApiCall::SetDisabledTools { .. })
     )));
     press(&mut a, &["enter"]);
-    assert!(matches!(
-        a.ui.overlay.as_ref().map(|o| &o.kind),
-        Some(nexus_tui::ui::OverlayKind::ContextEntries { open: Some(_), .. })
-    ));
+    let detail = match a.ui.overlay.as_ref().map(|o| &o.kind) {
+        Some(nexus_tui::ui::OverlayKind::ContextEntries {
+            entries, cursor, ..
+        }) => entries[*cursor].full.clone().unwrap_or_default(),
+        other => panic!("the Tools list stays open, got {other:?}"),
+    };
+    assert!(
+        detail.contains("\"type\": \"object\""),
+        "the selected tool's parameters schema fills the detail pane: {detail}"
+    );
 }
 
 #[test]
