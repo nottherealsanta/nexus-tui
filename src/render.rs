@@ -1777,7 +1777,9 @@ fn draw_toasts(cx: &Cx, buf: &mut Buffer, g: &Regions, hits: &mut HitMap) {
 // ============================================================================
 
 /// The sidebar's edge column. The surface step is the edge; only where the
-/// surfaces collapse (ANSI-16, monochrome) is a `│` drawn.
+/// surfaces collapse (ANSI-16, monochrome) is a `│` drawn. While the sidebar
+/// (or the project rail feeding it) has keyboard focus, the edge is a `│` in
+/// `border.focus` in every colour tier.
 fn draw_sidebar_edge(cx: &Cx, buf: &mut Buffer, x: u16, r: Rect) {
     if r.width <= crate::layout::RAIL_WIDTH {
         let canvas = cx.st(PRIMARY, CANVAS).bg.unwrap_or(Color::Reset);
@@ -1800,6 +1802,20 @@ fn draw_sidebar_edge(cx: &Cx, buf: &mut Buffer, x: u16, r: Rect) {
         Rect::new(x, r.y, 1, r.height),
         cx.st(SECONDARY, SIDEBAR),
     );
+    let focused = matches!(cx.app.ui.focus, Focus::Sidebar | Focus::Rail);
+    if focused {
+        for y in r.y..r.bottom() {
+            put(
+                buf,
+                x,
+                y,
+                cx.t.structure("rail"),
+                cx.st("border.focus", SIDEBAR),
+                1,
+            );
+        }
+        return;
+    }
     if !matches!(
         cx.t.opts.tier,
         crate::theme::Tier::Ansi16 | crate::theme::Tier::Mono
@@ -3701,10 +3717,18 @@ fn draw_sessions(cx: &Cx, buf: &mut Buffer, r: Rect, focused: bool, hits: &mut H
                 };
                 let first = matches!(v, SRow::Title(_));
                 let selected = viewed == Some(s.id.as_str());
-                // The selected session and the keyboard cursor take the one gray fill
-                // (`interactive.row_selected`) across both lines of the row, no bar.
-                let bg = if selected || (focused && i == cursor) {
+                let cursor_row = focused && i == cursor;
+                // The viewed session keeps the gray fill (`interactive.row_selected`).
+                // While the sidebar has focus, the keyboard cursor instead takes the
+                // focus colour over its text and no fill, so it never looks like the
+                // session on screen.
+                let bg = if selected && !cursor_row {
                     selected_fill(cx)
+                } else {
+                    Style::default()
+                };
+                let focus_text = if cursor_row {
+                    cx.t.fg("interactive.focus")
                 } else {
                     Style::default()
                 };
@@ -3723,7 +3747,7 @@ fn draw_sessions(cx: &Cx, buf: &mut Buffer, r: Rect, focused: bool, hits: &mut H
                     } else {
                         SECONDARY
                     };
-                    let style = cx.st(token, SIDEBAR).patch(bg);
+                    let style = cx.st(token, SIDEBAR).patch(bg).patch(focus_text);
                     // Hovering the session exposes the archive control above its menu.
                     let close = (!s.archived && cx.hovered(Rect::new(rr.x, y, rr.width, 2)))
                         .then(|| Rect::new(inner_right.saturating_sub(2), y, 3, 1));
@@ -3763,7 +3787,14 @@ fn draw_sessions(cx: &Cx, buf: &mut Buffer, r: Rect, focused: bool, hits: &mut H
                     for (text, st) in left {
                         let t = truncate(&text, budget, cx.ell());
                         budget = budget.saturating_sub(width(&t));
-                        x = put(buf, x, y, &t, st.patch(bg), end.saturating_sub(x));
+                        x = put(
+                            buf,
+                            x,
+                            y,
+                            &t,
+                            st.patch(bg).patch(focus_text),
+                            end.saturating_sub(x),
+                        );
                     }
                     if !s
                         .title
@@ -3777,7 +3808,14 @@ fn draw_sessions(cx: &Cx, buf: &mut Buffer, r: Rect, focused: bool, hits: &mut H
                                 snippet.replace(['[', ']'], "").replace(['\n', '\r'], " ")
                             );
                             let snippet = truncate(&snippet, budget, cx.ell());
-                            put(buf, x, y, &snippet, muted.patch(bg), end.saturating_sub(x));
+                            put(
+                                buf,
+                                x,
+                                y,
+                                &snippet,
+                                muted.patch(bg).patch(focus_text),
+                                end.saturating_sub(x),
+                            );
                         }
                     }
                     if show_meta {
@@ -3786,7 +3824,7 @@ fn draw_sessions(cx: &Cx, buf: &mut Buffer, r: Rect, focused: bool, hits: &mut H
                             inner_right - mw as u16,
                             y,
                             &meta,
-                            muted.patch(bg),
+                            muted.patch(bg).patch(focus_text),
                             mw as u16,
                         );
                     }
@@ -6825,11 +6863,16 @@ fn composer_usage(cx: &Cx, session: &crate::api::Session) -> Option<ComposerUsag
 
 /// The card's half-row edge (`▄` above, `▀` below, in the panel colour over
 /// the canvas); mono and ASCII draw a `─` rule instead (DESIGN_PLAN.md D11).
-fn card_edge(cx: &Cx, buf: &mut Buffer, panel: Rect, y: u16, glyph: &str) {
-    let plain = cx.t.opts.ascii || cx.t.mono();
-    let style = match (cx.t.color(PANEL), cx.t.color(CANVAS)) {
-        (Some(fg), Some(bg)) if !plain => Style::default().fg(fg).bg(bg),
-        _ => cx.st("border.default", CANVAS),
+/// Without composer focus the edge is a `text.muted` rule over the canvas.
+fn card_edge(cx: &Cx, buf: &mut Buffer, panel: Rect, y: u16, glyph: &str, focused: bool) {
+    let plain = cx.t.opts.ascii || !focused || cx.t.mono();
+    let style = if !focused {
+        cx.st(MUTED, CANVAS)
+    } else {
+        match (cx.t.color(PANEL), cx.t.color(CANVAS)) {
+            (Some(fg), Some(bg)) if !plain => Style::default().fg(fg).bg(bg),
+            _ => cx.st("border.default", CANVAS),
+        }
     };
     let glyph = if style.bg.is_some() && !plain {
         glyph
@@ -7222,6 +7265,15 @@ fn draw_composer(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
     let a = cx.app;
     let base = cx.st(PRIMARY, PANEL);
     let ask = a.ask_current().filter(|_| ask_docked(a));
+    // The draft is quiet unless the composer (or a docked question's field) is
+    // where the keyboard is.
+    let typing_here = a.ui.focus == Focus::Composer
+        || (a.ui.focus == Focus::Waiting && ask.is_some());
+    let draft = if typing_here {
+        base
+    } else {
+        cx.st(MUTED, PANEL)
+    };
     let comp_view = match ask.as_ref().and_then(|c| c.pick()) {
         Some(pick) => std::borrow::Cow::Owned(pick.input.clone()),
         None if ask.is_some() => std::borrow::Cow::Owned(crate::composer::Composer::new()),
@@ -7272,25 +7324,32 @@ fn draw_composer(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
         panel,
         panel.bottom() - 1,
         cx.t.structure("card_bottom"),
+        typing_here,
     );
     let inner = composer_inner_with(full_r, comp.images.len());
     let input_height = inner.height as usize;
     let cy = r.bottom() - 3;
-    // The focus bar at the card's left edge, only where colour cannot carry
-    // focus (ANSI-16 and mono; DESIGN_PLAN D11).
-    if a.ui.focus == Focus::Composer
+    // The prompt bar at the card's left edge, only where colour cannot carry
+    // focus (ANSI-16 and mono; DESIGN_PLAN D11). Away from the composer it
+    // stays as a quiet `text.muted` edge.
+    if ask.is_none()
         && matches!(
             cx.t.opts.tier,
             crate::theme::Tier::Ansi16 | crate::theme::Tier::Mono
         )
     {
+        let style = if a.ui.focus == Focus::Composer {
+            cx.st("interactive.focus", PANEL)
+        } else {
+            cx.st(MUTED, PANEL)
+        };
         for y in inner.y..=cy {
             put(
                 buf,
                 panel.x,
                 y,
                 cx.t.structure("focus_bar"),
-                cx.st("interactive.focus", PANEL),
+                style,
                 1,
             );
         }
@@ -7359,9 +7418,9 @@ fn draw_composer(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
             let mut x = inner.x;
             for (text, selected) in row {
                 let style = if *selected {
-                    base.add_modifier(Modifier::REVERSED)
+                    draft.add_modifier(Modifier::REVERSED)
                 } else {
-                    base
+                    draft
                 };
                 x = put(
                     buf,
