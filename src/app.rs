@@ -2422,18 +2422,18 @@ impl App {
             );
             let entries: Vec<crate::ui::ContextEntry> =
                 items.iter().map(|item| self.context_entry(item)).collect();
-            let open = focus.and_then(|index| items.iter().position(|item| item.index == index));
+            let selected = focus
+                .and_then(|index| items.iter().position(|item| item.index == index))
+                .unwrap_or(0);
             self.open_overlay(OverlayKind::ContextEntries {
                 title: section.to_owned(),
                 entries,
-                cursor: open.unwrap_or(0),
+                cursor: selected,
                 open: None,
                 top: 0,
             });
             self.ui.context_switch = live;
-            if let Some(i) = open {
-                self.context_entry_toggle(i);
-            }
+            self.context_entry_fetch(selected);
             return;
         }
         self.ui.context_switch = false;
@@ -2473,9 +2473,6 @@ impl App {
                 meta.push(scope.to_owned());
             }
             meta.push(state);
-            if item.locked {
-                meta.push("locked".to_owned());
-            }
             return crate::ui::ContextEntry {
                 name: name.to_owned(),
                 meta,
@@ -2487,10 +2484,6 @@ impl App {
         }
         if let Some(name) = item.key.strip_prefix("mcp:") {
             let facts = self.context_item_info(item.index).map(|(_, text)| text);
-            let description = facts
-                .as_deref()
-                .map(|text| text.lines().next().unwrap_or("").to_owned())
-                .unwrap_or_default();
             let values = match session {
                 Some(s) => s.extra.get("mcp").and_then(Value::as_array).cloned(),
                 None => Some(self.draft_values("mcp")),
@@ -2500,27 +2493,32 @@ impl App {
                 .into_iter()
                 .find(|s| s["server"].as_str() == Some(name));
             let mut meta = Vec::new();
+            if let Some(core_state) = row
+                .as_ref()
+                .and_then(|row| row["state"].as_str())
+                .filter(|state| !matches!(*state, "" | "on" | "off"))
+            {
+                meta.push(core_state.to_owned());
+            }
             if let Some(tools) = row.as_ref().and_then(|row| row["tools"].as_u64()) {
                 meta.push(format!(
                     "{tools} {}",
                     if tools == 1 { "tool" } else { "tools" }
                 ));
             }
-            if let Some(scope) = row
-                .as_ref()
-                .and_then(|row| row["scope"].as_str())
-                .filter(|scope| !scope.is_empty())
-            {
-                meta.push(scope.to_owned());
-            }
             meta.push(state);
-            if item.locked {
-                meta.push("locked".to_owned());
-            }
             return crate::ui::ContextEntry {
                 name: name.to_owned(),
                 meta,
-                description,
+                description: row
+                    .as_ref()
+                    .and_then(description_of)
+                    .or_else(|| {
+                        facts
+                            .as_deref()
+                            .map(|text| text.lines().next().unwrap_or("").to_owned())
+                    })
+                    .unwrap_or_default(),
                 full: facts,
                 markdown: false,
                 fetch: Some("mcp"),
@@ -2557,45 +2555,138 @@ impl App {
                 .unwrap_or_default(),
             full: Some(definition.map_or_else(
                 || "The schema is recorded when the session starts.".to_owned(),
-                |d| serde_json::to_string_pretty(&d).unwrap_or_default(),
+                |d| {
+                    let schema = d
+                        .get("parameters")
+                        .filter(|parameters| !parameters.is_null())
+                        .unwrap_or(&d);
+                    serde_json::to_string_pretty(schema).unwrap_or_default()
+                },
             )),
             markdown: false,
             fetch: None,
         }
     }
 
-    /// Open or close an entry; the first open asks Core for what it does not have.
-    fn context_entry_toggle(&mut self, index: usize) {
+    /// Ask Core for an entry's full text the first time it is selected. The
+    /// master-detail pane shows what it has and its loading state until then.
+    fn context_entry_fetch(&mut self, index: usize) {
         let project = self.current_project();
-        let Some(Overlay {
-            kind:
-                OverlayKind::ContextEntries {
-                    entries,
-                    cursor,
-                    open,
-                    top,
-                    ..
-                },
-            ..
-        }) = self.ui.overlay.as_mut()
-        else {
-            return;
+        let call = match self.ui.overlay.as_mut().map(|o| &mut o.kind) {
+            Some(OverlayKind::ContextEntries { entries, .. }) => {
+                entries.get_mut(index).and_then(|entry| {
+                    entry.fetch.take().map(|kind| ApiCall::ContextEntry {
+                        kind,
+                        name: entry.name.clone(),
+                        project,
+                    })
+                })
+            }
+            _ => None,
         };
-        let Some(entry) = entries.get_mut(index) else {
-            return;
-        };
-        *cursor = index;
-        *top = 0;
-        *open = (*open != Some(index)).then_some(index);
-        let call = open
-            .and(entry.fetch.take())
-            .map(|kind| ApiCall::ContextEntry {
-                kind,
-                name: entry.name.clone(),
-                project,
-            });
         if let Some(call) = call {
             self.api(call);
+        }
+    }
+
+    /// Select a row in the list modal: the detail pane follows it.
+    fn select_context_entry(&mut self, index: usize) {
+        if let Some(OverlayKind::ContextEntries {
+            cursor, open, top, ..
+        }) = self.ui.overlay.as_mut().map(|o| &mut o.kind)
+        {
+            *cursor = index;
+            *open = None;
+            *top = 0;
+        }
+        self.context_entry_fetch(index);
+    }
+
+    /// The arrows: move the selection, or scroll the detail page in the narrow
+    /// layout while it is shown.
+    fn context_entry_move(&mut self, delta: isize) {
+        let area = Rect::new(0, 0, self.size.0, self.size.1);
+        let narrow = self.size.0 < 70;
+        let mut select = None;
+        if let Some(OverlayKind::ContextEntries {
+            entries,
+            cursor,
+            open,
+            top,
+            ..
+        }) = self.ui.overlay.as_mut().map(|o| &mut o.kind)
+        {
+            if narrow && *open == Some(*cursor) {
+                let max = crate::render::context_entry_scroll_max(
+                    area,
+                    &self.theme,
+                    entries,
+                    *cursor,
+                    narrow,
+                );
+                *top = (*top as isize + delta).clamp(0, max as isize) as usize;
+                return;
+            }
+            *cursor = (*cursor as isize + delta).clamp(0, entries.len().saturating_sub(1) as isize)
+                as usize;
+            *open = None;
+            *top = 0;
+            select = Some(*cursor);
+        }
+        if let Some(index) = select {
+            self.context_entry_fetch(index);
+        }
+    }
+
+    /// PgUp/PgDn (and the wheel over the detail pane) scroll that pane; in the
+    /// narrow list they page the selection instead.
+    fn context_entry_scroll(&mut self, delta: isize) {
+        let area = Rect::new(0, 0, self.size.0, self.size.1);
+        let narrow = self.size.0 < 70;
+        let mut select = None;
+        if let Some(OverlayKind::ContextEntries {
+            entries,
+            cursor,
+            open,
+            top,
+            ..
+        }) = self.ui.overlay.as_mut().map(|o| &mut o.kind)
+        {
+            if narrow && open.is_none() {
+                *cursor = (*cursor as isize + delta)
+                    .clamp(0, entries.len().saturating_sub(1) as isize)
+                    as usize;
+                *top = 0;
+                select = Some(*cursor);
+            } else {
+                let max = crate::render::context_entry_scroll_max(
+                    area,
+                    &self.theme,
+                    entries,
+                    *cursor,
+                    narrow,
+                );
+                *top = (*top as isize + delta).clamp(0, max as isize) as usize;
+            }
+        }
+        if let Some(index) = select {
+            self.context_entry_fetch(index);
+        }
+    }
+
+    /// Narrow layout: Enter shows the selected entry's detail full-width.
+    fn context_entry_page(&mut self) {
+        let mut select = None;
+        if let Some(OverlayKind::ContextEntries {
+            cursor, open, top, ..
+        }) = self.ui.overlay.as_mut().map(|o| &mut o.kind)
+        {
+            *open = Some(*cursor);
+            *top = 0;
+            select = Some(*cursor);
+        }
+        if let Some(index) = select {
+            self.context_entry_fetch(index);
         }
     }
 
@@ -2895,6 +2986,55 @@ impl App {
             "none".into()
         } else {
             String::new()
+        }
+    }
+
+    /// The section's token estimate, as the context heading shows it, for the
+    /// list modal's title (`Tools [21] · ~5.2K`). The new-session plan carries
+    /// Core's own parts; a started session's snapshot is estimated here.
+    pub fn context_section_tokens(&self, section: &str) -> Option<u64> {
+        if self.viewed_id().is_none() {
+            let part = match section {
+                "Skills" => "skills",
+                "MCP" => "mcp",
+                _ => "tools",
+            };
+            return self
+                .draft_context()
+                .and_then(|draft| draft["parts"][part].as_u64());
+        }
+        let starting = self
+            .state
+            .model
+            .selected
+            .as_ref()
+            .and_then(|view| view.starting.as_ref())?;
+        let estimate = |chars: usize| (chars as u64).div_ceil(4);
+        let definitions = &starting["tool_definitions"];
+        match section {
+            "Tools" => (definitions.as_object().is_some_and(|m| !m.is_empty()))
+                .then(|| estimate(definitions.to_string().chars().count())),
+            "Skills" => definitions
+                .get("skill")
+                .map(|definition| estimate(definition.to_string().chars().count())),
+            "MCP" => {
+                let listed: Vec<_> = ["mcp_tool_search", "mcp_call"]
+                    .iter()
+                    .filter_map(|name| definitions.get(*name))
+                    .collect();
+                (!listed.is_empty()).then(|| {
+                    estimate(
+                        listed
+                            .iter()
+                            .map(|definition| {
+                                definition["description"].to_string().chars().count()
+                                    + definition["parameters"].to_string().chars().count()
+                            })
+                            .sum(),
+                    )
+                })
+            }
+            _ => None,
         }
     }
 
@@ -4704,6 +4844,18 @@ impl App {
     }
 
     fn close_overlay(&mut self) {
+        // The narrow list modal's full-width detail page goes back to the list
+        // first; a second Esc closes the modal.
+        if self.size.0 < 70 {
+            if let Some(OverlayKind::ContextEntries { open, top, .. }) =
+                self.ui.overlay.as_mut().map(|o| &mut o.kind)
+            {
+                if open.take().is_some() {
+                    *top = 0;
+                    return;
+                }
+            }
+        }
         if matches!(
             self.ui.overlay.as_ref().map(|o| &o.kind),
             Some(OverlayKind::Palette(Palette {
@@ -14003,18 +14155,46 @@ impl App {
             if matches!(title.as_str(), "Tools" | "Skills" | "MCP") {
                 let cursor = *cursor;
                 let section = title.clone();
-                if name == "space" {
-                    if let Some(item) = entries.get(cursor).and_then(|entry| {
-                        self.context_items_for(&section)
-                            .into_iter()
-                            .find(|item| item.key.rsplit(':').next() == Some(entry.name.as_str()))
-                    }) {
-                        let index = item.index;
-                        if !item.locked {
-                            self.toggle_context_item(index);
+                let narrow = self.size.0 < 70;
+                match name {
+                    "space" => {
+                        if let Some(item) = entries.get(cursor).and_then(|entry| {
+                            self.context_items_for(&section).into_iter().find(|item| {
+                                item.key.rsplit(':').next() == Some(entry.name.as_str())
+                            })
+                        }) {
+                            let index = item.index;
+                            if !item.locked {
+                                self.toggle_context_item(index);
+                            }
                         }
+                        return true;
                     }
-                    return true;
+                    "enter" => {
+                        if narrow {
+                            self.context_entry_page();
+                        } else {
+                            self.context_entry_fetch(cursor);
+                        }
+                        return true;
+                    }
+                    "up" => {
+                        self.context_entry_move(-1);
+                        return true;
+                    }
+                    "down" => {
+                        self.context_entry_move(1);
+                        return true;
+                    }
+                    "pageup" => {
+                        self.context_entry_scroll(-8);
+                        return true;
+                    }
+                    "pagedown" => {
+                        self.context_entry_scroll(8);
+                        return true;
+                    }
+                    _ => {}
                 }
             }
         }
@@ -14187,14 +14367,7 @@ impl App {
                     })
                 ) =>
             {
-                if let Some(Overlay {
-                    kind: OverlayKind::ContextEntries { cursor, .. },
-                    ..
-                }) = &self.ui.overlay
-                {
-                    let index = *cursor;
-                    self.context_entry_toggle(index);
-                }
+                self.context_entry_page();
             }
             "enter" => match &self.ui.overlay {
                 Some(Overlay {
@@ -14340,18 +14513,9 @@ impl App {
                 let max = crate::render::subagent_done_max(area, text);
                 *top = (*top as isize + delta).clamp(0, max as isize) as usize;
             }
-            Some(OverlayKind::ContextEntries {
-                entries,
-                cursor,
-                open,
-                top,
-                ..
-            }) => {
-                let extra = open.filter(|o| o == cursor).map_or(0, |_| {
-                    crate::render::context_entry_overflow(area, &self.theme, entries, *cursor)
-                });
-                entry_list_step(cursor, *open, top, extra, entries.len(), delta);
-            }
+            // The list modal's arrows are handled in `overlay_key` (they move
+            // the selection); its wheel is routed in `wheel`.
+            Some(OverlayKind::ContextEntries { .. }) => {}
             Some(OverlayKind::LearnChecklist(checklist)) => {
                 checklist.cursor = (checklist.cursor as isize + delta)
                     .clamp(0, checklist.skills.len().saturating_sub(1) as isize)
@@ -19221,7 +19385,19 @@ impl App {
 
     fn wheel(&mut self, x: u16, y: u16, delta: isize) {
         if self.ui.overlay.is_some() {
-            return self.overlay_move(delta.signum());
+            if matches!(
+                self.ui.overlay.as_ref().map(|o| &o.kind),
+                Some(OverlayKind::ContextEntries { .. })
+            ) {
+                if matches!(self.hits.at(x, y), Some(Target::ContextDetailPane)) {
+                    self.context_entry_scroll(delta);
+                } else {
+                    self.context_entry_move(delta.signum());
+                }
+            } else {
+                self.overlay_move(delta.signum());
+            }
+            return;
         }
         if self.ui.dialog.is_some() || self.blocking().is_some() {
             return;
@@ -19465,7 +19641,8 @@ impl App {
                     self.inspector_act(act);
                 }
             }
-            Target::ContextEntry(index) => self.context_entry_toggle(index),
+            Target::ContextEntry(index) => self.select_context_entry(index),
+            Target::ContextDetailPane => {}
             Target::ContextToggle(index) => self.toggle_context_item(index),
             Target::ContextInfo(index)
                 if !self.context_fixed() && index == self.context_items().len() =>

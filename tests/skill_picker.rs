@@ -73,17 +73,20 @@ fn shared_skill_grid_and_inline_details() {
             .iter()
             .position(|row| row.contains("accessibility"))
             .unwrap();
-        // The shared list row: switch, fold glyph, name; one cut-off description line below.
-        assert!(rows[y].contains("● ▸ accessibility"), "{}", rows[y]);
+        // The left column is compact: marker and name only, one row per skill.
+        assert!(rows[y].contains("\u{25cf} accessibility"), "{}", rows[y]);
         assert!(
-            rows[y + 1].contains("    Build accessible"),
-            "{}",
+            !rows[y + 1].contains("Build accessible"),
+            "no description under the name: {}",
             rows[y + 1]
         );
-        assert!(rows[y + 1].contains('…'), "{}", rows[y + 1]);
-        assert!(rows[y + 2].contains("● ▸ api-design"), "{}", rows[y + 2]);
+        assert!(rows[y + 1].contains("api-design"), "{}", rows[y + 1]);
         let shown = rows.join("\n");
         assert!(shown.contains("space toggle"), "{shown}");
+        assert!(
+            shown.contains("Loading\u{2026}"),
+            "the first skill's details are being fetched: {shown}"
+        );
         screenshot(&mut app, &format!("picker-{count}"));
         press(&mut app, &["space"]);
         assert!(app
@@ -102,24 +105,20 @@ fn shared_skill_grid_and_inline_details() {
             .disabled_tools
             .contains(&"skill:accessibility".into()));
         press(&mut app, &["down", "down", "down", "down", "down"]);
-        screenshot(&mut app, &format!("scrolled-{count}"));
-        press(&mut app, &["enter"]);
+        // Core answers the selected skill; the right pane shows its body.
         if let Some(overlay) = app.ui.overlay.as_mut() {
             if let OverlayKind::ContextEntries {
-                entries,
-                open: Some(index),
-                ..
+                entries, cursor, ..
             } = &mut overlay.kind
             {
                 let data = scenario();
-                entries[*index].full = Some(nexus_tui::actions::skill_detail(&data));
+                entries[*cursor].full = Some(nexus_tui::actions::skill_detail(&data));
             }
         }
         screenshot(&mut app, &format!("detail-{count}"));
         let (_, rows) = draw(&mut app, 170, 50);
         let mut shown = rows.join("\n");
-        // The details open under the entry itself, behind the rail.
-        assert!(shown.contains("▾ debugging"), "{shown}");
+        assert!(shown.contains("debugging"), "{shown}");
         press(&mut app, &["pagedown"]);
         screenshot(&mut app, &format!("detail-markdown-{count}"));
         shown.push_str(&draw(&mut app, 170, 50).1.join("\n"));
@@ -130,8 +129,6 @@ fn shared_skill_grid_and_inline_details() {
         for expected in scenario()["detail_expect"].as_array().unwrap() {
             assert!(shown.contains(expected.as_str().unwrap()), "{shown}");
         }
-        // Enter again closes the details in place; Esc closes the list.
-        press(&mut app, &["enter"]);
         assert!(matches!(
             app.ui.overlay.as_ref().map(|o| &o.kind),
             Some(OverlayKind::ContextEntries {
@@ -140,7 +137,6 @@ fn shared_skill_grid_and_inline_details() {
                 ..
             })
         ));
-        screenshot(&mut app, &format!("return-{count}"));
         press(&mut app, &["esc"]);
         assert!(app.ui.overlay.is_none());
     }

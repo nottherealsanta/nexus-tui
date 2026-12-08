@@ -12989,11 +12989,18 @@ fn session_label(app: &App, id: &str) -> String {
         .unwrap_or_else(|| id.to_owned())
 }
 
-/// The modal's width and the Markdown rows of a document at that width.
-fn context_doc_rows(area: Rect, theme: &Theme, text: &str) -> (u16, Vec<Vec<Span<'static>>>) {
-    let wide = MODAL_LARGE;
-    let inner = modal_box(area, wide, 10).width.saturating_sub(4) as usize;
-    (wide, markdown_rows(theme, text, inner))
+/// The starting-context documents and lists use most of the frame: 90% of its
+/// width (capped so very wide terminals stay readable) and 85% of its height,
+/// centred with a small margin.
+fn context_modal_box(area: Rect) -> Rect {
+    let wide = (u32::from(area.width) * 90 / 100).min(160) as u16;
+    paint::modal_rect_capped(area, wide, area.height, 85)
+}
+
+/// The Markdown rows of a document at the large modal's inner width.
+fn context_doc_rows(area: Rect, theme: &Theme, text: &str) -> Vec<Vec<Span<'static>>> {
+    let inner = context_modal_box(area).width.saturating_sub(4) as usize;
+    markdown_rows(theme, text, inner)
 }
 
 /// Markdown wrapped at `inner` cells, continuation lines indented under their prefix.
@@ -13023,16 +13030,10 @@ fn markdown_rows(theme: &Theme, text: &str, inner: usize) -> Vec<Vec<Span<'stati
         .collect()
 }
 
-fn modal_rows_height(area: Rect, wide: u16, rows: usize) -> usize {
-    modal_box(area, wide, (rows + 6).clamp(10, 40) as u16)
-        .height
-        .saturating_sub(6) as usize
-}
-
 pub(crate) fn context_doc_max(area: Rect, theme: &Theme, text: &str) -> usize {
-    let (wide, rows) = context_doc_rows(area, theme, text);
-    rows.len()
-        .saturating_sub(modal_rows_height(area, wide, rows.len()))
+    let rows = context_doc_rows(area, theme, text);
+    let body = context_modal_box(area).height.saturating_sub(6) as usize;
+    rows.len().saturating_sub(body)
 }
 
 /// Spans on the raised surface, cut at `room` cells.
@@ -13057,8 +13058,8 @@ fn draw_context_doc(
     top: usize,
     hits: &mut HitMap,
 ) {
-    let (wide, rows) = context_doc_rows(area, cx.t, text);
-    let b = modal_box(area, wide, (rows.len() + 6).clamp(10, 40) as u16);
+    let rows = context_doc_rows(area, cx.t, text);
+    let b = context_modal_box(area);
     let m = modal(cx, buf, area, b, title, hits);
     let h = m.body.height as usize;
     let top = top.min(rows.len().saturating_sub(h));
@@ -13068,35 +13069,116 @@ fn draw_context_doc(
     hint_row(cx, buf, &m, &[(updown(cx), "scroll"), ("esc", "close")]);
 }
 
-/// A context entry's rows at `inner` cells: the open entry's definition, as Markdown
-/// for a skill and verbatim for a schema.
-fn context_entry_body(
+/// The list modal's left column: 30% of its body, at least 20 cells, leaving
+/// the detail pane room even on a narrow frame.
+fn context_left_width(body_width: u16) -> u16 {
+    ((u32::from(body_width) * 30 / 100) as u16)
+        .max(20)
+        .min(body_width.saturating_sub(24))
+        .max(8)
+}
+
+/// The list modal's list and detail widths, inside the padding: the vertical
+/// rule and one gap separate them.
+fn context_pane_widths(area: Rect) -> (u16, u16) {
+    let body_width = context_modal_box(area).width.saturating_sub(4);
+    let left = context_left_width(body_width);
+    (left, body_width.saturating_sub(left + 2))
+}
+
+/// The detail pane: the name, its facts, the full description, then the
+/// definition (a tool's parameters schema, a skill's Markdown, a server's facts).
+fn context_entry_rows(
     theme: &Theme,
     entry: &crate::ui::ContextEntry,
     inner: usize,
 ) -> Vec<Vec<Span<'static>>> {
-    let Some(full) = &entry.full else {
-        return vec![vec![Span::raw("Loading…")]];
-    };
-    if entry.markdown {
-        return markdown_rows(theme, full, inner);
+    let mut rows = vec![vec![Span::styled(
+        entry.name.clone(),
+        theme.fg(PRIMARY).add_modifier(Modifier::BOLD),
+    )]];
+    if !entry.meta.is_empty() {
+        rows.push(vec![Span::styled(
+            entry.meta.join(" \u{b7} "),
+            theme.fg(MUTED),
+        )]);
     }
-    plain_rows(full, inner)
+    rows.push(Vec::new());
+    let description = entry
+        .description
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    if !description.is_empty() {
+        for line in text::wrap(&description, inner.max(1)) {
+            rows.push(vec![Span::styled(line, theme.fg(MUTED))]);
+        }
+        rows.push(Vec::new());
+    }
+    match &entry.full {
+        None => rows.push(vec![Span::styled("Loading\u{2026}", theme.fg(MUTED))]),
+        Some(full) if entry.markdown => rows.extend(markdown_rows(theme, full, inner)),
+        Some(full) => rows.extend(plain_rows(full, inner)),
+    }
+    rows
 }
 
-/// How far the arrows scroll inside an open entry before moving to the next one.
-pub(crate) fn context_entry_overflow(
+/// How far the detail pane scrolls for the selected entry.
+pub(crate) fn context_entry_scroll_max(
     area: Rect,
     theme: &Theme,
     entries: &[crate::ui::ContextEntry],
     cursor: usize,
+    narrow: bool,
 ) -> usize {
-    let inner = entry_list_inner(area, true);
+    let b = context_modal_box(area);
+    let height = b.height.saturating_sub(6) as usize;
+    let inner = if narrow {
+        b.width.saturating_sub(4) as usize
+    } else {
+        context_pane_widths(area).1 as usize
+    };
     entries.get(cursor).map_or(0, |entry| {
-        context_entry_body(theme, entry, inner)
+        context_entry_rows(theme, entry, inner.max(1))
             .len()
-            .saturating_sub(entry_page(area))
+            .saturating_sub(height)
     })
+}
+
+fn context_switch_marker(item: Option<&crate::paint::CtxItem>, ascii: bool) -> &'static str {
+    match item {
+        Some(item) if item.locked => "  ",
+        Some(item) if item.on => {
+            if ascii {
+                "(*) "
+            } else {
+                "\u{25cf} "
+            }
+        }
+        Some(_) => {
+            if ascii {
+                "( ) "
+            } else {
+                "\u{25cb} "
+            }
+        }
+        None => "  ",
+    }
+}
+
+/// The list modal's footer: keys on the left, `N entries` right-aligned.
+fn context_hint_row(cx: &Cx, buf: &mut Buffer, m: &Modal, hints: &[(&str, &str)], count: usize) {
+    hint_row(cx, buf, m, hints);
+    let label = format!("{count} entr{}", if count == 1 { "y" } else { "ies" });
+    let room = text::width(&label) as u16;
+    put(
+        buf,
+        m.r.right().saturating_sub(2 + room),
+        m.hint_y,
+        &label,
+        cx.st(MUTED, RAISED),
+        room,
+    );
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -13104,69 +13186,125 @@ fn draw_context_entries(
     cx: &Cx,
     buf: &mut Buffer,
     area: Rect,
-    title: &str,
+    section: &str,
     entries: &[crate::ui::ContextEntry],
     cursor: usize,
     open: Option<usize>,
     top: usize,
     hits: &mut HitMap,
 ) {
-    let body = open
-        .and_then(|i| entries.get(i))
-        .map(|entry| context_entry_body(cx.t, entry, entry_list_inner(area, true)))
-        .unwrap_or_default();
-    let items = cx.app.context_items_for(title);
+    let count = entries.len();
+    let mut title = format!("{section} [{count}]");
+    if let Some(tokens) = cx.app.context_section_tokens(section) {
+        title.push_str(&format!(
+            " \u{b7} ~{}",
+            paint::compact(tokens).replace('k', "K")
+        ));
+    }
+    let m = modal(cx, buf, area, context_modal_box(area), &title, hits);
+    let items = cx.app.context_items_for(section);
     let switchable = cx.app.context_switchable();
-    let blocks: Vec<ListBlock> = entries
-        .iter()
-        .enumerate()
-        .map(|(i, entry)| {
-            let item = items
-                .iter()
-                .find(|item| item.key.rsplit(':').next() == Some(entry.name.as_str()));
-            let marker = match item.map(|item| (item.locked, item.on)) {
-                Some((false, true)) => "\u{25cf} ",
-                Some((false, false)) => "\u{25cb} ",
-                _ => "  ",
-            };
-            let quiet = cx.st(MUTED, RAISED);
-            let meta = entry
-                .meta
-                .iter()
-                .map(|fact| Span::styled(format!(" \u{b7} {fact}"), quiet))
-                .collect();
-            ListBlock::Entry(ListEntry {
-                marker: Some(marker),
-                toggle: item
-                    .filter(|item| !item.locked && switchable)
-                    .map(|item| Target::ContextToggle(item.index)),
-                name: entry.name.clone(),
-                meta,
-                description: entry.description.clone(),
-                action: None,
-                action_extra: None,
-                target: Target::ContextEntry(i),
-            })
-        })
-        .collect();
-    let command = match title {
-        "Skills" => "/skills",
-        "MCP" => "/mcp",
-        _ => "/tools",
+    let narrow = area.width < 70;
+    let item_of = |entry: &crate::ui::ContextEntry| {
+        items
+            .iter()
+            .find(|item| item.key.rsplit(':').next() == Some(entry.name.as_str()))
     };
-    let hints = [
-        (updown(cx), "move"),
-        ("enter", "details"),
+    let quiet = cx.st(MUTED, RAISED);
+    let primary = cx.st(PRIMARY, RAISED);
+    let selected = cx.st(PRIMARY, SELECTED).add_modifier(Modifier::BOLD);
+    let height = m.body.height as usize;
+
+    if narrow && open.is_some_and(|open| open == cursor) {
+        // Narrow detail page: the selected entry full-width, Esc goes back.
+        hits.add(m.body, Target::ContextDetailPane);
+        if let Some(entry) = entries.get(cursor) {
+            let rows = context_entry_rows(cx.t, entry, m.w as usize);
+            let top = top.min(rows.len().saturating_sub(height));
+            for (i, row) in rows.iter().skip(top).take(height).enumerate() {
+                draw_spans(cx, buf, m.x, m.body.y + i as u16, row, m.w);
+            }
+        }
+        context_hint_row(
+            cx,
+            buf,
+            &m,
+            &[(updown(cx), "scroll"), ("esc", "back")],
+            count,
+        );
+        return;
+    }
+
+    let list_width = if narrow {
+        m.w
+    } else {
+        context_pane_widths(area).0
+    };
+    let first = if cursor >= height {
+        cursor + 1 - height
+    } else {
+        0
+    };
+    for (i, entry) in entries.iter().enumerate().skip(first).take(height) {
+        let y = m.body.y + (i - first) as u16;
+        let item = item_of(entry);
+        let marker = context_switch_marker(item, cx.t.opts.ascii);
+        let row = Rect::new(m.x, y, list_width, 1);
+        let style = if i == cursor { selected } else { primary };
+        if i == cursor {
+            clear(buf, row, style);
+        }
+        put(
+            buf,
+            m.x,
+            y,
+            &truncate(
+                &format!("{marker}{}", entry.name),
+                list_width as usize,
+                cx.ell(),
+            ),
+            style,
+            list_width,
+        );
+        hits.add(row, Target::ContextEntry(i));
         if switchable {
-            ("space", "toggle")
-        } else {
-            (command, "switches")
-        },
-        ("esc", "close"),
-    ];
-    draw_entry_list(
-        cx, buf, area, title, &blocks, cursor, open, &body, top, &hints, None, hits,
-    );
+            if let Some(item) = item.filter(|item| !item.locked) {
+                hits.add(
+                    Rect::new(m.x, y, text::width(marker) as u16, 1),
+                    Target::ContextToggle(item.index),
+                );
+            }
+        }
+    }
+
+    if !narrow {
+        let (left, right) = context_pane_widths(area);
+        let sep_x = m.x + left;
+        let right_x = sep_x + 2;
+        let rule = if cx.t.opts.ascii { "|" } else { "\u{2502}" };
+        for y in m.body.y..m.body.bottom() {
+            put(buf, sep_x, y, rule, quiet, 1);
+        }
+        let pane = Rect::new(right_x, m.body.y, right, m.body.height);
+        hits.add(pane, Target::ContextDetailPane);
+        if let Some(entry) = entries.get(cursor) {
+            let rows = context_entry_rows(cx.t, entry, right as usize);
+            let top = top.min(rows.len().saturating_sub(height));
+            for (i, row) in rows.iter().skip(top).take(height).enumerate() {
+                draw_spans(cx, buf, right_x, m.body.y + i as u16, row, right);
+            }
+        }
+    }
+
+    let mut hints: Vec<(&str, &str)> = vec![(updown(cx), "select")];
+    if narrow {
+        hints.push(("enter", "details"));
+    }
+    if switchable {
+        hints.push(("space", "toggle"));
+    }
+    hints.push(("esc", "close"));
+    context_hint_row(cx, buf, &m, &hints, count);
 }
 
 fn draw_alert_detail(
