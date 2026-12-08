@@ -408,3 +408,19 @@ fn rail_follows_the_active_project_and_clamps_on_resize() {
     let (_, _) = draw(&mut app, 80, 24);
     assert!(!visible_projects(&app).is_empty());
 }
+
+#[test]
+fn clicking_a_project_without_sessions_opens_its_new_session_view() {
+    let mut app = three_projects();
+    assert!(
+        app.state.model.selected.is_some(),
+        "the fixture starts with a session open in the first project"
+    );
+    draw(&mut app, 120, 36);
+    let third = app.hits.rect_of(&Target::RailProject(2)).unwrap();
+    app.effects.clear();
+    click(&mut app, third.x + 1, third.y + 1);
+    assert_eq!(app.current_project().as_deref(), Some("charlie"));
+    assert!(app.state.model.selected.is_none());
+    assert!(api_calls(&app).is_empty(), "no session is created before a prompt");
+}
