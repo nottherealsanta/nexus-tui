@@ -59,12 +59,13 @@ fn screenshot(app: &mut nexus_tui::app::App, name: &str) {
 }
 
 #[test]
-fn shared_skill_boundary_list_and_inline_details() {
+fn shared_skill_grid_and_inline_details() {
     for count in [12, 13] {
         let mut app = setup(count);
         let (_, rows) = draw(&mut app, 170, 50);
         let shown = rows.join("\n");
-        assert_eq!(shown.contains("accessibility"), count == 12, "{shown}");
+        // The grid no longer drops a long Skills inventory.
+        assert!(shown.contains("accessibility"), "{shown}");
         screenshot(&mut app, &format!("inline-{count}"));
         open_picker(&mut app);
         let (_, rows) = draw(&mut app, 170, 50);

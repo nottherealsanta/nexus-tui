@@ -476,7 +476,7 @@ fn started_header_is_fixed_and_slash_skills_switches_the_session() {
 }
 
 #[test]
-fn tools_header_is_a_summary_and_the_draft_modal_switches_each_tool() {
+fn tools_header_lists_tools_and_the_draft_modal_switches_each_tool() {
     let scenario: serde_json::Value =
         serde_json::from_str(nexus_interface::scenarios::get("tools-modal").unwrap()).unwrap();
     let mut a = empty(opts(Mode::Dark, Tier::TrueColor), (120, 36));
@@ -488,7 +488,7 @@ fn tools_header_is_a_summary_and_the_draft_modal_switches_each_tool() {
     let screen = draw(&mut a, 120, 36).1.join("\n");
     assert!(screen.contains(scenario["heading"].as_str().unwrap()));
     for name in scenario["tools"].as_array().unwrap() {
-        assert!(!screen.contains(name.as_str().unwrap()));
+        assert!(screen.contains(name.as_str().unwrap()));
     }
     a.click(Target::ContextSection("Tools".into()));
     let screen = draw(&mut a, 120, 36).1.join("\n");

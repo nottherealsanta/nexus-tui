@@ -1471,7 +1471,7 @@ fn session_tools_summary_opens_read_only_details() {
         .iter()
         .position(|line| line.contains("Tools [3]"))
         .expect("tools summary");
-    assert!(!lines
+    assert!(lines
         .iter()
         .any(|line| line.contains("read") && line.contains("bash")));
     let tools = nexus_tui::text::width(&lines[y][..lines[y].find("Tools").unwrap()]);
