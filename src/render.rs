@@ -13109,7 +13109,10 @@ fn context_entry_rows(
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ");
-    if !description.is_empty() {
+    // Fetched details that open with their own Description section already
+    // repeat it; the short line only covers loading and error states then.
+    let fetched_description = entry.full.as_deref().is_some_and(detail_has_description);
+    if !description.is_empty() && !fetched_description {
         for line in text::wrap(&description, inner.max(1)) {
             rows.push(vec![Span::styled(line, theme.fg(MUTED))]);
         }
@@ -13121,6 +13124,15 @@ fn context_entry_rows(
         Some(full) => rows.extend(plain_rows(full, inner)),
     }
     rows
+}
+
+/// Whether fetched details carry their own Description section (a skill's
+/// `SKILL.md` detail, or a server's facts), so the short line is not repeated.
+fn detail_has_description(full: &str) -> bool {
+    full.lines().any(|line| {
+        let line = line.trim().trim_start_matches('#').trim();
+        line.to_ascii_lowercase().starts_with("description")
+    })
 }
 
 /// How far the detail pane scrolls for the selected entry.
@@ -13609,6 +13621,57 @@ mod tests {
     use crate::state::{AppState, ConnectionState};
     use crate::sync::SyncMsg;
     use crate::theme::{Mode, Options, Theme, Tier};
+
+    #[test]
+    fn a_fetched_description_section_replaces_the_short_description_line() {
+        let theme = Theme::new(Options {
+            mode: Mode::Dark,
+            tier: Tier::TrueColor,
+            ascii: false,
+            reduced_motion: true,
+        });
+        let entry = |full| crate::ui::ContextEntry {
+            name: "css-review".into(),
+            meta: vec!["project".into(), "on".into()],
+            description: "Review CSS.".into(),
+            full,
+            markdown: true,
+            fetch: None,
+        };
+        let text = |rows: Vec<Vec<Span<'static>>>| {
+            rows.iter()
+                .flat_map(|row| row.iter())
+                .map(|span| span.content.as_ref())
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        let loaded = text(context_entry_rows(
+            &theme,
+            &entry(Some(
+                "## Description\n\nReview CSS.\n\n## SKILL.md\n\nbody".into(),
+            )),
+            60,
+        ));
+        assert_eq!(
+            loaded.matches("Review CSS.").count(),
+            1,
+            "the fetched Description is the only copy: {loaded}"
+        );
+        let loading = text(context_entry_rows(&theme, &entry(None), 60));
+        assert_eq!(
+            loading.matches("Review CSS.").count(),
+            1,
+            "the short line stays while loading: {loading}"
+        );
+        let mut mcp = entry(Some("State: on\nDescription: Review CSS.".into()));
+        mcp.markdown = false;
+        let mcp = text(context_entry_rows(&theme, &mcp, 60));
+        assert_eq!(
+            mcp.matches("Review CSS.").count(),
+            1,
+            "the MCP facts' Description is the only copy: {mcp}"
+        );
+    }
 
     #[test]
     fn rail_letters_take_the_first_alphanumeric_grapheme() {
