@@ -256,8 +256,12 @@ impl Http {
         let attempts = if key.is_some() { 3 } else { 1 };
         let mut last = None;
         for attempt in 1..=attempts {
-            let mut req = self
-                .calls
+            let client = if path == "/api/project/pick" {
+                &self.streams
+            } else {
+                &self.calls
+            };
+            let mut req = client
                 .request(method.clone(), format!("{}{}", self.base, path))
                 .query(query);
             req = self.authorized(req);

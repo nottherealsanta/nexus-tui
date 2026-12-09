@@ -3800,14 +3800,52 @@ fn files_row_menu_and_blank_area_menu_offer_open_location() {
 
 #[test]
 fn projects_can_be_added_and_removed_from_the_sidebar() {
-    use nexus_tui::actions::ApiCall;
+    use nexus_tui::actions::{ActionDone, ApiCall, Done};
     use nexus_tui::app::Effect;
     let mut app = with_turn(opts(Mode::Dark, Tier::TrueColor), (120, 36));
     draw(&mut app, 120, 36);
     let add = app.hits.rect_of(&Target::AddProject).expect("add control");
     app.effects.clear();
     click(&mut app, add.x + 2, add.y + 1);
-    assert!(app.ui.edit.is_some(), "an inline path field opens");
+    let call = app
+        .effects
+        .iter()
+        .find_map(|e| match e {
+            Effect::Api(call @ ApiCall::PickProject { .. }) => Some(call.clone()),
+            _ => None,
+        })
+        .expect("picker requested");
+    app.effects.clear();
+    app.apply_done(ActionDone {
+        call: call.clone(),
+        result: Ok(Done {
+            path: Some("/work/picked".into()),
+            ..Done::default()
+        }),
+    });
+    assert!(app
+        .effects
+        .iter()
+        .any(|e| matches!(e, Effect::Api(ApiCall::AddProject { path }) if path == "/work/picked")));
+    app.effects.clear();
+    app.apply_done(ActionDone {
+        call: call.clone(),
+        result: Ok(Done::default()),
+    });
+    assert!(app.effects.is_empty());
+    assert!(app.ui.edit.is_none());
+    app.apply_done(ActionDone {
+        call,
+        result: Err("Picker unavailable".into()),
+    });
+    assert!(app.ui.edit.is_some(), "fallback path field opens");
+    let (_, rows) = draw(&mut app, 120, 36);
+    let screen = joined(&rows);
+    assert!(screen.contains("Picker unavailable"), "{screen}");
+    assert!(
+        screen.contains("Absolute path of a directory on the machine running Core"),
+        "{screen}"
+    );
     // Replace the prefilled path.
     app.ui.edit.as_mut().unwrap().buf.set_text("");
     typing(&mut app, "/work/new-project");
@@ -5480,7 +5518,10 @@ fn sidebar_focus_colours_the_divider_and_fills_the_composer() {
     let control_cells: Vec<(u16, u16)> = controls
         .iter()
         .map(|target| {
-            let r = app.hits.rect_of(target).unwrap_or_else(|| panic!("missing {target:?}"));
+            let r = app
+                .hits
+                .rect_of(target)
+                .unwrap_or_else(|| panic!("missing {target:?}"));
             (r.x, r.y)
         })
         .collect();
@@ -5517,9 +5558,7 @@ fn sidebar_focus_colours_the_divider_and_fills_the_composer() {
         Color::Rgb(r, g, b) => (r, g, b),
         other => panic!("truecolor sidebar surface: {other:?}"),
     };
-    let fade = |focus: u8, base: u8| {
-        (f32::from(focus) * 0.2 + f32::from(base) * 0.8).round() as u8
-    };
+    let fade = |focus: u8, base: u8| (f32::from(focus) * 0.2 + f32::from(base) * 0.8).round() as u8;
     assert_eq!(
         edge.bg,
         Color::Rgb(fade(fr, sr), fade(fg, sg), fade(fb, sb)),
@@ -5538,7 +5577,10 @@ fn sidebar_focus_colours_the_divider_and_fills_the_composer() {
     let control_cells: Vec<(u16, u16)> = controls
         .iter()
         .map(|target| {
-            let r = app.hits.rect_of(target).unwrap_or_else(|| panic!("missing {target:?}"));
+            let r = app
+                .hits
+                .rect_of(target)
+                .unwrap_or_else(|| panic!("missing {target:?}"));
             (r.x, r.y)
         })
         .collect();
@@ -5586,7 +5628,8 @@ fn the_keyboard_row_is_not_the_viewed_session_fill() {
     cursor_session.id = "cursor-session".into();
     cursor_session.title = "Cursor session".into();
     cursor_session.updated += 5.0;
-    app.state.model
+    app.state
+        .model
         .sessions
         .insert(cursor_session.id.clone(), cursor_session);
     app.state.model.sessions.get_mut(SESSION).unwrap().title = "Viewed session".into();
@@ -5610,17 +5653,28 @@ fn the_keyboard_row_is_not_the_viewed_session_fill() {
     };
     let cy = side_y(&rows, "Cursor session");
     let cx = col_of(&rows[cy as usize], "Cursor session") as u16;
-    assert_eq!(buf[(cx, cy)].fg, focus, "the keyboard row takes the focus colour");
+    assert_eq!(
+        buf[(cx, cy)].fg,
+        focus,
+        "the keyboard row takes the focus colour"
+    );
     assert_eq!(buf[(cx, cy)].bg, sidebar, "and no selection fill");
     let vy = side_y(&rows, "Viewed session");
     let vx = col_of(&rows[vy as usize], "Viewed session") as u16;
-    assert_eq!(buf[(vx, vy)].bg, viewed_fill, "the viewed session keeps its fill");
+    assert_eq!(
+        buf[(vx, vy)].bg,
+        viewed_fill,
+        "the viewed session keeps its fill"
+    );
     assert_ne!(buf[(vx, vy)].fg, focus);
     // The divider sits on top of the row at the same height.
     let edge = &buf[(left.right() - 1, vy)];
     assert_eq!(edge.fg, focus);
     assert_eq!(edge.symbol(), app.theme.structure("rail"));
-    assert_ne!(edge.bg, viewed_fill, "the row fill never covers the divider");
+    assert_ne!(
+        edge.bg, viewed_fill,
+        "the row fill never covers the divider"
+    );
 
     // With the cursor on the viewed row it keeps its fill and takes the focus colour.
     let cursor = app
@@ -5633,7 +5687,11 @@ fn the_keyboard_row_is_not_the_viewed_session_fill() {
     let vy = side_y(&rows, "Viewed session");
     let vx = col_of(&rows[vy as usize], "Viewed session") as u16;
     assert_eq!(buf[(vx, vy)].fg, focus, "orange text on the viewed row");
-    assert_eq!(buf[(vx, vy)].bg, viewed_fill, "the viewed row keeps its fill");
+    assert_eq!(
+        buf[(vx, vy)].bg,
+        viewed_fill,
+        "the viewed row keeps its fill"
+    );
 
     // Without sidebar focus the cursor row is not marked and the viewed row keeps its fill.
     app.ui.focus = Focus::Composer;
@@ -7372,8 +7430,7 @@ fn clicking_the_timeline_focuses_the_composer_unless_a_modal_is_open() {
     let blank = (t.y..t.bottom())
         .flat_map(|y| (t.x..t.right()).map(move |x| (x, y)))
         .find(|(x, y)| {
-            matches!(app.hits.at(*x, *y), Some(Target::Timeline))
-                && buf[(*x, *y)].symbol() == " "
+            matches!(app.hits.at(*x, *y), Some(Target::Timeline)) && buf[(*x, *y)].symbol() == " "
         })
         .expect("a blank timeline cell");
     app.run_command("timeline.focus");
@@ -7412,14 +7469,21 @@ fn clicking_blank_main_area_focuses_the_composer_but_text_does_not() {
 
     app.ui.focus = Focus::Sidebar;
     click(&mut app, blank.0, blank.1);
-    assert_eq!(app.ui.focus, Focus::Composer, "a blank click takes the composer");
+    assert_eq!(
+        app.ui.focus,
+        Focus::Composer,
+        "a blank click takes the composer"
+    );
 
     app.ui.focus = Focus::Sidebar;
     click(&mut app, text.0, text.1);
     assert_ne!(app.ui.focus, Focus::Composer, "text stays for selection");
 
     let before = app.ui.left_open;
-    let toggle = app.hits.rect_of(&Target::ToggleLeft).expect("header toggle");
+    let toggle = app
+        .hits
+        .rect_of(&Target::ToggleLeft)
+        .expect("header toggle");
     click(&mut app, toggle.x + 1, toggle.y);
     assert_ne!(app.ui.left_open, before, "a toggle keeps its action");
 }

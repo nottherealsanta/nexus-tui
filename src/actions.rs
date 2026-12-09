@@ -398,6 +398,9 @@ pub enum ApiCall {
         session: String,
         directory: String,
     },
+    PickProject {
+        directory: Option<String>,
+    },
     /// Add (or find) the project at a directory.
     AddProject {
         path: String,
@@ -609,6 +612,7 @@ impl ApiCall {
             ApiCall::LearnInstall { .. } => "Skills installed",
             ApiCall::SetDisabledTools { .. } => "Session switches updated",
             ApiCall::ChangeDirectory { .. } => "Directory change requested",
+            ApiCall::PickProject { .. } => "",
             ApiCall::AddProject { .. } => "Project added",
             ApiCall::DeleteProject { .. } => "Project removed",
             ApiCall::MoveProject { .. } => "Project moved",
@@ -1801,6 +1805,9 @@ async fn execute(api: &CoreApi, call: &ApiCall) -> Result<Done, String> {
                     .await
                     .map_err(e)?,
             )?;
+        }
+        ApiCall::PickProject { directory } => {
+            done.path = api.pick_project(directory.as_deref()).await.map_err(e)?;
         }
         ApiCall::AddProject { path } => {
             let project = conflict(api.create_project(path, None, &key).await.map_err(e)?)?

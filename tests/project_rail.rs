@@ -422,5 +422,8 @@ fn clicking_a_project_without_sessions_opens_its_new_session_view() {
     click(&mut app, third.x + 1, third.y + 1);
     assert_eq!(app.current_project().as_deref(), Some("charlie"));
     assert!(app.state.model.selected.is_none());
-    assert!(api_calls(&app).is_empty(), "no session is created before a prompt");
+    assert!(
+        api_calls(&app).is_empty(),
+        "no session is created before a prompt"
+    );
 }
