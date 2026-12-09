@@ -41,7 +41,7 @@ pub struct Flags {
     pub left_width: u16,
     /// A subagent is viewed: reserve a four-cell root-back strip at the centre's left.
     pub session_child: bool,
-    /// Cells the wide recorder label needs (the idle `Record` entry included).
+    /// Cells the wide recorder label needs (the idle record glyph included).
     pub recorder_width: u16,
     /// Cells the compact recorder pill needs.
     pub recorder_compact_width: u16,
