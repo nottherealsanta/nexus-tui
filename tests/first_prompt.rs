@@ -182,8 +182,17 @@ fn confirmed(a: &mut App, call: ApiCall) {
     a.apply_sync(SyncMsg::Connection(ConnectionState::Live));
 }
 
+/// The timeline columns of one rendered row, so chrome beside it is ignored.
+fn timeline_row(lines: &[String], a: &App, y: usize) -> String {
+    lines[y]
+        .chars()
+        .skip(a.regions.timeline.x as usize)
+        .take(a.regions.timeline.width as usize)
+        .collect()
+}
+
 #[test]
-fn the_first_message_lands_at_the_top_of_the_viewport() {
+fn the_first_message_lands_below_one_row_of_gap() {
     let (mut a, call) = sending();
     confirmed(&mut a, call);
     let (_, lines) = draw(&mut a, 120, 36);
@@ -193,30 +202,33 @@ fn the_first_message_lands_at_the_top_of_the_viewport() {
             .find(|b| b.kind == nexus_tui::timeline::BlockKind::Turn)
             .expect("the first turn block")
             .start;
+    let anchor = first.saturating_sub(nexus_tui::app::ANCHOR_GAP);
     assert!(a.ui.scroll.follow, "follow keeps the anchor live");
     assert_eq!(
         a.ui.timeline_total.saturating_sub(a.ui.timeline_height),
-        first,
-        "following means the first message's row is the top"
+        anchor,
+        "following means the anchored row is the top"
     );
-    assert_eq!(a.timeline_top(), first);
-    let text = lines.join("\n");
+    assert_eq!(a.timeline_top(), anchor);
+    let top = a.regions.timeline.y as usize;
+    assert!(
+        timeline_row(&lines, &a, top).trim().is_empty(),
+        "the gap row above the band is blank: {:?}",
+        timeline_row(&lines, &a, top)
+    );
     let row = lines
         .iter()
         .position(|l| l.contains("Make the first message instant"))
         .expect("the first message is on screen");
-    // The band opens with its one-row pad, so its text sits at most one row in:
-    // the band's first row is the viewport's top row (asserted above).
-    assert!(
-        row >= a.regions.timeline.y as usize && row <= a.regions.timeline.y as usize + 1,
-        "the message sits at the top:\n{text}"
-    );
+    // Gap row, then the band's one-row pad, then the text.
+    assert_eq!(row, top + 2, "the message sits just under the gap");
+    let text = lines.join("\n");
     assert!(
         !text.contains("System prompt"),
         "context header is above:\n{text}"
     );
 
-    // A short reply keeps the message at the top: the spacer still fills the viewport.
+    // A short reply keeps the message at the anchor: the spacer still fills the viewport.
     a.state.model.selected.as_mut().unwrap().messages.push(
         serde_json::from_value(serde_json::json!({
             "id": "msg_reply", "session_id": "ses_instant", "seq": 2, "role": "assistant",
@@ -228,7 +240,7 @@ fn the_first_message_lands_at_the_top_of_the_viewport() {
         .set(a.timeline_revision.get().wrapping_add(1));
     let (_, short) = draw(&mut a, 120, 36);
     assert!(a.ui.scroll.follow);
-    assert_eq!(a.timeline_top(), first);
+    assert_eq!(a.timeline_top(), anchor);
     assert!(short
         .iter()
         .any(|l| l.contains("Make the first message instant")));
@@ -246,7 +258,7 @@ fn the_first_message_lands_at_the_top_of_the_viewport() {
     let (_, _) = draw(&mut a, 120, 36);
     assert!(a.ui.scroll.follow);
     assert!(
-        a.timeline_top() > first,
+        a.timeline_top() > anchor,
         "the tail follows once the reply fills the viewport"
     );
 
@@ -255,6 +267,47 @@ fn the_first_message_lands_at_the_top_of_the_viewport() {
     let (_, up) = draw(&mut a, 120, 36);
     assert!(!a.ui.scroll.follow);
     assert!(up.iter().any(|l| l.contains("System prompt")));
+}
+
+#[test]
+fn the_first_message_scroll_eases_in() {
+    let (mut a, call) = sending();
+    a.theme.opts.reduced_motion = false;
+    let start = a.clock;
+    confirmed(&mut a, call);
+    assert!(a.ui.anchor_scroll.is_some(), "the scroll is animated");
+    let (_, first_lines) = draw(&mut a, 120, 36);
+    let first =
+        a.ui.timeline_blocks
+            .iter()
+            .find(|b| b.kind == nexus_tui::timeline::BlockKind::Turn)
+            .expect("the first turn block")
+            .start;
+    let anchor = first.saturating_sub(nexus_tui::app::ANCHOR_GAP);
+    let top = a.regions.timeline.y as usize;
+    let text_row = |lines: &[String]| {
+        lines
+            .iter()
+            .position(|l| l.contains("Make the first message instant"))
+            .expect("the first message is on screen")
+    };
+    // At t=0 the view still shows the old top; the target is the follow bottom.
+    assert_eq!(a.timeline_top(), anchor);
+    assert_eq!(text_row(&first_lines), top + first + 1);
+
+    a.clock = start + nexus_tui::app::ANCHOR_SCROLL / 2;
+    let (_, mid_lines) = draw(&mut a, 120, 36);
+    let mid = text_row(&mid_lines);
+    assert!(
+        mid > top + 2 && mid < top + first + 1,
+        "the scroll is between the old top and the anchor: row {mid}"
+    );
+
+    a.clock = start + nexus_tui::app::ANCHOR_SCROLL;
+    let (_, end_lines) = draw(&mut a, 120, 36);
+    assert_eq!(text_row(&end_lines), top + 2, "the animation lands");
+    a.tick(a.clock);
+    assert!(a.ui.anchor_scroll.is_none(), "a finished scroll stops");
 }
 
 #[test]

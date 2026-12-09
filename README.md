@@ -550,11 +550,12 @@ says `via Manager`, `via Browser` or `via <Origin>` in its meta, before `#n`. Wh
 the header (three rows at most, a `░` shade row with `↑ N lines of this turn
 above`); the next band pushes it up and a click scrolls back. The timeline keeps one
 scroll per session and adopts it after a sync-driven selection, so a root's pinned
-band never appears over a child. Sending the first prompt of a new session pins that user message's first row to the
-top of the viewport, with the context header above it, reachable by scrolling up. A trailing spacer (as tall as the
-space between the message and the end of the viewport) keeps "follow the bottom" equal to "first message at the top"
-while the reply is shorter than the viewport; as the reply grows the spacer shrinks to nothing and the normal tail
-follows. It applies only to a session whose first prompt was sent from this view, never to a session opened later.
+band never appears over a child. Sending the first prompt of a new session anchors that message one row below the
+top of the viewport, with the blank gap above its band and the context header only a scroll away. A trailing spacer
+(as tall as the space between the anchored row and the end of the viewport) keeps "follow the bottom" equal to that
+anchor while the reply is shorter than the viewport; as the reply grows the spacer shrinks to nothing and the normal
+tail follows. The jump from the old top to the anchor eases in over three 125 ms ticks (instant with reduced motion).
+It applies only to a session whose first prompt was sent from this view, never to a session opened later.
 While the reader scrolls, a subdued
 `interactive.scrollbar` bar shows in the timeline's right gutter and fades out after
 about a second; Settings → Appearance → Scroll bar turns it off. It never takes
