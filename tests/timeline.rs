@@ -23,6 +23,10 @@ fn rows(a: &mut nexus_tui::app::App) -> Vec<String> {
 fn markdown_links_open_web_and_file_targets() {
     use nexus_tui::app::Effect;
     let mut a = app();
+    a.state.config = Some(serde_json::json!({
+        "revision": "cfg-1",
+        "values": {"links": {"open_in": "system"}}
+    }));
     let v = serde_json::json!({"id": 61, "type": "message.added", "session_id": SESSION,
         "cursor": "log_c915bfc9b6d826c4:61",
         "data": {"id": "msg_links", "session_id": SESSION, "seq": 61, "created": 1793113400.0,
@@ -46,6 +50,94 @@ fn markdown_links_open_web_and_file_targets() {
         .contains(&Effect::OpenUrl("https://example.test".into())));
     click(&mut a, file, y as u16);
     assert!(a.ui.file_open);
+}
+
+fn linked_app(config: Option<serde_json::Value>) -> nexus_tui::app::App {
+    let mut a = app();
+    a.state.config = config;
+    let v = serde_json::json!({"id": 61, "type": "message.added", "session_id": SESSION,
+        "cursor": "log_c915bfc9b6d826c4:61",
+        "data": {"id": "msg_links", "session_id": SESSION, "seq": 61, "created": 1793113400.0,
+                 "role": "assistant", "parts": [{"type": "text", "text": "[website](https://example.test)"}]}});
+    if let Ok(nexus_tui::api::Frame::Event(e)) =
+        nexus_tui::api::Frame::from_value("message.added", None, &v)
+    {
+        a.apply_sync(nexus_tui::sync::SyncMsg::Event(e));
+    }
+    a.effects.clear();
+    a
+}
+
+fn click_website(a: &mut nexus_tui::app::App) {
+    let drawn = rows(a);
+    let (y, row) = drawn
+        .iter()
+        .enumerate()
+        .find(|(_, row)| row.contains("website"))
+        .unwrap();
+    click(a, row.find("website").unwrap() as u16, y as u16);
+}
+
+#[test]
+fn timeline_web_links_open_in_nexus_browser_by_default() {
+    use nexus_tui::actions::ApiCall;
+    use nexus_tui::app::Effect;
+    let mut a = linked_app(None);
+    click_website(&mut a);
+    assert!(a.effects.iter().any(|effect| matches!(
+        effect,
+        Effect::Api(ApiCall::OpenBrowserTab { session, url })
+            if session == SESSION && url == "https://example.test"
+    )));
+    assert!(!a.effects.iter().any(|e| matches!(e, Effect::OpenUrl(_))));
+}
+
+#[test]
+fn timeline_web_links_use_the_system_browser_when_configured() {
+    use nexus_tui::actions::ApiCall;
+    use nexus_tui::app::Effect;
+    let mut a = linked_app(Some(serde_json::json!({
+        "revision": "cfg-1",
+        "values": {"links": {"open_in": "system"}}
+    })));
+    click_website(&mut a);
+    assert_eq!(a.effects, [Effect::OpenUrl("https://example.test".into())]);
+    assert!(!a
+        .effects
+        .iter()
+        .any(|e| matches!(e, Effect::Api(ApiCall::OpenBrowserTab { .. }))));
+}
+
+#[test]
+fn nexus_browser_tab_success_and_failure_notices() {
+    use nexus_tui::actions::{ActionDone, ApiCall, Done};
+    use nexus_tui::app::Effect;
+    let url = "https://example.test".to_string();
+    let call = ApiCall::OpenBrowserTab {
+        session: SESSION.into(),
+        url: url.clone(),
+    };
+    let mut a = linked_app(None);
+    a.apply_done(ActionDone {
+        call: call.clone(),
+        result: Ok(Done::default()),
+    });
+    assert_eq!(
+        a.ui.alerts.toasts.last().unwrap().text,
+        "Opened in Nexus browser"
+    );
+    assert!(!a.effects.iter().any(|e| matches!(e, Effect::OpenUrl(_))));
+
+    a.effects.clear();
+    a.apply_done(ActionDone {
+        call,
+        result: Err("browser unavailable".into()),
+    });
+    assert!(a.effects.contains(&Effect::OpenUrl(url)));
+    assert_eq!(
+        a.ui.alerts.toasts.last().unwrap().text,
+        "Nexus browser unavailable — opened in system browser"
+    );
 }
 
 #[test]

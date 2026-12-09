@@ -145,6 +145,11 @@ pub enum ApiCall {
     FrontBrowserTab {
         id: String,
     },
+    /// Open a timeline link as a tab in the Nexus browser for this session.
+    OpenBrowserTab {
+        session: String,
+        url: String,
+    },
     /// The Automations list (`GET /api/automation`), of one project or of all.
     Automations {
         project: Option<String>,
@@ -585,6 +590,7 @@ impl ApiCall {
             ApiCall::StopJob { .. } => "Shell stopped",
             ApiCall::CloseBrowserTab { .. } => "Browser tab closed",
             ApiCall::FrontBrowserTab { .. } => "Browser tab brought to the front",
+            ApiCall::OpenBrowserTab { .. } => "",
             ApiCall::Automations { .. } | ApiCall::AutomationDetail { .. } => "",
             ApiCall::AutomationAction { action, .. } => match action.as_str() {
                 "pause" => "Automation paused",
@@ -701,6 +707,8 @@ pub struct Done {
     pub search_service: Option<Value>,
     /// Core's `/api/browser` answer.
     pub browser_status: Option<Value>,
+    /// Core's answer for a new Nexus browser tab.
+    pub browser_tab: Option<Value>,
     /// Core's answers for Settings › MCP: the list, or the row a write returned.
     pub mcp: Option<Value>,
     /// A transcription result. It remains a response until the app inserts it.
@@ -1016,6 +1024,23 @@ async fn execute(api: &CoreApi, call: &ApiCall) -> Result<Done, String> {
         }
         ApiCall::FrontBrowserTab { id } => {
             api.front_browser_tab(id).await.map_err(e)?;
+        }
+        ApiCall::OpenBrowserTab { session, url } => {
+            let body = json!({ "session_id": session, "url": url });
+            done.browser_tab = Some(
+                api.http
+                    .call(
+                        reqwest::Method::POST,
+                        "/api/browser/tabs",
+                        &[],
+                        Some(&body),
+                        None,
+                        None,
+                    )
+                    .await
+                    .map_err(e)?
+                    .body,
+            );
         }
         ApiCall::Automations { project } => {
             let query: Vec<(&str, String)> =
