@@ -126,6 +126,32 @@ fn the_model_header_rows_and_footer_are_drawn_above_the_composer() {
 }
 
 #[test]
+fn the_model_picker_puts_the_provider_right_after_the_model_name() {
+    let mut a = app();
+    a.state.model.sessions.get_mut(SESSION).unwrap().model = Some("codex/gpt-6".into());
+    press(&mut a, &["ctrl+m"]);
+    let (_, screen) = draw(&mut a, 200, 40);
+    let line = screen
+        .iter()
+        .find(|r| r.contains("GPT 6") && r.contains("codex"))
+        .unwrap_or_else(|| panic!("model row missing:\n{}", screen.join("\n")));
+    let after = &line[line.find("GPT 6").unwrap() + "GPT 6".len()..];
+    assert!(
+        after.starts_with("  codex"),
+        "the provider follows the name with a small gap: {line:?}"
+    );
+    assert!(
+        line.trim_end().ends_with("codex"),
+        "the provider is inline, not right-aligned: {line:?}"
+    );
+    assert!(
+        screen.iter().any(|r| r.contains("Sonnet  claude")),
+        "every model row carries its provider inline:\n{}",
+        screen.join("\n")
+    );
+}
+
+#[test]
 fn accepting_writes_the_live_session_with_its_revision() {
     let mut a = app();
     press(&mut a, &["ctrl+m", "down", "enter"]);
