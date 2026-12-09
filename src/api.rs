@@ -1066,6 +1066,27 @@ impl CoreApi {
         }
     }
 
+    pub async fn pick_project(&self, directory: Option<&str>) -> Result<Option<String>, Error> {
+        #[derive(Deserialize)]
+        struct Picked {
+            path: Option<String>,
+        }
+        let body = json!({ "directory": directory });
+        let reply = self
+            .http
+            .call(
+                Method::POST,
+                "/api/project/pick",
+                &[],
+                Some(&body),
+                None,
+                None,
+            )
+            .await?;
+        let picked: Picked = serde_json::from_value(reply.body).map_err(dec)?;
+        Ok(picked.path)
+    }
+
     pub async fn create_project(
         &self,
         path: &str,

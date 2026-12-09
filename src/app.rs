@@ -8647,26 +8647,16 @@ impl App {
                 self.rail_enter(c);
             }
             "project.add" => {
-                let mut buf = Composer::new();
-                // Start from the current project's parent: the usual sibling checkout.
-                let start = self
+                let directory = self
                     .current_project()
                     .and_then(|p| self.state.model.projects.get(&p))
                     .and_then(|p| {
                         std::path::Path::new(&p.path)
                             .parent()
                             .map(|d| d.display().to_string())
-                    })
-                    .map(|d| if d.ends_with('/') { d } else { format!("{d}/") })
-                    .unwrap_or_default();
-                buf.set_text(&start);
-                let restore = self.restore_point();
-                self.ui.edit = Some(TextEdit {
-                    label: "add project".into(),
-                    target: EditTarget::AddProject,
-                    buf,
-                    restore,
-                });
+                    });
+                self.toast(Level::Info, "Choose a folder in the picker…");
+                self.api(ApiCall::PickProject { directory });
             }
             "project.remove" => self.ask_remove_project(),
             "project.move_up" => {
@@ -10802,6 +10792,30 @@ impl App {
             self.automations_done(&done);
         }
         match done.call.clone() {
+            ApiCall::PickProject { directory } => {
+                match done.result {
+                    Ok(result) => {
+                        if let Some(path) = result.path {
+                            self.api(ApiCall::AddProject { path });
+                        }
+                    }
+                    Err(error) => {
+                        let mut buf = Composer::new();
+                        let start = directory
+                            .map(|d| if d.ends_with('/') { d } else { format!("{d}/") })
+                            .unwrap_or_default();
+                        buf.set_text(&start);
+                        self.ui.edit = Some(TextEdit {
+                            label: "Add project".into(),
+                            target: EditTarget::AddProject,
+                            buf,
+                            restore: self.restore_point(),
+                        });
+                        self.toast(Level::Error, error);
+                    }
+                }
+                return;
+            }
             ApiCall::ProjectGitDiff { project, path, .. } => {
                 self.state.diff = Some((
                     format!("project:{project}"),
@@ -19277,18 +19291,15 @@ impl App {
         {
             return false;
         }
-        if !matches!(
-            self.hits.at(x, y),
-            None | Some(Target::Timeline)
-        ) {
+        if !matches!(self.hits.at(x, y), None | Some(Target::Timeline)) {
             return false;
         }
         if !contains(self.regions.timeline, x, y) {
             return true;
         }
-        self.timeline_screen.as_ref().is_none_or(|screen| {
-            !contains(screen.area, x, y) || screen[(x, y)].symbol() == " "
-        })
+        self.timeline_screen
+            .as_ref()
+            .is_none_or(|screen| !contains(screen.area, x, y) || screen[(x, y)].symbol() == " ")
     }
 
     /// A click or drag in the read-only source selects file text only. Pressing
@@ -20775,7 +20786,8 @@ impl ActionDone {
             ApiCall::LearnPreview { .. } | ApiCall::LearnInstall { .. } => "Learn failed",
             ApiCall::SetDisabledTools { .. } => "Session switch failed",
             ApiCall::ChangeDirectory { .. } => "Directory change failed",
-            ApiCall::AddProject { .. } => "Add project failed",
+            ApiCall::PickProject { .. } => "Folder picker failed",
+            ApiCall::AddProject { .. } => "Could not add project",
             ApiCall::DeleteProject { .. } => "Remove project failed",
             ApiCall::MoveProject { .. } => "Move project failed",
             ApiCall::SetProjectStatus { .. } => "Project status change failed",

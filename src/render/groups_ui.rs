@@ -461,14 +461,7 @@ fn draw_peer_composer(
                 .take(rows as usize)
                 .enumerate()
             {
-                put(
-                    buf,
-                    x,
-                    panel.y + 1 + i as u16,
-                    line,
-                    cx.st(MUTED, PANEL),
-                    w,
-                );
+                put(buf, x, panel.y + 1 + i as u16, line, cx.st(MUTED, PANEL), w);
             }
         }
         None => {

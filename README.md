@@ -148,7 +148,8 @@ attention (purple) and unread (blue) on top, running (green) and idle (white) be
 counting root sessions, with archived sessions left out and subagents counted under
 their root. Counts above nine display `*`, and a project with no counts shows a
 three-cell muted rule. Hovering shows the full project name and `N attention`, `N unread`, `N running` and `N idle` right beside the rail, over the sidebar when it is open. A `+`
-Add project control and Settings are pinned together at the rail's foot, below the projects,
+Add project control opens Core's native folder picker on the machine running Core. If it is unavailable, an inline absolute-path editor opens with the error. Cancel leaves projects unchanged.
+Add project and Settings are pinned together at the rail's foot, below the projects,
 each three cells high with no gap between them or below Settings. When there are more projects than fit, the mouse wheel over the rail scrolls them (the rail otherwise keeps the current project in view). A right-click opens a project's
 actions. Activating a project restores
 its open tabs and last selected session or new-session view in this client; pressing

@@ -507,6 +507,16 @@ fn render_frame(frame: &mut Frame, app: &mut App) {
                 cx.st(PRIMARY, PANEL).add_modifier(Modifier::UNDERLINED),
                 m.w,
             );
+            if matches!(e.target, crate::ui::EditTarget::AddProject) {
+                put(
+                    buf,
+                    m.x,
+                    m.body.y + 1,
+                    "Absolute path of a directory on the machine running Core",
+                    cx.st(MUTED, PANEL),
+                    m.w,
+                );
+            }
             if is_terminal_rename {
                 let by = m.body.bottom().saturating_sub(1);
                 let labels = [
@@ -6867,15 +6877,7 @@ fn composer_usage(cx: &Cx, session: &crate::api::Session) -> Option<ComposerUsag
 /// The card's half-row edge (`▄` above, `▀` below, in the panel colour over
 /// the canvas); mono and ASCII draw a `─` rule instead (DESIGN_PLAN.md D11).
 /// Without composer focus the edge is a `text.muted` rule over `bg`.
-fn card_edge(
-    cx: &Cx,
-    buf: &mut Buffer,
-    panel: Rect,
-    y: u16,
-    glyph: &str,
-    focused: bool,
-    bg: &str,
-) {
+fn card_edge(cx: &Cx, buf: &mut Buffer, panel: Rect, y: u16, glyph: &str, focused: bool, bg: &str) {
     let plain = cx.t.opts.ascii || !focused || cx.t.mono();
     let style = if !focused {
         cx.st(MUTED, bg)
@@ -7275,8 +7277,8 @@ fn draw_composer(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
     let r = composer_content(r);
     let a = cx.app;
     let ask = a.ask_current().filter(|_| ask_docked(a));
-    let typing_here = a.ui.focus == Focus::Composer
-        || (a.ui.focus == Focus::Waiting && ask.is_some());
+    let typing_here =
+        a.ui.focus == Focus::Composer || (a.ui.focus == Focus::Waiting && ask.is_some());
     let card_bg = if typing_here { PANEL } else { SELECTED };
     let base = cx.st(PRIMARY, card_bg);
     let comp_view = match ask.as_ref().and_then(|c| c.pick()) {
@@ -7350,14 +7352,7 @@ fn draw_composer(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
             cx.st(MUTED, card_bg)
         };
         for y in inner.y..=cy {
-            put(
-                buf,
-                panel.x,
-                y,
-                cx.t.structure("focus_bar"),
-                style,
-                1,
-            );
+            put(buf, panel.x, y, cx.t.structure("focus_bar"), style, 1);
         }
     }
 
@@ -7413,7 +7408,14 @@ fn draw_composer(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
         } else {
             "Type a message\u{2026}".replace('\u{2026}', cx.ell())
         };
-        put(buf, inner.x, inner.y, &ph, cx.st(MUTED, card_bg), inner.width);
+        put(
+            buf,
+            inner.x,
+            inner.y,
+            &ph,
+            cx.st(MUTED, card_bg),
+            inner.width,
+        );
     } else if !comp.is_empty() {
         let (rows, (cr, _)) = comp.display_rows(inner.width as usize);
         let first = a.ui.composer_drag.map_or_else(
@@ -7714,7 +7716,14 @@ fn draw_composer(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
                 break;
             }
             if !first {
-                x = put(buf, x, cy, &cx.sep(), cx.st(MUTED, card_bg), selector_end - x);
+                x = put(
+                    buf,
+                    x,
+                    cy,
+                    &cx.sep(),
+                    cx.st(MUTED, card_bg),
+                    selector_end - x,
+                );
             }
             first = false;
             let start = x;
@@ -7735,7 +7744,8 @@ fn draw_composer(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
                 truncate(&label, room as usize, cx.ell())
             };
             let style = if shell_mode {
-                cx.st("status.warning", card_bg).add_modifier(Modifier::BOLD)
+                cx.st("status.warning", card_bg)
+                    .add_modifier(Modifier::BOLD)
             } else if target == Target::ComposerAgent {
                 cx.st(token, card_bg).patch(cx.t.agent_style(agent_name))
             } else {
@@ -7745,8 +7755,22 @@ fn draw_composer(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
             // The provider is a muted suffix of the same model control: no separate label, and the
             // whole `model · provider` run is one hit target.
             if index == 1 && show_provider && x < selector_end {
-                x = put(buf, x, cy, &cx.sep(), cx.st(MUTED, card_bg), selector_end - x);
-                x = put(buf, x, cy, &provider, cx.st(MUTED, card_bg), selector_end - x);
+                x = put(
+                    buf,
+                    x,
+                    cy,
+                    &cx.sep(),
+                    cx.st(MUTED, card_bg),
+                    selector_end - x,
+                );
+                x = put(
+                    buf,
+                    x,
+                    cy,
+                    &provider,
+                    cx.st(MUTED, card_bg),
+                    selector_end - x,
+                );
             }
             if x > start {
                 hits.add(Rect::new(start, cy, x - start, 1), target);
