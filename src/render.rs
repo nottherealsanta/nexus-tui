@@ -8364,9 +8364,16 @@ fn draw_inline_list(cx: &Cx, buf: &mut Buffer, g: &Regions, hits: &mut HitMap) {
             x = put(buf, x, y, star, style, 1) + 1;
         }
         let hint_w = width(&row.hint) as u16;
+        // A model row reads `Model  provider`: the provider follows the name instead of sitting at
+        // the right edge, like the composer's `model · provider` control.
+        let provider_inline = model && hint_w > 0;
         let hint_x = end.saturating_sub(hint_w).max(x + 1);
-        let label_room = (name_width as u16).min(hint_x.saturating_sub(x + 1));
-        put(
+        let label_room = if provider_inline {
+            (end.saturating_sub(x + 1 + hint_w + 2)).max(1)
+        } else {
+            (name_width as u16).min(hint_x.saturating_sub(x + 1))
+        };
+        let label_end = put(
             buf,
             x,
             y,
@@ -8378,16 +8385,30 @@ fn draw_inline_list(cx: &Cx, buf: &mut Buffer, g: &Regions, hits: &mut HitMap) {
             },
             label_room,
         );
-        let hint_room = end.saturating_sub(hint_x);
-        if hint_room > 0 {
-            put(
-                buf,
-                hint_x,
-                y,
-                &truncate(&row.hint, hint_room as usize, cx.ell()),
-                hint_style,
-                hint_room,
-            );
+        if provider_inline {
+            let hint_room = end.saturating_sub(label_end + 2);
+            if hint_room > 0 {
+                put(
+                    buf,
+                    label_end + 2,
+                    y,
+                    &truncate(&row.hint, hint_room as usize, cx.ell()),
+                    hint_style,
+                    hint_room,
+                );
+            }
+        } else {
+            let hint_room = end.saturating_sub(hint_x);
+            if hint_room > 0 {
+                put(
+                    buf,
+                    hint_x,
+                    y,
+                    &truncate(&row.hint, hint_room as usize, cx.ell()),
+                    hint_style,
+                    hint_room,
+                );
+            }
         }
         hits.add(line, Target::CompletionRow(i));
     }
@@ -11093,14 +11114,24 @@ fn draw_palette(cx: &Cx, buf: &mut Buffer, area: Rect, p: &Palette, hits: &mut H
         let hw = width(&it.hint) as u16;
         let mark_w = mark.as_ref().map_or(0, |(g, _)| width(g) as u16 + 1);
         let hx = (m.x + m.w).saturating_sub(hw);
+        // A model row reads `Model  provider`: the provider follows the name instead of sitting at
+        // the right edge, like the composer's `model · provider` control.
+        let provider_inline = matches!(
+            &it.kind,
+            PaletteKind::Model { reference, .. } if !reference.is_empty()
+        ) && hw > 0;
         if let Some((g, gs)) = &mark {
             put(buf, m.x + 2, y, g, *gs, width(g) as u16);
         }
-        if hw > 0 {
+        if hw > 0 && !provider_inline {
             put(buf, hx, y, &it.hint, quiet, hw);
         }
         let label_x = m.x + 2 + mark_w;
-        let room = hx.saturating_sub(label_x + 1) as usize;
+        let room = if provider_inline {
+            ((m.x + m.w).saturating_sub(label_x) as usize).saturating_sub(hw as usize + 2).max(1)
+        } else {
+            hx.saturating_sub(label_x + 1) as usize
+        };
         let mut label_style = style;
         if let PaletteKind::Agent(name) = &it.kind {
             label_style = label_style.patch(cx.t.agent_style(name));
@@ -11113,6 +11144,19 @@ fn draw_palette(cx: &Cx, buf: &mut Buffer, area: Rect, p: &Palette, hits: &mut H
             label_style,
             room as u16,
         );
+        if provider_inline {
+            let prm = (m.x + m.w).saturating_sub(x1 + 2) as usize;
+            if prm > 4 {
+                put(
+                    buf,
+                    x1 + 2,
+                    y,
+                    &truncate(&it.hint, prm, cx.ell()),
+                    quiet,
+                    prm as u16,
+                );
+            }
+        }
         if let Some(reason) = &it.reason {
             let rrm = (hx.saturating_sub(x1 + 3)) as usize;
             if rrm > 8 {

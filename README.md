@@ -1027,9 +1027,11 @@ untouched. Composer text `/model <filter>`, `/agent <filter>` or `/effort <filte
 same list filtered by the argument (`argument` mode); accepting removes that command
 text from the draft, and Esc hides the list until the text changes. The header reads
 `Change model`, `Change agent` or `Reasoning effort`, then `filter: <query>` and
-`N matches`. Rows lead with an accent `✓` for the current choice, then the label with a hint
-at the end (models: provider; agents: source, mode and the unset-delegates warning; efforts:
-`reasoning effort`, and `(default)` follows the agent/provider); the model tray omits model
+`N matches`. Rows lead with an accent `✓` for the current choice, then the label; a model's
+provider follows its name as a muted suffix (`GPT-6.2 Sol  codex`, the composer's
+`Model · provider` order), while an agent's source, mode and unset-delegates warning or an
+effort's hint sit at the end of the row (efforts: `reasoning effort`, and `(default)` follows the
+agent/provider); the model tray omits model
 ref, context window, efforts list and selected-row details. Models list favorites first with a `★`;
 `Ctrl+F` toggles one (models only; `ui.favorite_models`). The filter is an ordered fuzzy
 match on label, id and hint (so filtering still matches model ref and provider). Up/Down move, Tab or Enter accepts, Esc closes; the footer
