@@ -5093,6 +5093,7 @@ fn browser_show_window_setting_is_off_by_default_and_patches_core() {
             "browser.chromium",
             "browser.download",
             "browser.status",
+            "browser.open_links",
             "browser.engine",
             "browser.always_allow_user",
             "browser.user_browser",
@@ -5522,5 +5523,41 @@ fn browser_engine_setting_defaults_to_auto_and_patches_core() {
         a.effects.last(),
         Some(Effect::Sync(nexus_tui::sync::Command::PatchConfig { revision, path, value }))
             if revision == "cfg-1" && path == "browser.engine" && value == &serde_json::json!("cef")
+    ));
+}
+
+#[test]
+fn browser_open_links_setting_defaults_to_nexus_and_patches_core() {
+    let mut a = app();
+    a.state.config = Some(serde_json::json!({
+        "revision": "cfg-1",
+        "values": {"browser": {}, "links": {"open_in": "nexus"}}
+    }));
+    a.execute("app.settings");
+    a.ui.settings_section = "browser".into();
+    a.ui.settings_nav_focus = false;
+    let rows = a.settings_rows();
+    let items = a.settings_items();
+    let at = rows
+        .iter()
+        .position(|at| {
+            matches!(&items[*at], SettingsItem::Row { row, .. } if row.id == "browser.open_links")
+        })
+        .expect("Browser > Open links in");
+    a.ui.settings_row = at;
+    let row = match &items[rows[at]] {
+        SettingsItem::Row { row, .. } => row.clone(),
+        _ => unreachable!(),
+    };
+    assert_eq!(row.label, "Open links in");
+    let (options, current) = a.settings_segments(&row).unwrap();
+    assert_eq!(options, ["Nexus browser", "System browser"]);
+    assert_eq!(current, "Nexus browser");
+    a.effects.clear();
+    press(&mut a, &["space", "right", "enter"]);
+    assert!(matches!(
+        a.effects.last(),
+        Some(Effect::Sync(nexus_tui::sync::Command::PatchConfig { revision, path, value }))
+            if revision == "cfg-1" && path == "links.open_in" && value == &serde_json::json!("system")
     ));
 }

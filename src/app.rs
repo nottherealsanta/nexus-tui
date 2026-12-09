@@ -10827,6 +10827,19 @@ impl App {
         if matches!(done.call, ApiCall::AutomationAction { .. }) {
             self.automations_done(&done);
         }
+        if let ApiCall::OpenBrowserTab { url, .. } = &done.call {
+            match &done.result {
+                Ok(_) => self.toast(Level::Success, "Opened in Nexus browser"),
+                Err(_) => {
+                    self.effects.push(Effect::OpenUrl(url.clone()));
+                    self.toast(
+                        Level::Warning,
+                        "Nexus browser unavailable — opened in system browser",
+                    );
+                }
+            }
+            return;
+        }
         match done.call.clone() {
             ApiCall::PickProject { directory } => {
                 match done.result {
@@ -16633,6 +16646,7 @@ impl App {
                 | "browser.user_browser_path"
                 | "browser.user_browser_profile"
                 | "browser.show_window"
+                | "browser.open_links"
                 | "browser.engine"
                 | "browser.chromium"
                 | "browser.download"
@@ -16780,6 +16794,17 @@ impl App {
                         .unwrap_or(false),
                 ),
             ),
+            "browser.open_links" => pair(
+                &["Nexus browser", "System browser"],
+                match values
+                    .and_then(|v| v["links"]["open_in"].as_str())
+                    .unwrap_or("nexus")
+                {
+                    "system" => "System browser",
+                    _ => "Nexus browser",
+                }
+                .to_owned(),
+            ),
             "workers.antigravity" => pair(
                 &["off", "ACP"],
                 if values
@@ -16923,6 +16948,14 @@ impl App {
             "browser.show_window" => {
                 self.patch_config_value("browser.show_window", json!(chosen == "on"))
             }
+            "browser.open_links" => self.patch_config_value(
+                "links.open_in",
+                json!(if chosen == "System browser" {
+                    "system"
+                } else {
+                    "nexus"
+                }),
+            ),
             "browser.engine" => self.patch_config_value("browser.engine", json!(chosen)),
             "tools.default_permission" => {
                 self.patch_config_value("defaults.permission", json!(chosen))
@@ -17342,6 +17375,7 @@ impl App {
             | "agents.default_root"
             | "tools.default_permission"
             | "browser.engine"
+            | "browser.open_links"
             | "workers.antigravity"
             | "appearance.sidebar"
             | "notifications.sound"
@@ -19866,6 +19900,22 @@ impl App {
             }
             Target::MarkdownLink(target) => {
                 if target.starts_with("https://") || target.starts_with("http://") {
+                    let open_in = self
+                        .state
+                        .config
+                        .as_ref()
+                        .and_then(|c| c["values"]["links"]["open_in"].as_str())
+                        .unwrap_or("nexus");
+                    let session = self.viewed_id().map(str::to_owned);
+                    if open_in != "system" {
+                        if let Some(session) = session {
+                            self.api(ApiCall::OpenBrowserTab {
+                                session,
+                                url: target,
+                            });
+                            return;
+                        }
+                    }
                     self.effects.push(Effect::OpenUrl(target));
                 } else if (!target.contains("://") || target.starts_with("file://"))
                     && !target.starts_with('#')
@@ -20857,6 +20907,7 @@ impl ActionDone {
             ApiCall::StopJob { .. } => "Could not stop the shell",
             ApiCall::CloseBrowserTab { .. } => "Could not close the browser tab",
             ApiCall::FrontBrowserTab { .. } => "Could not bring the tab to the front",
+            ApiCall::OpenBrowserTab { .. } => "Could not open the link",
             ApiCall::Automations { .. } | ApiCall::AutomationDetail { .. } => {
                 "Could not read automations"
             }
