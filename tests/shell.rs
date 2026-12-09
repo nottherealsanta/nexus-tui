@@ -3931,7 +3931,7 @@ fn settings_shows_what_core_reports_and_refuses_what_it_cannot_change() {
         "primary agents are not listed"
     );
     assert!(
-        !all.contains("+ add model"),
+        !all.contains("+ Add model"),
         "model lists are on each subagent's own page"
     );
     press(&mut app, &["enter"]);
@@ -3978,9 +3978,9 @@ fn agent_model_lists_show_odds_skip_disconnected_and_edit_the_config() {
         "Settings \u{203a} Agents \u{203a} scout",
         "MODELS",
         "codex/gpt-5",
-        "100.0% chance",
+        "100%",
         "groq/x",
-        "not connected \u{b7} skipped",
+        "Not connected",
         "1. codex/mini",
         "2. groq/x",
     ] {
@@ -4133,19 +4133,19 @@ fn agent_model_rows_step_effort_with_right_and_left_returns_to_sections() {
     let all = joined(&rows);
     assert!(
         rows.iter()
-            .any(|row| row.contains("codex/gpt-5") && row.contains("50.0% chance")),
+            .any(|row| row.contains("codex/gpt-5") && row.contains("50%")),
         "{all}"
     );
     // The effort text is its own line under the model, not part of the value.
     assert!(
         rows.iter()
-            .any(|row| row.contains("effort low") && !row.contains("50.0% chance")),
+            .any(|row| row.contains("Effort: low") && !row.contains("50%")),
         "{all}"
     );
     assert!(
         !rows
             .iter()
-            .any(|row| row.contains("effort low") && row.contains("50.0% chance")),
+            .any(|row| row.contains("Effort: low") && row.contains("50%")),
         "{all}"
     );
     let patch = |app: &nexus_tui::app::App| {
@@ -4275,8 +4275,8 @@ fn enter_on_a_settings_model_row_opens_the_explicit_effort_picker() {
 fn settings_effort_labels_name_the_agent_default_when_the_agent_file_sets_effort() {
     let mut app = settings_agent_models(Some("medium"), &["low", "medium", "high"], None);
     let all = joined(&draw(&mut app, 120, 50).1);
-    assert!(all.contains("effort Agent default: medium"), "{all}");
-    assert!(!all.contains("effort Model default"), "{all}");
+    assert!(all.contains("Effort: Default (medium)"), "{all}");
+    assert!(!all.contains("Effort: Default ▾"), "{all}");
     press(&mut app, &["enter"]);
     let labels: Vec<String> = app.palette_items().into_iter().map(|i| i.label).collect();
     assert_eq!(labels, ["Agent default: medium", "low", "medium", "high"]);
@@ -4342,11 +4342,11 @@ fn the_settings_effort_second_line_fits_at_a_narrow_width() {
     assert!(all.contains("codex/gpt-5"), "{all}");
     assert!(
         rows.iter()
-            .any(|row| row.contains("effort Agent default: medium")),
+            .any(|row| row.contains("Effort: Default (medium)")),
         "{all}"
     );
     assert!(
-        !all.contains("effort Agent default: med\u{2026}"),
+        !all.contains("Effort: Default (med\u{2026}"),
         "the effort line must not truncate at 80 columns: {all}"
     );
 }
@@ -4368,7 +4368,7 @@ fn the_settings_effort_second_line_stays_with_its_model_when_scrolled() {
         .unwrap_or_else(|| panic!("the selected fallback is not visible:\n{all}"));
     assert!(
         rows.get(at + 1)
-            .is_some_and(|row| row.contains("effort Agent default: low")),
+            .is_some_and(|row| row.contains("Effort: Default (low)")),
         "the effort line must stay with the scrolled model:\n{all}"
     );
     assert!(!all.contains("codex/m0"), "the list should scroll: {all}");
