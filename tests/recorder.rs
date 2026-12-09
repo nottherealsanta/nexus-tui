@@ -529,10 +529,31 @@ fn header_order_is_bell_then_manager_then_recorder() {
 fn the_entry_shows_with_zero_notifications_and_manager_disabled() {
     let mut a = app();
     let (_, rows) = draw(&mut a, 120, 40);
-    assert!(rows[0].contains("Record"));
+    assert!(rows[0].contains("\u{25c9}"), "{}", rows[0]);
+    assert!(!rows[0].contains("Record"), "{}", rows[0]);
     assert!(a.hits.rect_of(&Target::Recorder).is_some());
     assert!(a.hits.rect_of(&Target::Notifications).is_none());
     assert!(a.hits.rect_of(&Target::ManagerSession).is_none());
+}
+
+#[test]
+fn the_header_glyph_keeps_the_state_text_and_drops_the_dot() {
+    let mut a = app();
+    a.ui.recorder.owner = Some(owner(CapturePhase::Recording, 112000, true));
+    let (_, rows) = draw(&mut a, 120, 40);
+    assert!(rows[0].contains("\u{25c9} REC 00:07"), "{}", rows[0]);
+    assert!(!rows[0].contains('\u{25cf}'), "{}", rows[0]);
+    assert!(a.hits.rect_of(&Target::Recorder).is_some());
+}
+
+#[test]
+fn the_record_entry_opens_the_recorder() {
+    let mut a = app();
+    let (_, rows) = draw(&mut a, 120, 40);
+    assert!(rows[0].contains("\u{25c9}"), "{}", rows[0]);
+    let r = a.hits.rect_of(&Target::Recorder).expect("recorder entry");
+    click(&mut a, r.x + r.width / 2, r.y);
+    assert!(a.recorder_modal());
 }
 
 #[test]
@@ -540,7 +561,8 @@ fn an_active_recording_is_visible_at_fifty_columns() {
     let mut a = app();
     a.ui.recorder.owner = Some(owner(CapturePhase::Recording, 112000, true));
     let (_, rows) = draw(&mut a, 50, 24);
-    assert!(rows[0].contains("00:07"), "{}", rows[0]);
+    assert!(rows[0].contains("\u{25c9} 00:07"), "{}", rows[0]);
+    assert!(!rows[0].contains('\u{25cf}'), "{}", rows[0]);
     assert!(a.hits.rect_of(&Target::Recorder).is_some());
 
     let mut idle = app();

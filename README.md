@@ -784,9 +784,10 @@ began. Capture is capped at 60 minutes; Core transcribes recordings longer than 
 ## Standalone recorder
 
 The TUI's recorder (plan 54) is separate from dictation and the Manager. A
-`Record` entry sits in the header against the right toggle, right of the bell and Manager button; while
-capturing it shows the elapsed time, and another client's capture reads
-`REC elsewhere`. Opening the modal never opens the microphone: `Start recording`
+`◉` record entry sits in the header against the right toggle, right of
+the bell and Manager button (the word `Record` in ASCII mode); while capturing
+the glyph keeps its state text after it and shows the elapsed time in the error
+tone, and another client's capture reads `◉ REC elsewhere`. Opening the modal never opens the microphone: `Start recording`
 creates the Core recording first, then opens the default input device with
 `cpal` on its own thread. The modal shows the microphone and `Saving to this
 computer`, separate Capture, Audio and Transcript rows, a level meter and the

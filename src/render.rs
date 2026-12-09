@@ -1294,7 +1294,8 @@ fn draw_header(cx: &Cx, buf: &mut Buffer, g: &Regions, hits: &mut HitMap) {
         hits.add(g.manager, Target::ManagerSession);
     }
 
-    // The recorder entry, left of the toggle, right of the Manager button. `●` dots stay red while text is primary.
+    // The recorder entry, left of the toggle, right of the Manager button. It leads with the record
+    // glyph; the tone carries the state (error while recording) the manifest's `●` used to mark.
     if g.recorder.width > 0 {
         let (wide, compact, _) = cx.app.recorder_header_labels();
         let label = if width(&wide) as u16 + 2 == g.recorder.width {
@@ -1310,20 +1311,7 @@ fn draw_header(cx: &Cx, buf: &mut Buffer, g: &Regions, hits: &mut HitMap) {
         };
         let x = g.recorder.x + 1;
         let room = g.recorder.width.saturating_sub(1);
-        if label.starts_with('\u{25cf}') {
-            let x = put(buf, x, g.recorder.y, "\u{25cf}", style, room);
-            let rest = &label['\u{25cf}'.len_utf8()..];
-            put(
-                buf,
-                x,
-                g.recorder.y,
-                rest,
-                cx.st(PRIMARY, SIDEBAR),
-                g.recorder.right().saturating_sub(x),
-            );
-        } else {
-            put(buf, x, g.recorder.y, &label, style, room);
-        }
+        put(buf, x, g.recorder.y, &label, style, room);
         hits.add(g.recorder, Target::Recorder);
     }
 

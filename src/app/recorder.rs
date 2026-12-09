@@ -102,6 +102,23 @@ pub(crate) fn core_from_value(id: &str, value: &Value) -> Option<CoreInput> {
     })
 }
 
+/// The header entry leads with a record glyph, in place of the manifest's word `Record`: idle is
+/// the glyph alone, a capturing state keeps its text after it. The `●` the capture labels lead with
+/// goes too; the header's tone carries that role instead. ASCII chrome keeps the manifest's word
+/// and only drops the dot.
+fn recorder_header_label(label: &str, active: bool, ascii: bool) -> String {
+    let rest = label
+        .strip_prefix('\u{25cf}')
+        .map_or(label, |rest| rest.trim_start());
+    if ascii {
+        return rest.to_owned();
+    }
+    if !active {
+        return "\u{25c9}".to_owned();
+    }
+    format!("\u{25c9} {rest}")
+}
+
 fn segment_from_value(value: &Value) -> Option<SegmentInput> {
     Some(SegmentInput {
         segment_id: u32::try_from(value["segment_id"].as_u64()?).ok()?,
@@ -260,10 +277,12 @@ impl App {
     pub fn recorder_header_labels(&self) -> (String, String, bool) {
         let view = self.recorder_header_view();
         let idle = self.manifest.ui_text("recorder.header.idle", &[]);
+        let active = view.header_wide != idle;
+        let ascii = self.theme.opts.ascii;
         (
-            view.header_wide.clone(),
-            view.header_compact,
-            view.header_wide != idle,
+            recorder_header_label(&view.header_wide, active, ascii),
+            recorder_header_label(&view.header_compact, active, ascii),
+            active,
         )
     }
 
