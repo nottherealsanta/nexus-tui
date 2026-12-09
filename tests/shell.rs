@@ -3978,7 +3978,7 @@ fn agent_model_lists_show_odds_skip_disconnected_and_edit_the_config() {
         "Settings \u{203a} Agents \u{203a} scout",
         "MODELS",
         "codex/gpt-5",
-        "100%",
+        "100.0% chance",
         "groq/x",
         "not connected \u{b7} skipped",
         "1. codex/mini",
@@ -4061,7 +4061,7 @@ fn builtin_agents_offer_customize_and_reset_and_reload_the_catalog() {
     let all = joined(&draw(&mut app, 120, 50).1);
     for needle in [
         "BUILT-IN AGENTS",
-        "Customize copies a built-in agent into ~/.nexus/agents",
+        "Customize copies one to ~/.nexus/agents",
         "orchestrate",
         "built-in \u{b7} Customize",
         "customized \u{b7} ~/.nexus/agents/build.md \u{b7} Reset to built-in",
@@ -4133,19 +4133,19 @@ fn agent_model_rows_step_effort_with_right_and_left_returns_to_sections() {
     let all = joined(&rows);
     assert!(
         rows.iter()
-            .any(|row| row.contains("codex/gpt-5") && row.contains("50%")),
+            .any(|row| row.contains("codex/gpt-5") && row.contains("50.0% chance")),
         "{all}"
     );
     // The effort text is its own line under the model, not part of the value.
     assert!(
         rows.iter()
-            .any(|row| row.contains("effort low") && !row.contains("50%")),
+            .any(|row| row.contains("effort low") && !row.contains("50.0% chance")),
         "{all}"
     );
     assert!(
         !rows
             .iter()
-            .any(|row| row.contains("effort low") && row.contains("50%")),
+            .any(|row| row.contains("effort low") && row.contains("50.0% chance")),
         "{all}"
     );
     let patch = |app: &nexus_tui::app::App| {
