@@ -17921,10 +17921,10 @@ impl App {
                     ));
                     return out;
                 };
-                out.push(PageLine::Text(
-                    agent["description"].as_str().unwrap_or_default().to_owned(),
-                    Tone::Muted,
-                ));
+                out.push(PageLine::Heading(name.to_owned()));
+                if let Some(description) = agent["description"].as_str().filter(|s| !s.is_empty()) {
+                    out.push(PageLine::Text(description.to_owned(), Tone::Muted));
+                }
                 let pool = self.agent_refs(name, false);
                 let eligible = pool.iter().filter(|r| self.ref_connected(r)).count();
                 out.push(PageLine::Title(
@@ -17943,9 +17943,11 @@ impl App {
                     out.push(PageLine::Item {
                         label: model.clone(),
                         value: if on {
-                            format!("{:.1}% chance", 100.0 / eligible as f64)
+                            let odds = 100.0 / eligible as f64;
+                            let odds = if odds.fract() == 0.0 { format!("{odds:.0}%") } else { format!("{odds:.1}%") };
+                            format!("● Connected · {odds}")
                         } else {
-                            "not connected \u{b7} skipped".into()
+                            "● Not connected · —".into()
                         },
                         tone: if on { Tone::Secondary } else { Tone::Warning },
                         action: PageAction::Ref {
@@ -17955,11 +17957,13 @@ impl App {
                         },
                     });
                     if let Some(effort) = effort {
-                        out.push(PageLine::Sub(effort));
+                        let value = self.agent_effort(name, model).unwrap_or_else(|| self.agent_file_effort(name).map(|v| format!("Default ({v})")).unwrap_or_else(|| "Default".into()));
+                        let _ = effort;
+                        out.push(PageLine::Sub(format!("Effort: {value} ▾")));
                     }
                 }
                 out.push(PageLine::Item {
-                    label: "+ add model".into(),
+                    label: "+ Add model".into(),
                     value: String::new(),
                     tone: Tone::Muted,
                     action: PageAction::Add {
@@ -17971,16 +17975,13 @@ impl App {
                     "Fallbacks".into(),
                     "Tried in order on failure.".into(),
                 ));
-                for (i, model) in self.agent_refs(name, true).iter().enumerate() {
+                let fallbacks = self.agent_refs(name, true);
+                for (i, model) in fallbacks.iter().enumerate() {
                     let on = self.ref_connected(model);
                     let effort = self.effort_label(name, model);
                     out.push(PageLine::Item {
                         label: format!("{}. {model}", i + 1),
-                        value: if on {
-                            String::new()
-                        } else {
-                            "not connected \u{b7} skipped".into()
-                        },
+                        value: format!("{}  {}{}", if on { "● Connected" } else { "● Not connected" }, if i > 0 { "↑" } else { " " }, if i + 1 < fallbacks.len() { "↓" } else { " " }),
                         tone: if on { Tone::Secondary } else { Tone::Warning },
                         action: PageAction::Ref {
                             agent: name.to_owned(),
@@ -17989,11 +17990,13 @@ impl App {
                         },
                     });
                     if let Some(effort) = effort {
-                        out.push(PageLine::Sub(effort));
+                        let value = self.agent_effort(name, model).unwrap_or_else(|| self.agent_file_effort(name).map(|v| format!("Default ({v})")).unwrap_or_else(|| "Default".into()));
+                        let _ = effort;
+                        out.push(PageLine::Sub(format!("Effort: {value} ▾")));
                     }
                 }
                 out.push(PageLine::Item {
-                    label: "+ add fallback".into(),
+                    label: "+ Add fallback".into(),
                     value: String::new(),
                     tone: Tone::Muted,
                     action: PageAction::Add {
