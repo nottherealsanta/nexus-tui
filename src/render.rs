@@ -5018,6 +5018,14 @@ fn draw_timeline(
             .set((sid, if running { peak } else { 0 }));
         total = peak;
     }
+    // A session whose first prompt was sent here keeps that message's first row
+    // at the top: trailing blank rows make "follow the bottom" equal exactly
+    // that while the reply is shorter than the viewport. As the reply grows the
+    // spacer shrinks to nothing and the normal tail follows.
+    let anchored = a.ui.first_message_session.as_deref() == a.viewed_id();
+    if let (true, Some(start)) = (anchored, timeline.first_user_row) {
+        total += h.saturating_sub(total.saturating_sub(start));
+    }
     let max_top = total.saturating_sub(h);
     let top = if a.ui.scroll.follow {
         max_top

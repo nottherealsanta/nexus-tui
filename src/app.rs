@@ -1154,6 +1154,10 @@ pub struct Ui {
     pub alerts: Alerts,
     pub scroll: Scroll,
     pub scrolls: HashMap<String, Scroll>,
+    /// A session whose first prompt was sent from this view: its first user
+    /// message stays at the top of the viewport until the reply is taller than
+    /// it (see `render::draw_timeline`).
+    pub first_message_session: Option<String>,
     /// Show a subdued timeline scroll bar while the user scrolls (`appearance.scrollbar`).
     pub scrollbar: bool,
     /// When the timeline was last scrolled, for the bar's short idle timeout.
@@ -1824,6 +1828,7 @@ impl App {
                 alerts: Alerts::default(),
                 scroll: Scroll::default(),
                 scrolls: HashMap::new(),
+                first_message_session: None,
                 scrollbar: true,
                 scroll_mark: None,
                 turn_rail: true,
@@ -9998,10 +10003,11 @@ impl App {
             return;
         }
         let pending = self.ui.first_prompts.remove(&project).unwrap();
-        self.ui.scroll = Scroll {
-            follow: false,
-            top: 0,
-        };
+        // The first prompt of a new session lands at the top of the viewport:
+        // the trailing spacer in `draw_timeline` makes "follow the bottom" mean
+        // exactly that until the reply grows past the viewport.
+        self.ui.first_message_session = self.viewed_id().map(str::to_owned);
+        self.ui.scroll = Scroll::default();
         if self.ui.draft == pending.choices {
             self.ui.draft = Draft::default();
         }
