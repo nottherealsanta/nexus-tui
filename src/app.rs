@@ -17663,7 +17663,10 @@ impl App {
             .filter(|r| !self.ref_connected(r))
             .count();
         let mut parts = vec![match pool.len() {
-            0 => self.agent_default(agent),
+            0 => match self.agent_default(agent).as_str() {
+                "parent's model" => "Uses the parent's model".into(),
+                other => format!("Uses {other}"),
+            },
             1 => pool[0].clone(),
             n => format!("{n} models"),
         }];
@@ -17855,6 +17858,7 @@ impl App {
             }
             "agents" => {
                 out.push(PageLine::Heading("Defaults".into()));
+                out.push(PageLine::Text("Defaults for new sessions.".into(), Tone::Muted));
                 for row in &rows {
                     out.push(setting(row));
                 }
@@ -17891,13 +17895,8 @@ impl App {
                 out.push(PageLine::Heading(
                     self.manifest.ui_text("agents.builtin_heading", &[]),
                 ));
-                // Two sentences on their own lines, so a narrow page shows both instead of clipping the note.
-                let note = self.manifest.ui_text("agents.builtin_note", &[]);
-                let (first, rest) = note.split_once(". ").unwrap_or((&note, ""));
-                out.push(PageLine::Text(format!("{first}."), Tone::Muted));
-                if !rest.is_empty() {
-                    out.push(PageLine::Text(rest.to_owned(), Tone::Muted));
-                }
+                out.push(PageLine::Text("Agent definitions shipped with Nexus.".into(), Tone::Muted));
+                out.push(PageLine::Text("Customize copies one to ~/.nexus/agents so you can edit it; Reset restores the built-in.".into(), Tone::Muted));
                 for agent in self.builtin_agents() {
                     let name = agent["name"].as_str().unwrap_or_default().to_owned();
                     let (status, action_label, tone, action) = self.builtin_agent_row(agent);
