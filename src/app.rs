@@ -17854,10 +17854,12 @@ impl App {
                 }
             }
             "agents" => {
+                out.push(PageLine::Heading("Defaults".into()));
                 for row in &rows {
                     out.push(setting(row));
                 }
                 out.push(PageLine::Heading("Subagents".into()));
+                out.push(PageLine::Text("Choose models and fallbacks for each subagent.".into(), Tone::Muted));
                 for problem in &self.state.agent_problems {
                     let text = match (problem["path"].as_str(), problem["error"].as_str()) {
                         (Some(path), Some(error)) => format!("{path}: {error}"),
@@ -17928,7 +17930,7 @@ impl App {
                 let eligible = pool.iter().filter(|r| self.ref_connected(r)).count();
                 out.push(PageLine::Title(
                     "Models".into(),
-                    "one picked at random".into(),
+                    "One connected model is picked at random.".into(),
                 ));
                 if pool.is_empty() {
                     out.push(PageLine::Text(
@@ -17942,7 +17944,7 @@ impl App {
                     out.push(PageLine::Item {
                         label: model.clone(),
                         value: if on {
-                            format!("{:.0}%", 100.0 / eligible as f64)
+                            format!("{:.1}% chance", 100.0 / eligible as f64)
                         } else {
                             "not connected \u{b7} skipped".into()
                         },
@@ -17968,7 +17970,7 @@ impl App {
                 });
                 out.push(PageLine::Title(
                     "Fallbacks".into(),
-                    "tried in order on failure".into(),
+                    "Tried in order on failure.".into(),
                 ));
                 for (i, model) in self.agent_refs(name, true).iter().enumerate() {
                     let on = self.ref_connected(model);
