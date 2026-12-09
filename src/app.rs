@@ -956,6 +956,23 @@ pub enum OverviewRow {
 /// How long Core may stay silent after a `/continue` before the strip offers Retry.
 pub const PENDING_SLOW: std::time::Duration = std::time::Duration::from_secs(10);
 
+/// The eased scroll from the old top to a new session's first-message anchor:
+/// three 125 ms ticks after the frame that starts it.
+pub const ANCHOR_SCROLL: std::time::Duration = std::time::Duration::from_millis(375);
+
+/// Rows left between the top of the viewport and the first user band when a
+/// new session anchors its first message, so the gap above the band stays
+/// visible instead of putting the band flush against the top edge.
+pub const ANCHOR_GAP: usize = 1;
+
+/// An in-flight eased scroll to the first-message anchor.
+#[derive(Debug, Clone)]
+pub struct AnchorScroll {
+    pub session: String,
+    pub from: usize,
+    pub started: Instant,
+}
+
 /// A turn start that is not yet visible as a running turn (plan 37, D3).
 #[derive(Debug, Clone)]
 pub struct PendingTurn {
@@ -1155,9 +1172,11 @@ pub struct Ui {
     pub scroll: Scroll,
     pub scrolls: HashMap<String, Scroll>,
     /// A session whose first prompt was sent from this view: its first user
-    /// message stays at the top of the viewport until the reply is taller than
-    /// it (see `render::draw_timeline`).
+    /// message stays anchored a row below the top of the viewport until the
+    /// reply is taller than it (see `render::draw_timeline`).
     pub first_message_session: Option<String>,
+    /// The eased scroll still running toward that anchor, if any.
+    pub anchor_scroll: Option<AnchorScroll>,
     /// Show a subdued timeline scroll bar while the user scrolls (`appearance.scrollbar`).
     pub scrollbar: bool,
     /// When the timeline was last scrolled, for the bar's short idle timeout.
@@ -1829,6 +1848,7 @@ impl App {
                 scroll: Scroll::default(),
                 scrolls: HashMap::new(),
                 first_message_session: None,
+                anchor_scroll: None,
                 scrollbar: true,
                 scroll_mark: None,
                 turn_rail: true,
@@ -10003,11 +10023,21 @@ impl App {
             return;
         }
         let pending = self.ui.first_prompts.remove(&project).unwrap();
-        // The first prompt of a new session lands at the top of the viewport:
-        // the trailing spacer in `draw_timeline` makes "follow the bottom" mean
-        // exactly that until the reply grows past the viewport.
-        self.ui.first_message_session = self.viewed_id().map(str::to_owned);
+        // The first prompt of a new session lands one row below the top of the
+        // viewport: the trailing spacer in `draw_timeline` makes "follow the
+        // bottom" mean exactly the anchor row until the reply grows past it.
+        let from = self.timeline_top();
+        let session = self.viewed_id().map(str::to_owned);
+        self.ui.first_message_session = session.clone();
         self.ui.scroll = Scroll::default();
+        self.ui.anchor_scroll =
+            session
+                .filter(|_| !self.theme.opts.reduced_motion)
+                .map(|session| AnchorScroll {
+                    session,
+                    from,
+                    started: self.clock,
+                });
         if self.ui.draft == pending.choices {
             self.ui.draft = Draft::default();
         }
@@ -12511,6 +12541,20 @@ impl App {
             if self.scrollbar_phase(now).is_none() {
                 self.ui.scroll_mark = None;
             }
+        }
+        // The first-message anchor eases in on the same 125 ms clock: keep
+        // drawing while it runs, then drop it once it lands or the view moves on.
+        if let Some(anim) = &self.ui.anchor_scroll {
+            if now.saturating_duration_since(anim.started) >= ANCHOR_SCROLL
+                || Some(anim.session.as_str()) != self.viewed_id()
+                || !self.ui.scroll.follow
+            {
+                self.ui.anchor_scroll = None;
+                changed = true;
+            }
+        }
+        if self.ui.anchor_scroll.is_some() {
+            changed = true;
         }
         if self.recorder_tick(now) {
             changed = true;
@@ -15885,6 +15929,8 @@ impl App {
 
     /// Show the timeline scroll bar for a moment after the user scrolls.
     pub fn note_scroll(&mut self) {
+        // A hand scroll wins over the first-message anchor animation.
+        self.ui.anchor_scroll = None;
         if self.ui.scrollbar {
             self.ui.scroll_mark = Some(self.clock);
         }

@@ -5018,20 +5018,46 @@ fn draw_timeline(
             .set((sid, if running { peak } else { 0 }));
         total = peak;
     }
-    // A session whose first prompt was sent here keeps that message's first row
-    // at the top: trailing blank rows make "follow the bottom" equal exactly
-    // that while the reply is shorter than the viewport. As the reply grows the
-    // spacer shrinks to nothing and the normal tail follows.
+    // A session whose first prompt was sent here keeps that message near the
+    // top, with one row of the gap above it visible: trailing blank rows make
+    // "follow the bottom" equal exactly that anchor while the reply is shorter
+    // than the viewport. As the reply grows the spacer shrinks to nothing and
+    // the normal tail follows.
     let anchored = a.ui.first_message_session.as_deref() == a.viewed_id();
-    if let (true, Some(start)) = (anchored, timeline.first_user_row) {
-        total += h.saturating_sub(total.saturating_sub(start));
+    let anchor = timeline
+        .first_user_row
+        .map(|start| start.saturating_sub(crate::app::ANCHOR_GAP));
+    if let (true, Some(anchor)) = (anchored, anchor) {
+        total += h.saturating_sub(total.saturating_sub(anchor));
     }
     let max_top = total.saturating_sub(h);
-    let top = if a.ui.scroll.follow {
+    let mut top = if a.ui.scroll.follow {
         max_top
     } else {
         a.ui.scroll.top.min(max_top)
     };
+    // Ease from the old top to the anchor over a few 125 ms ticks.
+    let mut easing = false;
+    if anchored && a.ui.scroll.follow {
+        if let Some(anim) =
+            a.ui.anchor_scroll
+                .as_ref()
+                .filter(|anim| Some(anim.session.as_str()) == a.viewed_id())
+        {
+            let elapsed = a
+                .clock
+                .saturating_duration_since(anim.started)
+                .as_secs_f64();
+            let progress = (elapsed / crate::app::ANCHOR_SCROLL.as_secs_f64()).min(1.0);
+            if progress < 1.0 && anim.from != max_top {
+                let eased = progress * progress * (3.0 - 2.0 * progress);
+                top = (anim.from as f64 + (max_top as f64 - anim.from as f64) * eased)
+                    .round()
+                    .clamp(0.0, max_top as f64) as usize;
+                easing = true;
+            }
+        }
+    }
     let mut paste_hits: Vec<(Rect, Target)> = Vec::new();
     for (i, line) in lines.iter().skip(top).take(h).enumerate() {
         draw_tline(cx, buf, r, inner, r.y + i as u16, line);
@@ -5395,7 +5421,7 @@ fn draw_timeline(
     }
     // Blocks wholly below the viewport count for the jump pill, which is
     // drawn on the composer's live row, never over the timeline.
-    let behind = (top < max_top).then(|| {
+    let behind = (!easing && top < max_top).then(|| {
         timeline
             .blocks
             .iter()
