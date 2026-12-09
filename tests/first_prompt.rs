@@ -183,21 +183,92 @@ fn confirmed(a: &mut App, call: ApiCall) {
 }
 
 #[test]
-fn the_first_message_does_not_scroll_the_context_header_away() {
+fn the_first_message_lands_at_the_top_of_the_viewport() {
     let (mut a, call) = sending();
     confirmed(&mut a, call);
     let (_, lines) = draw(&mut a, 120, 36);
-    assert!(lines.join("\n").contains("System prompt"), "{lines:#?}");
-    assert_eq!(a.ui.scroll.top, 0);
-    assert!(!a.ui.scroll.follow);
+    let first =
+        a.ui.timeline_blocks
+            .iter()
+            .find(|b| b.kind == nexus_tui::timeline::BlockKind::Turn)
+            .expect("the first turn block")
+            .start;
+    assert!(a.ui.scroll.follow, "follow keeps the anchor live");
+    assert_eq!(
+        a.ui.timeline_total.saturating_sub(a.ui.timeline_height),
+        first,
+        "following means the first message's row is the top"
+    );
+    assert_eq!(a.timeline_top(), first);
+    let text = lines.join("\n");
+    let row = lines
+        .iter()
+        .position(|l| l.contains("Make the first message instant"))
+        .expect("the first message is on screen");
+    // The band opens with its one-row pad, so its text sits at most one row in:
+    // the band's first row is the viewport's top row (asserted above).
+    assert!(
+        row >= a.regions.timeline.y as usize && row <= a.regions.timeline.y as usize + 1,
+        "the message sits at the top:\n{text}"
+    );
+    assert!(
+        !text.contains("System prompt"),
+        "context header is above:\n{text}"
+    );
+
+    // A short reply keeps the message at the top: the spacer still fills the viewport.
     a.state.model.selected.as_mut().unwrap().messages.push(
         serde_json::from_value(serde_json::json!({
             "id": "msg_reply", "session_id": "ses_instant", "seq": 2, "role": "assistant",
-            "parts": [{"type": "text", "text": "Reply\n".repeat(100)}], "created": 2
+            "parts": [{"type": "text", "text": "A short reply.\n"}], "created": 2
         }))
         .unwrap(),
     );
-    let (_, again) = draw(&mut a, 120, 36);
-    assert!(again.join("\n").contains("System prompt"));
-    assert_eq!(a.ui.scroll.top, 0);
+    a.timeline_revision
+        .set(a.timeline_revision.get().wrapping_add(1));
+    let (_, short) = draw(&mut a, 120, 36);
+    assert!(a.ui.scroll.follow);
+    assert_eq!(a.timeline_top(), first);
+    assert!(short
+        .iter()
+        .any(|l| l.contains("Make the first message instant")));
+
+    // Once the reply is taller than the viewport, follow returns to the tail.
+    a.state.model.selected.as_mut().unwrap().messages.push(
+        serde_json::from_value(serde_json::json!({
+            "id": "msg_long", "session_id": "ses_instant", "seq": 3, "role": "assistant",
+            "parts": [{"type": "text", "text": "Reply\n\n".repeat(100)}], "created": 3
+        }))
+        .unwrap(),
+    );
+    a.timeline_revision
+        .set(a.timeline_revision.get().wrapping_add(1));
+    let (_, _) = draw(&mut a, 120, 36);
+    assert!(a.ui.scroll.follow);
+    assert!(
+        a.timeline_top() > first,
+        "the tail follows once the reply fills the viewport"
+    );
+
+    // Scrolling up reaches the context header above the message.
+    a.scroll_timeline(-(a.ui.timeline_total as isize));
+    let (_, up) = draw(&mut a, 120, 36);
+    assert!(!a.ui.scroll.follow);
+    assert!(up.iter().any(|l| l.contains("System prompt")));
+}
+
+#[test]
+fn opening_an_old_session_still_follows_the_tail() {
+    let (mut a, call) = sending();
+    confirmed(&mut a, call);
+    // A session opened later (its first prompt was not sent from this view).
+    a.ui.first_message_session = None;
+    draw(&mut a, 120, 36);
+    let width = a.regions.timeline.width.saturating_sub(2) as usize;
+    let content = a.timeline_for(width).lines.len();
+    assert_eq!(
+        a.ui.timeline_total, content,
+        "no trailing spacer for an opened session"
+    );
+    assert_eq!(a.ui.scroll.top, 0, "a short session shows from the top");
 }
