@@ -102,8 +102,15 @@ pub enum SyncMsg {
         project: String,
         session: Option<String>,
         path: String,
-        data: Result<Value, String>,
+        data: Result<Value, crate::file_info::FileError>,
         file: bool,
+    },
+    /// A raw image read for the file tab (`/file/raw`), decoded for the viewer.
+    FileRaw {
+        project: String,
+        session: Option<String>,
+        path: String,
+        data: Result<crate::file_info::FileImage, String>,
     },
     /// Reply to `Command::Complete`: `{"query", "paths"}` from files/search.
     Completion {
@@ -315,6 +322,12 @@ pub enum Command {
         path: String,
         file: bool,
     },
+    /// Read a workspace image as raw bytes for the image viewer.
+    FileRaw {
+        project: String,
+        session: Option<String>,
+        path: String,
+    },
     /// Path candidates for an `@` token (the composer's completion popup).
     Complete {
         project: String,
@@ -416,6 +429,7 @@ struct Ctx {
     tab_previews: Vec<String>,
     skill_mcp: Option<String>,
     files: Option<(String, Option<String>, String, bool)>,
+    file_raw: Option<(String, Option<String>, String)>,
     complete: Option<(String, Option<String>, String, u32)>,
     /// The selected session and its newest closed turn, the anchor of
     /// `/turn?after=` after a reconnect.
@@ -491,6 +505,11 @@ impl Ctx {
                 path,
                 file,
             } => self.files = Some((project, session, path, file)),
+            Command::FileRaw {
+                project,
+                session,
+                path,
+            } => self.file_raw = Some((project, session, path)),
             Command::Complete {
                 project,
                 session,
@@ -1263,6 +1282,7 @@ pub async fn run(
         tab_previews: Vec::new(),
         skill_mcp: None,
         files: None,
+        file_raw: None,
         complete: None,
         newest_turn: None,
         recorder: Some(recorder),
@@ -1473,6 +1493,7 @@ pub async fn run(
         spawn_slow_reads(&mut cx, &api);
         load_skill_mcp(&mut cx, &api).await;
         load_files(&mut cx, &api).await;
+        load_file_raw(&mut cx, &api).await;
         let end = stream(&mut cx, &api, &mut cursor, &mut backoff, &mut had_live).await;
         // A view is bound to the stream that issued its id: never report the
         // old one while reconnecting. The next `server.connected` sets a new id.
@@ -1573,18 +1594,39 @@ async fn load_skill_mcp(cx: &mut Ctx, api: &CoreApi) {
 async fn load_files(cx: &mut Ctx, api: &CoreApi) {
     if let Some((project, session, path, file)) = cx.files.take() {
         let result = if file {
-            api.file(&project, session.as_deref(), &path).await
+            api.file(&project, session.as_deref(), &path)
+                .await
+                .map_err(|error| crate::file_info::FileError::from_error(&error))
         } else {
-            api.files(&project, session.as_deref(), &path).await
+            api.files(&project, session.as_deref(), &path)
+                .await
+                .map_err(|error| crate::file_info::FileError::from(error.to_string()))
         };
         cx.send(SyncMsg::Files {
             project,
             session,
             path,
             file,
-            data: result.map_err(|e| e.to_string()),
+            data: result,
         });
     }
+}
+
+/// Read an image through `/file/raw` and decode it for the image viewer.
+async fn load_file_raw(cx: &mut Ctx, api: &CoreApi) {
+    let Some((project, session, path)) = cx.file_raw.take() else {
+        return;
+    };
+    let data = match api.file_raw(&project, session.as_deref(), &path).await {
+        Ok((bytes, mime)) => crate::file_info::FileImage::decode(bytes, mime),
+        Err(error) => Err(error.to_string()),
+    };
+    cx.send(SyncMsg::FileRaw {
+        project,
+        session,
+        path,
+        data,
+    });
 }
 
 async fn load_completion(cx: &mut Ctx, api: &CoreApi) {
@@ -2172,6 +2214,7 @@ async fn stream(
                         spawn_slow_reads(cx, api);
                         load_skill_mcp(cx, api).await;
                         load_files(cx, api).await;
+                        load_file_raw(cx, api).await;
                         load_completion(cx, api).await;
                         if !was_catalog {
                             if let Some(cause) = cx.resync.take() {

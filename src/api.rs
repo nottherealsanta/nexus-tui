@@ -1549,6 +1549,22 @@ impl CoreApi {
             .await
     }
 
+    /// A workspace file's raw bytes (`/file/raw`), with Core's content type.
+    pub async fn file_raw(
+        &self,
+        project: &str,
+        session: Option<&str>,
+        path: &str,
+    ) -> Result<(Vec<u8>, Option<String>), Error> {
+        let mut query = vec![("path", path.to_owned())];
+        if let Some(session) = session {
+            query.push(("session", session.to_owned()));
+        }
+        self.http
+            .get_bytes_query(&format!("/api/project/{project}/file/raw"), &query)
+            .await
+    }
+
     /// List worktrees for a session's directory. Outside Git Core returns an error.
     pub async fn worktrees(&self, session: &str) -> Result<Value, Error> {
         self.http
