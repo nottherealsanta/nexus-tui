@@ -632,9 +632,7 @@ pub enum OverlayKind {
     Help {
         top: usize,
     },
-    ContextMeter {
-        top: usize,
-    },
+    ContextMeter,
     ContextDetail {
         title: String,
         text: String,
@@ -1269,8 +1267,8 @@ pub enum Target {
     NewSession,
     /// The add-project control on the rail.
     AddProject,
-    RightSection(usize),
-    /// One changed file in the right sidebar's Git status, by row index.
+    RightSection(bool),
+    RightChild(String),
     Timeline,
     ContextSection(String),
     /// One switch row in the starting-context inventory.
@@ -1317,6 +1315,7 @@ pub enum Target {
     ComposerModel,
     ComposerEffort,
     ComposerContext,
+    ContextMore,
     ComposerDirectory,
     ComposerWorktree,
     /// The location strip's linked-worktree icon: show the worktree modal.

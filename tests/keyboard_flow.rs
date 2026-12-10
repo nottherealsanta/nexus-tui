@@ -176,7 +176,7 @@ fn the_overview_is_a_tree_of_active_sessions_with_inactive_projects_last() {
     };
     let group = text
         .lines()
-        .position(|l| l.contains("            Inactive "))
+        .position(|l| l.trim() == "Inactive")
         .unwrap_or_else(|| panic!("group\n{text}"));
     assert!(
         line("Alpha  ·") < line("Bravo  ·")

@@ -4,135 +4,137 @@ use common::*;
 use nexus_tui::app::Effect;
 use nexus_tui::sync::{Command, SyncMsg};
 use nexus_tui::theme::{Mode, Tier};
-use nexus_tui::ui::{OverlayKind, Target};
-use serde_json::json;
+use nexus_tui::ui::{Focus, OverlayKind, Side, Target};
+use serde_json::{json, Value};
+
+fn frame(app: &mut nexus_tui::app::App, name: &str) -> String {
+    let (buf, rows) = draw(app, 160, 50);
+    if let Some(dir) = std::env::var_os("NEXUS_DETAILS_SCREENSHOTS") {
+        let (fg, bg) = nexus_tui::svg::page_colors(true);
+        std::fs::write(
+            std::path::Path::new(&dir).join(format!("tui-{name}.svg")),
+            nexus_tui::svg::to_svg(&buf, fg, bg),
+        )
+        .unwrap();
+    }
+    rows.join("\n")
+}
 
 #[test]
-fn session_context_meter_opens_refreshes_and_closes() {
+fn context_more_opens_tabbed_details_and_subagents() {
+    let fixture: Value =
+        serde_json::from_str(nexus_interface::scenarios::get("session-details").unwrap()).unwrap();
     let mut app = with_turn(opts(Mode::Light, Tier::TrueColor), (160, 50));
-    app.state.apply(SyncMsg::Context { session: SESSION.into(), data: json!({
-        "used": 11000, "window": 1000000, "exact": false,
-        "parts": {"instructions": 1400, "instruction_file": 200, "tools": 5000, "skills": 100, "mcp": 50, "messages": 4250},
-        "stats": {"turns": 2, "tool_calls": 3, "requests": 4, "created": 1700000000.0, "model": "codex/gpt-5", "usage_since": 1700000200.0},
-        "totals": {"input": 12000, "cached": 2000, "output": 1400, "reasoning": 100, "cost": {"total": 0.04}}
-    }) });
+    app.ui.right_open = false;
+    let context = fixture["context"].clone();
+    app.state.apply(SyncMsg::Context {
+        session: SESSION.into(),
+        data: context.clone(),
+    });
+    app.state.apply(SyncMsg::Context {
+        session: SESSION.into(),
+        data: json!({"used": 45000, "window": 200000, "exact": true}),
+    });
+    for fields in fixture["children"].as_array().unwrap() {
+        let mut child = app.state.model.sessions[SESSION].clone();
+        child.id = fields["id"].as_str().unwrap().into();
+        child.title = fields["title"].as_str().unwrap().into();
+        child.agent = fields["agent"].as_str().unwrap().into();
+        child.model = fields["model"].as_str().map(str::to_owned);
+        child.parent_id = Some(SESSION.into());
+        child.status = fields["status"].as_str().map(str::to_owned);
+        app.state.model.sessions.insert(child.id.clone(), child);
+    }
     draw(&mut app, 160, 50);
     let meter = app
         .hits
         .rect_of(&Target::ComposerContext)
-        .expect("meter hit target");
+        .expect("meter target");
     app.effects.clear();
     click(&mut app, meter.x, meter.y);
     assert!(matches!(
         app.ui.overlay.as_ref().map(|o| &o.kind),
-        Some(OverlayKind::ContextMeter { .. })
+        Some(OverlayKind::ContextMeter)
     ));
+    assert!(!app
+        .effects
+        .iter()
+        .any(|e| matches!(e, Effect::Sync(Command::ContextBreakdown(_)))));
+    let quick = frame(&mut app, "quick");
+    assert!(quick.contains("Enter More"));
+    assert!(quick.contains("45.0K / 200K · 23%"));
+    assert!(!quick.contains("Breakdown is estimated"));
+    press(&mut app, &["esc"]);
+    draw(&mut app, 160, 50);
+    click(&mut app, meter.x, meter.y);
+    let _ = draw(&mut app, 160, 50);
+    let more = app.hits.rect_of(&Target::ContextMore).expect("More target");
+    click(&mut app, more.x, more.y);
+    assert!(app.ui.right_open && !app.ui.right_subagents && app.ui.overlay.is_none());
+    assert_eq!(app.ui.focus, Focus::Right);
     assert!(app
         .effects
         .iter()
         .any(|e| matches!(e, Effect::Sync(Command::ContextBreakdown(id)) if id == SESSION)));
-    let (buffer, rows) = draw(&mut app, 160, 50);
-    let screen = rows.join("\n");
-    let panel = app
-        .hits
-        .rect_of(&Target::Swallow)
-        .expect("panel hit target");
-    assert_eq!(panel.right(), meter.right());
-    assert_eq!(panel.bottom(), app.regions.composer.y);
-    assert_eq!(
-        buffer[(panel.x, panel.y)].symbol(),
-        app.theme.border_set().top_left
-    );
-    assert_eq!(
-        buffer[(panel.right() - 1, panel.y)].symbol(),
-        app.theme.border_set().top_right
-    );
-    let footer_y = rows
-        .iter()
-        .position(|row| row.contains("Breakdown is estimated"))
-        .unwrap() as u16;
-    assert_eq!(
-        buffer[(panel.x + 2, footer_y)].fg,
-        app.theme.fg("text.muted").fg.unwrap()
-    );
-    let mut last = 0;
+    let context_tab = frame(&mut app, "context");
     for label in [
-        "Context",
-        "Breakdown",
-        "System prompt",
-        "AGENTS.md",
-        "Tools",
-        "Skills",
-        "MCP",
-        "Messages",
-        "Session",
-        "Started",
-        "Turns",
-        "Tool calls",
-        "Requests",
-        "Usage",
-        "Input",
-        "Cached",
-        "Output",
-        "Reasoning",
-        "Cost",
-        "Usage since",
+        "Context window",
         "Breakdown is estimated",
+        "Tool calls",
+        "Cached",
+        "$3.46",
     ] {
-        let pos = screen[last..]
-            .find(label)
-            .unwrap_or_else(|| panic!("missing {label}:\n{screen}"))
-            + last;
-        last = pos + label.len();
+        assert!(
+            context_tab.contains(label),
+            "missing {label}:\n{context_tab}"
+        );
     }
-    assert!(screen.contains("~11.0K / 1.0M · 1%"));
-    assert!(screen.contains("~1.4K"));
-    assert!(screen.contains("$0.04"));
     app.effects.clear();
     summarize(&mut app, 100, fixture_summary("codex/gpt-5", json!(null)));
     assert!(app
         .effects
         .iter()
         .any(|e| matches!(e, Effect::Sync(Command::ContextBreakdown(id)) if id == SESSION)));
-    press(&mut app, &["esc"]);
-    assert!(app.ui.overlay.is_none());
-    draw(&mut app, 160, 50);
-    click(&mut app, meter.x, meter.y);
-    draw(&mut app, 160, 50);
-    click(&mut app, meter.x, meter.y);
-    assert!(app.ui.overlay.is_none());
+    press(&mut app, &["right"]);
+    let agents = frame(&mut app, "subagents");
+    for label in ["2 total", "Background research", "Review findings"] {
+        assert!(agents.contains(label), "missing {label}:\n{agents}");
+    }
+    assert!(!agents.contains("Breakdown is estimated"));
+    press(&mut app, &["down", "enter"]);
+    assert_ne!(app.viewed_id(), Some(SESSION));
 }
 
 #[test]
-fn draft_context_meter_uses_draft_parts() {
-    let mut app = empty(opts(Mode::Light, Tier::TrueColor), (160, 50));
+fn draft_more_uses_draft_parts_without_session_usage_in_narrow_drawer() {
+    let mut app = empty(opts(Mode::Light, Tier::TrueColor), (88, 30));
     let request = app.draft_request().unwrap();
     app.state.apply(SyncMsg::DraftContext {
         request,
         data: Ok(json!({
+            "used": 6600, "window": 200000,
             "parts": {"instructions": 1400, "instruction_file": 200, "tools": 5000}
         })),
     });
-    draw(&mut app, 160, 50);
+    draw(&mut app, 88, 30);
     let meter = app
         .hits
         .rect_of(&Target::ComposerContext)
-        .expect("draft meter hit target");
+        .expect("draft meter target");
     click(&mut app, meter.x, meter.y);
-    let screen = draw(&mut app, 160, 50).1.join("\n");
-    for text in [
-        "Context",
-        "Breakdown",
+    press(&mut app, &["enter"]);
+    assert_eq!(app.ui.drawer, Some(Side::Right));
+    let screen = draw(&mut app, 88, 30).1.join("\n");
+    for label in [
+        "Context window",
+        "~6.6K",
         "System prompt",
-        "~1.4K",
-        "AGENTS.md",
-        "Tools",
         "Breakdown is estimated",
     ] {
-        assert!(screen.contains(text), "missing {text}:\n{screen}");
+        assert!(screen.contains(label), "missing {label}:\n{screen}");
     }
     assert!(!screen.contains("Tool calls"));
-    assert!(!screen.contains("Messages"));
+    assert!(!screen.contains("Cost"));
     press(&mut app, &["esc"]);
-    assert!(app.ui.overlay.is_none());
+    assert!(app.ui.drawer.is_none());
 }
