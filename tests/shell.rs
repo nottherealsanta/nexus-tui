@@ -8176,6 +8176,23 @@ fn copied_text(app: &App) -> Option<&str> {
 }
 
 #[test]
+fn read_only_short_file_keeps_its_gutter_down_the_whole_tab() {
+    let mut app = open_file_view("one\ntwo\nthree\n");
+    let rows = read_only_file(&mut app, 120, 36);
+    let panel = app.regions.panel.expect("file panel");
+    let top = panel.y + 2;
+    // Three source rows, then the gutter continues to the row above the hint.
+    for y in (top + 3)..(panel.bottom() - 1) {
+        let row = &rows[y as usize];
+        assert_eq!(
+            row.chars().nth((panel.x + 5) as usize),
+            Some('\u{2502}'),
+            "row {y} keeps the gutter: {row:?}"
+        );
+    }
+}
+
+#[test]
 fn read_only_file_view_select_all_and_copy_keeps_the_exact_source() {
     let content = "first\n  two\t日本\nlast\n";
     let mut app = open_file_view(content);
