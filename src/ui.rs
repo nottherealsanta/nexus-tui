@@ -404,16 +404,24 @@ pub struct RecorderDetail {
     pub position_samples: u64,
     /// A one-off line under the controls ("Playback coming soon").
     pub notice: Option<String>,
+    /// Why the audio cannot play (the request failed or there is no device).
+    pub audio_error: Option<String>,
 }
 
 impl RecorderDetail {
-    fn input(&self) -> crate::recorder_view::DetailInput {
+    fn input(
+        &self,
+        player: &crate::recorder_player::RecorderPlayer,
+    ) -> crate::recorder_view::DetailInput {
         crate::recorder_view::DetailInput {
             title: self.title.clone(),
             sample_rate: Some(self.sample_rate),
             samples: self.samples,
             position_samples: self.position_samples,
             peaks: self.peaks.clone(),
+            playing: player.is_playing(),
+            loaded: player.loaded(),
+            audio_error: self.audio_error.clone().or_else(|| player.error()),
         }
     }
 
@@ -423,12 +431,6 @@ impl RecorderDetail {
         } else {
             sample
         };
-    }
-
-    pub fn seek_by(&mut self, delta: i64, sample_rate: u64) {
-        let step = (sample_rate.max(1) as i64) * delta;
-        let next = (self.position_samples as i64).saturating_add(step).max(0);
-        self.seek(next as u64);
     }
 }
 
@@ -449,6 +451,8 @@ pub struct RecorderUi {
     pub current_id: Option<String>,
     pub transcript: RecorderTranscript,
     pub recent: Vec<RecentRecording>,
+    /// The detail page's playback, shared with the app clock.
+    pub player: crate::recorder_player::RecorderPlayer,
     /// The recording whose detail page is open.
     pub detail: Option<RecorderDetail>,
     pub recent_limit: usize,
@@ -484,6 +488,7 @@ impl Default for RecorderUi {
             current_id: None,
             transcript: RecorderTranscript::default(),
             recent: Vec::new(),
+            player: crate::recorder_player::RecorderPlayer::default(),
             detail: None,
             recent_limit: 50,
             failure: None,
@@ -580,7 +585,10 @@ impl RecorderUi {
                 limit: self.recent_limit,
             }),
             source: Some(self.source.clone()),
-            detail: self.detail.as_ref().map(RecorderDetail::input),
+            detail: self
+                .detail
+                .as_ref()
+                .map(|detail| detail.input(&self.player)),
             view: ViewInput {
                 modal_open: true,
                 page: self.page,

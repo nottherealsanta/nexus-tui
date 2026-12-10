@@ -8615,7 +8615,7 @@ impl App {
             "recorder.export_audio" => self.recorder_export_selected(true),
             "recorder.export_transcript" => self.recorder_export_selected(false),
             "recorder.back" => self.recorder_back(),
-            "recorder.toggle_playback" => self.recorder_playback_placeholder(),
+            "recorder.toggle_playback" => self.recorder_toggle_playback(),
             "recorder.seek_back" => self.recorder_seek(-5),
             "recorder.seek_forward" => self.recorder_seek(5),
             "app.quit" => {
@@ -12844,6 +12844,9 @@ impl App {
             changed = true;
         }
         if self.recorder_tick(now) {
+            changed = true;
+        }
+        if self.recorder_playback_tick(now) {
             changed = true;
         }
         // A running session shows everything: its older pages load without Enter.
@@ -20039,18 +20042,16 @@ impl App {
                 self.recorder_activate_focus();
             }
             Target::RecorderDetailBack => self.recorder_back(),
-            Target::RecorderDetailPlay => self.recorder_playback_placeholder(),
+            Target::RecorderDetailPlay => self.recorder_toggle_playback(),
             Target::RecorderDetailWave(column) => {
-                if let Some(detail) = self.ui.recorder.detail.as_mut() {
-                    detail.notice = None;
-                    let columns = usize::from(crate::paint::modal_inner_width(self.size.0, 88));
-                    let sample = crate::recorder_view::sample_for_column(
-                        usize::from(column),
-                        columns,
-                        detail.samples,
-                    );
-                    detail.seek(sample);
-                }
+                let detail = self.ui.recorder.detail.as_ref();
+                let columns = usize::from(crate::paint::modal_inner_width(self.size.0, 88));
+                let sample = crate::recorder_view::sample_for_column(
+                    usize::from(column),
+                    columns,
+                    detail.map_or(0, |detail| detail.samples),
+                );
+                self.recorder_seek_to(sample);
             }
             Target::RecorderDetailSegment(index) => {
                 self.ui.recorder.focus = format!("detail.segment.{index}");

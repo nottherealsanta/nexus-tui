@@ -11806,22 +11806,30 @@ fn draw_recorder(cx: &Cx, buf: &mut Buffer, area: Rect, hits: &mut HitMap) {
             }
 
             let play_y = m.body.y + 2;
-            let playing = false;
-            let play = if playing { "\u{23f8}" } else { "\u{25b6}" };
+            let play = if detail.playing {
+                "\u{23f8}"
+            } else {
+                "\u{25b6}"
+            };
+            let enabled = detail.loaded && detail.audio_error.is_none();
             let play_focused = cx.app.ui.recorder.focus == "detail.play";
             put(
                 buf,
                 m.x,
                 play_y,
                 play,
-                if play_focused {
+                if !enabled {
+                    muted
+                } else if play_focused {
                     cx.st(ACCENT, SELECTED).add_modifier(Modifier::BOLD)
                 } else {
                     cx.st(PRIMARY, RAISED)
                 },
                 1,
             );
-            hits.add(Rect::new(m.x, play_y, 2, 1), Target::RecorderDetailPlay);
+            if enabled {
+                hits.add(Rect::new(m.x, play_y, 2, 1), Target::RecorderDetailPlay);
+            }
             put(
                 buf,
                 m.x + 2,
@@ -11925,20 +11933,27 @@ fn draw_recorder(cx: &Cx, buf: &mut Buffer, area: Rect, hits: &mut HitMap) {
                 Target::RecorderButton("recorder.copy_transcript".into()),
             );
 
-            let notice = cx
-                .app
-                .ui
-                .recorder
-                .detail
-                .as_ref()
-                .and_then(|detail| detail.notice.as_deref())
+            let notice = detail
+                .audio_error
+                .as_deref()
+                .or(cx
+                    .app
+                    .ui
+                    .recorder
+                    .detail
+                    .as_ref()
+                    .and_then(|detail| detail.notice.as_deref()))
                 .unwrap_or(&detail.hint);
             put(
                 buf,
                 m.x,
                 notice_y,
                 &truncate(notice, m.w as usize, cx.ell()),
-                muted,
+                if detail.audio_error.is_some() {
+                    cx.st("status.warning", RAISED)
+                } else {
+                    muted
+                },
                 m.w,
             );
         }

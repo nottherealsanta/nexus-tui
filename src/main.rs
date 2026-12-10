@@ -562,6 +562,8 @@ enum Wake {
     Splash,
     /// A frame of the Manager's indicator; the clock runs only while something of it moves.
     Indicator,
+    /// A frame of the detail page's playhead, only while a recording plays.
+    Recorder,
     Tick,
 }
 
@@ -704,6 +706,9 @@ async fn run(
     // screen: at rest this branch is disabled and costs no wakeup.
     let mut indicator_tick = tokio::time::interval(Duration::from_millis(33));
     indicator_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    // The detail page's playhead needs a smooth clock, but only while audio plays.
+    let mut recorder_tick = tokio::time::interval(Duration::from_millis(50));
+    recorder_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     // The first interval tick is ready immediately, as before. Tracking the
     // deadline lets a batch stop before taking more sync work when a tick is
     // due; the tick itself still runs at the next service opportunity.
@@ -726,6 +731,7 @@ async fn run(
             .splash
             .animating(Instant::now(), inter.app.size.0);
         let indicator_animating = inter.app.manager_animating(Instant::now());
+        let recorder_animating = inter.app.recorder_animating();
         // tokio's select! picks a ready branch at random, so a continuously
         // ready input channel cannot starve sync or the tick (or the reverse).
         // Ready input is also a batch barrier, so a long sync queue cannot
@@ -740,6 +746,7 @@ async fn run(
             mode = theme_rx.recv(), if theme_open => Wake::SystemTheme(mode),
             _ = splash_tick.tick(), if splash_animating => Wake::Splash,
             _ = indicator_tick.tick(), if indicator_animating => Wake::Indicator,
+            _ = recorder_tick.tick(), if recorder_animating => Wake::Recorder,
             _ = tick.tick() => Wake::Tick,
         };
         match wake {
@@ -824,6 +831,9 @@ async fn run(
             Wake::Indicator => {
                 let applied = inter.apply_indicator(Instant::now())?;
                 dirty |= applied.dirty;
+            }
+            Wake::Recorder => {
+                dirty |= inter.app.recorder_playback_tick(Instant::now());
             }
             Wake::Tick => {
                 let applied = inter.apply_tick(Instant::now())?;

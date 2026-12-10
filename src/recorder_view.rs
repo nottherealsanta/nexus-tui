@@ -122,6 +122,12 @@ pub struct DetailInput {
     pub position_samples: u64,
     #[serde(default)]
     pub peaks: Vec<f32>,
+    #[serde(default)]
+    pub playing: bool,
+    #[serde(default)]
+    pub loaded: bool,
+    #[serde(default)]
+    pub audio_error: Option<String>,
 }
 
 /// One transcript block on the detail page, with its own muted timestamp.
@@ -148,6 +154,9 @@ pub struct DetailView {
     pub peaks: Vec<f32>,
     pub empty: Option<String>,
     pub hint: String,
+    pub playing: bool,
+    pub loaded: bool,
+    pub audio_error: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -1223,6 +1232,9 @@ fn detail_view(manifest: &Manifest, input: &RecorderViewInput) -> RecorderView {
             duration: format_position(detail.samples, sample_rate),
             peaks: detail.peaks,
             hint: manifest.ui_text("recorder.hint.recent", &[]),
+            playing: detail.playing,
+            loaded: detail.loaded,
+            audio_error: detail.audio_error,
         }),
         rows: Vec::new(),
         level: None,
