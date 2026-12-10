@@ -101,7 +101,15 @@ pub type FileResponse = (
     String,
     Option<String>,
     String,
-    Result<serde_json::Value, String>,
+    Result<serde_json::Value, crate::file_info::FileError>,
+);
+
+/// A raw image read (`/file/raw`) for the open file tab: its scope and result.
+pub type FileImageResponse = (
+    String,
+    Option<String>,
+    String,
+    Result<crate::file_info::FileImage, String>,
 );
 
 #[derive(Debug, Clone, PartialEq)]
@@ -157,6 +165,11 @@ pub struct AppState {
     pub file_scope: Option<(String, Option<String>)>,
     pub project_git: Option<(String, Result<serde_json::Value, String>)>,
     pub file: Option<FileResponse>,
+    /// The image viewer for the open tab (an extension the viewer handles).
+    pub file_image: Option<FileImageResponse>,
+    /// The file tab's current project, session and path, so a late read for a
+    /// file the user already left is ignored.
+    pub file_request: Option<(String, Option<String>, String)>,
     /// Last diff read: session, path and the `/git/diff` body.
     pub diff: Option<(String, String, Result<serde_json::Value, String>)>,
 }
@@ -197,6 +210,8 @@ impl Default for AppState {
             project_git: None,
             diff: None,
             file: None,
+            file_image: None,
+            file_request: None,
         }
     }
 }
@@ -324,13 +339,34 @@ impl AppState {
                 file,
             } => {
                 if file {
+                    if self.file_request.as_ref().is_some_and(|request| {
+                        request != &(project.clone(), session.clone(), path.clone())
+                    }) {
+                        return;
+                    }
+                    self.file_image = None;
                     self.file = Some((project, session, path, data));
                 } else {
                     self.file_scope = Some((project, session));
-                    let entries =
-                        data.map(|value| value["entries"].as_array().cloned().unwrap_or_default());
+                    let entries = data
+                        .map(|value| value["entries"].as_array().cloned().unwrap_or_default())
+                        .map_err(|error| error.to_string());
                     self.file_dirs.insert(path, entries);
                 }
+            }
+            SyncMsg::FileRaw {
+                project,
+                session,
+                path,
+                data,
+            } => {
+                if self.file_request.as_ref().is_some_and(|request| {
+                    request != &(project.clone(), session.clone(), path.clone())
+                }) {
+                    return;
+                }
+                self.file = None;
+                self.file_image = Some((project, session, path, data));
             }
             SyncMsg::Event(event) => match self.model.apply_event(&event) {
                 Applied::Applied => {

@@ -102,6 +102,11 @@ impl Viewer {
         self.picker = picker;
     }
 
+    /// The terminal cell size the picker uses, for fitting a file image.
+    pub fn font_size(&self) -> (u16, u16) {
+        self.picker.font_size()
+    }
+
     /// The bytes to draw `preview` from: its own data URL, or its fetched
     /// artifact. A stored image not fetched yet is asked for once and drawn
     /// empty until it arrives (or stays empty if the fetch failed).
@@ -204,6 +209,29 @@ pub fn preview_size(data_url: &str, available: usize) -> Option<(usize, usize)> 
 pub fn square_size(available: usize, max_rows: usize) -> (usize, usize) {
     let rows = (available / 2).clamp(1, max_rows.max(1));
     (rows * 2, rows)
+}
+
+/// The cell rectangle for an image in the tab: fit to the available cells,
+/// centred later, never larger than its natural pixel size. `font` is the
+/// cell size in pixels.
+pub fn fit_size(
+    width: u32,
+    height: u32,
+    avail_cols: u16,
+    avail_rows: u16,
+    font: (u16, u16),
+) -> (u16, u16) {
+    let (cell_w, cell_h) = (font.0.max(1) as f32, font.1.max(1) as f32);
+    let (cols, rows) = (avail_cols.max(1) as f32, avail_rows.max(1) as f32);
+    let scale = (cols * cell_w / width.max(1) as f32)
+        .min(rows * cell_h / height.max(1) as f32)
+        .min(1.0);
+    let fitted_cols = (width as f32 * scale / cell_w).ceil().max(1.0);
+    let fitted_rows = (height as f32 * scale / cell_h).ceil().max(1.0);
+    (
+        (fitted_cols as u16).min(avail_cols.max(1)),
+        (fitted_rows as u16).min(avail_rows.max(1)),
+    )
 }
 
 /// Image dimensions from a data URL, reading only the header where possible.
@@ -397,5 +425,16 @@ mod tests {
         assert_eq!(square_size(200, 14), (28, 14));
         assert_eq!(square_size(100, COMPOSER_THUMB_ROWS), (6, 3));
         assert_eq!(COMPOSER_THUMB_COLS, COMPOSER_THUMB_ROWS * 2);
+    }
+
+    #[test]
+    fn a_file_image_fits_the_tab_without_upscaling() {
+        // A tiny image keeps its natural cell size.
+        assert_eq!(fit_size(20, 40, 80, 20, (10, 20)), (2, 2));
+        // A large image is fit to the available cells on its limiting side.
+        assert_eq!(fit_size(1000, 1000, 20, 10, (10, 20)), (20, 10));
+        assert_eq!(fit_size(4000, 1000, 20, 20, (10, 20)), (20, 3));
+        // Never below one cell.
+        assert_eq!(fit_size(1, 1, 1, 1, (10, 20)), (1, 1));
     }
 }
