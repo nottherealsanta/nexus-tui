@@ -66,6 +66,7 @@ fn first_prompt_is_visible_before_any_network_reply_and_keeps_its_header() {
     for stage in ["creating", "created"] {
         let (buf, lines) = draw(&mut a, 170, 50);
         let text = lines.join("\n");
+        assert!(text.contains("sending…"), "{stage}: {text}");
         for fact in s["expect"].as_array().unwrap() {
             assert!(text.contains(fact.as_str().unwrap()), "{stage}: {text}");
         }

@@ -5063,6 +5063,9 @@ fn draw_timeline(
     let inner = Rect::new(r.x + 1, r.y, r.width - 2, r.height);
     let lines = &timeline.lines;
     if a.pending_first_prompt().is_none()
+        && a.viewed_id()
+            .and_then(|id| a.ui.pending_messages.get(id))
+            .is_none_or(Vec::is_empty)
         && a.viewed().is_some()
         && a.state
             .model
@@ -5102,17 +5105,9 @@ fn draw_timeline(
             let pending = a.pending_first_prompt();
             let mut sent = Vec::new();
             if let Some(p) = pending {
-                if p.images > 0 {
-                    sent.push(format!(
-                        "[{} image{}]",
-                        p.images,
-                        if p.images == 1 { "" } else { "s" }
-                    ));
-                }
+                sent.extend(p.images.iter().map(|name| format!("[{name}]")));
                 sent.extend(text::wrap(&p.text, inner.width.saturating_sub(3) as usize));
-                if sent.is_empty() {
-                    sent.push(String::new());
-                }
+                sent.push("sending…".to_owned());
             }
             let reserved = if sent.is_empty() {
                 0
@@ -5155,7 +5150,7 @@ fn draw_timeline(
                         inner.x + 3,
                         y + 1 + i as u16,
                         line,
-                        bg,
+                        cx.st(MUTED, "surface.raised"),
                         inner.width.saturating_sub(3),
                     );
                 }
@@ -11388,7 +11383,9 @@ fn draw_palette(cx: &Cx, buf: &mut Buffer, area: Rect, p: &Palette, hits: &mut H
         }
         let label_x = m.x + 2 + mark_w;
         let room = if provider_inline {
-            ((m.x + m.w).saturating_sub(label_x) as usize).saturating_sub(hw as usize + 2).max(1)
+            ((m.x + m.w).saturating_sub(label_x) as usize)
+                .saturating_sub(hw as usize + 2)
+                .max(1)
         } else {
             hx.saturating_sub(label_x + 1) as usize
         };
