@@ -76,7 +76,7 @@ fn context_more_opens_tabbed_details_and_subagents() {
         .iter()
         .any(|e| matches!(e, Effect::Sync(Command::ContextBreakdown(_)))));
     let quick = frame(&mut app, "quick");
-    assert!(quick.contains("Enter More"));
+    assert!(quick.contains("[ More ] Enter"));
     assert!(quick.contains("45.0K / 200K · 23%"));
     for expected in [
         "Price tiers: 56.2% at 80.0K",
