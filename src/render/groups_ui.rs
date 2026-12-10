@@ -489,16 +489,16 @@ fn draw_peer_composer(
         .filter(|e| !e.is_empty())
         .unwrap_or("default");
     // The session's folder below the card, where the live composer has its location strip.
-    let room = panel.width.saturating_sub(2);
+    let end = panel.right().saturating_sub(2);
+    let room = end.saturating_sub(x);
     put(
         buf,
-        panel.x,
+        x,
         panel.bottom(),
         &short_path(&session.directory, room as usize, cx.ell()),
         cx.st(SECONDARY, CANVAS),
         room,
     );
-    let end = panel.right().saturating_sub(2);
     let mut cx_ = put(
         buf,
         x,
