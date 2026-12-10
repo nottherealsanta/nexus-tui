@@ -8887,6 +8887,8 @@ fn settings_value(cx: &Cx, row: &crate::manifest::Row) -> (String, bool) {
             })
         }
         "tools.search_status" => a.search_status_lines().into_iter().next(),
+        "tools.pwa" => a.settings_segments(row).map(|(_, current)| current),
+        "tools.pwa_status" => a.pwa_status_lines().into_iter().next(),
         "browser.status" => a.browser_status_lines().into_iter().next(),
         "browser.chromium" => Some(a.browser_chromium_line()),
         "browser.download" | "browser.clear" => Some("enter".into()),
@@ -9573,11 +9575,34 @@ fn draw_settings(cx: &Cx, buf: &mut Buffer, area: Rect, hits: &mut HitMap) {
                 SettingsItem::Heading(_) => (1, 1),
                 SettingsItem::Note(_) => (1, 0),
                 SettingsItem::Row { row, .. } => {
-                    let wrapped = if row.note.trim().is_empty() {
+                    let mut wrapped = if row.note.trim().is_empty() {
                         Vec::new()
                     } else {
                         text::wrap(row.note.trim(), note_w)
                     };
+                    if row.id == "tools.pwa_status"
+                        && a.ui
+                            .pwa_service
+                            .as_ref()
+                            .is_some_and(|s| s["state"] == "running")
+                    {
+                        if let Some(note) =
+                            a.ui.pwa_service
+                                .as_ref()
+                                .and_then(|s| s["note"].as_str())
+                                .filter(|s| !s.is_empty())
+                        {
+                            wrapped.extend(text::wrap(note, note_w));
+                        }
+                        if a.ui
+                            .pwa_service
+                            .as_ref()
+                            .and_then(|s| s["url"].as_str())
+                            .is_some_and(|url| !url.is_empty())
+                        {
+                            wrapped.push("Enter copies the URL".into());
+                        }
+                    }
                     let n = 1 + wrapped.len();
                     notes.push(wrapped);
                     blocks.push((i, at, n));
@@ -9707,8 +9732,21 @@ fn draw_settings(cx: &Cx, buf: &mut Buffer, area: Rect, hits: &mut HitMap) {
                             hits,
                         );
                     } else {
-                        let mut vstyle =
-                            cx.st(if wired && !disabled { SECONDARY } else { MUTED }, bg);
+                        let mut vstyle = cx.st(
+                            if row.id == "tools.pwa_status"
+                                && a.ui
+                                    .pwa_service
+                                    .as_ref()
+                                    .is_some_and(|s| s["state"] == "failed")
+                            {
+                                "status.error"
+                            } else if wired && !disabled {
+                                SECONDARY
+                            } else {
+                                MUTED
+                            },
+                            bg,
+                        );
                         if selected {
                             vstyle = vstyle.add_modifier(Modifier::BOLD);
                         }

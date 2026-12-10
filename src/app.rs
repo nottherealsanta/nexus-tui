@@ -1299,6 +1299,9 @@ pub struct Ui {
     pub voice_status_loading: bool,
     /// Last `/api/search/service` response, its error, and a start in flight.
     pub search_service: Option<Value>,
+    pub pwa_service: Option<Value>,
+    pub pwa_service_error: Option<String>,
+    pub pwa_event_since_refresh: bool,
     pub search_service_error: Option<String>,
     /// Why the last start failed; kept across status polls until the next start or a running answer.
     pub search_start_error: Option<String>,
@@ -1981,6 +1984,9 @@ impl App {
                 voice_status_generation: 0,
                 voice_status_loading: false,
                 search_service: None,
+                pwa_service: None,
+                pwa_service_error: None,
+                pwa_event_since_refresh: false,
                 search_service_error: None,
                 search_start_error: None,
                 search_starting: false,
@@ -6840,6 +6846,38 @@ impl App {
         self.api(ApiCall::SearchServiceStatus);
     }
 
+    pub fn pwa_status_lines(&self) -> Vec<String> {
+        let Some(status) = self.ui.pwa_service.as_ref() else {
+            return vec![if self.ui.pwa_service_error.is_some() {
+                "Status unavailable"
+            } else {
+                "Loading status…"
+            }
+            .into()];
+        };
+        let text = match status["state"].as_str() {
+            Some("off") => "Off",
+            Some("building") => "Building the phone app…",
+            Some("starting") => "Starting…",
+            Some("running") => status["url"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .unwrap_or("Running"),
+            Some("failed") => status["error"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .unwrap_or("Unknown error"),
+            _ => "Status unavailable",
+        };
+        let mut lines = vec![text.to_owned()];
+        if status["state"] == "running" {
+            if let Some(note) = status["note"].as_str().filter(|s| !s.is_empty()) {
+                lines.push(note.to_owned());
+            }
+        }
+        lines
+    }
+
     pub(crate) fn refresh_browser_status(&mut self) {
         self.api(ApiCall::BrowserStatus);
     }
@@ -8643,6 +8681,8 @@ impl App {
                         .push(Effect::Sync(SyncCommand::Catalog(self.current_project())));
                     self.refresh_voice_settings_status();
                     self.refresh_search_service();
+                    self.ui.pwa_event_since_refresh = false;
+                    self.api(ApiCall::PwaServiceStatus);
                     self.refresh_browser_status();
                     self.refresh_mcp();
                     self.ui.view = View::Settings;
@@ -10975,6 +11015,11 @@ impl App {
                     ),
                     "voice.progress" => self.apply_voice_progress(&data),
                     "browser.install" => self.apply_browser_install(&data),
+                    "pwa.changed" => {
+                        self.ui.pwa_event_since_refresh = true;
+                        self.ui.pwa_service = Some(data.clone());
+                        self.ui.pwa_service_error = None;
+                    }
                     "recorder.state" | "recorder.segment" | "recorder.deleted" => {
                         self.recorder_event(&kind, &data);
                     }
@@ -11531,6 +11576,23 @@ impl App {
             }
             call @ (ApiCall::SearchServiceStatus | ApiCall::SearchServiceStart) => {
                 self.apply_search_service(call, done.result);
+                return;
+            }
+            ApiCall::PwaServiceStatus => {
+                match done.result {
+                    Ok(done) => {
+                        if !self.ui.pwa_event_since_refresh {
+                            self.ui.pwa_service = done.pwa_service;
+                            self.ui.pwa_service_error = None;
+                        }
+                    }
+                    Err(error) => {
+                        if !self.ui.pwa_event_since_refresh {
+                            self.ui.pwa_service = None;
+                            self.ui.pwa_service_error = Some(error);
+                        }
+                    }
+                }
                 return;
             }
             call @ (ApiCall::McpList { .. } | ApiCall::Mcp { .. }) => {
@@ -16919,6 +16981,8 @@ impl App {
                 | "tools.default_permission"
                 | "tools.defaults"
                 | "tools.search_status"
+                | "tools.pwa"
+                | "tools.pwa_status"
                 | "browser.status"
                 | "tools.search_start"
                 | "appearance.theme"
@@ -17062,6 +17126,14 @@ impl App {
                 on_off(
                     values
                         .and_then(|v| v["mcp"]["full_definitions"].as_bool())
+                        .unwrap_or(false),
+                ),
+            ),
+            "tools.pwa" => pair(
+                &["off", "on"],
+                on_off(
+                    values
+                        .and_then(|v| v["pwa"]["enabled"].as_bool())
                         .unwrap_or(false),
                 ),
             ),
@@ -17236,6 +17308,7 @@ impl App {
             "mcp.full_definitions" => {
                 self.patch_config_value("mcp.full_definitions", json!(chosen == "on"))
             }
+            "tools.pwa" => self.patch_config_value("pwa.enabled", json!(chosen == "on")),
             "browser.always_allow_user" => {
                 self.patch_config_value("browser.always_allow_user", json!(chosen == "on"))
             }
@@ -17336,6 +17409,15 @@ impl App {
         match row.id.as_str() {
             "tools.defaults" => self.tools_grid_lines(),
             "tools.search_status" => self.search_status_lines(),
+            "tools.pwa_status" => {
+                let mut lines = self.pwa_status_lines();
+                if self.ui.pwa_service.as_ref().is_some_and(|s| {
+                    s["state"] == "running" && s["url"].as_str().is_some_and(|url| !url.is_empty())
+                }) {
+                    lines.push("Enter copies the URL".into());
+                }
+                lines
+            }
             "browser.status" => self.browser_status_lines(),
             "browser.chromium" | "browser.download" | "browser.clear" => {
                 vec![row.note.clone()]
@@ -17678,7 +17760,8 @@ impl App {
             | "appearance.time_format"
             | "appearance.scrollbar"
             | "appearance.turn_rail" => self.settings_change_row(row, 1),
-            "mcp.full_definitions"
+            "tools.pwa"
+            | "mcp.full_definitions"
             | "browser.always_allow_user"
             | "browser.show_window"
             | "mcp.max_listed_tools"
@@ -17708,6 +17791,19 @@ impl App {
             }
             "manager.model" => self.manager_edit_model(),
             "tools.search_start" => self.run_command("search.start"),
+            "tools.pwa_status" => {
+                if let Some(url) = self
+                    .ui
+                    .pwa_service
+                    .as_ref()
+                    .filter(|s| s["state"] == "running")
+                    .and_then(|s| s["url"].as_str())
+                    .filter(|s| !s.is_empty())
+                {
+                    self.effects.push(Effect::Copy(url.to_owned()));
+                    self.toast(Level::Success, "Phone app URL copied");
+                }
+            }
             "browser.download" => self.run_command("browser.download"),
             "browser.clear" => self.run_command("browser.clear"),
             "dictation.stt_download" => self.run_command("voice.download_stt"),
@@ -21219,6 +21315,7 @@ impl ActionDone {
             ApiCall::VoicePrepare { .. } => "Voice model loading failed",
             ApiCall::VoiceSettingsStatus { .. } => "Voice status failed",
             ApiCall::SearchServiceStatus => "Search status failed",
+            ApiCall::PwaServiceStatus => "Phone app status failed",
             ApiCall::BrowserStatus => "Browser status failed",
             ApiCall::BrowserInstall => "Nexus Chromium download failed",
             ApiCall::BrowserClear => "Browser data could not be cleared",
