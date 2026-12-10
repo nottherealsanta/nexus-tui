@@ -547,9 +547,10 @@ view never notifies. Settings › Notifications › Notification sounds (on by
 default) plays a rising cue when a root session and all its subagents have finished, and
 a higher cue when one needs input; `NEXUS_COMPLETION_SOUNDS=off` silences both.
 
-The composer context meter opens a small popover with used tokens, the window and its percentage.
-Click **More** or press Enter to open **Context** in the right sidebar. The sidebar shows the estimated
-breakdown, session counts and usage. When the sidebar has focus, Left/Right switch between **Context** and
+Click the composer context meter for occupancy, remaining tokens, price tiers when known, cached-input
+percentage, and session token usage and cost. There is no hover readout. Click **More** or press Enter
+to open **Context** in the right sidebar for the estimated breakdown, session counts and usage.
+When the sidebar has focus, Left/Right switch between **Context** and
 **Subagents**. Use Up/Down to scroll Context or select a subagent, and Enter to open the selected session.
 The composer’s subagent count and `/subagents` open that tab directly.
 

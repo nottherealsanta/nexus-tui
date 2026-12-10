@@ -26,6 +26,9 @@ fn context_more_opens_tabbed_details_and_subagents() {
         serde_json::from_str(nexus_interface::scenarios::get("session-details").unwrap()).unwrap();
     let mut app = with_turn(opts(Mode::Light, Tier::TrueColor), (160, 50));
     app.ui.right_open = false;
+    app.state.model.sessions.get_mut(SESSION).unwrap().model =
+        fixture["model"]["ref"].as_str().map(str::to_owned);
+    app.state.models.push(fixture["model"].clone());
     let context = fixture["context"].clone();
     app.state.apply(SyncMsg::Context {
         session: SESSION.into(),
@@ -51,6 +54,18 @@ fn context_more_opens_tabbed_details_and_subagents() {
         .rect_of(&Target::ComposerContext)
         .expect("meter target");
     app.effects.clear();
+    app.handle_mouse(crossterm::event::MouseEvent {
+        kind: crossterm::event::MouseEventKind::Moved,
+        column: meter.x,
+        row: meter.y,
+        modifiers: crossterm::event::KeyModifiers::NONE,
+    });
+    let hover = draw(&mut app, 160, 50).1.join("\n");
+    assert!(
+        !hover.contains("Provider usage")
+            && !hover.contains("Cached input:")
+            && !hover.contains("Context:")
+    );
     click(&mut app, meter.x, meter.y);
     assert!(matches!(
         app.ui.overlay.as_ref().map(|o| &o.kind),
@@ -63,6 +78,17 @@ fn context_more_opens_tabbed_details_and_subagents() {
     let quick = frame(&mut app, "quick");
     assert!(quick.contains("Enter More"));
     assert!(quick.contains("45.0K / 200K · 23%"));
+    for expected in [
+        "Price tiers: 56.2% at 80.0K",
+        "Provider usage",
+        "Remaining: 155K",
+        "Session: 650K in (580K cached)",
+        "Cached input: 89.2%",
+        "Cost: $3.46",
+        "Input $1.25 · cached $1.85 · output $0.36",
+    ] {
+        assert!(quick.contains(expected), "missing {expected}:\n{quick}");
+    }
     assert!(!quick.contains("Breakdown is estimated"));
     press(&mut app, &["esc"]);
     draw(&mut app, 160, 50);
@@ -82,6 +108,7 @@ fn context_more_opens_tabbed_details_and_subagents() {
         "Breakdown is estimated",
         "Tool calls",
         "Cached",
+        "89.2%",
         "$3.46",
     ] {
         assert!(

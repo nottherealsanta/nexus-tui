@@ -4289,7 +4289,12 @@ fn draw_right(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) -> usize {
     let mut rows = vec![
         ("Context window".into(), String::new(), true),
         (context_budget(cx), String::new(), false),
+        ("Remaining".into(), context_remaining(cx), false),
     ];
+    if let Some(id) = a.viewed_id() {
+        let v = a.state.context.get(id).unwrap_or(&Value::Null);
+        rows.extend(context_usage_rows(v));
+    }
     match sidebar_context_rows(cx) {
         Some(details) => rows.extend(details),
         None => rows.push((
@@ -6871,13 +6876,12 @@ fn pending_model_label(old: &str, new: &str, arrow: &str, room: usize, ell: &str
     truncate(&format!("{old} {arrow} {new} {SUFFIX}"), room, ell)
 }
 
-/// One row of context accounting: what to print and what a hover explains.
+/// Compact context figures printed on the composer.
 struct ComposerUsage {
     /// `11.1K (4.1%)`: the context in use and its share of the window.
     summary: String,
     /// Fill against the first tier until it is reached, then against the window.
     fraction: Option<f64>,
-    lines: Vec<String>,
 }
 
 /// The latest request's input is an estimate of occupied context. Occupancy is
@@ -6907,59 +6911,6 @@ fn composer_usage(cx: &Cx, session: &crate::api::Session) -> Option<ComposerUsag
     tiers.retain(|&tier| tier > 0 && Some(tier) != window);
     tiers.sort_unstable();
     tiers.dedup();
-    let mut lines = vec![match window {
-        Some(window) => format!(
-            "Context: {} of {} tokens",
-            text::count(input),
-            text::count(window)
-        ),
-        None => format!("Context: {} tokens (window unknown)", text::count(input)),
-    }];
-    let mut detail: Vec<String> = tiers
-        .iter()
-        .map(|tier| format!("{} at {}", percent(input, *tier), text::count(*tier)))
-        .collect();
-    if let Some(window) = window {
-        detail.push(format!("{} of window", percent(input, window)));
-    }
-    if !detail.is_empty() {
-        lines.push(detail.join(" · "));
-    }
-    lines.push(
-        if budget.is_none() {
-            "Estimated from the latest request's input tokens."
-        } else if exact {
-            "Provider usage."
-        } else {
-            "Estimated context."
-        }
-        .to_owned(),
-    );
-    if let Some(totals) = budget.and_then(|b| b.get("totals")) {
-        let n = |key: &str| totals[key].as_u64().unwrap_or(0);
-        if n("requests") > 0 {
-            lines.push(format!(
-                "Session: {} in ({} cached) · {} out · {} total tokens",
-                text::count(n("input")),
-                text::count(n("cached")),
-                text::count(n("output")),
-                text::count(n("input") + n("output")),
-            ));
-            lines.push(match totals["cost"].as_object() {
-                Some(cost) => {
-                    let usd = |key: &str| cost.get(key).and_then(Value::as_f64).unwrap_or(0.0);
-                    format!(
-                        "Cost: {} (input {} · cached {} · output {})",
-                        money(usd("total")),
-                        money(usd("input")),
-                        money(usd("cached")),
-                        money(usd("output")),
-                    )
-                }
-                None => "Cost: unknown (no models.dev price for a model used)".to_owned(),
-            });
-        }
-    }
     let fraction = tiers
         .first()
         .filter(|&&tier| input < tier)
@@ -6975,11 +6926,7 @@ fn composer_usage(cx: &Cx, session: &crate::api::Session) -> Option<ComposerUsag
         figures.push(percent(input, window));
     }
     let summary = figures.join(&cx.sep());
-    Some(ComposerUsage {
-        summary,
-        fraction,
-        lines,
-    })
+    Some(ComposerUsage { summary, fraction })
 }
 
 /// The card's half-row edge (`▄` above, `▀` below, in the panel colour over
@@ -7725,7 +7672,6 @@ fn draw_composer(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
     let end = panel.right().saturating_sub(2);
     let rw = right_width(meter_on) as u16;
     let right_x = end.saturating_sub(rw);
-    let mut context_rect = None;
     if dictation_actions {
         let stop = dictation == Phase::Recording;
         let send = !a.ui.dictation.send_after;
@@ -7779,7 +7725,6 @@ fn draw_composer(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
         );
         if usage.is_some() || a.viewed_id().is_none() {
             let rect = Rect::new(right_x, cy, rw, 1);
-            context_rect = Some(rect);
             hits.add(rect, Target::ComposerContext);
         }
     }
@@ -7894,16 +7839,6 @@ fn draw_composer(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
             r.bottom() - 1,
             panel.right().saturating_sub(2),
         );
-    }
-    if let (Some(usage), Some(rect)) = (&usage, context_rect) {
-        if cx.hovered(rect) && a.ui.overlay.is_none() {
-            draw_usage_tooltip(
-                cx,
-                buf,
-                Rect::new(r.x, r.y + 1, r.width, r.height - 1),
-                usage,
-            );
-        }
     }
 }
 
@@ -8540,38 +8475,6 @@ fn draw_inline_list(cx: &Cx, buf: &mut Buffer, g: &Regions, hits: &mut HitMap) {
 
 /// Completion rows the overlay lists before it scrolls.
 const COMPLETION_ROWS: usize = 8;
-
-/// A toast-sized explanation above the composer for the context numbers.
-fn draw_usage_tooltip(cx: &Cx, buf: &mut Buffer, composer: Rect, usage: &ComposerUsage) {
-    let widest = usage
-        .lines
-        .iter()
-        .map(|line| width(line))
-        .max()
-        .unwrap_or(0);
-    let w = (widest + 4).min(composer.width.saturating_sub(2) as usize) as u16;
-    let h = usage.lines.len() as u16 + 2;
-    if composer.y < h || w < 4 {
-        return;
-    }
-    let area = Rect::new(composer.right().saturating_sub(w + 1), composer.y - h, w, h);
-    clear(buf, area, cx.st(PRIMARY, RAISED));
-    for (index, line) in usage.lines.iter().enumerate() {
-        let style = if index == 0 {
-            cx.st(PRIMARY, RAISED)
-        } else {
-            cx.st(MUTED, RAISED)
-        };
-        put(
-            buf,
-            area.x + 2,
-            area.y + 1 + index as u16,
-            &truncate(line, w.saturating_sub(4) as usize, cx.ell()),
-            style,
-            w.saturating_sub(4),
-        );
-    }
-}
 
 // ============================================================================
 // settings view
@@ -10220,30 +10123,169 @@ fn context_count(n: u64) -> String {
     }
 }
 
-fn context_budget(cx: &Cx) -> String {
+fn context_reading(cx: &Cx) -> Option<(u64, u64, bool)> {
     let a = cx.app;
     let reading = match a.viewed_id() {
         Some(id) => a.state.context.get(id),
         None => a.draft_context(),
-    };
-    let Some(v) = reading else {
+    }?;
+    Some((
+        reading["used"].as_u64()?,
+        reading["window"].as_u64().unwrap_or(0),
+        a.viewed_id().is_some() && reading["exact"].as_bool().unwrap_or(true),
+    ))
+}
+
+fn context_remaining(cx: &Cx) -> String {
+    let Some((used, window, exact)) = context_reading(cx).filter(|&(_, w, _)| w > 0) else {
         return "Not reported".into();
     };
-    let Some(used) = v["used"].as_u64() else {
+    format!(
+        "{}{}",
+        if exact { "" } else { "~" },
+        context_count(window.saturating_sub(used))
+    )
+}
+
+fn context_budget(cx: &Cx) -> String {
+    let Some((used, window, exact)) = context_reading(cx) else {
         return "Not reported".into();
     };
-    let exact = a.viewed_id().is_some() && v["exact"].as_bool() == Some(true);
     let approx = if exact { "" } else { "~" };
     let used_text = context_count(used);
-    let Some(window) = v["window"].as_u64().filter(|&w| w > 0) else {
+    if window == 0 {
         return format!("{approx}{used_text} tokens{}window unknown", cx.sep());
-    };
+    }
     let pct = (100.0 * used as f64 / window as f64).round();
     format!(
         "{approx}{used_text} / {}{}{pct:.0}%",
         context_count(window),
         cx.sep()
     )
+}
+
+fn cached_input(totals: &Value) -> String {
+    match (totals["input"].as_u64(), totals["cached"].as_u64()) {
+        (Some(input), Some(cached)) if input > 0 && cached <= input => percent(cached, input),
+        _ => "Not reported".into(),
+    }
+}
+
+fn context_cost(totals: &Value) -> String {
+    totals["cost"]["total"]
+        .as_f64()
+        .map(money)
+        .unwrap_or_else(|| "Not reported".into())
+}
+
+fn context_usage_rows(v: &Value) -> Vec<ContextRow> {
+    let totals = &v["totals"];
+    let mut rows = vec![
+        (String::new(), String::new(), false),
+        ("Usage".into(), String::new(), true),
+        ("Cached input".into(), cached_input(totals), false),
+    ];
+    for (key, label) in [
+        ("input", "Input"),
+        ("cached", "Cached"),
+        ("output", "Output"),
+        ("reasoning", "Reasoning"),
+    ] {
+        if let Some(n) = totals[key]
+            .as_u64()
+            .filter(|&n| n > 0 || key != "reasoning")
+        {
+            rows.push((label.into(), context_count(n), false));
+        }
+    }
+    rows.push(("Cost".into(), context_cost(totals), false));
+    let stats = &v["stats"];
+    if let (Some(since), Some(created)) = (stats["usage_since"].as_f64(), stats["created"].as_f64())
+    {
+        if since > created + 60.0 {
+            if let Some(date) = crate::timeline::local_date(since) {
+                rows.push((format!("Usage since {date}"), String::new(), false));
+            }
+        }
+    }
+    rows
+}
+
+fn context_quick_lines(cx: &Cx) -> Vec<String> {
+    let mut lines = vec![context_budget(cx)];
+    let a = cx.app;
+    if let Some((used, window, exact)) = context_reading(cx) {
+        let model = a.effective_model(a.viewed());
+        let mut tiers = a
+            .state
+            .models
+            .iter()
+            .find(|m| m["ref"].as_str() == Some(model.as_str()))
+            .and_then(|m| m["tiers"].as_array())
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_u64)
+            .filter(|&tier| tier > 0 && tier != window)
+            .collect::<Vec<_>>();
+        tiers.sort_unstable();
+        tiers.dedup();
+        if !tiers.is_empty() {
+            let detail = tiers
+                .iter()
+                .map(|&tier| format!("{} at {}", percent(used, tier), context_count(tier)))
+                .collect::<Vec<_>>()
+                .join(&cx.sep());
+            lines.push(format!("Price tiers: {detail}"));
+        }
+        lines.push(
+            if exact {
+                "Provider usage"
+            } else {
+                "Estimated context"
+            }
+            .into(),
+        );
+    }
+    lines.push(format!("Remaining: {}", context_remaining(cx)));
+    if let Some(id) = a.viewed_id() {
+        let totals = a
+            .state
+            .context
+            .get(id)
+            .map(|v| &v["totals"])
+            .unwrap_or(&Value::Null);
+        if let (Some(input), Some(cached), Some(output)) = (
+            totals["input"].as_u64(),
+            totals["cached"].as_u64(),
+            totals["output"].as_u64(),
+        ) {
+            let sep = cx.sep();
+            lines.push(format!(
+                "Session: {} in ({} cached){sep}{} out{sep}{} total",
+                context_count(input),
+                context_count(cached),
+                context_count(output),
+                context_count(input.saturating_add(output))
+            ));
+        }
+        lines.push(format!("Cached input: {}", cached_input(totals)));
+        lines.push(format!("Cost: {}", context_cost(totals)));
+        let cost = &totals["cost"];
+        if let (Some(input), Some(cached), Some(output)) = (
+            cost["input"].as_f64(),
+            cost["cached"].as_f64(),
+            cost["output"].as_f64(),
+        ) {
+            let sep = cx.sep();
+            lines.push(format!(
+                "Input {}{sep}cached {}{sep}output {}",
+                money(input),
+                money(cached),
+                money(output)
+            ));
+        }
+    }
+    lines
 }
 
 fn sidebar_context_rows(cx: &Cx) -> Option<Vec<ContextRow>> {
@@ -10309,43 +10351,11 @@ fn sidebar_context_rows(cx: &Cx) -> Option<Vec<ContextRow>> {
             rows.push(("Id".into(), s.id.clone(), false));
             rows.push(("Directory".into(), s.directory.clone(), false));
         }
-        section(&mut rows, "Usage");
-        let totals = &v["totals"];
-        for (key, label) in [
-            ("input", "Input"),
-            ("cached", "Cached"),
-            ("output", "Output"),
-            ("reasoning", "Reasoning"),
-        ] {
-            if let Some(n) = totals[key]
-                .as_u64()
-                .filter(|&n| n > 0 || key != "reasoning")
-            {
-                rows.push((label.to_owned(), context_count(n), false));
-            }
-        }
-        rows.push((
-            "Cost".to_owned(),
-            totals["cost"]["total"]
-                .as_f64()
-                .map(|v| format!("${v:.2}"))
-                .unwrap_or_else(|| "unknown".into()),
-            false,
-        ));
-        if let (Some(since), Some(created)) =
-            (stats["usage_since"].as_f64(), stats["created"].as_f64())
-        {
-            if since > created + 60.0 {
-                if let Some(date) = crate::timeline::local_date(since) {
-                    rows.push((format!("Usage since {date}"), String::new(), false));
-                }
-            }
-        }
     }
     Some(rows)
 }
 
-/// The composer context meter's popover (Rune's `composer_usage::panel`).
+/// The composer context meter's click-only popover.
 fn draw_context_meter(
     cx: &Cx,
     buf: &mut Buffer,
@@ -10355,11 +10365,16 @@ fn draw_context_meter(
 ) {
     let right = anchor.map_or(area.right(), |r| r.right()).min(area.right());
     let bottom = cx.app.regions.composer.y.min(area.bottom());
-    let w = 32.min(right.saturating_sub(area.x));
-    let h = 6;
-    if w < 12 || bottom.saturating_sub(area.y) < h {
+    let w = 62.min(right.saturating_sub(area.x));
+    let available = bottom.saturating_sub(area.y);
+    if w < 12 || available < 5 {
         return;
     }
+    let lines = context_quick_lines(cx)
+        .into_iter()
+        .flat_map(|line| text::wrap(&line, (w - 4) as usize))
+        .collect::<Vec<_>>();
+    let h = (lines.len().min(usize::from(available - 4)) as u16) + 4;
     let b = Rect::new(right - w, bottom - h, w, h);
     // A wide glyph may start outside the panel and occupy its first cell.
     // Likewise a glyph starting at the last cell can extend outside it.
@@ -10400,15 +10415,16 @@ fn draw_context_meter(
         cx.st(PRIMARY, RAISED).add_modifier(Modifier::BOLD),
         m.w,
     );
-    let budget = context_budget(cx);
-    put(
-        buf,
-        m.x,
-        b.y + 2,
-        &truncate(&budget, m.w as usize, cx.ell()),
-        cx.st(SECONDARY, RAISED),
-        m.w,
-    );
+    for (i, line) in lines.iter().take((h - 4) as usize).enumerate() {
+        put(
+            buf,
+            m.x,
+            b.y + 2 + i as u16,
+            line,
+            cx.st(SECONDARY, RAISED),
+            m.w,
+        );
+    }
     let more = Rect::new(m.x, b.bottom() - 2, m.w.min(12), 1);
     put(
         buf,
