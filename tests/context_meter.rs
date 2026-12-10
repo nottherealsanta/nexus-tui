@@ -106,6 +106,9 @@ fn context_more_opens_tabbed_details_and_subagents() {
     for label in [
         "Context window",
         "Breakdown is estimated",
+        "Tool definitions",
+        "Conversation",
+        "Tool calls & results",
         "Tool calls",
         "Cached",
         "89.2%",
@@ -116,6 +119,7 @@ fn context_more_opens_tabbed_details_and_subagents() {
             "missing {label}:\n{context_tab}"
         );
     }
+    assert!(!context_tab.contains("Conversation & tools"));
     app.effects.clear();
     summarize(&mut app, 100, fixture_summary("codex/gpt-5", json!(null)));
     assert!(app
@@ -123,8 +127,26 @@ fn context_more_opens_tabbed_details_and_subagents() {
         .iter()
         .any(|e| matches!(e, Effect::Sync(Command::ContextBreakdown(id)) if id == SESSION)));
     press(&mut app, &["right"]);
+    assert!(app
+        .effects
+        .iter()
+        .any(|e| matches!(e, Effect::Sync(Command::SubagentUsage(id)) if id == SESSION)));
+    app.state.apply(SyncMsg::SubagentUsage {
+        session: SESSION.into(),
+        data: fixture["subagent_usage"].clone(),
+    });
     let agents = frame(&mut app, "subagents");
-    for label in ["2 total", "Background research", "Review findings"] {
+    for label in [
+        "2 total",
+        "Background research",
+        "Review findings",
+        "Last context",
+        "34.4K / 200K · 17%",
+        "Tool calls",
+        "Est. cost",
+        "$0.0042",
+        "Not reported",
+    ] {
         assert!(agents.contains(label), "missing {label}:\n{agents}");
     }
     assert!(!agents.contains("Breakdown is estimated"));

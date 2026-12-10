@@ -57,6 +57,10 @@ pub enum SyncMsg {
         session: String,
         data: Value,
     },
+    SubagentUsage {
+        session: String,
+        data: Value,
+    },
     /// Core's starting context for the request body that was asked.
     DraftContext {
         request: Value,
@@ -335,6 +339,7 @@ pub enum Command {
     Config,
     Context(String),
     ContextBreakdown(String),
+    SubagentUsage(String),
     /// The starting context a new session would have: `project` plus the draft's fields.
     DraftContext(Value),
     PatchConfig {
@@ -449,7 +454,7 @@ struct Ctx {
     /// A model/agent picker asked for the catalog of this project.
     catalog: Option<Option<String>>,
     config: bool,
-    context: Option<(String, bool)>,
+    context: Option<(String, ContextRead)>,
     /// Context reads run beside the stream, one at a time; requests made
     /// meanwhile wait here, one per session.
     context_reads: std::sync::Arc<std::sync::Mutex<ContextReads>>,
@@ -488,7 +493,7 @@ impl Ctx {
     fn handle(&mut self, cmd: Command) {
         match cmd {
             Command::Select(s) => {
-                self.context = s.clone().map(|id| (id, false));
+                self.context = s.clone().map(|id| (id, ContextRead::Summary));
                 self.inputs = s.clone();
                 self.history = s.clone();
                 self.selected = s;
@@ -511,8 +516,13 @@ impl Ctx {
             }
             Command::Resync => self.resync = Some(ResyncCause::Requested),
             Command::Config => self.config = true,
-            Command::Context(session) => self.context = Some((session, false)),
-            Command::ContextBreakdown(session) => self.context = Some((session, true)),
+            Command::Context(session) => self.context = Some((session, ContextRead::Summary)),
+            Command::ContextBreakdown(session) => {
+                self.context = Some((session, ContextRead::Breakdown))
+            }
+            Command::SubagentUsage(session) => {
+                self.context = Some((session, ContextRead::Subagents))
+            }
             Command::DraftContext(request) => self.draft = Some(request),
             Command::PatchConfig {
                 revision,
@@ -1758,10 +1768,17 @@ async fn load_inputs(cx: &mut Ctx, api: &CoreApi) {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ContextRead {
+    Summary,
+    Breakdown,
+    Subagents,
+}
+
 #[derive(Default)]
 struct ContextReads {
     running: bool,
-    waiting: Vec<(String, bool)>,
+    waiting: Vec<(String, ContextRead)>,
 }
 
 /// Start the requested context read without waiting for it. Core builds the
@@ -1785,20 +1802,32 @@ fn load_context(cx: &mut Ctx, api: &CoreApi) {
     tokio::spawn(async move {
         let mut request = request;
         loop {
-            let (session, breakdown) = &request;
-            let mut query = vec![("summary", "1".to_owned())];
-            if *breakdown {
-                query.push(("breakdown", "1".to_owned()));
-            }
-            if let Ok(data) = api
-                .http
-                .get(&format!("/api/session/{session}/context"), &query)
-                .await
-            {
-                let _ = out.send(SyncMsg::Context {
+            let (session, kind) = &request;
+            if *kind == ContextRead::Subagents {
+                let data = api
+                    .http
+                    .get(&format!("/api/session/{session}/subagent-usage"), &[])
+                    .await
+                    .unwrap_or(Value::Null);
+                let _ = out.send(SyncMsg::SubagentUsage {
                     session: session.clone(),
                     data,
                 });
+            } else {
+                let mut query = vec![("summary", "1".to_owned())];
+                if *kind == ContextRead::Breakdown {
+                    query.push(("breakdown", "1".to_owned()));
+                }
+                if let Ok(data) = api
+                    .http
+                    .get(&format!("/api/session/{session}/context"), &query)
+                    .await
+                {
+                    let _ = out.send(SyncMsg::Context {
+                        session: session.clone(),
+                        data,
+                    });
+                }
             }
             let mut r = reads.lock().unwrap();
             if r.waiting.is_empty() {
@@ -2233,7 +2262,7 @@ async fn stream(
                         let resources_changed = matches!(e.kind.as_str(), "code.cell" | "kernel.deleted" | "bash.started" | "bash.finished" | "browser.tabs");
                         if matches!(e.kind.as_str(), "turn.summary" | "message.added" | "session.updated") {
                             if let Some(id) = e.session_id.as_ref().filter(|id| cx.selected.as_ref() == Some(*id)) {
-                                cx.context = Some((id.clone(), false));
+                                cx.context = Some((id.clone(), ContextRead::Summary));
                                 load_context(cx, api);
                             }
                         }
@@ -2272,7 +2301,7 @@ async fn stream(
                     }
                     Some(c) => {
                         let view_changed = matches!(&c, Command::View(_));
-                        let was_catalog = matches!(c, Command::Config | Command::Context(_) | Command::ContextBreakdown(_) | Command::DraftContext(_) | Command::PatchConfig { .. } | Command::Catalog(_) | Command::Worktrees(_) | Command::ProjectWorktrees(_) | Command::Artifact(_) | Command::TabPreview(_) | Command::Resources | Command::SkillMcp(_) | Command::Files { .. } | Command::Complete { .. });
+                        let was_catalog = matches!(c, Command::Config | Command::Context(_) | Command::ContextBreakdown(_) | Command::SubagentUsage(_) | Command::DraftContext(_) | Command::PatchConfig { .. } | Command::Catalog(_) | Command::Worktrees(_) | Command::ProjectWorktrees(_) | Command::Artifact(_) | Command::TabPreview(_) | Command::Resources | Command::SkillMcp(_) | Command::Files { .. } | Command::Complete { .. });
                         cx.handle(c);
                         if cx.shutdown { return StreamEnd::Stop; }
                         if view_changed {

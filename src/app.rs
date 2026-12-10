@@ -9467,10 +9467,14 @@ impl App {
     }
 
     fn refresh_details(&mut self) {
-        if self.details_visible() && !self.ui.right_subagents {
+        if self.details_visible() {
             if let Some(id) = self.viewed_id() {
-                self.effects
-                    .push(Effect::Sync(SyncCommand::ContextBreakdown(id.to_owned())));
+                let command = if self.ui.right_subagents {
+                    SyncCommand::SubagentUsage(id.to_owned())
+                } else {
+                    SyncCommand::ContextBreakdown(id.to_owned())
+                };
+                self.effects.push(Effect::Sync(command));
             }
         }
     }
@@ -10791,14 +10795,15 @@ impl App {
             _ => None,
         };
         let turn_closed = matches!(&msg, SyncMsg::Event(e) if e.kind == "turn.summary");
-        if let SyncMsg::Event(event) = &msg {
-            if turn_closed
-                && event.data["status"].as_str() != Some("running")
-                && event.session_id.as_deref() == self.viewed_id()
+        let details_event = match &msg {
+            SyncMsg::Event(event)
+                if (turn_closed && event.data["status"].as_str() != Some("running"))
+                    || (self.ui.right_subagents && event.kind == "session.created") =>
             {
-                self.refresh_details();
+                event.session_id.clone()
             }
-        }
+            _ => None,
+        };
         let file_read = matches!(&msg, SyncMsg::Files { file: true, .. });
         let (finished_root, input_cue) = match &msg {
             SyncMsg::Event(event) if self.ui.sound => {
@@ -10845,6 +10850,15 @@ impl App {
             self.ui.pending_turns.retain(|_, p| !p.accepted || p.queued);
         }
         self.state.apply(msg);
+        if let Some((owner, root)) = details_event.as_deref().zip(self.viewed_id()) {
+            if if self.ui.right_subagents {
+                owner != root && self.is_descendant(owner, root)
+            } else {
+                owner == root
+            } {
+                self.refresh_details();
+            }
+        }
         if self.state.events_applied > applied_before {
             if let Some((id, input)) = confirmation {
                 if !input {

@@ -4243,11 +4243,15 @@ fn draw_right(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) -> usize {
             }
             return 0;
         }
-        let slots = page.saturating_sub(1) / 2;
-        let max = children.len().saturating_sub(slots);
+        let card_rows = 5;
+        let available = page.saturating_sub(1);
+        let slots = available.div_ceil(card_rows);
+        let max = children
+            .len()
+            .saturating_sub((available / card_rows).max(1));
         let top = a.ui.right_top.min(max);
         for (i, (child, status)) in children.iter().enumerate().skip(top).take(slots) {
-            let y = start + 1 + ((i - top) * 2) as u16;
+            let y = start + 1 + ((i - top) * card_rows) as u16;
             let title = if child.title.trim().is_empty() {
                 &child.id
             } else {
@@ -4264,7 +4268,12 @@ fn draw_right(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) -> usize {
             } else {
                 SIDEBAR
             };
-            let target = Rect::new(r.x + 1, y, r.width - 2, 2);
+            let target = Rect::new(
+                r.x + 1,
+                y,
+                r.width - 2,
+                (r.bottom() - y).min(card_rows as u16),
+            );
             clear(buf, target, cx.st(PRIMARY, bg));
             draw_context_row(
                 cx,
@@ -4274,14 +4283,56 @@ fn draw_right(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) -> usize {
                 &(title.clone(), (*status).to_owned(), false),
                 bg,
             );
-            put(
-                buf,
-                r.x + 1,
-                y + 1,
-                &truncate(&meta, (r.width - 2) as usize, cx.ell()),
-                cx.st(MUTED, bg),
-                r.width - 2,
-            );
+            if target.height > 1 {
+                put(
+                    buf,
+                    r.x + 1,
+                    y + 1,
+                    &truncate(&meta, (r.width - 2) as usize, cx.ell()),
+                    cx.st(MUTED, bg),
+                    r.width - 2,
+                );
+            }
+            let usage = a
+                .viewed_id()
+                .and_then(|root| a.state.subagent_usage.get(root))
+                .map_or(&Value::Null, |v| &v[&child.id]);
+            let unknown = || "Not reported".to_owned();
+            let context = usage["used"].as_u64().map_or_else(unknown, |used| {
+                let window = usage["window"].as_u64().unwrap_or(0);
+                if window == 0 {
+                    format!("{} tokens · window unknown", context_count(used))
+                } else {
+                    format!(
+                        "{} / {} · {:.0}%",
+                        context_count(used),
+                        context_count(window),
+                        (100.0 * used as f64 / window as f64).round()
+                    )
+                }
+            });
+            let calls = usage["tool_calls"]
+                .as_u64()
+                .map_or_else(unknown, |n| n.to_string());
+            let cost = usage["cost"].as_f64().map_or_else(unknown, money);
+            for (line, (label, value)) in [
+                ("Last context", context),
+                ("Tool calls", calls),
+                ("Est. cost", cost),
+            ]
+            .into_iter()
+            .enumerate()
+            .take(target.height.saturating_sub(2) as usize)
+            {
+                draw_context_row(
+                    cx,
+                    buf,
+                    r,
+                    y + 2 + line as u16,
+                    &(label.into(), value, false),
+                    bg,
+                );
+            }
             hits.add(target, Target::RightChild(child.id.clone()));
         }
         return max;
@@ -10306,11 +10357,16 @@ fn sidebar_context_rows(cx: &Cx) -> Option<Vec<ContextRow>> {
     for (key, label) in [
         ("instructions", "System prompt"),
         ("instruction_file", "AGENTS.md"),
-        ("tools", "Tools"),
+        ("tools", "Tool definitions"),
         ("skills", "Skills"),
         ("mcp", "MCP"),
-        ("messages", "Messages"),
+        ("conversation", "Conversation"),
+        ("tool_history", "Tool calls & results"),
+        ("messages", "Conversation & tools"),
     ] {
+        if key == "messages" && parts.get("conversation").is_some() {
+            continue;
+        }
         if let Some(n) = parts[key].as_u64() {
             rows.push((label.to_owned(), format!("~{}", context_count(n)), false));
         }
