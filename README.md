@@ -456,9 +456,14 @@ The selected file can be copied as an absolute path, inserted as `@path`, or ope
 
 The left Git tab (plan 40) shows the active worktree only (the open session's, else the main checkout): a
 `folder · branch` line, then `N files changed · +A −D` and `S staged · U unstaged · T untracked`, then the changes
-grouped by top-level folder (`src/  2`, `./` for root files), collapsed by default; Enter or a click expands a folder
-to its file rows, which keep stage/unstage/discard and open the diff. With nothing changed it reads `No changes`.
-There is no branch list (switch from the worktree picker). Line counts come from Core's per-change `added`/`removed`.
+in two collapsible sections, `Staged Changes` then `Changes` (unstaged modified, deleted and renamed files and
+untracked ones), each header with its count. Inside a section the files form a nested folder tree: a folder that holds
+only one folder is one row (`src/components/ui`), folders come before files and each level is alphabetical. Folders
+start open; Enter or a click toggles a section or folder, and on a file opens its diff tab (untracked files too, from
+Core's new-file patch). A file row shows its name indented under its folder, its `+A −D` counts when not zero, and a
+right-aligned status letter (`M` warning, `A` and `U` success, `R` info, `D` error with the name dimmed). File rows
+keep stage/unstage/discard. With nothing changed it reads `No changes`. There is no branch list (switch from the
+worktree picker). Line counts come from Core's per-change `added`/`removed`.
 
 **Editor (K10).** The cursor starts at the top; `ctrl+s` saves and `ctrl+z`/`ctrl+y` undo and
 redo. Drag selects text, `ctrl+a` selects the whole file and `ctrl+c` copies the selection
@@ -716,8 +721,8 @@ open session has the gray selected fill on both lines; the focused row has the s
 The title or branch is truncated first. Hovering a session shows an archive box at the upper right and an
 actions menu below it; archived sessions show only the menu. The `.`/`m` row menu is a raised popover beside the row (Delete in
 red, going to the usual confirmation); the rail's open item has the gray selected fill.
-The Git rows are `M path  +2 −3` (`M` warning, `A` and `?` success, `D` error); a
-side that is 0 is left out. Set `NEXUS_PORT` and `NEXUS_PORT_EMPTY` to run the shots
+The Git rows are `name  +2 −3 M` (`M` warning, `A` and `U` success, `R` info, `D` error
+with the name dimmed); a side that is 0 is left out. Set `NEXUS_PORT` and `NEXUS_PORT_EMPTY` to run the shots
 on other ports than 4799/4798.
 
 Preferences: the TUI keeps its own client preferences in `$NEXUS10_HOME/tui.json`

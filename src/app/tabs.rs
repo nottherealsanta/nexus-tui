@@ -652,13 +652,11 @@ impl App {
         self.ui.file_open = false;
         self.ui.diff_scroll = 0;
         self.state.diff = None;
-        if group != GitGroup::Untracked {
-            self.api(ApiCall::ProjectGitDiff {
-                project,
-                worktree: self.git_worktree(),
-                path: path.clone(),
-            });
-        }
+        self.api(ApiCall::ProjectGitDiff {
+            project,
+            worktree: self.git_worktree(),
+            path: path.clone(),
+        });
         self.ui.diff_open = Some((path, group));
         self.ui.focus = Focus::Timeline;
     }

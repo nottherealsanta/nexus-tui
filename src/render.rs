@@ -2579,36 +2579,137 @@ fn draw_project_git(cx: &Cx, buf: &mut Buffer, r: Rect, focused: bool, hits: &mu
     );
     y += 1;
     let cursor = app.cursor(Tab::Git);
-    for (index, entry) in rows.iter().enumerate() {
-        if y >= r.bottom() {
-            return;
-        }
+    let visible = r.bottom().saturating_sub(y) as usize;
+    let first = (cursor + 1).saturating_sub(visible);
+    for (index, entry) in rows.iter().enumerate().skip(first).take(visible) {
+        let y = y + (index - first) as u16;
         let rect = Rect::new(r.x, y, r.width, 1);
         let style = row_style(cx, focused && index == cursor, cx.hovered(rect));
         clear(buf, rect, style);
-        let text = match entry {
-            GitSideRow::Folder { name, count, open } => {
-                format!(
+        match entry {
+            GitSideRow::Section {
+                title, count, open, ..
+            } => {
+                let text = format!("{} {title}  {count}", cx.t.fold(*open));
+                let mut style = style.add_modifier(Modifier::BOLD);
+                if let Some(color) = cx.t.color(PRIMARY) {
+                    style = style.fg(color);
+                }
+                put(buf, r.x + 1, y, &text, style, r.width.saturating_sub(1));
+            }
+            GitSideRow::Folder {
+                name,
+                depth,
+                count,
+                open,
+                ..
+            } => {
+                let text = format!(
                     "{} {}",
-                    if *open { "▾" } else { "▸" },
+                    cx.t.fold(*open),
                     app.manifest.ui_text(
                         "git.folder",
                         &[("name", name), ("count", &count.to_string())]
                     )
-                )
+                );
+                let indent = 1 + depth * 2;
+                let mut style = style;
+                if let Some(color) = cx.t.color(PRIMARY) {
+                    style = style.fg(color).add_modifier(Modifier::BOLD);
+                }
+                put(
+                    buf,
+                    r.x + indent as u16,
+                    y,
+                    &text,
+                    style,
+                    r.width.saturating_sub(indent as u16),
+                );
             }
-            GitSideRow::File(row) => {
-                let mark = match row.group {
-                    GitGroup::Staged => row.status.chars().next().unwrap_or(' '),
-                    GitGroup::Unstaged => row.status.chars().nth(1).unwrap_or(' '),
-                    GitGroup::Untracked => '?',
-                };
-                format!("  {mark} {}", row.path)
+            GitSideRow::File { row, depth } => {
+                draw_git_file(cx, buf, r, y, *depth, row, style);
             }
-        };
-        put(buf, r.x + 1, y, &text, style, r.width.saturating_sub(1));
+        }
         hits.add(rect, Target::SideRow(index));
-        y += 1;
+    }
+}
+
+/// One changed file: its name indented under its folder, then the line counts
+/// and its status letter, both right-aligned.
+fn draw_git_file(
+    cx: &Cx,
+    buf: &mut Buffer,
+    r: Rect,
+    y: u16,
+    depth: usize,
+    row: &crate::app::GitRow,
+    style: Style,
+) {
+    let (letter, token) = git_change_marker(row);
+    let status_x = r.right().saturating_sub(2);
+    let mut name_style = style;
+    if letter == 'D' {
+        if let Some(color) = cx.t.color(MUTED) {
+            name_style = name_style.fg(color);
+        }
+    }
+    let indent = 1 + depth * 2;
+    let mut room = status_x
+        .saturating_sub(r.x + indent as u16)
+        .saturating_sub(1);
+    if row.added + row.removed > 0 {
+        let counts = format!("+{} −{}", row.added, row.removed);
+        let counts_x = status_x.saturating_sub(width(&counts) as u16 + 1);
+        room = counts_x
+            .saturating_sub(r.x + indent as u16)
+            .saturating_sub(1);
+        put(
+            buf,
+            counts_x,
+            y,
+            &counts,
+            cx.st(MUTED, SIDEBAR),
+            width(&counts) as u16,
+        );
+    }
+    let name = row.path.rsplit('/').next().unwrap_or(&row.path);
+    put(
+        buf,
+        r.x + indent as u16,
+        y,
+        &truncate(name, room as usize, cx.ell()),
+        name_style,
+        room,
+    );
+    put(
+        buf,
+        status_x,
+        y,
+        &letter.to_string(),
+        style.patch(cx.t.fg(token)),
+        1,
+    );
+}
+
+/// The letter and theme token of a changed file's status.
+fn git_change_marker(row: &crate::app::GitRow) -> (char, &'static str) {
+    let code = row.status.trim();
+    if row.group == GitGroup::Untracked || code.starts_with('?') {
+        return ('U', "status.success");
+    }
+    let letter = if row.group == GitGroup::Staged {
+        code.chars().next()
+    } else {
+        code.chars().nth(1).or_else(|| code.chars().next())
+    }
+    .unwrap_or(' ');
+    match letter {
+        'M' => ('M', "status.warning"),
+        'A' => ('A', "status.success"),
+        'D' => ('D', "status.error"),
+        'R' => ('R', "status.info"),
+        'U' => ('U', "status.success"),
+        other => (other, "status.info"),
     }
 }
 
@@ -3338,9 +3439,6 @@ fn draw_diff_view(cx: &Cx, buf: &mut Buffer, r: Rect, back: bool, hits: &mut Hit
             r.width.saturating_sub(1),
         );
     };
-    if *group == GitGroup::Untracked {
-        return note(buf, "Untracked file: Git has no diff for it yet.", MUTED);
-    }
     let loaded = cx.app.state.diff.as_ref().filter(|(session, p, _)| {
         (Some(session.as_str()) == cx.app.viewed_id()
             || cx

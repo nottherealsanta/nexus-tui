@@ -726,12 +726,141 @@ pub struct GitRow {
 /// One row of the project Git tab.
 #[derive(Debug, Clone, PartialEq)]
 pub enum GitSideRow {
-    Folder {
-        name: String,
+    /// A "Staged Changes" or "Changes" header.
+    Section {
+        group: GitGroup,
+        title: &'static str,
         count: usize,
         open: bool,
     },
-    File(GitRow),
+    /// A folder of one section's tree. `name` is the compacted chain
+    /// (`src/components/ui`), `key` its full path for the fold state.
+    Folder {
+        name: String,
+        key: String,
+        depth: usize,
+        count: usize,
+        open: bool,
+    },
+    File {
+        row: GitRow,
+        depth: usize,
+    },
+}
+
+/// A folder while one Git section's file paths are built into a tree.
+#[derive(Debug, Default)]
+struct GitDir {
+    dirs: std::collections::BTreeMap<String, GitDir>,
+    files: Vec<GitRow>,
+}
+
+/// The tab section a row belongs to (untracked files join the unstaged changes).
+fn git_section(group: GitGroup) -> GitGroup {
+    match group {
+        GitGroup::Staged => GitGroup::Staged,
+        GitGroup::Unstaged | GitGroup::Untracked => GitGroup::Unstaged,
+    }
+}
+
+fn git_section_title(group: GitGroup) -> &'static str {
+    match group {
+        GitGroup::Staged => "Staged Changes",
+        GitGroup::Unstaged | GitGroup::Untracked => "Changes",
+    }
+}
+
+fn git_section_key(group: GitGroup) -> &'static str {
+    match group {
+        GitGroup::Staged => "section:staged",
+        GitGroup::Unstaged | GitGroup::Untracked => "section:changes",
+    }
+}
+
+/// Add one changed file to a section's folder tree.
+fn insert_git_file(root: &mut GitDir, row: GitRow) {
+    let segments: Vec<&str> = row
+        .path
+        .split('/')
+        .filter(|part| !part.is_empty())
+        .collect();
+    let Some((_, dirs)) = segments.split_last() else {
+        return;
+    };
+    let mut node = root;
+    for dir in dirs {
+        node = node.dirs.entry((*dir).to_owned()).or_default();
+    }
+    node.files.push(row);
+}
+
+/// Sort each folder's files by name, then by path.
+fn sort_git_dir(dir: &mut GitDir) {
+    dir.files.sort_by(|a, b| {
+        base_name(&a.path)
+            .cmp(base_name(&b.path))
+            .then_with(|| a.path.cmp(&b.path))
+    });
+    for child in dir.dirs.values_mut() {
+        sort_git_dir(child);
+    }
+}
+
+fn base_name(path: &str) -> &str {
+    path.rsplit('/').next().unwrap_or(path)
+}
+
+/// Number of changed files under a folder.
+fn git_dir_count(dir: &GitDir) -> usize {
+    dir.files.len() + dir.dirs.values().map(git_dir_count).sum::<usize>()
+}
+
+/// Append a folder row and, when open, its folders then its files. A folder
+/// that holds only one folder is shown as one `a/b/c` row.
+fn push_git_dir(
+    rows: &mut Vec<GitSideRow>,
+    mut dir: &GitDir,
+    mut name: String,
+    mut path: String,
+    depth: usize,
+    closed: &HashSet<String>,
+) {
+    while dir.files.is_empty() && dir.dirs.len() == 1 {
+        let (child_name, child) = dir.dirs.iter().next().expect("one folder");
+        name.push('/');
+        name.push_str(child_name);
+        path.push('/');
+        path.push_str(child_name);
+        dir = child;
+    }
+    let key = format!("dir:{path}");
+    let open = !closed.contains(&key);
+    rows.push(GitSideRow::Folder {
+        name,
+        key,
+        depth,
+        count: git_dir_count(dir),
+        open,
+    });
+    if !open {
+        return;
+    }
+    for (child_name, child) in &dir.dirs {
+        push_git_dir(
+            rows,
+            child,
+            child_name.clone(),
+            format!("{path}/{child_name}"),
+            depth + 1,
+            closed,
+        );
+    }
+    for row in &dir.files {
+        rows.push(GitSideRow::File {
+            row: row.clone(),
+            depth: depth + 1,
+        });
+    }
 }
 
 /// Totals shown at the top of the project Git tab.
@@ -1054,8 +1183,8 @@ pub struct Ui {
     pub cursor: HashMap<Tab, usize>,
     pub side_top: usize,
     pub file_open: bool,
-    /// Expanded top-level folders of the project Git tab.
-    pub git_open: HashSet<String>,
+    /// Folded sections and folders of the project Git tab (folders start open).
+    pub git_closed: HashSet<String>,
     /// The editor over the open file, when editing (K10).
     pub file_edit: Option<FileEdit>,
     pub file_scroll: usize,
@@ -1768,7 +1897,7 @@ impl App {
                 cursor: HashMap::new(),
                 side_top: 0,
                 file_open: false,
-                git_open: HashSet::new(),
+                git_closed: HashSet::new(),
                 file_edit: None,
                 file_scroll: 0,
                 file_source: false,
@@ -5137,80 +5266,100 @@ impl App {
         }
     }
 
-    /// The tab's rows: changes grouped by top-level folder, a folder's files
-    /// listed after it once it is expanded (collapsed by default).
+    /// The tab's rows: a "Staged Changes" section and a "Changes" section
+    /// (unstaged and untracked), each with its files in a folder tree. Folders
+    /// start open; a folder chain with no files of its own is one row.
     pub fn project_git_rows(&self) -> Vec<GitSideRow> {
         let files = self.project_git_files();
-        let folder_of = |path: &str| {
-            path.split_once('/')
-                .map_or("./".to_owned(), |(top, _)| format!("{top}/"))
-        };
-        let mut folders: Vec<String> = files.iter().map(|r| folder_of(&r.path)).collect();
-        folders.sort();
-        folders.dedup();
         let mut rows = Vec::new();
-        for folder in folders {
-            let members: Vec<&GitRow> = files
+        for section in [GitGroup::Staged, GitGroup::Unstaged] {
+            let members: Vec<GitRow> = files
                 .iter()
-                .filter(|r| folder_of(&r.path) == folder)
+                .filter(|row| git_section(row.group) == section)
+                .cloned()
                 .collect();
-            let mut paths: Vec<&str> = members.iter().map(|r| r.path.as_str()).collect();
-            paths.sort_unstable();
-            paths.dedup();
-            let open = self.ui.git_open.contains(&folder);
-            rows.push(GitSideRow::Folder {
-                name: folder,
-                count: paths.len(),
+            if members.is_empty() {
+                continue;
+            }
+            let key = git_section_key(section);
+            let open = !self.ui.git_closed.contains(key);
+            rows.push(GitSideRow::Section {
+                group: section,
+                title: git_section_title(section),
+                count: members.len(),
                 open,
             });
-            if open {
-                rows.extend(members.into_iter().cloned().map(GitSideRow::File));
+            if !open {
+                continue;
+            }
+            let mut root = GitDir::default();
+            for row in members {
+                insert_git_file(&mut root, row);
+            }
+            sort_git_dir(&mut root);
+            for (name, dir) in &root.dirs {
+                push_git_dir(
+                    &mut rows,
+                    dir,
+                    name.clone(),
+                    name.clone(),
+                    1,
+                    &self.ui.git_closed,
+                );
+            }
+            for row in root.files {
+                rows.push(GitSideRow::File { row, depth: 1 });
             }
         }
         rows
     }
 
-    /// The changed-file row at a cursor index, `None` on a folder row.
+    /// The changed-file row at a cursor index, `None` on a section or folder row.
     fn project_git_file(&self, index: usize) -> Option<GitRow> {
         match self.project_git_rows().into_iter().nth(index)? {
-            GitSideRow::File(row) => Some(row),
-            GitSideRow::Folder { .. } => None,
+            GitSideRow::File { row, .. } => Some(row),
+            GitSideRow::Section { .. } | GitSideRow::Folder { .. } => None,
         }
     }
 
-    /// Open the diff of a changed-file row in the centre column.
+    /// Toggle a section or folder, or open the diff of a changed-file row.
     fn open_project_git_diff(&mut self, index: usize) {
-        if let Some(GitSideRow::Folder { name, open, .. }) =
-            self.project_git_rows().into_iter().nth(index)
-        {
-            if open {
-                self.ui.git_open.remove(&name);
-            } else {
-                self.ui.git_open.insert(name);
+        match self.project_git_rows().into_iter().nth(index) {
+            Some(GitSideRow::Section { group, open, .. }) => {
+                let key = git_section_key(group).to_owned();
+                if open {
+                    self.ui.git_closed.insert(key);
+                } else {
+                    self.ui.git_closed.remove(&key);
+                }
             }
-            return;
+            Some(GitSideRow::Folder { key, open, .. }) => {
+                if open {
+                    self.ui.git_closed.insert(key);
+                } else {
+                    self.ui.git_closed.remove(&key);
+                }
+            }
+            Some(GitSideRow::File { row, .. }) => {
+                let Some(project) = self.current_project() else {
+                    return;
+                };
+                self.stash_edit();
+                self.terminal_focused = false;
+                self.groups_note_open(tabs::diff_tab(&row.path, row.group));
+                self.ui.file_open = false;
+                self.ui.diff_scroll = 0;
+                self.state.diff = None;
+                self.api(ApiCall::ProjectGitDiff {
+                    project,
+                    worktree: self.git_worktree(),
+                    path: row.path.clone(),
+                });
+                self.ui.diff_open = Some((row.path, row.group));
+                self.ui.focus = Focus::Timeline;
+            }
+            None => {}
         }
-        let Some(row) = self.project_git_file(index) else {
-            return;
-        };
-        let Some(project) = self.current_project() else {
-            return;
-        };
-        self.stash_edit();
-        self.terminal_focused = false;
-        self.groups_note_open(tabs::diff_tab(&row.path, row.group));
-        self.ui.file_open = false;
-        self.ui.diff_scroll = 0;
-        self.state.diff = None;
-        if row.group != GitGroup::Untracked {
-            self.api(ApiCall::ProjectGitDiff {
-                project,
-                worktree: self.git_worktree(),
-                path: row.path.clone(),
-            });
-        }
-        self.ui.diff_open = Some((row.path, row.group));
-        self.ui.focus = Focus::Timeline;
     }
 
     /// The selected Files row, when the Files tab has focus.
