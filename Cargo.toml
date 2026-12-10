@@ -16,7 +16,7 @@ path = "src/main.rs"
 nexus-annotate = { git = "https://github.com/nottherealsanta/nexus-annotate", rev = "3a0d727f50d8a264504dcc72aa597647786297f5" }
 nexus-mermaid = { git = "https://github.com/nottherealsanta/nexus-mermaid", rev = "8ef5d2d975777af3e3001c66cf7a19a2d6f73587", default-features = false, features = ["raster"] }
 nexus-vt = { git = "https://github.com/nottherealsanta/nexus-vt", rev = "86e71f403a0f2433e54d2983e93a847a372eb78a" }
-nexus-interface = { git = "https://github.com/nottherealsanta/nexus-interface", rev = "d9616e4" }
+nexus-interface = { git = "https://github.com/nottherealsanta/nexus-interface", rev = "d9616e46401508e3cad54e81a7af65bba5f52b7d" }
 nexus-recorder-spool = { git = "https://github.com/nottherealsanta/nexus-recorder-spool", rev = "17c5dd6d90dd60fadf310e288049ea895b4172db" }
 ratatui = "=0.29.0"
 crossterm = "=0.28.1"
