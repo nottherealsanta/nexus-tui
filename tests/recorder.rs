@@ -54,6 +54,7 @@ struct Fake {
     recent: Vec<Value>,
     detail: Value,
     peaks: Vec<f64>,
+    audio: Option<Vec<u8>>,
 }
 
 impl Fake {
@@ -165,6 +166,15 @@ impl Fake {
                                 "samples": samples, "buckets": peaks,
                             })),
                         }));
+                    }
+                    nexus_tui::sync::RecorderAction::Audio { id } => {
+                        self.requests
+                            .push(("GET".into(), format!("/api/recordings/{id}/audio.wav")));
+                        let result = self
+                            .audio
+                            .clone()
+                            .ok_or_else(|| "recording_not_sealed".to_owned());
+                        a.apply_sync(SyncMsg::Recorder(RecorderUpdate::Audio { id, result }));
                     }
                     nexus_tui::sync::RecorderAction::Delete { id } => {
                         self.requests
@@ -1211,6 +1221,8 @@ fn persistent_storage_denial_uses_the_shared_neutral_text() {
 /// A stopped recording in the list, with a transcript and peaks.
 fn detail_app() -> (App, Fake) {
     let mut a = app();
+    a.ui.recorder.player =
+        nexus_tui::recorder_player::RecorderPlayer::with_sink(Box::new(NullSink));
     let mut fake = Fake::new();
     fake.recent = vec![json!({
         "id": ID, "title": "Morning notes", "sample_rate": 16000,
@@ -1230,11 +1242,44 @@ fn detail_app() -> (App, Fake) {
                "status": "final", "text": "Second part"}),
     ];
     fake.peaks = vec![0.0, 0.2, 0.9, 0.4];
+    fake.audio = Some(wav16(320_000, 16_000, 1));
     step(&mut fake, &mut a, "recorder.open");
     step(&mut fake, &mut a, "recorder.recent");
     a.ui.recorder.focus = "recent.0".into();
     clear(&mut fake);
     (a, fake)
+}
+
+/// A sink that keeps the state machine exercising without a device.
+struct NullSink;
+
+impl nexus_tui::recorder_player::AudioSink for NullSink {
+    fn start(&mut self, _samples: Vec<f32>, _sample_rate: u32) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn stop(&mut self) {}
+}
+
+/// A PCM16 WAV of `frames` silent frames.
+fn wav16(frames: usize, rate: u32, channels: u16) -> Vec<u8> {
+    let data_len = frames * usize::from(channels) * 2;
+    let mut bytes = Vec::with_capacity(44 + data_len);
+    bytes.extend_from_slice(b"RIFF");
+    bytes.extend_from_slice(&((36 + data_len) as u32).to_le_bytes());
+    bytes.extend_from_slice(b"WAVE");
+    bytes.extend_from_slice(b"fmt ");
+    bytes.extend_from_slice(&16u32.to_le_bytes());
+    bytes.extend_from_slice(&1u16.to_le_bytes());
+    bytes.extend_from_slice(&channels.to_le_bytes());
+    bytes.extend_from_slice(&rate.to_le_bytes());
+    bytes.extend_from_slice(&(rate * u32::from(channels) * 2).to_le_bytes());
+    bytes.extend_from_slice(&(channels * 2).to_le_bytes());
+    bytes.extend_from_slice(&16u16.to_le_bytes());
+    bytes.extend_from_slice(b"data");
+    bytes.extend_from_slice(&(data_len as u32).to_le_bytes());
+    bytes.resize(44 + data_len, 0);
+    bytes
 }
 
 #[test]
@@ -1252,6 +1297,10 @@ fn opening_the_detail_fetches_the_transcript_and_peaks() {
         .find_map(|(_, path)| path.strip_prefix(&format!("/api/recordings/{ID}/peaks?buckets=")))
         .expect("peaks request");
     assert!(peaks.parse::<usize>().unwrap() >= 16);
+    assert!(fake
+        .requests
+        .iter()
+        .any(|(_, path)| path == &format!("/api/recordings/{ID}/audio.wav")));
     assert_eq!(a.ui.recorder.page, nexus_tui::recorder_view::Page::Detail);
     let detail = a.ui.recorder.detail.as_ref().unwrap();
     assert!(detail.peaks_loaded);
@@ -1327,7 +1376,7 @@ fn escape_leaves_the_detail_page_without_deleting() {
 }
 
 #[test]
-fn seek_keys_move_five_seconds_and_space_is_a_placeholder() {
+fn seek_keys_move_five_seconds_and_space_toggles_playback() {
     let (mut a, mut fake) = detail_app();
     press(&mut a, &["enter"]);
     fake.run(&mut a);
@@ -1339,9 +1388,27 @@ fn seek_keys_move_five_seconds_and_space_is_a_placeholder() {
     press(&mut a, &["left", "left"]);
     assert_eq!(a.ui.recorder.detail.as_ref().unwrap().position_samples, 0);
     press(&mut a, &["space"]);
-    assert_eq!(
-        a.ui.recorder.detail.as_ref().unwrap().notice.as_deref(),
-        Some("Playback coming soon")
-    );
+    assert!(a.ui.recorder.player.is_playing());
+    assert!(a.recorder_animating());
+    press(&mut a, &["space"]);
+    assert!(!a.ui.recorder.player.is_playing());
+    assert!(!a.recorder_animating());
     assert_eq!(a.ui.recorder.focus, "detail.play");
+}
+
+#[test]
+fn failed_audio_disables_playback_and_shows_the_hint() {
+    let (mut a, mut fake) = detail_app();
+    fake.audio = None;
+    press(&mut a, &["enter"]);
+    fake.run(&mut a);
+    let view = a.recorder_view(Width::Wide);
+    let detail = view.detail.as_ref().unwrap();
+    assert_eq!(
+        detail.audio_error.as_deref(),
+        Some("Audio unavailable: recording_not_sealed")
+    );
+    assert!(!detail.loaded);
+    press(&mut a, &["space"]);
+    assert!(!a.ui.recorder.player.is_playing());
 }

@@ -214,6 +214,10 @@ pub enum RecorderAction {
         id: String,
         buckets: usize,
     },
+    /// Read the sealed recording's WAV bytes for local playback.
+    Audio {
+        id: String,
+    },
     Retry {
         id: String,
     },
@@ -263,6 +267,10 @@ pub enum RecorderUpdate {
         id: String,
         buckets: usize,
         result: Result<Value, String>,
+    },
+    Audio {
+        id: String,
+        result: Result<Vec<u8>, String>,
     },
     Retry(Result<(), String>),
     Copied {
@@ -1139,6 +1147,18 @@ async fn recorder_task(
                             None => Err("Core is not reachable".to_owned()),
                         };
                         send(RecorderUpdate::Peaks { id, buckets, result });
+                    }
+                    RecorderAction::Audio { id } => {
+                        let result = match crate::actions::api_for(&home) {
+                            Some(api) => api
+                                .http
+                                .get_bytes(&format!("/api/recordings/{id}/audio.wav"))
+                                .await
+                                .map(|(bytes, _)| bytes)
+                                .map_err(|error| error.to_string()),
+                            None => Err("Core is not reachable".to_owned()),
+                        };
+                        send(RecorderUpdate::Audio { id, result });
                     }
                     RecorderAction::Retry { id } => {
                         let result = match crate::actions::api_for(&home) {

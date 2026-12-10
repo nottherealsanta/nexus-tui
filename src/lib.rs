@@ -47,6 +47,7 @@ pub mod program_status;
 pub mod recorder;
 pub mod recorder_driver;
 pub mod recorder_export;
+pub mod recorder_player;
 pub mod recorder_spool;
 pub mod recorder_view;
 pub mod reduce;

@@ -225,6 +225,20 @@ impl App {
         "Persistent storage is required for recording".to_owned()
     }
 
+    /// Why playback cannot start, in the shared wording when the manifest has
+    /// it and a neutral fallback otherwise.
+    fn recorder_audio_unavailable(&self, error: &str) -> String {
+        for key in [
+            "recorder.detail.audio_unavailable",
+            "recorder.audio.unavailable",
+        ] {
+            if self.manifest.strings.contains_key(key) {
+                return self.manifest.ui_text(key, &[("error", error)]);
+            }
+        }
+        format!("Audio unavailable: {error}")
+    }
+
     fn recorder_storage_failure(&self, kind: &str, message: &str) -> Option<String> {
         let lower = message.to_lowercase();
         (kind == "spool"
@@ -384,6 +398,7 @@ impl App {
         }
         let active = self.recorder_active();
         self.ui.recorder.page = if active { Page::Recorder } else { Page::Recent };
+        self.ui.recorder.player.stop();
         self.ui.recorder.detail = None;
         self.ui.recorder.dialog = None;
         self.ui.recorder.failure =
@@ -426,6 +441,7 @@ impl App {
     pub fn recorder_minimize(&mut self) {
         if self.recorder_modal() {
             self.recorder_mark_seen();
+            self.ui.recorder.player.stop();
             self.close_overlay();
         }
     }
@@ -436,6 +452,7 @@ impl App {
         if self.recorder_active() {
             return;
         }
+        self.ui.recorder.player.stop();
         // Start is reached from the list page; a refusal belongs in the
         // status view where the failure reason has room.
         self.ui.recorder.page = Page::Recorder;
@@ -522,6 +539,7 @@ impl App {
             self.open_overlay(OverlayKind::Recorder);
         }
         self.ui.recorder.page = Page::Recent;
+        self.ui.recorder.player.stop();
         self.ui.recorder.detail = None;
         self.recorder_request(RecorderAction::List);
         self.recorder_sync_focus();
@@ -552,6 +570,7 @@ impl App {
             .as_ref()
             .map(|row| row.final_sample_count.unwrap_or(row.durable_offset))
             .unwrap_or(0);
+        self.ui.recorder.player.stop();
         self.ui.recorder.page = Page::Detail;
         self.ui.recorder.current_id = Some(id.clone());
         self.ui.recorder.detail = Some(RecorderDetail {
@@ -564,15 +583,17 @@ impl App {
             transcript_loaded: false,
             position_samples: 0,
             notice: None,
+            audio_error: None,
         });
         self.ui.recorder.transcript.clear();
         self.ui.recorder.transcript.recording_id = Some(id.clone());
         self.recorder_request(RecorderAction::Detail { id: id.clone() });
         self.recorder_request(RecorderAction::Transcript { id: id.clone() });
         self.recorder_request(RecorderAction::Peaks {
-            id,
+            id: id.clone(),
             buckets: self.recorder_detail_buckets(),
         });
+        self.recorder_request(RecorderAction::Audio { id });
         self.ui.recorder.focus = "detail.back".into();
     }
 
@@ -588,6 +609,7 @@ impl App {
             .detail
             .as_ref()
             .map(|detail| detail.id.clone());
+        self.ui.recorder.player.stop();
         self.ui.recorder.page = Page::Recent;
         self.ui.recorder.detail = None;
         if let Some(index) =
@@ -601,22 +623,72 @@ impl App {
 
     /// Move the playhead; the player replaces this next.
     pub(crate) fn recorder_seek(&mut self, seconds: i64) {
-        if let Some(detail) = self.ui.recorder.detail.as_mut() {
-            detail.notice = None;
-            let rate = detail.sample_rate;
-            detail.seek_by(seconds, rate);
-        }
+        let Some(detail) = self.ui.recorder.detail.as_ref() else {
+            return;
+        };
+        let step = (detail.sample_rate.max(1) as i64) * seconds;
+        let target = (detail.position_samples as i64).saturating_add(step).max(0) as u64;
+        self.recorder_seek_to(target);
     }
 
-    /// Space and the play control are a placeholder until audio lands.
-    pub(crate) fn recorder_playback_placeholder(&mut self) {
+    /// Seek the player (and the detail page) to one sample offset.
+    pub(crate) fn recorder_seek_to(&mut self, sample: u64) {
         if self.ui.recorder.page != Page::Detail {
             return;
         }
+        let now = Instant::now();
+        self.ui.recorder.player.seek(now, sample);
+        let position = self.ui.recorder.player.position(now);
         if let Some(detail) = self.ui.recorder.detail.as_mut() {
-            detail.notice = Some("Playback coming soon".to_owned());
+            detail.notice = None;
+            detail.seek(position);
+        }
+    }
+
+    /// Space and the play control toggle playback.
+    pub(crate) fn recorder_toggle_playback(&mut self) {
+        if self.ui.recorder.page != Page::Detail {
+            return;
+        }
+        let now = Instant::now();
+        self.ui.recorder.player.toggle(now);
+        let position = self.ui.recorder.player.position(now);
+        let playing = self.ui.recorder.player.is_playing();
+        let error = self.ui.recorder.player.error();
+        if let Some(detail) = self.ui.recorder.detail.as_mut() {
+            detail.position_samples = position;
+            detail.notice = error.clone();
+            if let Some(error) = error {
+                detail.audio_error = Some(error);
+            } else if detail.audio_error.is_none() && playing {
+                detail.audio_error = None;
+            }
         }
         self.ui.recorder.focus = "detail.play".into();
+    }
+
+    /// Whether the detail page needs a fast redraw for the playhead.
+    pub fn recorder_animating(&self) -> bool {
+        self.recorder_modal()
+            && self.ui.recorder.page == Page::Detail
+            && self.ui.recorder.player.is_playing()
+    }
+
+    /// The fast playback clock: advance the playhead and stop at the end.
+    pub fn recorder_playback_tick(&mut self, now: Instant) -> bool {
+        if self.ui.recorder.page != Page::Detail {
+            return false;
+        }
+        let ended = self.ui.recorder.player.tick(now);
+        let playing = self.ui.recorder.player.is_playing();
+        if !playing && !ended {
+            return false;
+        }
+        let position = self.ui.recorder.player.position(now);
+        if let Some(detail) = self.ui.recorder.detail.as_mut() {
+            detail.position_samples = position;
+        }
+        true
     }
 
     fn recorder_detail_focus_move(&mut self, delta: isize) {
@@ -888,7 +960,7 @@ impl App {
                     return true;
                 }
                 "space" => {
-                    self.recorder_playback_placeholder();
+                    self.recorder_toggle_playback();
                     return true;
                 }
                 "enter" => {
@@ -1033,7 +1105,7 @@ impl App {
             return;
         }
         if focus == "detail.play" {
-            self.recorder_playback_placeholder();
+            self.recorder_toggle_playback();
             return;
         }
         if focus == "detail.copy" {
@@ -1048,9 +1120,8 @@ impl App {
                 .recorder_view(Width::Wide)
                 .detail
                 .and_then(|detail| detail.rows.get(index).map(|row| row.start));
-            if let (Some(start), Some(detail)) = (start, self.ui.recorder.detail.as_mut()) {
-                detail.notice = None;
-                detail.seek(start);
+            if let Some(start) = start {
+                self.recorder_seek_to(start);
             }
             return;
         }
@@ -1248,6 +1319,47 @@ impl App {
                 }
                 Err(error) => self.toast(Level::Warning, error),
             },
+            RecorderUpdate::Audio { id, result } => {
+                if self
+                    .ui
+                    .recorder
+                    .detail
+                    .as_ref()
+                    .is_none_or(|detail| detail.id != id)
+                {
+                    return;
+                }
+                let parsed = match result {
+                    Ok(bytes) => crate::recorder_player::parse_wav(&bytes),
+                    Err(error) => Err(error),
+                };
+                let loaded = parsed.and_then(|wav| {
+                    let rate = wav.sample_rate;
+                    self.ui
+                        .recorder
+                        .player
+                        .load(wav.samples, rate)
+                        .map(|()| rate)
+                });
+                match loaded {
+                    Ok(rate) => {
+                        let duration = self.ui.recorder.player.duration();
+                        if let Some(detail) = self.ui.recorder.detail.as_mut() {
+                            detail.sample_rate = u64::from(rate);
+                            if detail.samples == 0 {
+                                detail.samples = duration;
+                            }
+                            detail.audio_error = None;
+                        }
+                    }
+                    Err(error) => {
+                        let text = self.recorder_audio_unavailable(&error);
+                        if let Some(detail) = self.ui.recorder.detail.as_mut() {
+                            detail.audio_error = Some(text);
+                        }
+                    }
+                }
+            }
             RecorderUpdate::Retry(result) => match result {
                 Ok(()) => {
                     if let Some(id) = self.recorder_fetch_id() {
