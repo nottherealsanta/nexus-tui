@@ -8,7 +8,11 @@ use nexus_tui::ui::{Focus, OverlayKind, Side, Target};
 use serde_json::{json, Value};
 
 fn frame(app: &mut nexus_tui::app::App, name: &str) -> String {
-    let (buf, rows) = draw(app, 160, 50);
+    frame_at(app, name, 160, 50)
+}
+
+fn frame_at(app: &mut nexus_tui::app::App, name: &str, width: u16, height: u16) -> String {
+    let (buf, rows) = draw(app, width, height);
     if let Some(dir) = std::env::var_os("NEXUS_DETAILS_SCREENSHOTS") {
         let (fg, bg) = nexus_tui::svg::page_colors(true);
         std::fs::write(
@@ -109,6 +113,7 @@ fn context_more_opens_tabbed_details_and_subagents() {
         "Tool definitions",
         "Conversation",
         "Tool calls & results",
+        "39.0K",
         "Tool calls",
         "Cached",
         "89.2%",
@@ -120,6 +125,7 @@ fn context_more_opens_tabbed_details_and_subagents() {
         );
     }
     assert!(!context_tab.contains("Conversation & tools"));
+    assert!(!context_tab.contains("~39.0K") && !context_tab.contains("Estimated context"));
     app.effects.clear();
     summarize(&mut app, 100, fixture_summary("codex/gpt-5", json!(null)));
     assert!(app
@@ -173,16 +179,19 @@ fn draft_more_uses_draft_parts_without_session_usage_in_narrow_drawer() {
     click(&mut app, meter.x, meter.y);
     press(&mut app, &["enter"]);
     assert_eq!(app.ui.drawer, Some(Side::Right));
-    let screen = draw(&mut app, 88, 30).1.join("\n");
+    let screen = frame_at(&mut app, "draft", 88, 30);
     for label in [
         "Context window",
-        "~6.6K",
+        "6.6K / 200K",
+        "193K",
+        "Estimated context",
         "System prompt",
         "Breakdown is estimated",
     ] {
         assert!(screen.contains(label), "missing {label}:\n{screen}");
     }
     assert!(!screen.contains("Tool calls"));
+    assert!(!screen.contains("~6.6K") && !screen.contains("~193K"));
     assert!(!screen.contains("Cost"));
     press(&mut app, &["esc"]);
     assert!(app.ui.drawer.is_none());
