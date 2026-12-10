@@ -476,13 +476,15 @@ fn the_recording_flow_matches_the_shared_scenario() {
     assert_eq!(a.ui.recorder.page, nexus_tui::recorder_view::Page::Recent);
     assert_eq!(a.ui.recorder.focus, "recent.0");
     let view = a.recorder_view(Width::Wide);
+    let text = draw(&mut a, 120, 40).1.join("\n");
+    assert!(text.contains("esc close"), "{text}");
     assert_eq!(
         view.recent.as_ref().unwrap().rows,
-        ["26 Nov 14:02 · 00:15 · Complete"]
+        ["26 Nov 14:02 · 0:15 · Complete"]
     );
     let item = &view.recent.as_ref().unwrap().items[0];
     assert_eq!(item.label, "26 Nov 14:02");
-    assert_eq!(item.subtitle, "00:15");
+    assert_eq!(item.subtitle, "0:15");
     assert_eq!(
         view.buttons
             .iter()
@@ -578,7 +580,7 @@ fn opening_without_capture_lands_on_the_list_start_is_live_and_stop_returns() {
     let view = a.recorder_view(Width::Wide);
     let item = &view.recent.as_ref().unwrap().items[0];
     assert_eq!(item.label, "Interview");
-    assert_eq!(item.subtitle, "26 Nov 14:02 · 00:07");
+    assert_eq!(item.subtitle, "26 Nov 14:02 · 0:07");
 }
 
 fn one_recent(title: &str) -> Vec<Value> {
