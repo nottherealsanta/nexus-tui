@@ -3333,6 +3333,78 @@ fn terminal_notifications_fire_only_for_sessions_out_of_view() {
 }
 
 #[test]
+fn completion_sound_follows_root_turn_not_subagent_or_tree_idle() {
+    use nexus_tui::app::Sound;
+    let mut a = app();
+    feed(
+        &mut a,
+        17,
+        "session.created",
+        "root_sound",
+        r#"{"id":"root_sound","title":"Root","agent":"build"}"#,
+    );
+    feed(
+        &mut a,
+        18,
+        "session.created",
+        "child_sound",
+        r#"{"id":"child_sound","title":"Child","agent":"build","parent_id":"root_sound"}"#,
+    );
+    feed(
+        &mut a,
+        19,
+        "session.status",
+        "child_sound",
+        r#"{"status":"busy","turn_id":"child_turn"}"#,
+    );
+    a.effects.clear();
+    feed(
+        &mut a,
+        20,
+        "session.status",
+        "child_sound",
+        r#"{"status":"idle","turn_id":"child_turn"}"#,
+    );
+    feed(
+        &mut a,
+        21,
+        "session.status",
+        "root_sound",
+        r#"{"status":"idle"}"#,
+    );
+    assert!(!a
+        .effects
+        .iter()
+        .any(|e| matches!(e, Effect::Sound(Sound::Finished))));
+    feed(
+        &mut a,
+        22,
+        "session.status",
+        "child_sound",
+        r#"{"status":"busy","turn_id":"child_turn_2"}"#,
+    );
+    feed(
+        &mut a,
+        23,
+        "session.status",
+        "root_sound",
+        r#"{"status":"busy","turn_id":"root_turn"}"#,
+    );
+    a.effects.clear();
+    feed(
+        &mut a,
+        24,
+        "session.status",
+        "root_sound",
+        r#"{"status":"busy","turn_id":"root_turn","turn_finished":true}"#,
+    );
+    assert!(a
+        .effects
+        .iter()
+        .any(|e| matches!(e, Effect::Sound(Sound::Finished))));
+}
+
+#[test]
 fn terminal_notifications_ignore_subagent_events() {
     let mut a = app();
     a.ui.sound = false;
@@ -4679,7 +4751,7 @@ fn the_draft_shows_the_model_core_will_create_the_session_with() {
 }
 
 #[test]
-fn only_the_finished_root_tree_and_every_wait_play_their_cue() {
+fn only_the_root_turn_end_and_every_wait_play_their_cue() {
     fn event(id: i64, kind: &str, session: &str, data: serde_json::Value) -> SyncMsg {
         let v = serde_json::json!({"id": id, "type": kind, "session_id": session,
             "cursor": format!("log_c915bfc9b6d826c4:{id}"), "data": data});
@@ -4706,7 +4778,7 @@ fn only_the_finished_root_tree_and_every_wait_play_their_cue() {
     a.state.model.sessions.insert(child.id.clone(), child);
     a.effects.clear();
 
-    // The root's own turn can end while a subagent keeps it busy: no cue yet.
+    // The root's own turn ending sounds the cue, even while a subagent keeps running.
     a.apply_sync(event(
         100,
         "session.status",
@@ -4722,10 +4794,7 @@ fn only_the_finished_root_tree_and_every_wait_play_their_cue() {
         serde_json::json!(
         {"status": "busy", "turn_id": "trn_root", "turn_finished": true}),
     ));
-    assert!(
-        cues(&a).is_empty(),
-        "a running child keeps the root over open"
-    );
+    assert_eq!(cues(&a), vec![nexus_tui::app::Sound::Finished]);
 
     // A subagent finishing while the root is busy must be silent.
     a.apply_sync(event(
@@ -4745,7 +4814,7 @@ fn only_the_finished_root_tree_and_every_wait_play_their_cue() {
     ));
     assert!(cues(&a).is_empty());
 
-    // Then the whole root session is over.
+    // A synthetic idle with no turn (the tree settling) stays silent.
     a.effects.clear();
     a.apply_sync(event(
         104,
@@ -4753,9 +4822,9 @@ fn only_the_finished_root_tree_and_every_wait_play_their_cue() {
         SESSION,
         serde_json::json!({"status": "idle"}),
     ));
-    assert_eq!(cues(&a), vec![nexus_tui::app::Sound::Finished]);
+    assert!(cues(&a).is_empty());
 
-    // Even if the root reports idle first, wait for every descendant.
+    // Descendants finishing never sound the cue.
     let mut grandchild = a.state.model.sessions["ses_child"].clone();
     grandchild.id = "ses_grandchild".into();
     grandchild.parent_id = Some("ses_child".into());
@@ -4787,10 +4856,7 @@ fn only_the_finished_root_tree_and_every_wait_play_their_cue() {
         "ses_child",
         serde_json::json!({"status": "idle"}),
     ));
-    assert!(
-        cues(&a).is_empty(),
-        "a running grandchild prevents completion"
-    );
+    assert!(cues(&a).is_empty(), "a child finishing is silent");
     for id in 106..1106 {
         a.apply_sync(event(
             id,
@@ -4807,7 +4873,7 @@ fn only_the_finished_root_tree_and_every_wait_play_their_cue() {
         "ses_grandchild",
         serde_json::json!({"status": "idle"}),
     ));
-    assert_eq!(cues(&a), vec![nexus_tui::app::Sound::Finished]);
+    assert!(cues(&a).is_empty());
     assert!(!a.is_busy(SESSION));
     assert!(a.is_busy("ses_unrelated"));
 

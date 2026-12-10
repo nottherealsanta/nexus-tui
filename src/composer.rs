@@ -3,7 +3,7 @@ use crate::editor::Editor;
 
 pub type DisplayRows = Vec<Vec<(String, bool)>>;
 
-pub const VOICE_TRANSCRIPT_NOTICE: &str = "[Voice transcript — may contain errors.]";
+pub const VOICE_TRANSCRIPT_NOTICE: &str = "[ transcribed voice ]";
 pub const VOICE_TRANSCRIPT_NOTICE_MIN_SECONDS: f64 = 10.0;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -180,7 +180,7 @@ impl Composer {
         if seconds >= VOICE_TRANSCRIPT_NOTICE_MIN_SECONDS
             && !self.editor.text.starts_with(VOICE_TRANSCRIPT_NOTICE)
         {
-            let prefix = format!("{VOICE_TRANSCRIPT_NOTICE}\n\n");
+            let prefix = format!("{VOICE_TRANSCRIPT_NOTICE}\n");
             self.editor.text.insert_str(0, &prefix);
             self.editor.cursor += prefix.len();
             self.refresh();
