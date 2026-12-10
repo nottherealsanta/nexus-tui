@@ -5602,6 +5602,10 @@ fn sidebar_focus_colours_the_divider_and_fills_the_composer() {
             serde_json::json!({"input": 1000, "cached": 0, "output": 100, "reasoning": 0}),
         ),
     );
+    app.state.apply(nexus_tui::sync::SyncMsg::Context {
+        session: SESSION.into(),
+        data: serde_json::json!({"used": 50000, "window": 200000, "exact": true}),
+    });
     let focus_edge = app.theme.color("border.focus").unwrap();
     let primary = app.theme.color("text.primary").unwrap();
     let muted = app.theme.color("text.muted").unwrap();
@@ -5620,7 +5624,7 @@ fn sidebar_focus_colours_the_divider_and_fills_the_composer() {
     assert_eq!(buf[(draft_x, draft_y as u16)].fg, primary);
     assert_eq!(buf[(draft_x, draft_y as u16)].bg, panel);
     assert_eq!(app.ui.focus, Focus::Composer);
-    // Every control-row foreground keeps its normal colour while typing.
+    // The context figure is muted; the selectors keep their normal colours.
     let controls = [
         Target::ComposerAgent,
         Target::ComposerModel,
@@ -5638,10 +5642,10 @@ fn sidebar_focus_colours_the_divider_and_fills_the_composer() {
         })
         .collect();
     for (i, (x, y)) in control_cells.iter().enumerate() {
-        assert_ne!(
-            buf[(*x, *y)].fg,
-            muted,
-            "{:?} is coloured while the composer is focused",
+        assert_eq!(
+            buf[(*x, *y)].fg == muted,
+            i == 3,
+            "{:?} foreground",
             controls[i]
         );
         assert_eq!(
@@ -5697,10 +5701,10 @@ fn sidebar_focus_colours_the_divider_and_fills_the_composer() {
         })
         .collect();
     for (i, (x, y)) in control_cells.iter().enumerate() {
-        assert_ne!(
-            buf[(*x, *y)].fg,
-            muted,
-            "{:?} keeps its normal colour on the gray card",
+        assert_eq!(
+            buf[(*x, *y)].fg == muted,
+            i == 3,
+            "{:?} foreground",
             controls[i]
         );
         assert_eq!(
@@ -5723,10 +5727,10 @@ fn sidebar_focus_colours_the_divider_and_fills_the_composer() {
     assert_eq!(buf[(draft_x, draft_y as u16)].bg, panel);
     for (i, target) in controls.iter().enumerate() {
         let r = app.hits.rect_of(target).expect("composer control");
-        assert_ne!(
-            buf[(r.x, r.y)].fg,
-            muted,
-            "{:?} returns to its colour after focus",
+        assert_eq!(
+            buf[(r.x, r.y)].fg == muted,
+            i == 3,
+            "{:?} foreground",
             controls[i]
         );
     }

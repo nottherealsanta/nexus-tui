@@ -81,8 +81,8 @@ pub fn parse_wav(bytes: &[u8]) -> Result<WavSamples, String> {
             let chunk = &bytes[body..body + frames * frame];
             for frame in chunk.chunks_exact(frame) {
                 let mut sum = 0i32;
-                for channel in frame.chunks_exact(2) {
-                    sum += i32::from(i16::from_le_bytes([channel[0], channel[1]]));
+                for channel in frame.as_chunks::<2>().0 {
+                    sum += i32::from(i16::from_le_bytes(*channel));
                 }
                 samples.push(sum as f32 / (i32::from(channels) * 32_768) as f32);
             }
