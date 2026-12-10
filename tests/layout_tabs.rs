@@ -1109,6 +1109,23 @@ fn two_sessions() -> App {
     app
 }
 
+#[test]
+fn subagent_navigation_does_not_add_tabs_to_either_group() {
+    let mut app = two_sessions();
+    let mut child = app.state.model.sessions[SESSION].clone();
+    child.id = "child".into();
+    child.parent_id = Some(SESSION.into());
+    app.state.model.sessions.insert(child.id.clone(), child);
+    let before: Vec<_> = app.groups().groups().iter().map(|g| g.tabs.clone()).collect();
+    app.open_session("child");
+    draw(&mut app, 160, 48);
+    assert_eq!(app.viewed_id(), Some("child"));
+    assert_eq!(before, app.groups().groups().iter().map(|g| g.tabs.clone()).collect::<Vec<_>>());
+    app.open_session(SESSION);
+    draw(&mut app, 160, 48);
+    assert_eq!(before, app.groups().groups().iter().map(|g| g.tabs.clone()).collect::<Vec<_>>());
+}
+
 fn history_of_second(app: &App, from: &str, to: &str) -> nexus_tui::api::History {
     fn swap(v: &mut serde_json::Value, from: &str, to: &str) {
         match v {
