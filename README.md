@@ -547,10 +547,11 @@ view never notifies. Settings › Notifications › Notification sounds (on by
 default) plays a rising cue when a root session and all its subagents have finished, and
 a higher cue when one needs input; `NEXUS_COMPLETION_SOUNDS=off` silences both.
 
-The right sidebar (D12) has SESSION and CONTEXT sections: UPPERCASE bold muted
-labels, a 9-cell key column and values truncated in the middle. CONTEXT shows the
-`╱` meter with its percentage, `82k of 200k`, `12k in · 2k out` and Cost, each
-reading `not reported` where Core gives nothing (PLAN.md Step 12a).
+The composer context meter opens a small popover with used tokens, the window and its percentage.
+Click **More** or press Enter to open **Context** in the right sidebar. The sidebar shows the estimated
+breakdown, session counts and usage. When the sidebar has focus, Left/Right switch between **Context** and
+**Subagents**. Use Up/Down to scroll Context or select a subagent, and Enter to open the selected session.
+The composer’s subagent count and `/subagents` open that tab directly.
 
 Timeline rhythm (DESIGN_PLAN.md D04-D07): the user message is a band across the
 whole page width on the raised surface (rail `▌` at its edge, muted or the focus
@@ -639,9 +640,7 @@ agent, title, model, duration and the exact notice text the model received, and
 `context · … · show details`. The header status reads
 `◆ waiting for you` or `✕ offline`; it has no busy state.
 
-The right sidebar's Session
-info totals turns, calls, tools by name, tokens, a context bar against the
-model's window and the catalog cost. Right-click (or `m`) on a sidebar row opens
+Right-click (or `m`) on a session sidebar row opens
 its action menu; the Projects view (`alt+3`) ends with `+ Add project` (an inline path
 field; the added project opens on its new-session screen) and removal asks first. Settings shows provider connections and
 per-subagent model lists in the right pane. Every row it shows can change.
@@ -951,7 +950,7 @@ shapes from the docs.
 Anchors (INTERFACE_PLAN.md): left sidebar toggle at the header's leading edge,
 title and breadcrumbs centred, notification count and right toggle trailing;
 the toggles stay when a sidebar is closed. Left tabs Sessions, Files
-with Settings fixed at the bottom; right sidebar SESSION and CONTEXT
+with Settings fixed at the bottom; right sidebar Context and Subagents
 (Git lives in the left sidebar's Git tab only). Below 100 columns the sidebars become drawers
 opened from the same toggles. The waiting card sits directly above the composer
 (DESIGN_PLAN D14): a heavy accent rail, `Allow bash?`, `waiting on you · 0:42`, the

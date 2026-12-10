@@ -233,7 +233,7 @@ impl AppState {
                     if let (Some(previous), Some(object)) =
                         (self.context.get(&session), data.as_object_mut())
                     {
-                        for key in ["parts", "parts_exact", "stats"] {
+                        for key in ["parts", "parts_exact", "stats", "totals"] {
                             if let Some(value) = previous.get(key) {
                                 object.insert(key.to_owned(), value.clone());
                             }

@@ -1187,6 +1187,10 @@ pub struct Ui {
     /// The first project the wheel scrolled the rail to; `None` follows the current project.
     pub rail_top: Option<usize>,
     pub right_open: bool,
+    pub right_subagents: bool,
+    pub right_top: usize,
+    pub right_child: usize,
+    pub right_scroll_limit: usize,
     /// The user (or a saved preference) chose the right sidebar's state, so a
     /// size change no longer picks it (D17: closed by default at 100-119).
     pub right_chosen: bool,
@@ -1910,6 +1914,10 @@ impl App {
                 rail_top: None,
                 right_open: false,
                 right_chosen: false,
+                right_subagents: false,
+                right_top: 0,
+                right_child: 0,
+                right_scroll_limit: 0,
                 sized: false,
                 drawer: None,
                 tab,
@@ -8048,6 +8056,9 @@ impl App {
 
     fn after_open(&mut self) {
         self.ui.drawer = None;
+        self.ui.right_top = 0;
+        self.ui.right_child = 0;
+        self.refresh_details();
         self.prepare_questions();
         self.ui.focus = if self.wait_focused().is_some() {
             // A waiting card gets the keys when its session opens.
@@ -8076,6 +8087,9 @@ impl App {
             self.ui.timeline_sel_key = None;
         }
         self.scroll_session = now;
+        self.ui.right_top = 0;
+        self.ui.right_child = 0;
+        self.refresh_details();
     }
 
     fn select_project(&mut self, id: &str) {
@@ -8985,14 +8999,7 @@ impl App {
                     });
                 }
             }
-            "session.subagents" => {
-                self.open_overlay(OverlayKind::Resources {
-                    top: 0,
-                    kind: crate::ui::ResourceKind::Subagents,
-                    selected: 0,
-                    open: None,
-                });
-            }
+            "session.subagents" => self.open_details(true),
             "session.resources" => {
                 self.effects.push(Effect::Sync(SyncCommand::Resources));
                 self.open_overlay(OverlayKind::Resources {
@@ -9427,6 +9434,7 @@ impl App {
                     Side::Right => Focus::Right,
                 };
             }
+            self.refresh_details();
             return;
         }
         let open = match side {
@@ -9445,6 +9453,72 @@ impl App {
         {
             self.ui.focus = Focus::Composer;
         }
+        if side == Side::Right {
+            self.refresh_details();
+        }
+    }
+
+    fn details_visible(&self) -> bool {
+        if self.narrow() {
+            self.ui.drawer == Some(Side::Right)
+        } else {
+            self.ui.right_open
+        }
+    }
+
+    fn refresh_details(&mut self) {
+        if self.details_visible() && !self.ui.right_subagents {
+            if let Some(id) = self.viewed_id() {
+                self.effects
+                    .push(Effect::Sync(SyncCommand::ContextBreakdown(id.to_owned())));
+            }
+        }
+    }
+
+    fn open_details(&mut self, subagents: bool) {
+        if self.narrow() {
+            self.ui.drawer = Some(Side::Right);
+        } else {
+            self.ui.right_open = true;
+            self.ui.right_chosen = true;
+        }
+        self.ui.focus = Focus::Right;
+        self.ui.right_subagents = subagents;
+        self.ui.right_top = 0;
+        self.ui.right_child = 0;
+        self.refresh_details();
+    }
+
+    pub fn details_children(&self) -> Vec<(&Session, &'static str)> {
+        let Some(root) = self.viewed_id() else {
+            return Vec::new();
+        };
+        let mut rows = self
+            .state
+            .model
+            .sessions
+            .values()
+            .filter(|s| s.id != root && self.is_descendant(&s.id, root))
+            .map(|s| {
+                let status = if self.session_waiting(&s.id) {
+                    "waiting"
+                } else if self.is_busy(&s.id) {
+                    "working"
+                } else if self.ui.failed_sessions.contains(&s.id)
+                    || matches!(s.status.as_deref(), Some("error" | "failed"))
+                {
+                    "failed"
+                } else if s.archived {
+                    "archived"
+                } else {
+                    "idle"
+                };
+                (s, status)
+            })
+            .collect::<Vec<_>>();
+        let inactive = |status| !matches!(status, "waiting" | "working");
+        rows.sort_by(|(a, x), (b, y)| (inactive(*x), &a.id).cmp(&(inactive(*y), &b.id)));
+        rows
     }
 
     /// The full-text modal of alert `id` (D15).
@@ -10721,15 +10795,8 @@ impl App {
             if turn_closed
                 && event.data["status"].as_str() != Some("running")
                 && event.session_id.as_deref() == self.viewed_id()
-                && matches!(
-                    self.ui.overlay.as_ref().map(|o| &o.kind),
-                    Some(OverlayKind::ContextMeter { .. })
-                )
             {
-                if let Some(id) = self.viewed_id() {
-                    self.effects
-                        .push(Effect::Sync(SyncCommand::ContextBreakdown(id.to_owned())));
-                }
+                self.refresh_details();
             }
         }
         let file_read = matches!(&msg, SyncMsg::Files { file: true, .. });
@@ -14486,6 +14553,15 @@ impl App {
         if self.recorder_modal() {
             return self.recorder_key(ev, name);
         }
+        if matches!(
+            self.ui.overlay.as_ref().map(|o| &o.kind),
+            Some(OverlayKind::ContextMeter)
+        ) && matches!(name, "enter" | "m")
+        {
+            self.close_overlay();
+            self.open_details(false);
+            return true;
+        }
         if matches!(name, "i" | "c") {
             if let Some(btw) = self.ui.btw.as_mut() {
                 if name == "i" {
@@ -14897,9 +14973,6 @@ impl App {
             Some(OverlayKind::Help { top } | OverlayKind::AlertDetail { top, .. }) => {
                 *top = (*top as isize + delta).max(0) as usize;
             }
-            Some(OverlayKind::ContextMeter { top }) => {
-                *top = (*top as isize + delta).max(0) as usize;
-            }
             Some(OverlayKind::Inspector(i)) => {
                 let page = i.page_mut();
                 page.top = (page.top as isize + delta).max(0) as usize;
@@ -14933,6 +15006,7 @@ impl App {
                 info.top = ((info.top as isize + delta).clamp(0, max as isize)) as usize;
             }
             Some(OverlayKind::ImagePreview { .. })
+            | Some(OverlayKind::ContextMeter)
             | Some(OverlayKind::Projects(_))
             | Some(OverlayKind::Annotate(_))
             | Some(OverlayKind::Recorder)
@@ -16389,9 +16463,33 @@ impl App {
         }
     }
 
-    /// Keys in the right sidebar (Session info only): Tab cycles focus.
+    /// Left/right select a tab, and up/down navigate its contents.
     fn right_key(&mut self, name: &str) {
         match name {
+            "left" => self.open_details(false),
+            "right" => self.open_details(true),
+            "up" | "down" if self.ui.right_subagents => {
+                let count = self.details_children().len();
+                let next = self
+                    .ui
+                    .right_child
+                    .saturating_add_signed(if name == "up" { -1 } else { 1 })
+                    .min(count.saturating_sub(1));
+                self.ui.right_child = next;
+                let page = count.saturating_sub(self.ui.right_scroll_limit).max(1);
+                self.ui.right_top = self.ui.right_top.clamp(next.saturating_sub(page - 1), next);
+            }
+            "enter" if self.ui.right_subagents => {
+                if let Some(id) = self
+                    .details_children()
+                    .get(self.ui.right_child)
+                    .map(|(s, _)| s.id.clone())
+                {
+                    self.open_session(&id);
+                }
+            }
+            "up" => self.scroll_details(-1),
+            "down" => self.scroll_details(1),
             "tab" => self.cycle_focus(false),
             "shift+tab" => self.cycle_focus(true),
             _ => {
@@ -16403,6 +16501,17 @@ impl App {
                     self.run_command(&cmd);
                 }
             }
+        }
+    }
+
+    fn scroll_details(&mut self, delta: isize) {
+        self.ui.right_top = self
+            .ui
+            .right_top
+            .saturating_add_signed(delta)
+            .min(self.ui.right_scroll_limit);
+        if self.ui.right_subagents {
+            self.ui.right_child = self.ui.right_top;
         }
     }
 
@@ -19545,12 +19654,19 @@ impl App {
                     return;
                 }
                 if let Some(t) = self.hits.at(ev.column, ev.row).cloned() {
+                    let details = matches!(
+                        t,
+                        Target::ContextMore | Target::RightSection(_) | Target::ComposerSubagents
+                    );
                     // Ctrl+click on a session, file or changed-file row opens it to the side.
                     let side = ev.modifiers.contains(KeyModifiers::CONTROL)
                         && matches!(t, Target::SideRow(_));
                     self.ui.groups.side_open = side;
                     self.click(t);
                     self.ui.groups.side_open = false;
+                    if details {
+                        return;
+                    }
                 }
                 // Typing always lands in the composer unless a modal is up; a
                 // click leaves it there (a waiting card or alert keeps its keys).
@@ -19968,6 +20084,17 @@ impl App {
                 self.ui.tab,
                 (c + delta.signum()).clamp(0, n.saturating_sub(1) as isize) as usize,
             );
+        } else if self
+            .regions
+            .right
+            .or(self
+                .regions
+                .drawer
+                .filter(|(side, _)| *side == Side::Right)
+                .map(|(_, r)| r))
+            .is_some_and(|r| contains(r, x, y))
+        {
+            self.scroll_details(delta.signum());
         } else if self.regions.panel.is_some_and(|p| contains(p, x, y)) {
             let step = delta.signum();
             if self.ui.diff_open.is_some() {
@@ -20192,7 +20319,12 @@ impl App {
             Target::SessionScope => self.run_command("sessions.scope_toggle"),
             Target::NewSession => self.run_command("session.new"),
             Target::AddProject => self.run_command("project.add"),
-            Target::RightSection(_) => self.ui.focus = Focus::Right,
+            Target::RightSection(subagents) => self.open_details(subagents),
+            Target::RightChild(id) => self.open_session(&id),
+            Target::ContextMore => {
+                self.close_overlay();
+                self.open_details(false);
+            }
             Target::Timeline => self.ui.focus = Focus::Timeline,
             Target::ContextPreview { title, text } => {
                 self.open_context_section(&title, None, Some(text));
@@ -20384,15 +20516,11 @@ impl App {
             Target::ComposerContext => {
                 if matches!(
                     self.ui.overlay.as_ref().map(|o| &o.kind),
-                    Some(OverlayKind::ContextMeter { .. })
+                    Some(OverlayKind::ContextMeter)
                 ) {
                     self.close_overlay();
                 } else {
-                    if let Some(id) = self.viewed_id() {
-                        self.effects
-                            .push(Effect::Sync(SyncCommand::ContextBreakdown(id.to_owned())));
-                    }
-                    self.open_overlay(OverlayKind::ContextMeter { top: 0 });
+                    self.open_overlay(OverlayKind::ContextMeter);
                 }
             }
             Target::ComposerDirectory => self.run_command("session.change_directory"),
@@ -20417,14 +20545,7 @@ impl App {
                     open: None,
                 });
             }
-            Target::ComposerSubagents => {
-                self.open_overlay(OverlayKind::Resources {
-                    top: 0,
-                    kind: crate::ui::ResourceKind::Subagents,
-                    selected: 0,
-                    open: None,
-                });
-            }
+            Target::ComposerSubagents => self.open_details(true),
             Target::ComposerShells => {
                 self.effects.push(Effect::Sync(SyncCommand::Resources));
                 self.open_overlay(OverlayKind::Resources {

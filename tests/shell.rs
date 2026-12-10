@@ -973,10 +973,12 @@ fn shell_anatomy_at_every_size_dark_and_mono() {
                     .expect("rail Settings");
                 assert_eq!(settings.x, app.regions.rail.unwrap().x);
                 assert!(settings.y > h.saturating_sub(6));
-                // right sidebar: session info only (Git status left it, plan 33)
-                assert!(all.contains("SESSION") && !all.contains("GIT"));
+                assert!(all.contains("Context   Subagents") && !all.contains("GIT"));
             } else {
-                assert!(!all.contains("SESSION"), "narrow shows one pane");
+                assert!(
+                    !all.contains("Context   Subagents"),
+                    "narrow shows one pane"
+                );
             }
         }
     }
@@ -1093,7 +1095,7 @@ fn narrow_layout_uses_drawers_and_keeps_the_anchors() {
     // the right toggle opens the right drawer from the trailing anchor
     press(&mut app, &["alt+b"]);
     let (_, rows) = draw(&mut app, 80, 24);
-    assert!(joined(&rows).contains("SESSION"));
+    assert!(joined(&rows).contains("Context   Subagents"));
 }
 
 #[test]
@@ -3785,41 +3787,29 @@ fn nothing_completes_while_a_palette_is_open() {
 }
 
 #[test]
-fn session_info_totals_tokens_tools_context_and_cost() {
+fn context_sidebar_uses_core_usage_totals() {
     let mut app = with_turn(opts(Mode::Dark, Tier::TrueColor), (160, 40));
-    app.state.model.sessions.get_mut(SESSION).unwrap().model = Some("codex/example".into());
-    app.state.models = vec![serde_json::json!({
-        "ref": "codex/example", "name": "Example", "context": 200000,
-        "input_cost": 1.0, "output_cost": 10.0, "cache_read_cost": 0.2
-    })];
-    // Two requests of the stored turn; the ledger counts both.
-    let mut turn = fixture_summary(
-        "codex/example",
-        serde_json::json!({"input": 10_000, "cached": 0, "output": 1000, "reasoning": 0}),
-    );
-    let mut second = turn["requests"][0].clone();
-    second["id"] = "req_2".into();
-    second["usage"] =
-        serde_json::json!({"input": 50_000, "cached": 20_000, "output": 2000, "reasoning": 0});
-    turn["requests"].as_array_mut().unwrap().push(second);
-    summarize(&mut app, 100, turn);
+    app.state.apply(nexus_tui::sync::SyncMsg::Context {
+        session: SESSION.into(),
+        data: serde_json::json!({
+            "used": 50000, "window": 200000, "exact": true,
+            "parts": {"messages": 50000},
+            "stats": {"turns": 1, "tool_calls": 2, "requests": 2},
+            "totals": {"input": 60000, "cached": 20000, "output": 3000, "cost": {"total": 0.07}}
+        }),
+    });
     let (_, rows) = draw(&mut app, 160, 40);
     let all = joined(&rows);
     for needle in [
-        "Effort",
-        "Turns",
-        "2 tools",
-        "CONTEXT",
-        "50k of 200k",
-        "25%",
-        "60k in",
-        "3k out",
-        "Cost",
+        "Context window",
+        "50.0K / 200K · 25%",
+        "Tool calls",
+        "60.0K",
+        "3.0K",
+        "$0.07",
     ] {
         assert!(all.contains(needle), "missing {needle:?}:\n{all}");
     }
-    // 10K in + 1K out, then 30K fresh + 20K cached + 2K out.
-    assert!(all.contains("$0.07"), "{all}");
 }
 
 #[test]
@@ -5862,35 +5852,30 @@ fn the_mark_slot_follows_attention_precedence() {
 }
 
 #[test]
-fn right_sidebar_uses_uppercase_labels_a_nine_cell_key_column_and_middle_truncation() {
+fn right_sidebar_tabs_render_without_usage_and_truncate_the_session_id_in_the_middle() {
     let mut app = with_turn(opts(Mode::Dark, Tier::TrueColor), (120, 36));
+    let (_, rows) = draw(&mut app, 120, 36);
+    let text = joined(&rows);
+    assert!(text.contains("Context   Subagents") && text.contains("Not reported"));
     app.state.model.sessions.get_mut(SESSION).unwrap().id =
         "ses_0123456789abcdefghijklmnopqrstuvwxyz".into();
+    app.state.apply(nexus_tui::sync::SyncMsg::Context {
+        session: SESSION.into(),
+        data: serde_json::json!({"parts": {}}),
+    });
     let (_, rows) = draw(&mut app, 120, 36);
     let right = app.regions.right.expect("right sidebar");
-    let col = |row: &String| -> String { row.chars().skip(right.x as usize + 2).collect() };
-    let lines: Vec<String> = rows.iter().map(col).collect();
-    for label in ["SESSION", "CONTEXT"] {
-        assert!(
-            lines.iter().any(|l| l.trim_end() == label),
-            "{label}: {lines:#?}"
-        );
-    }
-    let id = lines.iter().find(|l| l.starts_with("Id")).expect("Id row");
-    assert_eq!(
-        col_of(id, "ses_"),
-        9,
-        "values start after a 9-cell key column: {id:?}"
-    );
+    let lines = rows
+        .iter()
+        .map(|row| row.chars().skip(right.x as usize + 2).collect::<String>());
+    let id = lines
+        .into_iter()
+        .find(|l| l.starts_with("Id"))
+        .expect("Id row");
     assert!(
         id.contains('…') && id.trim_end().ends_with("wxyz"),
-        "middle truncation: {id:?}"
+        "{id:?}"
     );
-    // Core reports no usage here: the rows say so.
-    for key in ["Used", "Tokens", "Cost"] {
-        let row = lines.iter().find(|l| l.starts_with(key)).expect(key);
-        assert!(row.contains("not reported"), "{row:?}");
-    }
 }
 
 #[test]
@@ -7152,11 +7137,11 @@ fn the_right_sidebar_starts_closed_at_every_width_and_still_opens() {
     assert!(app.regions.right.is_none(), "closed by default");
     assert!(app.regions.left.is_some(), "the left stays docked");
     assert!(!app.regions.narrow);
-    assert!(!joined(&rows).contains("SESSION"));
+    assert!(!joined(&rows).contains("Context   Subagents"));
     press(&mut app, &["ctrl+l"]);
     let (_, rows) = draw(&mut app, 110, 30);
     assert!(app.regions.right.is_some(), "the toggle docks it");
-    assert!(joined(&rows).contains("SESSION"));
+    assert!(joined(&rows).contains("Context   Subagents"));
     assert!(app.regions.centre.width >= nexus_tui::layout::MIN_CENTRE);
 }
 

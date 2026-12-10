@@ -191,6 +191,7 @@ fn render_frame(frame: &mut Frame, app: &mut App) {
     }
     // The tree of groups follows the project, the sessions and the focused tab.
     app.groups_reconcile();
+    let mut right_scroll_limit = 0;
     let (recorder_wide, recorder_compact, recorder_active) = app.recorder_header_labels();
     let recorder_width = width(&recorder_wide) as u16 + 2;
     let recorder_compact_width = width(&recorder_compact) as u16 + 2;
@@ -375,7 +376,7 @@ fn render_frame(frame: &mut Frame, app: &mut App) {
             }
         }
         if let Some(r) = regions.right {
-            draw_right(
+            right_scroll_limit = draw_right(
                 &cx,
                 buf,
                 Rect::new(r.x + 1, r.y, r.width.saturating_sub(1), r.height),
@@ -461,7 +462,7 @@ fn render_frame(frame: &mut Frame, app: &mut App) {
             hits.add(regions.centre, Target::Scrim);
             match side {
                 Side::Left => draw_left(&cx, buf, r, &mut hits),
-                Side::Right => draw_right(&cx, buf, r, &mut hits),
+                Side::Right => right_scroll_limit = draw_right(&cx, buf, r, &mut hits),
             }
             // a hairline marks the drawer's inner edge over the centre column
             let ex = match side {
@@ -623,6 +624,8 @@ fn render_frame(frame: &mut Frame, app: &mut App) {
         frame.set_cursor_position(p);
     }
     app.hits = hits;
+    app.ui.right_scroll_limit = right_scroll_limit;
+    app.ui.right_top = app.ui.right_top.min(right_scroll_limit);
     app.ui.groups.tab_rects = tab_rects;
     let max = metrics.0.saturating_sub(metrics.1);
     let top = if app.ui.scroll.follow {
@@ -4175,335 +4178,175 @@ fn session_detail(
 // right sidebar
 // ============================================================================
 
-/// Width of the key column of the right sidebar (D12).
-const KEY_W: u16 = 9;
+type ContextRow = (String, String, bool);
 
-/// Where the right sidebar's values start, relative to its left edge.
-const VALUE_X: u16 = 1 + KEY_W;
-
-/// An UPPERCASE bold muted section label.
-fn section_label(cx: &Cx, buf: &mut Buffer, r: Rect, y: u16, label: &str) {
-    put(
-        buf,
-        r.x + 1,
-        y,
-        &truncate(
-            &label.to_uppercase(),
-            r.width.saturating_sub(2) as usize,
-            cx.ell(),
-        ),
-        cx.st(MUTED, SIDEBAR).add_modifier(Modifier::BOLD),
-        r.width.saturating_sub(2),
-    );
-}
-
-/// `Key      value`: a muted key in the 9-cell column and a value truncated in
-/// the middle.
-fn kv(cx: &Cx, buf: &mut Buffer, r: Rect, y: &mut u16, key: &str, value: &str, style: Style) {
-    if *y >= r.bottom() {
-        return;
-    }
-    put(buf, r.x + 1, *y, key, cx.st(MUTED, SIDEBAR), KEY_W);
-    let vw = r.width.saturating_sub(VALUE_X + 1) as usize;
-    put(
-        buf,
-        r.x + VALUE_X,
-        *y,
-        &truncate_middle(value, vw, cx.ell()),
-        style,
-        vw as u16,
-    );
-    *y += 1;
-}
-
-fn draw_right(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
+fn draw_right(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) -> usize {
     if r.width < 8 || r.height < 4 {
-        return;
+        return 0;
     }
     let a = cx.app;
     clear(buf, r, cx.st(SECONDARY, SIDEBAR));
     hits.add(r, Target::Swallow);
-    let focused = a.ui.focus == Focus::Right;
-    // One blank row under the chrome band, as above the sidebar's search row.
-    let mut y = r.y + 1;
-    for (i, sec) in a
-        .manifest
-        .navigation
-        .right_sidebar
-        .section
-        .iter()
-        .enumerate()
-    {
-        if y >= r.bottom() {
+    let y = r.y + 1;
+    let mut x = r.x + 1;
+    for section in &a.manifest.navigation.right_sidebar.section {
+        let subagents = match section.id.as_str() {
+            "context" => false,
+            "subagents" => true,
+            _ => continue,
+        };
+        let selected = a.ui.right_subagents == subagents;
+        let label = format!(" {} ", section.label);
+        let w = (width(&label) as u16).min(r.right().saturating_sub(x));
+        if w == 0 {
             break;
         }
-        let head = Rect::new(r.x, y, r.width, 1);
-        if focused && i == 0 {
-            clear(buf, head, cx.st(MUTED, SELECTED));
+        let head = Rect::new(x, y, w, 1);
+        let style = if selected {
+            cx.st(PRIMARY, SELECTED).add_modifier(Modifier::BOLD)
         } else if cx.hovered(head) {
-            clear(buf, head, cx.st(MUTED, SIDEBAR));
-        }
-        let label = match sec.id.as_str() {
-            "session_info" => "Session",
-            _ => sec.label.as_str(),
+            cx.st(PRIMARY, SIDEBAR)
+        } else {
+            cx.st(MUTED, SIDEBAR)
         };
-        section_label(cx, buf, r, y, label);
-        hits.add(head, Target::RightSection(i));
-        y += 1;
-        match sec.id.as_str() {
-            "session_info" => session_info(cx, buf, r, &mut y),
-            _ => {
-                let reason = sec
-                    .unavailable_reason
-                    .clone()
-                    .unwrap_or_else(|| "Not available.".into());
-                for l in text::wrap(&reason, r.width.saturating_sub(3) as usize) {
-                    if y >= r.bottom() {
-                        break;
-                    }
-                    put(buf, r.x + 1, y, &l, cx.st(MUTED, SIDEBAR), r.width - 2);
-                    y += 1;
-                }
-            }
-        }
-        y += 1;
+        put(buf, x, y, &label, style, w);
+        hits.add(head, Target::RightSection(subagents));
+        x += w + 1;
     }
-}
-
-/// A muted one-line note under a section label.
-fn note(cx: &Cx, buf: &mut Buffer, r: Rect, y: &mut u16, msg: &str) {
-    for line in text::wrap(msg, r.width.saturating_sub(3) as usize) {
-        if *y >= r.bottom() {
-            break;
-        }
-        put(buf, r.x + 1, *y, &line, cx.st(MUTED, SIDEBAR), r.width - 2);
-        *y += 1;
-    }
-}
-
-/// `82k of 200k` style: tokens as whole thousands from 10k, one decimal below.
-fn compact(n: u64) -> String {
-    if n >= 1_000_000 {
-        let m = format!("{:.1}", n as f64 / 1e6);
-        format!("{}M", m.trim_end_matches(".0"))
-    } else if n >= 10_000 {
-        format!("{}k", (n as f64 / 1000.0).round() as u64)
-    } else if n >= 1000 {
-        let k = format!("{:.1}", n as f64 / 1000.0);
-        format!("{}k", k.trim_end_matches(".0"))
-    } else {
-        n.to_string()
-    }
-}
-
-fn session_info(cx: &Cx, buf: &mut Buffer, r: Rect, y: &mut u16) {
-    let a = cx.app;
-    let Some(s) = a.viewed() else {
-        return note(cx, buf, r, y, "No session open");
-    };
-    let now = now_secs();
-    let primary = cx.st(PRIMARY, SIDEBAR);
-    kv(
-        cx,
-        buf,
-        r,
-        y,
-        "Agent",
-        &s.agent,
-        primary.patch(cx.t.agent_style(&s.agent)),
-    );
-    kv(cx, buf, r, y, "Model", &a_model_label(cx, s), primary);
-    kv(
-        cx,
-        buf,
-        r,
-        y,
-        "Effort",
-        s.extra
-            .get("effort")
-            .and_then(Value::as_str)
-            .filter(|e| !e.is_empty())
-            .unwrap_or("default"),
-        primary,
-    );
-    // `◆ needs input`: the glyph carries the state colour.
-    let state = a.session_state(&s.id);
-    if *y < r.bottom() {
-        let (glyph, token) = match state {
-            "needs input" => cx.t.attention("waiting"),
-            "failed" => cx.t.attention("error"),
-            "finished" => cx.t.attention("unread"),
-            "running" => (cx.t.spinner(a.frame), PRIMARY),
-            "archived" => {
-                let (glyph, _, token) = cx.t.status("cancelled");
-                (glyph, token)
-            }
-            _ => {
-                let (glyph, _, token) = cx.t.status("done");
-                (glyph, token)
-            }
-        };
-        put(buf, r.x + 1, *y, "Status", cx.st(MUTED, SIDEBAR), KEY_W);
-        let x = put(buf, r.x + VALUE_X, *y, glyph, cx.st(token, SIDEBAR), 2);
+    let start = y + 2;
+    let page = r.bottom().saturating_sub(start) as usize;
+    if a.ui.right_subagents {
+        let children = a.details_children();
+        let active = children
+            .iter()
+            .filter(|(_, status)| matches!(*status, "working" | "waiting"))
+            .count();
+        let summary = format!("{} total{}{active} active", children.len(), cx.sep());
         put(
             buf,
-            x + 1,
-            *y,
-            state,
-            primary,
-            r.right().saturating_sub(x + 2),
+            r.x + 1,
+            start,
+            &summary,
+            cx.st(SECONDARY, SIDEBAR),
+            r.width - 2,
         );
-        *y += 1;
-    }
-    let stats = a
-        .state
-        .model
-        .selected
-        .as_ref()
-        .filter(|v| v.session_id == s.id)
-        .map(|v| crate::stats::compute(v, &a.state.models, &a.effective_model(Some(s))));
-    if let Some(stats) = &stats {
-        let calls = if stats.calls > 0 {
-            format!("{}{} tools", cx.sep(), stats.calls)
-        } else {
-            String::new()
-        };
-        kv(
-            cx,
-            buf,
-            r,
-            y,
-            "Turns",
-            &format!("{}{calls}", stats.turns),
-            primary,
-        );
-        if !stats.tools.is_empty() {
-            let shown: Vec<String> = stats
-                .tools
-                .iter()
-                .take(2)
-                .map(|(name, n)| format!("{name} {n}"))
-                .collect();
-            kv(cx, buf, r, y, "Tools", &shown.join(&cx.sep()), primary);
-        }
-    }
-    let started = crate::timeline::local_clock(s.created)
-        .map(|c| format!("{c}{}{}", cx.sep(), text::age(now, s.created)))
-        .unwrap_or_else(|| text::ago(now, s.created));
-    kv(cx, buf, r, y, "Started", &started, primary);
-    kv(cx, buf, r, y, "Id", &s.id, primary);
-
-    // CONTEXT: the meter, `82k of 200k`, tokens and cost; `not reported`
-    // wherever Core gives nothing.
-    *y += 1;
-    if *y >= r.bottom() {
-        return;
-    }
-    section_label(cx, buf, r, *y, "Context");
-    *y += 1;
-    let none = "not reported";
-    let muted = cx.st(MUTED, SIDEBAR);
-    let tokens = stats.as_ref().filter(|st| st.has_tokens());
-    let budget = a.state.context.get(&s.id);
-    let window = match budget {
-        Some(c) => c["window"].as_u64(),
-        None => a
-            .state
-            .models
-            .iter()
-            .find(|m| m["ref"].as_str() == Some(a.effective_model(Some(s)).as_str()))
-            .and_then(|m| m["context"].as_u64()),
-    }
-    .filter(|&n| n > 0);
-    let used = budget
-        .and_then(|c| c["used"].as_u64())
-        .or_else(|| tokens.and_then(|st| st.last_input));
-    if let (Some(used), Some(window)) = (used, window) {
-        if *y < r.bottom() {
-            let fraction = used as f64 / window as f64;
-            let label = format!("{:.0}%", fraction * 100.0);
-            let lw = width(&label) as u16;
-            let cells = r.width.saturating_sub(3 + lw);
-            if cells >= 4 {
-                let token = if fraction >= 0.95 {
-                    "status.error"
-                } else if fraction >= 0.80 {
-                    "status.warning"
-                } else {
-                    PRIMARY
-                };
-                let filled = cx.st(token, SIDEBAR).patch(if token == PRIMARY {
-                    cx.t.agent_style(&s.agent)
-                } else {
-                    Style::default()
-                });
-                crate::paint::meter(
-                    cx.t,
+        if children.is_empty() {
+            if page > 1 {
+                put(
                     buf,
-                    (r.x + 1, *y),
-                    cells,
-                    fraction,
-                    filled,
-                    cx.st("border.default", SIDEBAR),
+                    r.x + 1,
+                    start + 1,
+                    "No subagents.",
+                    cx.st(MUTED, SIDEBAR),
+                    r.width - 2,
                 );
             }
+            return 0;
+        }
+        let slots = page.saturating_sub(1) / 2;
+        let max = children.len().saturating_sub(slots);
+        let top = a.ui.right_top.min(max);
+        for (i, (child, status)) in children.iter().enumerate().skip(top).take(slots) {
+            let y = start + 1 + ((i - top) * 2) as u16;
+            let title = if child.title.trim().is_empty() {
+                &child.id
+            } else {
+                &child.title
+            };
+            let model = a.effective_model(Some(child));
+            let meta = if model.is_empty() {
+                child.agent.clone()
+            } else {
+                format!("{} · {model}", child.agent)
+            };
+            let bg = if a.ui.focus == Focus::Right && a.ui.right_child == i {
+                SELECTED
+            } else {
+                SIDEBAR
+            };
+            let target = Rect::new(r.x + 1, y, r.width - 2, 2);
+            clear(buf, target, cx.st(PRIMARY, bg));
+            draw_context_row(
+                cx,
+                buf,
+                r,
+                y,
+                &(title.clone(), (*status).to_owned(), false),
+                bg,
+            );
             put(
                 buf,
-                r.right().saturating_sub(lw + 1),
-                *y,
-                &label,
-                cx.st(SECONDARY, SIDEBAR),
-                lw,
+                r.x + 1,
+                y + 1,
+                &truncate(&meta, (r.width - 2) as usize, cx.ell()),
+                cx.st(MUTED, bg),
+                r.width - 2,
             );
-            *y += 1;
+            hits.add(target, Target::RightChild(child.id.clone()));
         }
+        return max;
     }
-    let used_text = match (used, window) {
-        (Some(u), Some(w)) => Some(format!("{} of {}", compact(u), compact(w))),
-        (Some(u), None) => Some(compact(u)),
-        _ => None,
-    };
-    for (key, value) in [
-        ("Used", used_text),
-        (
-            "Tokens",
-            tokens.map(|st| {
-                format!(
-                    "{} in{}{} out",
-                    compact(st.input),
-                    cx.sep(),
-                    compact(st.output)
-                )
-            }),
-        ),
-        (
-            "Cost",
-            tokens.and_then(|st| st.cost).map(|usd| {
-                format!(
-                    "{}{}",
-                    crate::stats::money(usd),
-                    if tokens.is_some_and(|st| st.partial_cost) {
-                        "+"
-                    } else {
-                        ""
-                    }
-                )
-            }),
-        ),
-    ] {
-        match value {
-            Some(v) => kv(cx, buf, r, y, key, &v, primary),
-            None => kv(cx, buf, r, y, key, none, muted),
-        }
+    let mut rows = vec![
+        ("Context window".into(), String::new(), true),
+        (context_budget(cx), String::new(), false),
+    ];
+    match sidebar_context_rows(cx) {
+        Some(details) => rows.extend(details),
+        None => rows.push((
+            if a.viewed_id().is_some() {
+                format!("Loading breakdown{}", cx.ell())
+            } else {
+                "No context estimate yet.".into()
+            },
+            String::new(),
+            false,
+        )),
     }
-    // The ledger began after the session did (it is older than turn records):
-    // the totals count from then, and say so.
-    if let Some(since) = tokens
-        .and_then(|st| st.since)
-        .filter(|since| *since > s.created + 60.0)
+    let max = rows.len().saturating_sub(page);
+    for (i, row) in rows
+        .iter()
+        .skip(a.ui.right_top.min(max))
+        .take(page)
+        .enumerate()
     {
-        let date = crate::timeline::local_date(since).unwrap_or_else(|| text::ago(now, since));
-        kv(cx, buf, r, y, "Since", &date, muted);
+        draw_context_row(cx, buf, r, start + i as u16, row, SIDEBAR);
+    }
+    max
+}
+
+fn draw_context_row(
+    cx: &Cx,
+    buf: &mut Buffer,
+    r: Rect,
+    y: u16,
+    (label, value, heading): &ContextRow,
+    bg: &str,
+) {
+    let w = r.width.saturating_sub(2);
+    let style = if *heading {
+        cx.st(PRIMARY, bg).add_modifier(Modifier::BOLD)
+    } else {
+        cx.st(SECONDARY, bg)
+    };
+    let vw = (width(value) as u16).min(w / 2 + 2);
+    let lw = w.saturating_sub(if vw == 0 { 0 } else { vw + 1 });
+    put(
+        buf,
+        r.x + 1,
+        y,
+        &truncate(label, lw as usize, cx.ell()),
+        style,
+        lw,
+    );
+    if vw > 0 {
+        put(
+            buf,
+            r.right() - 1 - vw,
+            y,
+            &truncate_middle(value, vw as usize, cx.ell()),
+            cx.st(PRIMARY, bg),
+            vw,
+        );
     }
 }
 
@@ -6967,16 +6810,6 @@ const ASK_DOCK_MIN_ROWS: u16 = 20;
 
 /// Display parts of a `provider/id` model reference. The catalog name wins over
 /// the id; the id is the fallback for a model the catalog no longer lists.
-/// The details sidebar's model value: the effective `provider/id`.
-fn a_model_label(cx: &Cx, s: &crate::api::Session) -> String {
-    let reference = cx.app.effective_model(Some(s));
-    if reference.is_empty() {
-        cx.ell().to_owned()
-    } else {
-        reference
-    }
-}
-
 fn model_parts(app: &App, reference: &str) -> (String, String, String) {
     let (provider, id) = reference
         .split_once('/')
@@ -8063,7 +7896,7 @@ fn draw_composer(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
         );
     }
     if let (Some(usage), Some(rect)) = (&usage, context_rect) {
-        if cx.hovered(rect) {
+        if cx.hovered(rect) && a.ui.overlay.is_none() {
             draw_usage_tooltip(
                 cx,
                 buf,
@@ -10370,43 +10203,59 @@ fn draw_overlay(cx: &Cx, buf: &mut Buffer, area: Rect, o: &Overlay, hits: &mut H
         } => draw_automations(cx, buf, area, *all, *selected, *open, *top, hits),
         OverlayKind::Projects(o) => draw_projects_overview(cx, buf, area, o, hits),
         OverlayKind::WorktreeInfo(info) => draw_worktree_info(cx, buf, area, info, hits),
-        OverlayKind::ContextMeter { top } => {
+        OverlayKind::ContextMeter => {
             if let Some(rect) = context_target {
                 hits.add(rect, Target::ComposerContext);
             }
-            draw_context_meter(cx, buf, area, context_target, *top, hits)
+            draw_context_meter(cx, buf, area, context_target, hits)
         }
     }
 }
 
-/// The rows of the composer context meter's popover, from the session's
-/// `context?summary=1&breakdown=1` answer: the budget, the estimated parts,
-/// session counts and lifetime usage. `None` while the answer is loading.
-fn context_meter_rows(cx: &Cx) -> Option<Vec<(String, String, bool)>> {
+fn context_count(n: u64) -> String {
+    if (100_000..1_000_000).contains(&n) {
+        format!("{:.0}K", (n as f64 / 1000.0).round())
+    } else {
+        text::count(n)
+    }
+}
+
+fn context_budget(cx: &Cx) -> String {
+    let a = cx.app;
+    let reading = match a.viewed_id() {
+        Some(id) => a.state.context.get(id),
+        None => a.draft_context(),
+    };
+    let Some(v) = reading else {
+        return "Not reported".into();
+    };
+    let Some(used) = v["used"].as_u64() else {
+        return "Not reported".into();
+    };
+    let exact = a.viewed_id().is_some() && v["exact"].as_bool() == Some(true);
+    let approx = if exact { "" } else { "~" };
+    let used_text = context_count(used);
+    let Some(window) = v["window"].as_u64().filter(|&w| w > 0) else {
+        return format!("{approx}{used_text} tokens{}window unknown", cx.sep());
+    };
+    let pct = (100.0 * used as f64 / window as f64).round();
+    format!(
+        "{approx}{used_text} / {}{}{pct:.0}%",
+        context_count(window),
+        cx.sep()
+    )
+}
+
+fn sidebar_context_rows(cx: &Cx) -> Option<Vec<ContextRow>> {
     let session = cx.app.viewed_id();
     let v = match session {
         Some(id) => cx.app.state.context.get(id),
         None => cx.app.draft_context(),
     }
     .filter(|v| v.get("parts").is_some())?;
-    let num = |v: &Value, key: &str| v.get(key).and_then(Value::as_u64).unwrap_or(0);
     let mut rows = Vec::new();
     let stats = &v["stats"];
-    let reference = cx.app.effective_model(cx.app.viewed());
-    let model = stats["model"]
-        .as_str()
-        .filter(|m| !m.is_empty())
-        .unwrap_or(&reference);
-    if !model.is_empty() {
-        let (provider, name, _) = model_parts(cx.app, model);
-        let label = if provider.is_empty() {
-            name
-        } else {
-            format!("{name} · {provider}")
-        };
-        rows.push((label, String::new(), false));
-    }
-    let section = |rows: &mut Vec<_>, label: &str| {
+    let section = |rows: &mut Vec<ContextRow>, label: &str| {
         rows.push((String::new(), String::new(), false));
         rows.push((label.to_owned(), String::new(), true));
     };
@@ -10420,19 +10269,26 @@ fn context_meter_rows(cx: &Cx) -> Option<Vec<(String, String, bool)>> {
         ("mcp", "MCP"),
         ("messages", "Messages"),
     ] {
-        if (matches!(key, "skills" | "mcp") || (key == "messages" && session.is_none()))
-            && parts.get(key).is_none()
-        {
-            continue;
+        if let Some(n) = parts[key].as_u64() {
+            rows.push((label.to_owned(), format!("~{}", context_count(n)), false));
         }
-        rows.push((
-            label.to_owned(),
-            format!("~{}", text::count(num(parts, key))),
-            false,
-        ));
     }
+    rows.push(("Breakdown is estimated".into(), String::new(), false));
     if session.is_some() {
         section(&mut rows, "Session");
+        if let Some(s) = cx.app.viewed() {
+            rows.push(("Agent".into(), s.agent.clone(), false));
+            rows.push(("Model".into(), cx.app.effective_model(Some(s)), false));
+            rows.push((
+                "Effort".into(),
+                s.extra["effort"]
+                    .as_str()
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("default")
+                    .into(),
+                false,
+            ));
+        }
         if let Some(created) = stats["created"].as_f64() {
             let age = text::ago(crate::app::now_secs(), created);
             let clock = crate::timeline::local_clock(created)
@@ -10445,7 +10301,13 @@ fn context_meter_rows(cx: &Cx) -> Option<Vec<(String, String, bool)>> {
             ("tool_calls", "Tool calls"),
             ("requests", "Requests"),
         ] {
-            rows.push((label.to_owned(), num(stats, key).to_string(), false));
+            if let Some(n) = stats[key].as_u64() {
+                rows.push((label.to_owned(), n.to_string(), false));
+            }
+        }
+        if let Some(s) = cx.app.viewed() {
+            rows.push(("Id".into(), s.id.clone(), false));
+            rows.push(("Directory".into(), s.directory.clone(), false));
         }
         section(&mut rows, "Usage");
         let totals = &v["totals"];
@@ -10455,11 +10317,12 @@ fn context_meter_rows(cx: &Cx) -> Option<Vec<(String, String, bool)>> {
             ("output", "Output"),
             ("reasoning", "Reasoning"),
         ] {
-            let n = num(totals, key);
-            if key == "reasoning" && n == 0 {
-                continue;
+            if let Some(n) = totals[key]
+                .as_u64()
+                .filter(|&n| n > 0 || key != "reasoning")
+            {
+                rows.push((label.to_owned(), context_count(n), false));
             }
-            rows.push((label.to_owned(), text::count(n), false));
         }
         rows.push((
             "Cost".to_owned(),
@@ -10479,8 +10342,6 @@ fn context_meter_rows(cx: &Cx) -> Option<Vec<(String, String, bool)>> {
             }
         }
     }
-    rows.push((String::new(), String::new(), false));
-    rows.push(("Breakdown is estimated".to_owned(), String::new(), false));
     Some(rows)
 }
 
@@ -10490,16 +10351,13 @@ fn draw_context_meter(
     buf: &mut Buffer,
     area: Rect,
     anchor: Option<Rect>,
-    top: usize,
     hits: &mut HitMap,
 ) {
-    let rows = context_meter_rows(cx);
-    let len = rows.as_ref().map_or(1, Vec::len);
     let right = anchor.map_or(area.right(), |r| r.right()).min(area.right());
     let bottom = cx.app.regions.composer.y.min(area.bottom());
-    let w = MODAL_SMALL.min(right.saturating_sub(area.x));
-    let h = (len as u16 + 6).min(bottom.saturating_sub(area.y));
-    if w < 8 || h < 7 {
+    let w = 32.min(right.saturating_sub(area.x));
+    let h = 6;
+    if w < 12 || bottom.saturating_sub(area.y) < h {
         return;
     }
     let b = Rect::new(right - w, bottom - h, w, h);
@@ -10542,66 +10400,25 @@ fn draw_context_meter(
         cx.st(PRIMARY, RAISED).add_modifier(Modifier::BOLD),
         m.w,
     );
-    if let Some(v) = cx
-        .app
-        .viewed_id()
-        .and_then(|id| cx.app.state.context.get(id))
-    {
-        let used = v["used"].as_u64().unwrap_or(0);
-        let window = v["window"].as_u64().unwrap_or(0);
-        let pct = if window == 0 {
-            0.0
-        } else {
-            100.0 * used as f64 / window as f64
-        };
-        let approx = if v["exact"].as_bool() == Some(true) {
-            ""
-        } else {
-            "~"
-        };
-        let value = format!(
-            "{approx}{} / {} · {pct:.0}%",
-            text::count(used),
-            text::count(window)
-        );
-        let w = (text::width(&value) as u16).min(m.w.saturating_sub(8));
-        put(buf, m.x + m.w - w, b.y + 1, &value, cx.st(MUTED, RAISED), w);
-    }
-    let Some(rows) = rows else {
-        put(buf, m.x, m.body.y, "Loading…", cx.st(MUTED, RAISED), m.w);
-        hint_row(cx, buf, &m, &[("esc", "close")]);
-        return;
-    };
-    let height = m.body.height as usize;
-    let max = rows.len().saturating_sub(height);
-    let top = top.min(max);
-    for (offset, (label, value, heading)) in rows.iter().skip(top).take(height).enumerate() {
-        let y = m.body.y + offset as u16;
-        let style = if *heading {
-            cx.st(PRIMARY, RAISED).add_modifier(Modifier::BOLD)
-        } else if value.is_empty() {
-            cx.st(MUTED, RAISED)
-        } else {
-            cx.st(SECONDARY, RAISED)
-        };
-        put(buf, m.x, y, label, style, m.w);
-        if !value.is_empty() {
-            let w = (text::width(value) as u16).min(m.w);
-            let x = m.x + m.w.saturating_sub(w);
-            let style = if *heading {
-                cx.st(MUTED, RAISED)
-            } else {
-                cx.st(PRIMARY, RAISED)
-            };
-            put(buf, x, y, value, style, w);
-        }
-    }
-    let mut hints: Vec<(&str, &str)> = Vec::new();
-    if max > 0 {
-        hints.push((updown(cx), "scroll"));
-    }
-    hints.push(("esc", "close"));
-    hint_row(cx, buf, &m, &hints);
+    let budget = context_budget(cx);
+    put(
+        buf,
+        m.x,
+        b.y + 2,
+        &truncate(&budget, m.w as usize, cx.ell()),
+        cx.st(SECONDARY, RAISED),
+        m.w,
+    );
+    let more = Rect::new(m.x, b.bottom() - 2, m.w.min(12), 1);
+    put(
+        buf,
+        more.x,
+        more.y,
+        "Enter More",
+        cx.st(PRIMARY, RAISED).add_modifier(Modifier::BOLD),
+        more.width,
+    );
+    hits.add(more, Target::ContextMore);
 }
 
 /// One body row of the worktree modal, in scroll order.
