@@ -11541,7 +11541,7 @@ fn draw_recorder(cx: &Cx, buf: &mut Buffer, area: Rect, hits: &mut HitMap) {
     let height = ((u32::from(area.height) * 7 / 10) as u16).clamp(8, max_height);
     let b = modal_box(area, MODAL_LARGE, height);
     let page = cx.app.ui.recorder.page;
-    let title_key = if page == Page::Recent {
+    let title_key = if page == Page::Recent || page == Page::Detail {
         "recorder.library.title"
     } else {
         "recorder.title"
@@ -11750,6 +11750,198 @@ fn draw_recorder(cx: &Cx, buf: &mut Buffer, area: Rect, hits: &mut HitMap) {
                 Target::RecorderButton("recorder.start".into()),
             );
         }
+    } else if page == Page::Detail {
+        if let Some(detail) = view.detail.as_ref() {
+            let title_style = cx.st(PRIMARY, RAISED).add_modifier(Modifier::BOLD);
+            let back = "\u{2190}";
+            let back_focused = cx.app.ui.recorder.focus == "detail.back";
+            put(
+                buf,
+                m.x,
+                m.body.y,
+                back,
+                if back_focused {
+                    cx.st(ACCENT, SELECTED).add_modifier(Modifier::BOLD)
+                } else {
+                    cx.st(PRIMARY, RAISED)
+                },
+                1,
+            );
+            hits.add(Rect::new(m.x, m.body.y, 2, 1), Target::RecorderDetailBack);
+            put(
+                buf,
+                m.x + 2,
+                m.body.y,
+                &truncate(&detail.title, m.w.saturating_sub(2) as usize, cx.ell()),
+                title_style,
+                m.w.saturating_sub(2),
+            );
+
+            // One row of peaks resampled to the modal's inner width: played
+            // columns in the accent, upcoming muted, the playhead in full text.
+            let wave_y = m.body.y + 1;
+            let columns = m.w as usize;
+            let peaks = crate::recorder_view::waveform_columns(&detail.peaks, columns);
+            let playhead = if detail.samples > 0 {
+                ((detail.position_samples as u128 * columns as u128 / detail.samples as u128)
+                    as usize)
+                    .min(columns.saturating_sub(1))
+            } else {
+                0
+            };
+            for (column, value) in peaks.iter().enumerate() {
+                let style = if column < playhead {
+                    cx.st(ACCENT, RAISED)
+                } else if column == playhead {
+                    cx.st(PRIMARY, RAISED).add_modifier(Modifier::REVERSED)
+                } else {
+                    muted
+                };
+                let glyph = crate::recorder_view::waveform_glyph(*value).to_string();
+                put(buf, m.x + column as u16, wave_y, &glyph, style, 1);
+                hits.add(
+                    Rect::new(m.x + column as u16, wave_y, 1, 1),
+                    Target::RecorderDetailWave(column as u16),
+                );
+            }
+
+            let play_y = m.body.y + 2;
+            let playing = false;
+            let play = if playing { "\u{23f8}" } else { "\u{25b6}" };
+            let play_focused = cx.app.ui.recorder.focus == "detail.play";
+            put(
+                buf,
+                m.x,
+                play_y,
+                play,
+                if play_focused {
+                    cx.st(ACCENT, SELECTED).add_modifier(Modifier::BOLD)
+                } else {
+                    cx.st(PRIMARY, RAISED)
+                },
+                1,
+            );
+            hits.add(Rect::new(m.x, play_y, 2, 1), Target::RecorderDetailPlay);
+            put(
+                buf,
+                m.x + 2,
+                play_y,
+                &format!("{} / {}", detail.position, detail.duration),
+                muted,
+                m.w.saturating_sub(2),
+            );
+
+            let notice_y = play_y + 1;
+            let transcript_top = notice_y + 1;
+            let transcript_bottom = action_y.saturating_sub(1);
+            let rows_fit = (transcript_bottom.saturating_sub(transcript_top) / 2) as usize;
+            let anchor = cx
+                .app
+                .ui
+                .recorder
+                .focus
+                .strip_prefix("detail.segment.")
+                .and_then(|n| n.parse::<usize>().ok())
+                .or(detail.active);
+            let top = anchor
+                .map(|anchor| anchor.saturating_sub(rows_fit.saturating_sub(1) / 2))
+                .unwrap_or(0)
+                .min(detail.rows.len().saturating_sub(rows_fit));
+            for (line, (index, row)) in detail
+                .rows
+                .iter()
+                .enumerate()
+                .skip(top)
+                .take(rows_fit)
+                .enumerate()
+            {
+                let y = transcript_top + line as u16 * 2;
+                let active = detail.active == Some(index);
+                let focused = cx.app.ui.recorder.focus == format!("detail.segment.{index}");
+                let bar = if active { "\u{258c}" } else { " " };
+                put(
+                    buf,
+                    m.x,
+                    y,
+                    &format!("{bar}{}", row.timestamp),
+                    if active { cx.st(ACCENT, RAISED) } else { muted },
+                    m.w,
+                );
+                let style = if active {
+                    cx.st(ACCENT, RAISED).add_modifier(Modifier::BOLD)
+                } else if focused {
+                    cx.st(PRIMARY, SELECTED)
+                } else {
+                    muted
+                };
+                put(
+                    buf,
+                    m.x,
+                    y + 1,
+                    &truncate(&format!("{bar}{}", row.text), m.w as usize, cx.ell()),
+                    style,
+                    m.w,
+                );
+                hits.add(
+                    Rect::new(m.x, y, m.w, 2),
+                    Target::RecorderDetailSegment(index),
+                );
+            }
+            if let Some(empty) = detail.empty.as_deref() {
+                if rows_fit > 0 {
+                    put(
+                        buf,
+                        m.x,
+                        transcript_top,
+                        &truncate(empty, m.w as usize, cx.ell()),
+                        muted,
+                        m.w,
+                    );
+                }
+            }
+
+            let copy = format!(
+                "[ {} ]",
+                cx.app
+                    .manifest
+                    .ui_text("recorder.action.copy_transcript", &[])
+            );
+            let copy_w = width(&copy) as u16;
+            let copy_focused = cx.app.ui.recorder.focus == "detail.copy";
+            put(
+                buf,
+                m.x,
+                action_y,
+                &truncate(&copy, m.w as usize, cx.ell()),
+                if copy_focused {
+                    cx.st(ACCENT, SELECTED).add_modifier(Modifier::BOLD)
+                } else {
+                    value
+                },
+                m.w,
+            );
+            hits.add(
+                Rect::new(m.x, action_y, copy_w.min(m.w), 1),
+                Target::RecorderButton("recorder.copy_transcript".into()),
+            );
+
+            let notice = cx
+                .app
+                .ui
+                .recorder
+                .detail
+                .as_ref()
+                .and_then(|detail| detail.notice.as_deref())
+                .unwrap_or(&detail.hint);
+            put(
+                buf,
+                m.x,
+                notice_y,
+                &truncate(notice, m.w as usize, cx.ell()),
+                muted,
+                m.w,
+            );
+        }
     } else {
         let mut y = m.body.y;
         if let Some(source) = view.source.as_deref() {
@@ -11956,7 +12148,7 @@ fn draw_recorder(cx: &Cx, buf: &mut Buffer, area: Rect, hits: &mut HitMap) {
         }
         x + w + 1
     };
-    if page != Page::Recent {
+    if page == Page::Recorder {
         for button in &view.buttons {
             x = draw_button(x, button);
         }

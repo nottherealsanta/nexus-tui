@@ -209,6 +209,11 @@ pub enum RecorderAction {
     Transcript {
         id: String,
     },
+    /// Read the waveform peaks resampled to `buckets` columns.
+    Peaks {
+        id: String,
+        buckets: usize,
+    },
     Retry {
         id: String,
     },
@@ -253,6 +258,11 @@ pub enum RecorderUpdate {
     Transcript {
         id: String,
         page: Result<Value, String>,
+    },
+    Peaks {
+        id: String,
+        buckets: usize,
+        result: Result<Value, String>,
     },
     Retry(Result<(), String>),
     Copied {
@@ -1114,6 +1124,21 @@ async fn recorder_task(
                             None => Err("Core is not reachable".to_owned()),
                         };
                         send(RecorderUpdate::Transcript { id, page });
+                    }
+                    RecorderAction::Peaks { id, buckets } => {
+                        let buckets = buckets.clamp(16, 4000);
+                        let result = match crate::actions::api_for(&home) {
+                            Some(api) => api
+                                .http
+                                .get(
+                                    &format!("/api/recordings/{id}/peaks"),
+                                    &[("buckets", buckets.to_string())],
+                                )
+                                .await
+                                .map_err(|error| error.to_string()),
+                            None => Err("Core is not reachable".to_owned()),
+                        };
+                        send(RecorderUpdate::Peaks { id, buckets, result });
                     }
                     RecorderAction::Retry { id } => {
                         let result = match crate::actions::api_for(&home) {

@@ -39,6 +39,7 @@ pub enum Page {
     #[default]
     Recorder,
     Recent,
+    Detail,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -101,8 +102,52 @@ pub struct RecorderViewInput {
     pub recent: Option<RecentInput>,
     #[serde(default)]
     pub source: Option<SourceInput>,
+    #[serde(default)]
+    pub detail: Option<DetailInput>,
     pub view: ViewInput,
     pub width: Width,
+}
+
+/// One recording's detail page: its name, audio length, decoded peaks and the
+/// position the (future) player is at. All offsets are in samples.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct DetailInput {
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub sample_rate: Option<u64>,
+    #[serde(default)]
+    pub samples: u64,
+    #[serde(default)]
+    pub position_samples: u64,
+    #[serde(default)]
+    pub peaks: Vec<f32>,
+}
+
+/// One transcript block on the detail page, with its own muted timestamp.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DetailRow {
+    pub start: u64,
+    pub end: Option<u64>,
+    pub timestamp: String,
+    pub text: String,
+}
+
+/// What the detail page shows: the name, the waveform peaks, the playhead and
+/// the scrolling transcript with its active block.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DetailView {
+    pub title: String,
+    pub rows: Vec<DetailRow>,
+    pub active: Option<usize>,
+    pub position_samples: u64,
+    pub samples: u64,
+    pub sample_rate: u64,
+    pub position: String,
+    pub duration: String,
+    pub peaks: Vec<f32>,
+    pub empty: Option<String>,
+    pub hint: String,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -356,6 +401,8 @@ pub struct RecorderView {
     pub esc: EscAction,
     pub hint: String,
     pub recent: Option<RecentView>,
+    /// Set only on the detail page.
+    pub detail: Option<DetailView>,
     pub rows: Vec<TranscriptRow>,
     /// Smoothed level while this client owns the recording.
     pub level: Option<f64>,
@@ -366,6 +413,79 @@ pub struct RecorderView {
 /// Format captured samples as `mm:ss` below one hour and `h:mm:ss` from it.
 pub fn format_elapsed(samples: u64) -> String {
     format_seconds(samples / SAMPLE_RATE)
+}
+
+/// Format `samples` at an explicit rate as `m:ss` (or `h:mm:ss` from one hour).
+pub fn format_position(samples: u64, sample_rate: u64) -> String {
+    let seconds = samples / sample_rate.max(1);
+    let (hours, minutes, seconds) = (seconds / 3_600, (seconds / 60) % 60, seconds % 60);
+    if hours > 0 {
+        format!("{hours}:{minutes:02}:{seconds:02}")
+    } else {
+        format!("{minutes}:{seconds:02}")
+    }
+}
+
+/// The waveform glyphs, quietest first; a zero peak is silence (`▁`).
+pub const WAVEFORM_GLYPHS: [char; 8] = [
+    '\u{2581}', '\u{2582}', '\u{2583}', '\u{2584}', '\u{2585}', '\u{2586}', '\u{2587}', '\u{2588}',
+];
+
+/// Map one 0..=1 peak to its glyph. Silence (and any non-finite value) is `▁`.
+pub fn waveform_glyph(value: f32) -> char {
+    if !value.is_finite() || value <= 0.0 {
+        return WAVEFORM_GLYPHS[0];
+    }
+    let index = ((value.clamp(0.0, 1.0) * 8.0).ceil() as usize).clamp(1, 8) - 1;
+    WAVEFORM_GLYPHS[index]
+}
+
+/// Resample `peaks` to exactly `columns` values, each the maximum of the peaks
+/// that fall in its span. No peaks (or no columns) is silence.
+pub fn waveform_columns(peaks: &[f32], columns: usize) -> Vec<f32> {
+    if columns == 0 {
+        return Vec::new();
+    }
+    if peaks.is_empty() {
+        return vec![0.0; columns];
+    }
+    (0..columns)
+        .map(|column| {
+            let start = column * peaks.len() / columns;
+            let end = ((column + 1) * peaks.len() / columns)
+                .max(start + 1)
+                .min(peaks.len());
+            peaks[start..end]
+                .iter()
+                .copied()
+                .filter(|value| value.is_finite())
+                .fold(0.0, f32::max)
+        })
+        .collect()
+}
+
+/// The sample a click on waveform `column` of `columns` seeks to.
+pub fn sample_for_column(column: usize, columns: usize, samples: u64) -> u64 {
+    if columns == 0 {
+        return 0;
+    }
+    let column = column.min(columns - 1) as u64;
+    (column * samples / columns as u64).min(samples)
+}
+
+/// The transcript block containing `sample`: its own `end`, else the next
+/// block's start, else the recording end.
+pub fn active_detail_row(rows: &[DetailRow], sample: u64) -> Option<usize> {
+    rows.iter()
+        .enumerate()
+        .find(|(index, row)| {
+            let end = row
+                .end
+                .or_else(|| rows.get(index + 1).map(|next| next.start))
+                .unwrap_or(u64::MAX);
+            sample >= row.start && sample < end
+        })
+        .map(|(index, _)| index)
 }
 
 /// Format `samples` at an explicit `sample_rate`; the list page uses it when
@@ -413,6 +533,9 @@ pub fn recorder_view(manifest: &Manifest, input: &RecorderViewInput) -> Recorder
     if input.view.page == Page::Recent {
         return recent_view(manifest, input);
     }
+    if input.view.page == Page::Detail {
+        return detail_view(manifest, input);
+    }
 
     let mode = mode(input);
     let (header_wide, header_compact, header_tone, a11y) = header(manifest, input, mode);
@@ -449,6 +572,7 @@ pub fn recorder_view(manifest: &Manifest, input: &RecorderViewInput) -> Recorder
         esc,
         hint,
         recent: None,
+        detail: None,
         rows: transcript.rows(manifest),
         level: input
             .owner
@@ -1020,8 +1144,89 @@ fn recent_view(manifest: &Manifest, input: &RecorderViewInput) -> RecorderView {
             items,
         }),
         rows: Vec::new(),
+        detail: None,
         level: None,
         follow: input.view.transcript_follow,
+        jump_live: false,
+    }
+}
+
+/// The detail page for one recording: its name, the waveform's peaks, the
+/// playhead position and one transcript block per segment. It is drawn without
+/// audio for now, so the play control is a labelled placeholder.
+fn detail_view(manifest: &Manifest, input: &RecorderViewInput) -> RecorderView {
+    let detail = input.detail.clone().unwrap_or_default();
+    let sample_rate = detail.sample_rate.unwrap_or(SAMPLE_RATE).max(1);
+    let mut rows = Vec::new();
+    if let Some(transcript) = input.transcript.as_ref() {
+        for segment in &transcript.segments {
+            let text = match segment.status {
+                SegmentStatus::Skipped | SegmentStatus::Provisional => continue,
+                SegmentStatus::Pending => manifest.ui_text("recorder.transcript.pending_row", &[]),
+                SegmentStatus::Error => manifest.ui_text("recorder.transcript.error_row", &[]),
+                SegmentStatus::Final => segment.text.clone().unwrap_or_default(),
+            };
+            rows.push(DetailRow {
+                start: segment.start,
+                end: segment.end,
+                timestamp: format_position(segment.start, sample_rate),
+                text,
+            });
+        }
+        if let Some(tail) = transcript.provisional.as_ref() {
+            rows.push(DetailRow {
+                start: tail.start,
+                end: None,
+                timestamp: format_position(tail.start, sample_rate),
+                text: tail.text.clone(),
+            });
+        }
+    }
+    let active = active_detail_row(&rows, detail.position_samples);
+    let title = detail.title.trim();
+    let title = if title.is_empty() {
+        manifest.ui_text("recorder.library.title", &[])
+    } else {
+        title.to_owned()
+    };
+    let header = manifest.ui_text("recorder.library.title", &[]);
+    RecorderView {
+        header: header.clone(),
+        header_wide: header.clone(),
+        header_compact: header,
+        header_tone: Tone::Secondary,
+        a11y: title.clone(),
+        source: None,
+        capture: None,
+        audio: None,
+        audio_detail: None,
+        audio_warning: None,
+        transcript_status: None,
+        transcript_detail: None,
+        buttons: vec![button(manifest, "recorder.copy_transcript", true, None)],
+        disabled: Vec::new(),
+        focus: "detail.back".to_owned(),
+        esc: EscAction::Back,
+        hint: "esc back · enter seek · ←/→ 5 s".to_owned(),
+        recent: None,
+        detail: Some(DetailView {
+            title,
+            empty: rows
+                .is_empty()
+                .then(|| manifest.ui_text("recorder.detail.empty", &[])),
+            rows,
+            active,
+            position_samples: detail.position_samples,
+            samples: detail.samples,
+            sample_rate,
+            position: format_position(detail.position_samples, sample_rate),
+            duration: format_position(detail.samples, sample_rate),
+            peaks: detail.peaks,
+            hint: manifest.ui_text("recorder.hint.recent", &[]),
+        }),
+        rows: Vec::new(),
+        level: None,
+        follow: false,
         jump_live: false,
     }
 }

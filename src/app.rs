@@ -234,6 +234,10 @@ pub const WIRED: &[&str] = &[
     "recorder.recover",
     "recorder.recent",
     "recorder.delete",
+    "recorder.back",
+    "recorder.toggle_playback",
+    "recorder.seek_back",
+    "recorder.seek_forward",
     "voice.dictate",
     "search.start",
     "browser.download",
@@ -8610,6 +8614,10 @@ impl App {
             "recorder.rename" => self.recorder_rename_selected(),
             "recorder.export_audio" => self.recorder_export_selected(true),
             "recorder.export_transcript" => self.recorder_export_selected(false),
+            "recorder.back" => self.recorder_back(),
+            "recorder.toggle_playback" => self.recorder_playback_placeholder(),
+            "recorder.seek_back" => self.recorder_seek(-5),
+            "recorder.seek_forward" => self.recorder_seek(5),
             "app.quit" => {
                 if !self.recorder_request_quit() {
                     self.effects.push(Effect::Quit);
@@ -20012,8 +20020,7 @@ impl App {
             Target::Recorder => self.run_command("recorder.open"),
             Target::RecorderButton(id) => self.run_command(&id),
             Target::RecorderRecent(index) => {
-                self.ui.recorder.focus = format!("recent.{index}");
-                self.ui.recorder.menu = None;
+                self.recorder_row_click(index);
             }
             Target::RecorderRowMenu(index) => {
                 self.ui.recorder.focus = format!("recent.{index}");
@@ -20029,6 +20036,24 @@ impl App {
             }
             Target::RecorderJumpLive => {
                 self.ui.recorder.focus = "jump_live".into();
+                self.recorder_activate_focus();
+            }
+            Target::RecorderDetailBack => self.recorder_back(),
+            Target::RecorderDetailPlay => self.recorder_playback_placeholder(),
+            Target::RecorderDetailWave(column) => {
+                if let Some(detail) = self.ui.recorder.detail.as_mut() {
+                    detail.notice = None;
+                    let columns = usize::from(crate::paint::modal_inner_width(self.size.0, 88));
+                    let sample = crate::recorder_view::sample_for_column(
+                        usize::from(column),
+                        columns,
+                        detail.samples,
+                    );
+                    detail.seek(sample);
+                }
+            }
+            Target::RecorderDetailSegment(index) => {
+                self.ui.recorder.focus = format!("detail.segment.{index}");
                 self.recorder_activate_focus();
             }
             Target::RecorderDialogButton(index) => {

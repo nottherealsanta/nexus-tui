@@ -53,6 +53,7 @@ struct Fake {
     segments: Vec<Value>,
     recent: Vec<Value>,
     detail: Value,
+    peaks: Vec<f64>,
 }
 
 impl Fake {
@@ -144,6 +145,25 @@ impl Fake {
                         a.apply_sync(SyncMsg::Recorder(RecorderUpdate::Transcript {
                             id,
                             page: Ok(self.page()),
+                        }));
+                    }
+                    nexus_tui::sync::RecorderAction::Peaks { id, buckets } => {
+                        self.requests.push((
+                            "GET".into(),
+                            format!("/api/recordings/{id}/peaks?buckets={buckets}"),
+                        ));
+                        let samples = self.detail["final_sample_count"]
+                            .as_u64()
+                            .or_else(|| self.detail["durable_offset"].as_u64())
+                            .unwrap_or(0);
+                        let peaks = self.peaks.clone();
+                        a.apply_sync(SyncMsg::Recorder(RecorderUpdate::Peaks {
+                            id: id.clone(),
+                            buckets,
+                            result: Ok(json!({
+                                "recording_id": id, "sample_rate": 16000,
+                                "samples": samples, "buckets": peaks,
+                            })),
                         }));
                     }
                     nexus_tui::sync::RecorderAction::Delete { id } => {
@@ -1186,4 +1206,142 @@ fn persistent_storage_denial_uses_the_shared_neutral_text() {
         view.capture.as_deref(),
         Some("Failed: Persistent storage is required for recording")
     );
+}
+
+/// A stopped recording in the list, with a transcript and peaks.
+fn detail_app() -> (App, Fake) {
+    let mut a = app();
+    let mut fake = Fake::new();
+    fake.recent = vec![json!({
+        "id": ID, "title": "Morning notes", "sample_rate": 16000,
+        "capture_state": "stopped", "created_at": "2026-11-26T14:02:00",
+        "final_sample_count": 320000, "transcription_state": "complete", "holes": 0,
+    })];
+    fake.detail = json!({
+        "id": ID, "generation": 1, "event_revision": 1, "capture_state": "stopped",
+        "active": false, "durable_offset": 320000, "final_sample_count": 320000,
+        "complete": true, "holes": 0, "transcription_state": "complete",
+        "transcription_progress": {"lag_samples": 0, "pending_finals": 0, "failed": 0},
+    });
+    fake.segments = vec![
+        json!({"segment_id": 0, "revision": 1, "start": 0, "end": 80000,
+               "status": "final", "text": "First part"}),
+        json!({"segment_id": 1, "revision": 1, "start": 80000, "end": 160000,
+               "status": "final", "text": "Second part"}),
+    ];
+    fake.peaks = vec![0.0, 0.2, 0.9, 0.4];
+    step(&mut fake, &mut a, "recorder.open");
+    step(&mut fake, &mut a, "recorder.recent");
+    a.ui.recorder.focus = "recent.0".into();
+    clear(&mut fake);
+    (a, fake)
+}
+
+#[test]
+fn opening_the_detail_fetches_the_transcript_and_peaks() {
+    let (mut a, mut fake) = detail_app();
+    press(&mut a, &["enter"]);
+    fake.run(&mut a);
+    assert!(fake
+        .requests
+        .iter()
+        .any(|(_, path)| path == &format!("/api/recordings/{ID}/transcript?after=-1&limit=200")));
+    let peaks = fake
+        .requests
+        .iter()
+        .find_map(|(_, path)| path.strip_prefix(&format!("/api/recordings/{ID}/peaks?buckets=")))
+        .expect("peaks request");
+    assert!(peaks.parse::<usize>().unwrap() >= 16);
+    assert_eq!(a.ui.recorder.page, nexus_tui::recorder_view::Page::Detail);
+    let detail = a.ui.recorder.detail.as_ref().unwrap();
+    assert!(detail.peaks_loaded);
+    assert!(detail.transcript_loaded);
+    assert_eq!(detail.title, "Morning notes");
+    assert_eq!(detail.samples, 320000);
+    let view = a.recorder_view(Width::Wide);
+    assert_eq!(view.detail.as_ref().unwrap().rows.len(), 2);
+    assert_eq!(view.detail.as_ref().unwrap().rows[1].timestamp, "0:05");
+}
+
+#[test]
+fn the_active_segment_follows_the_playhead() {
+    use nexus_tui::recorder_view::{active_detail_row, DetailRow};
+    let rows: Vec<DetailRow> = [(0, Some(80_000)), (80_000, None)]
+        .iter()
+        .map(|(start, end)| DetailRow {
+            start: *start,
+            end: *end,
+            timestamp: String::new(),
+            text: String::new(),
+        })
+        .collect();
+    assert_eq!(active_detail_row(&rows, 0), Some(0));
+    assert_eq!(active_detail_row(&rows, 79_999), Some(0));
+    assert_eq!(active_detail_row(&rows, 80_000), Some(1));
+    assert_eq!(active_detail_row(&rows, 320_000), Some(1));
+}
+
+#[test]
+fn peaks_resample_collapse_and_map_to_waveform_glyphs() {
+    use nexus_tui::recorder_view::{waveform_columns, waveform_glyph};
+    assert_eq!(waveform_columns(&[0.0, 1.0, 0.25, 0.5], 2), vec![1.0, 0.5]);
+    assert_eq!(waveform_columns(&[0.4], 4), vec![0.4; 4]);
+    assert_eq!(waveform_columns(&[], 3), vec![0.0; 3]);
+    assert_eq!(waveform_glyph(0.0), '\u{2581}');
+    assert_eq!(waveform_glyph(1.0), '\u{2588}');
+    assert_eq!(waveform_glyph(0.5), '\u{2584}');
+    assert_eq!(waveform_glyph(f32::NAN), '\u{2581}');
+}
+
+#[test]
+fn a_waveform_column_maps_to_a_sample() {
+    use nexus_tui::recorder_view::sample_for_column;
+    assert_eq!(sample_for_column(0, 4, 4000), 0);
+    assert_eq!(sample_for_column(2, 4, 4000), 2000);
+    assert_eq!(sample_for_column(3, 4, 4000), 3000);
+    assert_eq!(sample_for_column(9, 4, 4000), 3000);
+    assert_eq!(sample_for_column(0, 0, 4000), 0);
+}
+
+#[test]
+fn detail_times_format_minutes_and_hours() {
+    use nexus_tui::recorder_view::format_position;
+    assert_eq!(format_position(0, 16_000), "0:00");
+    assert_eq!(format_position(65 * 16_000, 16_000), "1:05");
+    assert_eq!(format_position(3_661 * 16_000, 16_000), "1:01:01");
+}
+
+#[test]
+fn escape_leaves_the_detail_page_without_deleting() {
+    let (mut a, mut fake) = detail_app();
+    press(&mut a, &["enter"]);
+    fake.run(&mut a);
+    assert_eq!(a.ui.recorder.page, nexus_tui::recorder_view::Page::Detail);
+    clear(&mut fake);
+    press(&mut a, &["esc"]);
+    fake.run(&mut a);
+    assert_eq!(a.ui.recorder.page, nexus_tui::recorder_view::Page::Recent);
+    assert!(a.ui.recorder.detail.is_none());
+    assert!(a.ui.recorder.dialog.is_none());
+    assert!(!fake.requests.iter().any(|(method, _)| method == "DELETE"));
+}
+
+#[test]
+fn seek_keys_move_five_seconds_and_space_is_a_placeholder() {
+    let (mut a, mut fake) = detail_app();
+    press(&mut a, &["enter"]);
+    fake.run(&mut a);
+    press(&mut a, &["right"]);
+    assert_eq!(
+        a.ui.recorder.detail.as_ref().unwrap().position_samples,
+        80_000
+    );
+    press(&mut a, &["left", "left"]);
+    assert_eq!(a.ui.recorder.detail.as_ref().unwrap().position_samples, 0);
+    press(&mut a, &["space"]);
+    assert_eq!(
+        a.ui.recorder.detail.as_ref().unwrap().notice.as_deref(),
+        Some("Playback coming soon")
+    );
+    assert_eq!(a.ui.recorder.focus, "detail.play");
 }

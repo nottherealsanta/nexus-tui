@@ -390,6 +390,48 @@ impl RecorderTranscript {
     }
 }
 
+/// One recording's open detail page. `position_samples` is the playhead; the
+/// player drives it next, and for now seeking moves it directly.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RecorderDetail {
+    pub id: String,
+    pub title: String,
+    pub sample_rate: u64,
+    pub samples: u64,
+    pub peaks: Vec<f32>,
+    pub peaks_loaded: bool,
+    pub transcript_loaded: bool,
+    pub position_samples: u64,
+    /// A one-off line under the controls ("Playback coming soon").
+    pub notice: Option<String>,
+}
+
+impl RecorderDetail {
+    fn input(&self) -> crate::recorder_view::DetailInput {
+        crate::recorder_view::DetailInput {
+            title: self.title.clone(),
+            sample_rate: Some(self.sample_rate),
+            samples: self.samples,
+            position_samples: self.position_samples,
+            peaks: self.peaks.clone(),
+        }
+    }
+
+    pub fn seek(&mut self, sample: u64) {
+        self.position_samples = if self.samples > 0 {
+            sample.min(self.samples)
+        } else {
+            sample
+        };
+    }
+
+    pub fn seek_by(&mut self, delta: i64, sample_rate: u64) {
+        let step = (sample_rate.max(1) as i64) * delta;
+        let next = (self.position_samples as i64).saturating_add(step).max(0);
+        self.seek(next as u64);
+    }
+}
+
 /// The recorder's client-side state. Capture, persistence and transcription
 /// stay independent axes; the pure view-model combines them for drawing.
 #[derive(Debug, Clone)]
@@ -407,6 +449,8 @@ pub struct RecorderUi {
     pub current_id: Option<String>,
     pub transcript: RecorderTranscript,
     pub recent: Vec<RecentRecording>,
+    /// The recording whose detail page is open.
+    pub detail: Option<RecorderDetail>,
     pub recent_limit: usize,
     pub failure: Option<FailureInput>,
     pub source: SourceInput,
@@ -440,6 +484,7 @@ impl Default for RecorderUi {
             current_id: None,
             transcript: RecorderTranscript::default(),
             recent: Vec::new(),
+            detail: None,
             recent_limit: 50,
             failure: None,
             source: SourceInput::default(),
@@ -501,6 +546,7 @@ impl RecorderUi {
             failure: self.failure.clone(),
             recent: None,
             source: Some(self.source.clone()),
+            detail: None,
             view: ViewInput {
                 modal_open: true,
                 page: Page::Recorder,
@@ -534,6 +580,7 @@ impl RecorderUi {
                 limit: self.recent_limit,
             }),
             source: Some(self.source.clone()),
+            detail: self.detail.as_ref().map(RecorderDetail::input),
             view: ViewInput {
                 modal_open: true,
                 page: self.page,
@@ -1160,6 +1207,14 @@ pub enum Target {
     RecorderDialogButton(usize),
     /// The transcript's `Jump to live` chip.
     RecorderJumpLive,
+    /// The detail page's back arrow.
+    RecorderDetailBack,
+    /// The detail page's play/pause control (a placeholder until audio lands).
+    RecorderDetailPlay,
+    /// One waveform column of the detail page, by index.
+    RecorderDetailWave(u16),
+    /// One transcript block of the detail page, by index.
+    RecorderDetailSegment(usize),
     Tab(Tab),
     SettingsEntry,
     UsageRefresh,
