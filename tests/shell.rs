@@ -7950,41 +7950,181 @@ fn git_tab_without_changes_says_so_and_has_no_branch_list() {
     assert!(!text.contains("Branches") && !text.contains("two"));
 }
 
+/// `title count` / `folder path count` / `file path`, in draw order.
+fn git_row_labels(app: &App) -> Vec<String> {
+    use nexus_tui::app::GitSideRow;
+    app.project_git_rows()
+        .iter()
+        .map(|row| match row {
+            GitSideRow::Section { title, count, .. } => format!("{title} {count}"),
+            GitSideRow::Folder {
+                name, count, depth, ..
+            } => format!("{}-folder {name} {count}", "  ".repeat(*depth)),
+            GitSideRow::File { row, depth } => {
+                format!("{}-file {}", "  ".repeat(*depth), row.path)
+            }
+        })
+        .collect()
+}
+
+fn git_change(
+    path: &str,
+    status: &str,
+    staged: bool,
+    unstaged: bool,
+    added: u64,
+    removed: u64,
+) -> serde_json::Value {
+    serde_json::json!({"path": path, "status": status, "staged": staged,
+        "unstaged": unstaged, "added": added, "removed": removed})
+}
+
 #[test]
-fn git_tab_groups_by_top_level_folder_and_expands_on_enter() {
-    let change = |path: &str, status: &str, staged: bool, unstaged: bool, a: u64, r: u64| {
-        serde_json::json!({"path": path, "status": status, "staged": staged,
-            "unstaged": unstaged, "added": a, "removed": r})
-    };
+fn git_tab_sections_nest_compact_and_sort_by_folder_then_file() {
     let mut app = git_tab_app(serde_json::json!([
-        change("plans/a.md", "M ", true, false, 10, 2),
-        change("src/x.rs", "MM", true, true, 5, 1),
-        change("src/y.rs", " M", false, true, 1, 0),
-        change("README.md", "??", false, true, 0, 0),
+        git_change("src/components/ui/button.rs", " M", false, true, 4, 1),
+        git_change("src/components/ui/card.rs", " M", false, true, 2, 0),
+        git_change("src/components/theme.rs", " M", false, true, 1, 1),
+        git_change("src/app.rs", "M ", true, false, 5, 1),
+        git_change("docs/b.md", "A ", true, false, 9, 0),
+        git_change("README.md", "??", false, true, 0, 0),
+        git_change("plans/a.md", "D ", true, false, 0, 3),
     ]));
+    assert_eq!(
+        git_row_labels(&app),
+        [
+            "Staged Changes 3",
+            "  -folder docs 1",
+            "    -file docs/b.md",
+            "  -folder plans 1",
+            "    -file plans/a.md",
+            "  -folder src 1",
+            "    -file src/app.rs",
+            "Changes 4",
+            "  -folder src/components 3",
+            "    -folder ui 2",
+            "      -file src/components/ui/button.rs",
+            "      -file src/components/ui/card.rs",
+            "    -file src/components/theme.rs",
+            "  -file README.md",
+        ]
+    );
     let (_, lines) = draw(&mut app, 120, 36);
     let text = lines.join("\n");
-    assert!(text.contains("4 files changed · +16 −3"), "{text}");
-    assert!(text.contains("2 staged · 2 unstaged"), "{text}");
+    assert!(text.contains("7 files changed · +21 −6"), "{text}");
+    assert!(text.contains("▾ Staged Changes  3"), "{text}");
+    assert!(text.contains("▾ Changes  4"), "{text}");
     assert!(
-        text.contains("▸ src/  2") && text.contains("▸ plans/  1"),
-        "{text}"
+        text.contains("▾ src/components  3"),
+        "compacted chain: {text}"
     );
-    assert!(!text.contains("x.rs"), "folders start collapsed");
+    assert!(text.contains("button.rs"), "folders start open: {text}");
+}
+
+#[test]
+fn git_tab_rows_show_line_counts_and_status_letters() {
+    let mut app = git_tab_app(serde_json::json!([
+        git_change("src/app.rs", "M ", true, false, 5, 1),
+        git_change("src/old.rs", " D", false, true, 0, 3),
+        git_change("src/new.rs", "A ", true, false, 9, 0),
+        git_change("src/moved.rs", "R ", true, false, 0, 0),
+        git_change("src/fresh.rs", "??", false, true, 0, 0),
+    ]));
+    let (buf, lines) = draw(&mut app, 120, 36);
+    let text = lines.join("\n");
+    assert!(text.contains("app.rs"), "{text}");
+    assert!(text.contains("+5 −1"), "{text}");
+    assert!(text.contains("old.rs"), "{text}");
+    assert!(text.contains("+0 −3"), "{text}");
+    let letter = |name: &str| {
+        let index = git_row_labels(&app)
+            .iter()
+            .position(|row| row.ends_with(name))
+            .unwrap_or_else(|| panic!("{name} in {text}"));
+        let rect = app
+            .hits
+            .rect_of(&Target::SideRow(index))
+            .unwrap_or_else(|| panic!("{name} is drawable"));
+        buf[(rect.right() - 2, rect.y)].symbol().to_owned()
+    };
+    assert_eq!(letter("app.rs"), "M");
+    assert_eq!(letter("old.rs"), "D");
+    assert_eq!(letter("new.rs"), "A");
+    assert_eq!(letter("moved.rs"), "R");
+    assert_eq!(letter("fresh.rs"), "U");
+    let colors = nexus_tui::theme::Theme::new(opts(Mode::Dark, Tier::TrueColor));
+    let index = git_row_labels(&app)
+        .iter()
+        .position(|row| row.ends_with("old.rs"))
+        .unwrap();
+    let rect = app
+        .hits
+        .rect_of(&Target::SideRow(index))
+        .expect("the row is drawable");
+    let cell = &buf[(rect.right() - 2, rect.y)];
+    assert_eq!(cell.fg, colors.color("status.error").unwrap());
+}
+
+#[test]
+fn git_tab_enter_collapses_and_expands_sections_and_folders() {
+    let mut app = git_tab_app(serde_json::json!([
+        git_change("src/components/ui/button.rs", " M", false, true, 1, 0),
+        git_change("src/app.rs", " M", false, true, 1, 0),
+    ]));
     app.ui.focus = nexus_tui::ui::Focus::Sidebar;
-    app.ui.cursor.insert(nexus_tui::ui::Tab::Git, 2);
+    // The section header is the first row.
+    app.ui.cursor.insert(nexus_tui::ui::Tab::Git, 0);
     press(&mut app, &["enter"]);
-    let (_, lines) = draw(&mut app, 120, 36);
-    let text = lines.join("\n");
-    assert!(
-        text.contains("▾ src/  2") && text.contains("src/x.rs") && text.contains("src/y.rs"),
-        "{text}"
+    assert_eq!(git_row_labels(&app), ["Changes 2"]);
+    press(&mut app, &["enter"]);
+    assert_eq!(
+        git_row_labels(&app),
+        [
+            "Changes 2",
+            "  -folder src 2",
+            "    -folder components/ui 1",
+            "      -file src/components/ui/button.rs",
+            "    -file src/app.rs",
+        ]
     );
+    // Collapse the folder, then the whole section.
+    app.ui.cursor.insert(nexus_tui::ui::Tab::Git, 1);
     press(&mut app, &["enter"]);
+    assert!(!git_row_labels(&app)
+        .iter()
+        .any(|row| row.contains("button.rs")));
+    press(&mut app, &["enter"]);
+    assert!(git_row_labels(&app)
+        .iter()
+        .any(|row| row.contains("button.rs")));
+}
+
+#[test]
+fn git_tab_enter_on_a_file_opens_its_diff_even_when_untracked() {
+    let mut app = git_tab_app(serde_json::json!([
+        git_change("src/app.rs", " M", false, true, 1, 0),
+        git_change("README.md", "??", false, true, 0, 0),
+    ]));
+    app.ui.focus = nexus_tui::ui::Focus::Sidebar;
+    let index = git_row_labels(&app)
+        .iter()
+        .position(|row| row.ends_with("README.md"))
+        .unwrap();
+    app.ui.cursor.insert(nexus_tui::ui::Tab::Git, index);
+    app.effects.clear();
+    press(&mut app, &["enter"]);
+    assert_eq!(
+        app.ui.diff_open,
+        Some(("README.md".to_owned(), nexus_tui::app::GitGroup::Untracked))
+    );
+    assert!(app.effects.iter().any(|effect| matches!(
+        effect,
+        Effect::Api(ApiCall::ProjectGitDiff { path, .. }) if path == "README.md"
+    )));
     let (_, lines) = draw(&mut app, 120, 36);
     assert!(
-        !lines.join("\n").contains("src/x.rs"),
-        "Enter on the folder collapses it"
+        !lines.join("\n").contains("Git has no diff"),
+        "an untracked diff now loads"
     );
 }
 
