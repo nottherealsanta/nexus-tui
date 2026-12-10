@@ -551,6 +551,7 @@ Click the composer context meter for occupancy, remaining tokens, price tiers wh
 percentage, and session token usage and cost. There is no hover readout. Click the **More** button or press Enter
 to open **Context** in the right sidebar for the estimated breakdown (conversation, tool calls and results,
 and tool definitions are separate), session counts and usage.
+The sidebar labels estimates once per section, without `~` on the figures.
 When the sidebar has focus, Left/Right switch between **Context** and
 **Subagents**, which shows last measured context, retained tool-call count, and estimated cost per child.
 Use Up/Down to scroll Context or select a subagent, and Enter to open the selected session.

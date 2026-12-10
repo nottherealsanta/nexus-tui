@@ -4339,9 +4339,12 @@ fn draw_right(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) -> usize {
     }
     let mut rows = vec![
         ("Context window".into(), String::new(), true),
-        (context_budget(cx), String::new(), false),
-        ("Remaining".into(), context_remaining(cx), false),
+        (context_budget(cx, false), String::new(), false),
+        ("Remaining".into(), context_remaining(cx, false), false),
     ];
+    if context_reading(cx).is_some_and(|(_, _, exact)| !exact) {
+        rows.push(("Estimated context".into(), String::new(), false));
+    }
     if let Some(id) = a.viewed_id() {
         let v = a.state.context.get(id).unwrap_or(&Value::Null);
         rows.extend(context_usage_rows(v));
@@ -10187,22 +10190,22 @@ fn context_reading(cx: &Cx) -> Option<(u64, u64, bool)> {
     ))
 }
 
-fn context_remaining(cx: &Cx) -> String {
+fn context_remaining(cx: &Cx, mark_estimate: bool) -> String {
     let Some((used, window, exact)) = context_reading(cx).filter(|&(_, w, _)| w > 0) else {
         return "Not reported".into();
     };
     format!(
         "{}{}",
-        if exact { "" } else { "~" },
+        if mark_estimate && !exact { "~" } else { "" },
         context_count(window.saturating_sub(used))
     )
 }
 
-fn context_budget(cx: &Cx) -> String {
+fn context_budget(cx: &Cx, mark_estimate: bool) -> String {
     let Some((used, window, exact)) = context_reading(cx) else {
         return "Not reported".into();
     };
-    let approx = if exact { "" } else { "~" };
+    let approx = if mark_estimate && !exact { "~" } else { "" };
     let used_text = context_count(used);
     if window == 0 {
         return format!("{approx}{used_text} tokens{}window unknown", cx.sep());
@@ -10263,7 +10266,7 @@ fn context_usage_rows(v: &Value) -> Vec<ContextRow> {
 }
 
 fn context_quick_lines(cx: &Cx) -> Vec<String> {
-    let mut lines = vec![context_budget(cx)];
+    let mut lines = vec![context_budget(cx, true)];
     let a = cx.app;
     if let Some((used, window, exact)) = context_reading(cx) {
         let model = a.effective_model(a.viewed());
@@ -10297,7 +10300,7 @@ fn context_quick_lines(cx: &Cx) -> Vec<String> {
             .into(),
         );
     }
-    lines.push(format!("Remaining: {}", context_remaining(cx)));
+    lines.push(format!("Remaining: {}", context_remaining(cx, true)));
     if let Some(id) = a.viewed_id() {
         let totals = a
             .state
@@ -10368,7 +10371,7 @@ fn sidebar_context_rows(cx: &Cx) -> Option<Vec<ContextRow>> {
             continue;
         }
         if let Some(n) = parts[key].as_u64() {
-            rows.push((label.to_owned(), format!("~{}", context_count(n)), false));
+            rows.push((label.to_owned(), context_count(n), false));
         }
     }
     rows.push(("Breakdown is estimated".into(), String::new(), false));
