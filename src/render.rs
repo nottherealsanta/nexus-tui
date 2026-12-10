@@ -7941,7 +7941,7 @@ fn draw_composer(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
             x,
             cy,
             &summary,
-            cx.st(SECONDARY, card_bg),
+            cx.st(MUTED, card_bg),
             end.saturating_sub(x),
         );
         if usage.is_some() || a.viewed_id().is_none() {
