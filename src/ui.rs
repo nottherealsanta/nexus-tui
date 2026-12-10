@@ -257,6 +257,13 @@ impl RecorderOwner {
     }
 }
 
+/// The recording title being edited inline on the recordings list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecorderRename {
+    pub id: String,
+    pub title: String,
+}
+
 /// One recorder dialog, drawn inside the recorder modal. Button 0 comes first.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RecorderDialog {
@@ -406,6 +413,11 @@ pub struct RecorderUi {
     /// Spool recording ids this client can recover.
     pub recoverable: Vec<String>,
     pub dialog: Option<RecorderDialog>,
+    /// The recording whose row menu is open, and its selected item.
+    pub menu: Option<String>,
+    pub menu_index: usize,
+    /// Inline rename of one row; Enter sends it, Esc cancels.
+    pub rename: Option<RecorderRename>,
     /// A quit is waiting for the stop drain, then exits (plan 54 §2.6).
     pub pending_quit: Option<Instant>,
     /// One idempotency key per Start press; retries reuse it.
@@ -433,6 +445,9 @@ impl Default for RecorderUi {
             source: SourceInput::default(),
             recoverable: Vec::new(),
             dialog: None,
+            menu: None,
+            menu_index: 0,
+            rename: None,
             pending_quit: None,
             start_key: None,
             startup_block: None,
@@ -1135,6 +1150,12 @@ pub enum Target {
     RecorderButton(String),
     /// One row of the Recent recordings page.
     RecorderRecent(usize),
+    /// A row's `⋯` menu control.
+    RecorderRowMenu(usize),
+    /// A row's `✕` delete control.
+    RecorderRowDelete(usize),
+    /// One item of the recording row menu.
+    RecorderMenuItem(usize),
     /// A button of the recorder's own confirm dialog.
     RecorderDialogButton(usize),
     /// The transcript's `Jump to live` chip.

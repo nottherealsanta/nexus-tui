@@ -11579,11 +11579,15 @@ fn draw_recorder(cx: &Cx, buf: &mut Buffer, area: Rect, hits: &mut HitMap) {
                     top = selected;
                 }
             }
+            let rename = cx.app.ui.recorder.rename.clone();
             for (i, item) in recent.items.iter().enumerate().skip(top) {
                 if y + 1 >= list_bottom {
                     break;
                 }
+                let row = Rect::new(m.x, y, m.w, 2);
                 let selected = cx.app.ui.recorder.focus == format!("recent.{i}");
+                let editing = rename.as_ref().filter(|rename| rename.id == item.id);
+                let controls = editing.is_none() && (selected || cx.hovered(row));
                 let title_style = if selected {
                     band(cx, buf, &m, y, "interactive.row_selected");
                     band(cx, buf, &m, y + 1, "interactive.row_selected");
@@ -11591,13 +11595,18 @@ fn draw_recorder(cx: &Cx, buf: &mut Buffer, area: Rect, hits: &mut HitMap) {
                 } else {
                     value
                 };
+                let text_w = if controls { m.w.saturating_sub(4) } else { m.w };
+                let label = match editing {
+                    Some(rename) => format!("{}\u{258f}", rename.title),
+                    None => item.label.clone(),
+                };
                 put(
                     buf,
                     m.x,
                     y,
-                    &truncate(&item.label, m.w as usize, cx.ell()),
+                    &truncate(&label, text_w as usize, cx.ell()),
                     title_style,
-                    m.w,
+                    text_w,
                 );
                 put(
                     buf,
@@ -11611,7 +11620,29 @@ fn draw_recorder(cx: &Cx, buf: &mut Buffer, area: Rect, hits: &mut HitMap) {
                     },
                     m.w,
                 );
-                hits.add(Rect::new(m.x, y, m.w, 2), Target::RecorderRecent(i));
+                hits.add(row, Target::RecorderRecent(i));
+                if controls {
+                    let more = "\u{22ef}";
+                    let delete = "\u{2715}";
+                    let delete_x = m.x + m.w.saturating_sub(1);
+                    let more_x = delete_x.saturating_sub(2);
+                    let control_style = if selected {
+                        cx.st(PRIMARY, SELECTED).add_modifier(Modifier::BOLD)
+                    } else {
+                        muted
+                    };
+                    put(buf, more_x, y, more, control_style, 1);
+                    put(
+                        buf,
+                        delete_x,
+                        y,
+                        delete,
+                        cx.st("status.error", if selected { SELECTED } else { RAISED }),
+                        1,
+                    );
+                    hits.add(Rect::new(more_x, y, 1, 1), Target::RecorderRowMenu(i));
+                    hits.add(Rect::new(delete_x, y, 1, 1), Target::RecorderRowDelete(i));
+                }
                 y += 2;
             }
             if let Some(empty) = recent.empty.as_deref() {
@@ -11619,6 +11650,69 @@ fn draw_recorder(cx: &Cx, buf: &mut Buffer, area: Rect, hits: &mut HitMap) {
             }
             if let Some(notice) = recent.notice.as_deref() {
                 put(buf, m.x, list_bottom, notice, muted, m.w);
+            }
+
+            if let Some(menu_id) = cx.app.ui.recorder.menu.as_deref() {
+                if let Some(index) = recent.items.iter().position(|item| item.id == menu_id) {
+                    let ids = [
+                        "recorder.copy_transcript",
+                        "recorder.rename",
+                        "recorder.export_audio",
+                        "recorder.export_transcript",
+                    ];
+                    let labels: Vec<String> = ids
+                        .iter()
+                        .map(|id| {
+                            let key = match *id {
+                                "recorder.copy_transcript" => "recorder.action.copy_transcript",
+                                "recorder.rename" => "recorder.library.rename",
+                                "recorder.export_audio" => "recorder.library.export_audio",
+                                "recorder.export_transcript" => {
+                                    "recorder.library.export_transcript"
+                                }
+                                _ => id,
+                            };
+                            cx.app.manifest.ui_text(key, &[])
+                        })
+                        .collect();
+                    let menu_w = labels
+                        .iter()
+                        .map(|label| width(label) as u16 + 4)
+                        .max()
+                        .unwrap_or(24)
+                        .max(24)
+                        .min(m.w);
+                    let menu_h = labels.len() as u16;
+                    let row_y = (m.body.y + (index.saturating_sub(top) as u16) * 2)
+                        .min(list_bottom.saturating_sub(2));
+                    let menu_y = (row_y + 2)
+                        .min(list_bottom.saturating_sub(menu_h))
+                        .max(m.body.y);
+                    let menu_x = m.x + m.w.saturating_sub(menu_w + 1);
+                    let menu = Rect::new(menu_x, menu_y, menu_w, menu_h);
+                    clear(buf, menu, cx.st(PRIMARY, RAISED));
+                    hits.add(menu, Target::Swallow);
+                    for (i, label) in labels.iter().enumerate() {
+                        let rect = Rect::new(menu.x, menu.y + i as u16, menu.width, 1);
+                        let selected = i == cx.app.ui.recorder.menu_index;
+                        if selected {
+                            clear(buf, rect, cx.st(PRIMARY, SELECTED));
+                        }
+                        put(
+                            buf,
+                            rect.x + 2,
+                            rect.y,
+                            &truncate(label, rect.width.saturating_sub(3) as usize, cx.ell()),
+                            if selected {
+                                cx.st(PRIMARY, SELECTED).add_modifier(Modifier::BOLD)
+                            } else {
+                                value
+                            },
+                            rect.width.saturating_sub(3),
+                        );
+                        hits.add(rect, Target::RecorderMenuItem(i));
+                    }
+                }
             }
 
             // The list page's footer is the one action: a red record dot with

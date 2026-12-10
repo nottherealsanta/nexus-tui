@@ -8607,6 +8607,9 @@ impl App {
             "recorder.recover" => self.recorder_recover(),
             "recorder.recent" => self.recorder_recent(),
             "recorder.delete" => self.recorder_delete(),
+            "recorder.rename" => self.recorder_rename_selected(),
+            "recorder.export_audio" => self.recorder_export_selected(true),
+            "recorder.export_transcript" => self.recorder_export_selected(false),
             "app.quit" => {
                 if !self.recorder_request_quit() {
                     self.effects.push(Effect::Quit);
@@ -13938,7 +13941,7 @@ impl App {
             return;
         }
         if name == "esc" && self.recorder_modal() {
-            self.recorder_key("esc");
+            self.recorder_key(&ev, "esc");
             return;
         }
         if name == "esc" {
@@ -14437,7 +14440,7 @@ impl App {
 
     fn overlay_key(&mut self, ev: &KeyEvent, name: &str) -> bool {
         if self.recorder_modal() {
-            return self.recorder_key(name);
+            return self.recorder_key(ev, name);
         }
         if matches!(name, "i" | "c") {
             if let Some(btw) = self.ui.btw.as_mut() {
@@ -20010,6 +20013,19 @@ impl App {
             Target::RecorderButton(id) => self.run_command(&id),
             Target::RecorderRecent(index) => {
                 self.ui.recorder.focus = format!("recent.{index}");
+                self.ui.recorder.menu = None;
+            }
+            Target::RecorderRowMenu(index) => {
+                self.ui.recorder.focus = format!("recent.{index}");
+                self.recorder_menu_open();
+            }
+            Target::RecorderRowDelete(index) => {
+                self.ui.recorder.focus = format!("recent.{index}");
+                self.recorder_delete();
+            }
+            Target::RecorderMenuItem(index) => {
+                self.ui.recorder.menu_index = index;
+                self.recorder_menu_activate();
             }
             Target::RecorderJumpLive => {
                 self.ui.recorder.focus = "jump_live".into();

@@ -184,6 +184,11 @@ pub struct ManagerError {
     pub body: Value,
 }
 
+/// The PATCH body for renaming one recording.
+pub fn rename_body(title: &str) -> Value {
+    json!({ "title": title })
+}
+
 /// One command for the recorder task. Tokens stay inside the driver; the app
 /// only ever names a recording, a title and an idempotency key.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -209,6 +214,16 @@ pub enum RecorderAction {
     },
     Delete {
         id: String,
+    },
+    Rename {
+        id: String,
+        title: String,
+    },
+    /// Fetch an export and save it under `~/Downloads`.
+    Export {
+        id: String,
+        title: String,
+        audio: bool,
     },
     Recover,
     /// Copy the durable export; `complete` is Core's completion marker.
@@ -248,6 +263,12 @@ pub enum RecorderUpdate {
         id: String,
         result: Result<(), String>,
     },
+    Renamed {
+        id: String,
+        title: String,
+        result: Result<Value, String>,
+    },
+    Exported(Result<String, String>),
     Recovered(Result<crate::recorder_driver::RecoveryReport, String>),
     /// Startup create-intent recovery, with the number of intents still on
     /// disk. `ready` is false while any intent remains or Core needs a restart.
@@ -1121,6 +1142,40 @@ async fn recorder_task(
                             None => Err("Core is not reachable".to_owned()),
                         };
                         send(RecorderUpdate::Deleted { id, result });
+                    }
+                    RecorderAction::Rename { id, title } => {
+                        let result = match crate::actions::api_for(&home) {
+                            Some(api) => api.http.call(
+                                reqwest::Method::PATCH,
+                                &format!("/api/recordings/{id}"),
+                                &[],
+                                Some(&rename_body(&title)),
+                                None,
+                                None,
+                            ).await.map(|reply| reply.body).map_err(|error| error.to_string()),
+                            None => Err("Core is not reachable".to_owned()),
+                        };
+                        send(RecorderUpdate::Renamed { id, title, result });
+                    }
+                    RecorderAction::Export { id, title, audio } => {
+                        let path = if audio {
+                            format!("/api/recordings/{id}/audio.wav")
+                        } else {
+                            format!("/api/recordings/{id}/transcript.txt")
+                        };
+                        let ext = if audio { "wav" } else { "txt" };
+                        let result = match crate::actions::api_for(&home) {
+                            Some(api) => match api.http.get_bytes(&path).await {
+                                Ok((bytes, _)) => crate::recorder_export::downloads_dir()
+                                    .and_then(|dir| {
+                                        crate::recorder_export::save_export(&dir, &title, ext, &bytes)
+                                    })
+                                    .map(|path| path.display().to_string()),
+                                Err(error) => Err(error.to_string()),
+                            },
+                            None => Err("Core is not reachable".to_owned()),
+                        };
+                        send(RecorderUpdate::Exported(result));
                     }
                     RecorderAction::CopyTranscript { id } => {
                         let result = copy_transcript(&home, &id).await;
