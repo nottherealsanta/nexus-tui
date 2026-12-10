@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
-use nexus_tui::actions::{self, ActionDone};
+use nexus_tui::actions::{self, ActionDone, ApiCall};
 use nexus_tui::api::{Event as ApiEvent, History, Message, Snapshot};
 use nexus_tui::app::{App, Effect, Sound};
 use nexus_tui::discovery;
@@ -220,6 +220,38 @@ struct Interactive {
     terminal_tasks: std::collections::HashMap<u64, tokio::task::JoinHandle<()>>,
     /// The dictation gesture setting last pushed to the terminal.
     option_key: bool,
+    presence_last_sent: Option<Instant>,
+}
+
+fn presence_due(last_sent: Option<Instant>, now: Instant) -> bool {
+    last_sent.is_none_or(|last| now.saturating_duration_since(last) >= Duration::from_secs(30))
+}
+
+fn presence_for_input(
+    event: &Event,
+    last_sent: &mut Option<Instant>,
+    now: Instant,
+) -> Option<ApiCall> {
+    use crossterm::event::MouseEventKind;
+    let active = match event {
+        Event::Key(key) => key.kind != KeyEventKind::Release,
+        Event::Mouse(mouse) => matches!(
+            mouse.kind,
+            MouseEventKind::Down(_)
+                | MouseEventKind::ScrollDown
+                | MouseEventKind::ScrollUp
+                | MouseEventKind::ScrollLeft
+                | MouseEventKind::ScrollRight
+        ),
+        Event::Paste(_) | Event::FocusGained => true,
+        _ => false,
+    };
+    if active && presence_due(*last_sent, now) {
+        *last_sent = Some(now);
+        Some(ApiCall::Presence)
+    } else {
+        None
+    }
 }
 
 /// Draw one frame; shared by the first splash paint and the main loop.
@@ -238,6 +270,17 @@ fn draw_terminal(terminal: &mut term::Term, app: &mut App) -> std::io::Result<()
 }
 
 impl Interactive {
+    fn report_presence(&mut self, event: &Event) {
+        if let Some(call) = presence_for_input(event, &mut self.presence_last_sent, Instant::now())
+        {
+            let home = self.home.clone();
+            tokio::spawn(async move {
+                let api = actions::api_for(&home);
+                let _ = actions::run(api, call).await;
+            });
+        }
+    }
+
     fn draw(&mut self) -> std::io::Result<()> {
         draw_terminal(&mut self.terminal, &mut self.app)?;
         self.app.terminal_resize();
@@ -444,6 +487,7 @@ impl Interactive {
     /// One input event. Input is a render boundary: its result is always drawn
     /// before another input is handled, so hit maps and scrolls are current.
     fn apply_input(&mut self, ev: Event) -> std::io::Result<Applied> {
+        self.report_presence(&ev);
         if self
             .app
             .ui
@@ -694,7 +738,9 @@ async fn run(
         program_status: nexus_tui::program_status::Tracker::default(),
         terminal_tx,
         terminal_tasks: std::collections::HashMap::new(),
+        presence_last_sent: None,
     };
+    inter.report_presence(&Event::FocusGained);
 
     let mut tick = tokio::time::interval(frames::TICK_INTERVAL);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -1766,6 +1812,54 @@ async fn once(cfg: SyncConfig) -> i32 {
     }
     let _ = handle.commands.send(sync::Command::Shutdown);
     0
+}
+
+#[cfg(test)]
+mod presence_tests {
+    use super::*;
+    use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+
+    #[test]
+    fn throttle_waits_thirty_seconds() {
+        let now = Instant::now();
+        assert!(presence_due(None, now));
+        assert!(!presence_due(Some(now), now + Duration::from_secs(29)));
+        assert!(presence_due(Some(now), now + Duration::from_secs(30)));
+        assert!(!presence_due(Some(now), now - Duration::from_secs(1)));
+    }
+
+    #[test]
+    fn real_input_queues_one_presence_call() {
+        let now = Instant::now();
+        let mut last = None;
+        let key = Event::Key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE));
+        assert_eq!(
+            presence_for_input(&key, &mut last, now),
+            Some(ApiCall::Presence)
+        );
+        assert_eq!(
+            presence_for_input(&Event::Paste("text".into()), &mut last, now),
+            None
+        );
+        let click = Event::Mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: 0,
+            row: 0,
+            modifiers: KeyModifiers::NONE,
+        });
+        assert_eq!(
+            presence_for_input(&click, &mut last, now + Duration::from_secs(30)),
+            Some(ApiCall::Presence)
+        );
+        assert_eq!(
+            presence_for_input(
+                &Event::Resize(80, 24),
+                &mut last,
+                now + Duration::from_secs(60)
+            ),
+            None
+        );
+    }
 }
 
 #[cfg(test)]
