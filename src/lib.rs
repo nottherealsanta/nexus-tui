@@ -23,6 +23,7 @@ pub use nexus_interface::dictation_fx;
 pub mod diff;
 pub mod discovery;
 pub mod editor;
+pub mod file_info;
 pub mod file_view;
 pub mod frames;
 pub mod groups;

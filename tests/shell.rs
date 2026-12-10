@@ -1702,9 +1702,10 @@ fn files_tree_expands_with_git_marks_and_hides_ignored() {
 }
 
 #[test]
-fn files_open_with_the_system_and_unreadable_files_fall_back_to_it() {
+fn files_open_with_the_system_and_images_stay_in_their_tab() {
     use nexus_tui::actions::ApiCall;
     use nexus_tui::app::Effect;
+    use nexus_tui::file_info::FileImage;
     use nexus_tui::sync::SyncMsg;
     let mut app = with_turn(opts(Mode::Dark, Tier::TrueColor), (120, 36));
     let project = app.current_project().unwrap();
@@ -1730,16 +1731,45 @@ fn files_open_with_the_system_and_unreadable_files_fall_back_to_it() {
         app.effects
     );
 
-    // Opening it in the editor: Core says it is not text, so the system gets it and no tab stays.
+    // Opening the image reads raw bytes; it does not auto-open with the system.
     app.effects.clear();
     press(&mut app, &["enter"]);
-    app.apply_sync(SyncMsg::Files {
+    assert!(
+        app.effects.iter().any(|effect| matches!(
+            effect,
+            Effect::Sync(nexus_tui::sync::Command::FileRaw { path, .. }) if path == "pic.png"
+        )),
+        "{:?}",
+        app.effects
+    );
+    assert!(!app
+        .effects
+        .iter()
+        .any(|effect| matches!(effect, Effect::Api(ApiCall::FileOpenSystem { .. }))));
+
+    app.apply_sync(SyncMsg::FileRaw {
         project,
         session: None,
         path: "pic.png".into(),
-        file: true,
-        data: Err("HTTP 415: file is binary".into()),
+        data: Ok(FileImage {
+            data_url: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==".into(),
+            width: 1,
+            height: 1,
+            size: 68,
+            mime: Some("image/png".into()),
+        }),
     });
+    let (_, rows) = draw(&mut app, 120, 36);
+    let all = joined(&rows);
+    assert!(app.ui.file_open);
+    assert!(all.contains("pic.png"), "{all}");
+    assert!(all.contains("1\u{d7}1"), "{all}");
+    assert!(all.contains("68 B"), "{all}");
+    assert!(!all.contains("Binary file"), "{all}");
+
+    // The tab still hands the image to the default app.
+    app.effects.clear();
+    press(&mut app, &["o"]);
     assert!(
         app.effects.iter().any(|effect| matches!(
             effect,
@@ -1748,7 +1778,94 @@ fn files_open_with_the_system_and_unreadable_files_fall_back_to_it() {
         "{:?}",
         app.effects
     );
-    assert!(app.state.file.is_none());
+}
+
+#[test]
+fn a_binary_file_shows_an_info_card_and_opens_on_the_key() {
+    use nexus_tui::actions::ApiCall;
+    use nexus_tui::app::Effect;
+    use nexus_tui::file_info::{FileError, FileInfo};
+    use nexus_tui::sync::SyncMsg;
+    let mut app = with_turn(opts(Mode::Dark, Tier::TrueColor), (120, 36));
+    let project = app.current_project().unwrap();
+    app.execute("sidebar.tab.files");
+    app.apply_sync(SyncMsg::Files {
+        project: project.clone(),
+        session: None,
+        path: String::new(),
+        file: false,
+        data: Ok(serde_json::json!({"entries": [
+            {"name": "blob.bin", "kind": "file"}
+        ]})),
+    });
+    draw(&mut app, 120, 36);
+    app.click(Target::SideRow(0));
+    app.effects.clear();
+    app.apply_sync(SyncMsg::Files {
+        project,
+        session: None,
+        path: "blob.bin".into(),
+        file: true,
+        data: Err(FileError {
+            message: "HTTP 415: file is binary".into(),
+            info: Some(FileInfo {
+                mime: Some("application/octet-stream".into()),
+                size: Some(2048),
+                reason: "binary".into(),
+            }),
+        }),
+    });
+    let (_, rows) = draw(&mut app, 120, 36);
+    let all = joined(&rows);
+    assert!(app.ui.file_open);
+    assert!(all.contains("blob.bin"), "{all}");
+    assert!(all.contains("Type  application/octet-stream"), "{all}");
+    assert!(all.contains("Size  2.0 KiB"), "{all}");
+    assert!(all.contains("Binary file"), "{all}");
+    assert!(all.contains("o  Open in default app"), "{all}");
+    assert!(
+        !app.effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::Api(ApiCall::FileOpenSystem { .. }))),
+        "opening a binary file no longer hands it to the system: {:?}",
+        app.effects
+    );
+
+    // The card's action works from the tab.
+    app.effects.clear();
+    press(&mut app, &["o"]);
+    assert!(
+        app.effects.iter().any(|effect| matches!(
+            effect,
+            Effect::Api(ApiCall::FileOpenSystem { path, .. }) if path == "blob.bin"
+        )),
+        "{:?}",
+        app.effects
+    );
+
+    // Too large says so, with the same card.
+    app.apply_sync(SyncMsg::Files {
+        project: app.current_project().unwrap(),
+        session: None,
+        path: "blob.bin".into(),
+        file: true,
+        data: Err(FileError {
+            message: "HTTP 415: file too large".into(),
+            info: Some(FileInfo {
+                mime: None,
+                size: Some(2 * 1024 * 1024),
+                reason: "too_large".into(),
+            }),
+        }),
+    });
+    let (_, rows) = draw(&mut app, 120, 36);
+    let all = joined(&rows);
+    assert!(
+        all.contains("File too large for the editor (max 1 MiB)"),
+        "{all}"
+    );
+    assert!(all.contains("Type  unknown"), "{all}");
+    assert!(all.contains("Size  2.0 MiB"), "{all}");
 }
 
 #[test]
