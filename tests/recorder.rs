@@ -9,7 +9,7 @@ use nexus_tui::app::{App, Effect};
 use nexus_tui::audio_capture::{acquire_mic, MicOwner};
 use nexus_tui::recorder_driver::{RecoveryIssue, RecoveryIssueKind, RecoveryReport};
 use nexus_tui::recorder_view::{CapturePhase, SpoolKind, Width};
-use nexus_tui::sync::{Command, RecorderUpdate, SyncMsg};
+use nexus_tui::sync::{rename_body, Command, RecorderAction, RecorderUpdate, SyncMsg};
 use nexus_tui::theme::{Mode, Tier};
 use nexus_tui::ui::{Level, RecorderDialog, RecorderOwner, Target};
 use serde_json::{json, Value};
@@ -162,6 +162,27 @@ impl Fake {
                             format!("/api/recordings/{id}/transcript/retry"),
                         ));
                     }
+                    nexus_tui::sync::RecorderAction::Rename { id, title } => {
+                        self.requests
+                            .push(("PATCH".into(), format!("/api/recordings/{id}")));
+                        a.apply_sync(SyncMsg::Recorder(RecorderUpdate::Renamed {
+                            id: id.clone(),
+                            title: title.clone(),
+                            result: Ok(json!({"id": id, "title": title})),
+                        }));
+                    }
+                    nexus_tui::sync::RecorderAction::Export { id, title, audio } => {
+                        let path = if audio {
+                            format!("/api/recordings/{id}/audio.wav")
+                        } else {
+                            format!("/api/recordings/{id}/transcript.txt")
+                        };
+                        self.requests.push(("GET".into(), path));
+                        let ext = if audio { "wav" } else { "txt" };
+                        a.apply_sync(SyncMsg::Recorder(RecorderUpdate::Exported(Ok(format!(
+                            "/tmp/{title}.{ext}"
+                        )))));
+                    }
                     nexus_tui::sync::RecorderAction::CopyTranscript { .. }
                     | nexus_tui::sync::RecorderAction::Recover
                     | nexus_tui::sync::RecorderAction::Connected => {}
@@ -237,6 +258,16 @@ fn assert_requests(fake: &Fake, want: &[(&str, &str)]) {
 
 fn clear(fake: &mut Fake) {
     fake.requests.clear();
+}
+
+fn pending_recorder_actions(a: &App) -> Vec<RecorderAction> {
+    a.effects
+        .iter()
+        .filter_map(|effect| match effect {
+            Effect::Sync(Command::Recorder(action)) => Some(action.clone()),
+            _ => None,
+        })
+        .collect()
 }
 
 #[test]
@@ -516,6 +547,107 @@ fn opening_without_capture_lands_on_the_list_start_is_live_and_stop_returns() {
     let item = &view.recent.as_ref().unwrap().items[0];
     assert_eq!(item.label, "Interview");
     assert_eq!(item.subtitle, "26 Nov 14:02 · 00:07");
+}
+
+fn one_recent(title: &str) -> Vec<Value> {
+    vec![json!({
+        "id": ID, "title": title, "sample_rate": 16000,
+        "capture_state": "stopped", "created_at": "2026-11-26T14:02:00",
+        "final_sample_count": 112000, "durable_offset": 112000,
+        "transcription_state": "complete", "holes": 0,
+    })]
+}
+
+#[test]
+fn row_menu_opens_moves_closes_and_takes_mouse_and_delete() {
+    let mut a = app();
+    let mut fake = Fake::new();
+    fake.recent = one_recent("Interview");
+    step(&mut fake, &mut a, "recorder.open");
+    assert_eq!(a.ui.recorder.focus, "recent.0");
+
+    press(&mut a, &["m"]);
+    assert_eq!(a.ui.recorder.menu.as_deref(), Some(ID));
+    assert_eq!(a.ui.recorder.menu_index, 0);
+    press(&mut a, &["down"]);
+    assert_eq!(a.ui.recorder.menu_index, 1);
+    press(&mut a, &["down"]);
+    assert_eq!(a.ui.recorder.menu_index, 2);
+    press(&mut a, &["up"]);
+    assert_eq!(a.ui.recorder.menu_index, 1);
+    press(&mut a, &["esc"]);
+    assert!(a.ui.recorder.menu.is_none());
+
+    // A click on Export audio picks that item and emits the export action.
+    press(&mut a, &["m"]);
+    let _ = draw(&mut a, 120, 40);
+    let item = a
+        .hits
+        .rect_of(&Target::RecorderMenuItem(2))
+        .expect("export audio item");
+    click(&mut a, item.x + 1, item.y);
+    assert!(a.ui.recorder.menu.is_none());
+    let actions = pending_recorder_actions(&a);
+    assert!(matches!(
+        actions.as_slice(),
+        [RecorderAction::Export { id, audio: true, .. }] if id == ID
+    ));
+
+    // The row's ✕ opens the existing delete confirmation.
+    let _ = draw(&mut a, 120, 40);
+    let delete = a
+        .hits
+        .rect_of(&Target::RecorderRowDelete(0))
+        .expect("delete control");
+    click(&mut a, delete.x, delete.y);
+    assert!(matches!(
+        a.ui.recorder.dialog,
+        Some(RecorderDialog::Delete { .. })
+    ));
+    press(&mut a, &["esc"]);
+    assert!(a.ui.recorder.dialog.is_none());
+}
+
+#[test]
+fn rename_from_the_row_menu_sends_the_patch_body_and_updates_the_row() {
+    let mut a = app();
+    let mut fake = Fake::new();
+    fake.recent = one_recent("Old");
+    step(&mut fake, &mut a, "recorder.open");
+
+    press(&mut a, &["m"]);
+    press(&mut a, &["down"]);
+    press(&mut a, &["enter"]);
+    let rename = a.ui.recorder.rename.clone().expect("inline rename");
+    assert_eq!(rename.title, "Old");
+    assert!(a.ui.recorder.menu.is_none());
+
+    typing(&mut a, " New");
+    assert_eq!(
+        a.ui.recorder
+            .rename
+            .as_ref()
+            .map(|rename| rename.title.as_str()),
+        Some("Old New")
+    );
+    press(&mut a, &["enter"]);
+    let actions = pending_recorder_actions(&a);
+    assert_eq!(
+        actions,
+        vec![RecorderAction::Rename {
+            id: ID.into(),
+            title: "Old New".into(),
+        }]
+    );
+    assert_eq!(rename_body("Old New"), json!({"title": "Old New"}));
+
+    clear(&mut fake);
+    fake.run(&mut a);
+    assert_requests(
+        &fake,
+        &[("PATCH", "/api/recordings/0123456789abcdef0123456789abcdef")],
+    );
+    assert_eq!(a.ui.recorder.recent[0].title.as_deref(), Some("Old New"));
 }
 
 #[test]

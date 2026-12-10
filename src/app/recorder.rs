@@ -8,6 +8,7 @@
 
 use std::time::{Duration, Instant};
 
+use crossterm::event::KeyEvent;
 use serde_json::Value;
 
 use super::App;
@@ -17,10 +18,18 @@ use crate::recorder_view::{
     SegmentStatus, SpoolKind, Tone, TranscriptionProgress, TranscriptionState, Width,
 };
 use crate::sync::{Command, RecorderAction, RecorderUpdate};
-use crate::ui::{Level, OverlayKind, RecorderDialog, RecorderOwner};
+use crate::ui::{Level, OverlayKind, RecorderDialog, RecorderOwner, RecorderRename};
 
 /// How long Stop and exit waits for the audio drain before quitting anyway.
 const QUIT_DRAIN: Duration = Duration::from_secs(5);
+
+/// The row menu's items, in order; labels come from their manifest commands.
+const RECORDER_MENU: [&str; 4] = [
+    "recorder.copy_transcript",
+    "recorder.rename",
+    "recorder.export_audio",
+    "recorder.export_transcript",
+];
 fn phase(value: &str) -> CapturePhase {
     match value {
         "starting" => CapturePhase::Starting,
@@ -506,21 +515,124 @@ impl App {
         self.recorder_sync_focus();
     }
 
+    /// The selected list row's id, following the view's newest-first order.
+    fn recorder_selected_id(&self) -> Option<String> {
+        let index = self
+            .ui
+            .recorder
+            .focus
+            .strip_prefix("recent.")
+            .and_then(|n| n.parse::<usize>().ok())?;
+        self.recorder_view(Width::Wide)
+            .recent
+            .and_then(|recent| recent.items.get(index).map(|item| item.id.clone()))
+            .or_else(|| {
+                self.ui
+                    .recorder
+                    .recent
+                    .get(index)
+                    .map(|recording| recording.id.clone())
+            })
+    }
+
+    fn recorder_row(&self, id: &str) -> Option<&RecentRecording> {
+        self.ui.recorder.recent.iter().find(|row| row.id == id)
+    }
+
+    pub(crate) fn recorder_menu_open(&mut self) {
+        if self.ui.recorder.page != Page::Recent {
+            return;
+        }
+        if let Some(id) = self.recorder_selected_id() {
+            self.ui.recorder.menu = Some(id);
+            self.ui.recorder.menu_index = 0;
+        }
+    }
+
+    pub(crate) fn recorder_menu_close(&mut self) {
+        self.ui.recorder.menu = None;
+    }
+
+    pub(crate) fn recorder_menu_move(&mut self, delta: isize) {
+        let last = RECORDER_MENU.len() as isize - 1;
+        let next = (self.ui.recorder.menu_index as isize + delta).clamp(0, last);
+        self.ui.recorder.menu_index = next as usize;
+    }
+
+    pub(crate) fn recorder_menu_activate(&mut self) {
+        let Some(id) = self.ui.recorder.menu.take() else {
+            return;
+        };
+        self.ui.recorder.menu_index = self.ui.recorder.menu_index.min(RECORDER_MENU.len() - 1);
+        let title = self
+            .recorder_row(&id)
+            .and_then(|row| row.title.clone())
+            .unwrap_or_default();
+        match self.ui.recorder.menu_index {
+            0 => self.recorder_request(RecorderAction::CopyTranscript { id }),
+            1 => {
+                self.ui.recorder.rename = Some(RecorderRename {
+                    id,
+                    title: title.clone(),
+                });
+            }
+            2 => self.recorder_request(RecorderAction::Export {
+                id,
+                title,
+                audio: true,
+            }),
+            _ => self.recorder_request(RecorderAction::Export {
+                id,
+                title,
+                audio: false,
+            }),
+        }
+    }
+
+    fn recorder_rename_commit(&mut self) {
+        let Some(edit) = self.ui.recorder.rename.take() else {
+            return;
+        };
+        self.recorder_request(RecorderAction::Rename {
+            id: edit.id,
+            title: edit.title,
+        });
+    }
+
+    fn recorder_rename_cancel(&mut self) {
+        self.ui.recorder.rename = None;
+    }
+
+    /// The palette/command form acts on the selected list row.
+    pub(crate) fn recorder_rename_selected(&mut self) {
+        let Some(id) = self.recorder_selected_id() else {
+            return;
+        };
+        let title = self
+            .recorder_row(&id)
+            .and_then(|row| row.title.clone())
+            .unwrap_or_default();
+        self.ui.recorder.rename = Some(RecorderRename { id, title });
+    }
+
+    pub(crate) fn recorder_export_selected(&mut self, audio: bool) {
+        let Some(id) = self.recorder_selected_id() else {
+            return;
+        };
+        let title = self
+            .recorder_row(&id)
+            .and_then(|row| row.title.clone())
+            .unwrap_or_default();
+        self.recorder_request(RecorderAction::Export { id, title, audio });
+    }
+
     /// Delete… asks first. It is refused for an active recording.
     pub fn recorder_delete(&mut self) {
         if self.recorder_active() {
             return;
         }
         let id = if self.ui.recorder.page == Page::Recent {
-            let index = self
-                .ui
-                .recorder
-                .focus
-                .strip_prefix("recent.")
-                .and_then(|n| n.parse::<usize>().ok());
-            index
-                .and_then(|index| self.ui.recorder.recent.get(index))
-                .map(|recording| recording.id.clone())
+            self.recorder_selected_id()
         } else {
             self.recorder_fetch_id()
         };
@@ -584,7 +696,7 @@ impl App {
     }
 
     /// The modal's keys while it is open (or its dialog is).
-    pub fn recorder_key(&mut self, name: &str) -> bool {
+    pub fn recorder_key(&mut self, ev: &KeyEvent, name: &str) -> bool {
         if self.ui.recorder.dialog.is_some() {
             match name {
                 "esc" => self.recorder_dialog_cancel(),
@@ -595,8 +707,41 @@ impl App {
             }
             return true;
         }
+        if self.ui.recorder.rename.is_some() {
+            match name {
+                "esc" => self.recorder_rename_cancel(),
+                "enter" => self.recorder_rename_commit(),
+                "backspace" | "delete" => {
+                    if let Some(edit) = self.ui.recorder.rename.as_mut() {
+                        edit.title.pop();
+                    }
+                }
+                _ => {
+                    if let Some(ch) = crate::keys::printable(ev) {
+                        if let Some(edit) = self.ui.recorder.rename.as_mut() {
+                            edit.title.push(ch);
+                        }
+                    }
+                }
+            }
+            return true;
+        }
+        if self.ui.recorder.menu.is_some() {
+            match name {
+                "esc" | "m" => self.recorder_menu_close(),
+                "up" => self.recorder_menu_move(-1),
+                "down" => self.recorder_menu_move(1),
+                "enter" | "space" => self.recorder_menu_activate(),
+                _ => {}
+            }
+            return true;
+        }
         if self.ui.recorder.page == Page::Recent && matches!(name, "backspace" | "delete") {
             self.recorder_delete();
+            return true;
+        }
+        if self.ui.recorder.page == Page::Recent && name == "m" {
+            self.recorder_menu_open();
             return true;
         }
         let view = self.recorder_view(Width::Wide);
@@ -888,6 +1033,18 @@ impl App {
             RecorderUpdate::Deleted { id, result } => match result {
                 Ok(()) => {
                     self.ui.recorder.recent.retain(|row| row.id != id);
+                    if self.ui.recorder.menu.as_deref() == Some(id.as_str()) {
+                        self.ui.recorder.menu = None;
+                    }
+                    if self
+                        .ui
+                        .recorder
+                        .rename
+                        .as_ref()
+                        .is_some_and(|rename| rename.id == id)
+                    {
+                        self.ui.recorder.rename = None;
+                    }
                     if self.ui.recorder.current_id.as_deref() == Some(id.as_str()) {
                         self.ui.recorder.current_id = None;
                         self.ui.recorder.core = None;
@@ -906,6 +1063,23 @@ impl App {
                     };
                     self.toast(Level::Warning, text);
                 }
+            },
+            RecorderUpdate::Renamed { id, title, result } => match result {
+                Ok(value) => {
+                    let returned = value
+                        .get("title")
+                        .and_then(Value::as_str)
+                        .or_else(|| value["recording"]["title"].as_str())
+                        .map(str::to_owned);
+                    if let Some(row) = self.ui.recorder.recent.iter_mut().find(|row| row.id == id) {
+                        row.title = returned.or(Some(title));
+                    }
+                }
+                Err(error) => self.toast(Level::Warning, error),
+            },
+            RecorderUpdate::Exported(result) => match result {
+                Ok(path) => self.toast(Level::Success, format!("Saved to {path}")),
+                Err(error) => self.toast(Level::Warning, error),
             },
             RecorderUpdate::Recovered(result) => match result {
                 Ok(report) => {
@@ -1174,6 +1348,18 @@ impl App {
                     return;
                 };
                 self.ui.recorder.recent.retain(|row| row.id != id);
+                if self.ui.recorder.menu.as_deref() == Some(id) {
+                    self.ui.recorder.menu = None;
+                }
+                if self
+                    .ui
+                    .recorder
+                    .rename
+                    .as_ref()
+                    .is_some_and(|rename| rename.id == id)
+                {
+                    self.ui.recorder.rename = None;
+                }
                 if self.ui.recorder.current_id.as_deref() == Some(id)
                     || self
                         .ui
