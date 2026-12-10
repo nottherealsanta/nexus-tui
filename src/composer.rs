@@ -480,6 +480,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn trailing_newline_is_immediately_visible() {
+        let mut c = Composer::new();
+        c.insert_str("hello");
+        c.newline();
+        assert_eq!(c.layout(40), (vec!["hello".into(), "".into()], (1, 0)));
+        c.newline();
+        assert_eq!(c.layout(40), (vec!["hello".into(), "".into(), "".into()], (2, 0)));
+    }
+
+    #[test]
     fn edits_across_lines() {
         let mut c = Composer::new();
         c.insert_str("hello");
