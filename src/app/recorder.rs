@@ -582,9 +582,13 @@ impl App {
             peaks_loaded: false,
             transcript_loaded: false,
             position_samples: 0,
+            audio_loading: true,
             notice: None,
             audio_error: None,
+            scroll_top: 0,
+            scroll_hold_until: None,
         });
+        self.ui.recorder.wave_drag = false;
         self.ui.recorder.transcript.clear();
         self.ui.recorder.transcript.recording_id = Some(id.clone());
         self.recorder_request(RecorderAction::Detail { id: id.clone() });
@@ -642,6 +646,96 @@ impl App {
         if let Some(detail) = self.ui.recorder.detail.as_mut() {
             detail.notice = None;
             detail.seek(position);
+        }
+    }
+
+    /// The waveform's on-screen span, from the hit columns the last draw laid
+    /// out. A drag is clamped to it.
+    fn recorder_wave_span(&self) -> Option<(u16, u16)> {
+        let mut left = u16::MAX;
+        let mut right = 0;
+        for (rect, target) in self.hits.all() {
+            if matches!(target, crate::ui::Target::RecorderDetailWave(_)) {
+                left = left.min(rect.x);
+                right = right.max(rect.right());
+            }
+        }
+        (right > left).then_some((left, right))
+    }
+
+    /// Seek to the waveform column under `x`, clamped to the waveform span.
+    pub(crate) fn recorder_wave_seek(&mut self, x: u16) {
+        let Some((left, right)) = self.recorder_wave_span() else {
+            return;
+        };
+        let width = right.saturating_sub(left).max(1);
+        let column = x.clamp(left, right.saturating_sub(1)).saturating_sub(left);
+        self.recorder_wave_seek_column(column, usize::from(width));
+    }
+
+    /// Seek to one waveform column, given the span's column count.
+    pub(crate) fn recorder_wave_seek_column(&mut self, column: u16, columns: usize) {
+        let samples = self
+            .ui
+            .recorder
+            .detail
+            .as_ref()
+            .map_or(0, |detail| detail.samples);
+        let sample =
+            crate::recorder_view::sample_for_column(usize::from(column), columns.max(1), samples);
+        self.recorder_seek_to(sample);
+    }
+
+    /// Whether a wheel scroll is still holding the transcript away from the
+    /// playhead (about three seconds after the last notch).
+    pub fn recorder_detail_scroll_hold(&self, now: Instant) -> bool {
+        self.ui
+            .recorder
+            .detail
+            .as_ref()
+            .and_then(|detail| detail.scroll_hold_until)
+            .is_some_and(|until| now < until)
+    }
+
+    /// The transcript's top segment: the held scroll position, else where the
+    /// playhead (or focused block) wants it.
+    pub fn recorder_detail_top(&self, now: Instant, auto_top: usize) -> usize {
+        if self.recorder_detail_scroll_hold(now) {
+            self.ui
+                .recorder
+                .detail
+                .as_ref()
+                .map_or(auto_top, |detail| detail.scroll_top)
+        } else {
+            auto_top
+        }
+    }
+
+    /// One wheel notch over the detail transcript: move the top and suspend
+    /// auto-follow for three seconds.
+    pub fn recorder_detail_scroll(&mut self, delta: isize, now: Instant) {
+        if self.ui.recorder.page != Page::Detail {
+            return;
+        }
+        let rows = self
+            .recorder_view(Width::Wide)
+            .detail
+            .map_or(0, |detail| detail.rows.len());
+        let viewport = self.ui.recorder.detail_viewport.get();
+        let max = rows.saturating_sub(viewport);
+        let held = self.recorder_detail_scroll_hold(now);
+        let base = if held {
+            self.ui
+                .recorder
+                .detail
+                .as_ref()
+                .map_or(0, |detail| detail.scroll_top)
+        } else {
+            self.ui.recorder.detail_auto_top.get()
+        };
+        if let Some(detail) = self.ui.recorder.detail.as_mut() {
+            detail.scroll_top = (base as isize + delta).clamp(0, max as isize) as usize;
+            detail.scroll_hold_until = Some(now + Duration::from_secs(3));
         }
     }
 
@@ -1350,12 +1444,14 @@ impl App {
                                 detail.samples = duration;
                             }
                             detail.audio_error = None;
+                            detail.audio_loading = false;
                         }
                     }
                     Err(error) => {
                         let text = self.recorder_audio_unavailable(&error);
                         if let Some(detail) = self.ui.recorder.detail.as_mut() {
                             detail.audio_error = Some(text);
+                            detail.audio_loading = false;
                         }
                     }
                 }

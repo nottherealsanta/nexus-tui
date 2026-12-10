@@ -1,6 +1,7 @@
 //! View state of the shell: focus, overlays, dialogs, scroll, alerts and the
 //! mouse targets. No rendering and no Core calls here.
 
+use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::time::{Duration, Instant};
 
@@ -402,10 +403,16 @@ pub struct RecorderDetail {
     pub peaks_loaded: bool,
     pub transcript_loaded: bool,
     pub position_samples: u64,
+    /// The WAV fetch is still in flight.
+    pub audio_loading: bool,
     /// A one-off line under the controls ("Playback coming soon").
     pub notice: Option<String>,
     /// Why the audio cannot play (the request failed or there is no device).
     pub audio_error: Option<String>,
+    /// Transcript top while the wheel has suspended auto-follow.
+    pub scroll_top: usize,
+    /// When that suspension ends.
+    pub scroll_hold_until: Option<Instant>,
 }
 
 impl RecorderDetail {
@@ -422,6 +429,7 @@ impl RecorderDetail {
             playing: player.is_playing(),
             loaded: player.loaded(),
             audio_error: self.audio_error.clone().or_else(|| player.error()),
+            audio_loading: self.audio_loading,
         }
     }
 
@@ -453,6 +461,12 @@ pub struct RecorderUi {
     pub recent: Vec<RecentRecording>,
     /// The detail page's playback, shared with the app clock.
     pub player: crate::recorder_player::RecorderPlayer,
+    /// The transcript top the playhead would use, and the visible segment
+    /// count, from the last draw; the wheel clamps against them.
+    pub detail_auto_top: Cell<usize>,
+    pub detail_viewport: Cell<usize>,
+    /// A left-button drag is scrubbing the detail waveform.
+    pub wave_drag: bool,
     /// The recording whose detail page is open.
     pub detail: Option<RecorderDetail>,
     pub recent_limit: usize,
@@ -489,6 +503,9 @@ impl Default for RecorderUi {
             transcript: RecorderTranscript::default(),
             recent: Vec::new(),
             player: crate::recorder_player::RecorderPlayer::default(),
+            detail_auto_top: Cell::new(0),
+            detail_viewport: Cell::new(0),
+            wave_drag: false,
             detail: None,
             recent_limit: 50,
             failure: None,
@@ -1223,6 +1240,8 @@ pub enum Target {
     RecorderDetailWave(u16),
     /// One transcript block of the detail page, by index.
     RecorderDetailSegment(usize),
+    /// The detail transcript viewport; the wheel scrolls it.
+    RecorderDetailTranscript,
     Tab(Tab),
     SettingsEntry,
     UsageRefresh,

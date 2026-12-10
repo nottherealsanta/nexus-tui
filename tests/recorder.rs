@@ -4,6 +4,7 @@
 mod common;
 use common::*;
 
+use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
 use nexus_tui::api::Frame;
 use nexus_tui::app::{App, Effect};
 use nexus_tui::audio_capture::{acquire_mic, MicOwner};
@@ -13,6 +14,7 @@ use nexus_tui::sync::{rename_body, Command, RecorderAction, RecorderUpdate, Sync
 use nexus_tui::theme::{Mode, Tier};
 use nexus_tui::ui::{Level, RecorderDialog, RecorderOwner, Target};
 use serde_json::{json, Value};
+use std::time::{Duration, Instant};
 
 const ID: &str = "0123456789abcdef0123456789abcdef";
 
@@ -1286,6 +1288,15 @@ fn wav16(frames: usize, rate: u32, channels: u16) -> Vec<u8> {
 fn opening_the_detail_fetches_the_transcript_and_peaks() {
     let (mut a, mut fake) = detail_app();
     press(&mut a, &["enter"]);
+    assert_eq!(
+        a.recorder_view(Width::Wide)
+            .detail
+            .as_ref()
+            .unwrap()
+            .loading
+            .as_deref(),
+        Some("Loading audio…")
+    );
     fake.run(&mut a);
     assert!(fake
         .requests
@@ -1411,4 +1422,73 @@ fn failed_audio_disables_playback_and_shows_the_hint() {
     assert!(!detail.loaded);
     press(&mut a, &["space"]);
     assert!(!a.ui.recorder.player.is_playing());
+}
+
+fn mouse(a: &mut App, kind: MouseEventKind, column: u16, row: u16) {
+    a.handle_mouse(MouseEvent {
+        kind,
+        column,
+        row,
+        modifiers: crossterm::event::KeyModifiers::NONE,
+    });
+}
+
+#[test]
+fn dragging_the_waveform_seeks_across_it() {
+    let (mut a, mut fake) = detail_app();
+    press(&mut a, &["enter"]);
+    fake.run(&mut a);
+    draw(&mut a, 120, 40);
+    let columns: Vec<ratatui::layout::Rect> = a
+        .hits
+        .all()
+        .iter()
+        .filter(|(_, target)| matches!(target, Target::RecorderDetailWave(_)))
+        .map(|(rect, _)| *rect)
+        .collect();
+    assert!(!columns.is_empty());
+    let left = columns.iter().map(|rect| rect.x).min().unwrap();
+    let right = columns.iter().map(|rect| rect.right()).max().unwrap();
+    let y = columns[0].y;
+
+    mouse(&mut a, MouseEventKind::Down(MouseButton::Left), left, y);
+    assert!(a.ui.recorder.wave_drag);
+    assert_eq!(a.ui.recorder.detail.as_ref().unwrap().position_samples, 0);
+
+    mouse(
+        &mut a,
+        MouseEventKind::Drag(MouseButton::Left),
+        right.saturating_sub(1),
+        y,
+    );
+    let columns = usize::from(right - left);
+    let want = ((columns - 1) as u64 * 320_000) / columns as u64;
+    assert_eq!(
+        a.ui.recorder.detail.as_ref().unwrap().position_samples,
+        want
+    );
+
+    mouse(
+        &mut a,
+        MouseEventKind::Up(MouseButton::Left),
+        right.saturating_sub(1),
+        y,
+    );
+    assert!(!a.ui.recorder.wave_drag);
+}
+
+#[test]
+fn the_wheel_suspends_auto_follow_for_three_seconds() {
+    let (mut a, mut fake) = detail_app();
+    press(&mut a, &["enter"]);
+    fake.run(&mut a);
+    let now = Instant::now();
+    a.ui.recorder.detail_auto_top.set(0);
+    a.ui.recorder.detail_viewport.set(1);
+    a.recorder_detail_scroll(1, now);
+    assert_eq!(a.ui.recorder.detail.as_ref().unwrap().scroll_top, 1);
+    assert!(a.recorder_detail_scroll_hold(now + Duration::from_secs(2)));
+    assert_eq!(a.recorder_detail_top(now + Duration::from_secs(2), 0), 1);
+    assert!(!a.recorder_detail_scroll_hold(now + Duration::from_secs(3)));
+    assert_eq!(a.recorder_detail_top(now + Duration::from_secs(3), 0), 0);
 }
