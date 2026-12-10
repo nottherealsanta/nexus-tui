@@ -486,7 +486,10 @@ mod tests {
         c.newline();
         assert_eq!(c.layout(40), (vec!["hello".into(), "".into()], (1, 0)));
         c.newline();
-        assert_eq!(c.layout(40), (vec!["hello".into(), "".into(), "".into()], (2, 0)));
+        assert_eq!(
+            c.layout(40),
+            (vec!["hello".into(), "".into(), "".into()], (2, 0))
+        );
     }
 
     #[test]
