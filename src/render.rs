@@ -7952,7 +7952,7 @@ fn draw_composer(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
             hits.add(rect, Target::ComposerContext);
         }
     }
-    let selector_end = right_x.saturating_sub(2).max(panel.x + 2);
+    let selector_end = right_x.saturating_sub(2).max(inner.x);
     // Recording: a red square blinks left of the agent name, which does not move.
     if matches!(
         a.ui.dictation.phase,
@@ -7968,7 +7968,7 @@ fn draw_composer(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
         let mark = if cx.t.opts.ascii { "#" } else { "■" };
         put(buf, panel.x, cy, mark, style, 1);
     }
-    let mut x = panel.x + 2;
+    let mut x = inner.x;
     {
         let show_provider =
             provider_on && pending.is_none() && !model_id.is_empty() && !provider.is_empty();
@@ -8054,7 +8054,7 @@ fn draw_composer(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
             }
         }
     }
-    draw_strip(cx, buf, r, hits);
+    draw_strip(cx, buf, r, inner.x, hits);
     if busy {
         draw_working(
             cx,
@@ -8194,7 +8194,7 @@ const METER_CELLS: u16 = 10;
 
 /// The location strip under the card: path, branch, and a muted icon only
 /// for a linked worktree (DESIGN_PLAN.md screenshot refinements).
-fn draw_strip(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
+fn draw_strip(cx: &Cx, buf: &mut Buffer, r: Rect, start: u16, hits: &mut HitMap) {
     let a = cx.app;
     let project = a.current_project();
     let directory = a.viewed().map(|s| s.directory.clone()).or_else(|| {
@@ -8206,11 +8206,11 @@ fn draw_strip(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
         // No project: keep the row, saying so quietly, rather than leave a blank line.
         put(
             buf,
-            r.x + 3,
+            start,
             r.bottom() - 1,
             "No project selected",
             cx.st(MUTED, CANVAS),
-            r.width.saturating_sub(5),
+            r.right().saturating_sub(start).saturating_sub(2),
         );
         return;
     };
@@ -8247,7 +8247,6 @@ fn draw_strip(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
         .map(|b| truncate(b, 24, cx.ell()));
     let linked = worktree.is_some_and(|tree| tree["main"].as_bool() == Some(false));
     let y = r.bottom() - 1;
-    let start = r.x + 3;
     let end = r.right().saturating_sub(2);
     let icon = cx.t.control("worktree");
     // Each indicator is absent when its corresponding resource count is zero.

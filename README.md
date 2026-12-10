@@ -127,8 +127,8 @@ compact **Worktree** modal with the full wrapped worktree path, branch and main
 checkout path. Each value is copyable (OSC 52) with a `Copied` toast; Enter copies
 the path, Esc closes. The composer is a soft card
 (half-row `▄`/`▀` edges in the panel colour; `─` rules in mono and ASCII) whose
-control row shows the agent in its colour, the catalog model name with its
-provider as one `Model · provider` control (or a pending model change), effort, and on the right the `╱` meter with
+control row starts at the same left edge as the draft and the folder line. It shows the agent in its colour,
+the catalog model name with its provider as one `Model · provider` control (or a pending model change), effort, and on the right the `╱` meter with
 `82.0K · 41%`, explained on hover. Clicking it opens a scrollable Context panel with
 estimated prompt and message breakdown, session counts, and lifetime token usage and cost.
 Esc, a click outside, or another click on the meter closes it. Before the first send it
