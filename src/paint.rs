@@ -75,6 +75,15 @@ pub fn modal_rect(area: Rect, width: u16, height: u16) -> Rect {
     modal_rect_capped(area, width, height, 70)
 }
 
+/// The content width inside a modal of `width` in an `area_width` frame: the
+/// modal's padding is two cells on each side.
+pub fn modal_inner_width(area_width: u16, width: u16) -> u16 {
+    width
+        .min(area_width.saturating_sub(4))
+        .max(1)
+        .saturating_sub(4)
+}
+
 /// `modal_rect` with the height cap at `percent` of the frame (Settings uses 90).
 pub fn modal_rect_capped(area: Rect, width: u16, height: u16, percent: u32) -> Rect {
     let w = width.min(area.width.saturating_sub(4)).max(1);

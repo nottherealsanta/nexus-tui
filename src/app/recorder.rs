@@ -18,7 +18,9 @@ use crate::recorder_view::{
     SegmentStatus, SpoolKind, Tone, TranscriptionProgress, TranscriptionState, Width,
 };
 use crate::sync::{Command, RecorderAction, RecorderUpdate};
-use crate::ui::{Level, OverlayKind, RecorderDialog, RecorderOwner, RecorderRename};
+use crate::ui::{
+    Level, OverlayKind, RecorderDetail, RecorderDialog, RecorderOwner, RecorderRename,
+};
 
 /// How long Stop and exit waits for the audio drain before quitting anyway.
 const QUIT_DRAIN: Duration = Duration::from_secs(5);
@@ -325,6 +327,14 @@ impl App {
                 return all;
             }
         }
+        if self.ui.recorder.page == Page::Detail {
+            if let Some(detail) = view.detail.as_ref() {
+                ids = vec!["detail.back".into(), "detail.play".into()];
+                ids.extend((0..detail.rows.len()).map(|i| format!("detail.segment.{i}")));
+                ids.push("detail.copy".into());
+                return ids;
+            }
+        }
         ids
     }
 
@@ -374,6 +384,7 @@ impl App {
         }
         let active = self.recorder_active();
         self.ui.recorder.page = if active { Page::Recorder } else { Page::Recent };
+        self.ui.recorder.detail = None;
         self.ui.recorder.dialog = None;
         self.ui.recorder.failure =
             self.ui
@@ -511,8 +522,119 @@ impl App {
             self.open_overlay(OverlayKind::Recorder);
         }
         self.ui.recorder.page = Page::Recent;
+        self.ui.recorder.detail = None;
         self.recorder_request(RecorderAction::List);
         self.recorder_sync_focus();
+    }
+
+    /// How many waveform buckets the detail page asks for: the modal's inner
+    /// width, so one bucket lands in each column before resampling.
+    fn recorder_detail_buckets(&self) -> usize {
+        let inner = crate::paint::modal_inner_width(self.size.0, 88);
+        usize::from(inner.max(16)).min(4000)
+    }
+
+    /// Open one recording's detail page: load its transcript and peaks and put
+    /// the playhead at the start. Audio is the next change.
+    pub(crate) fn recorder_open_detail(&mut self, id: String) {
+        let row = self.recorder_row(&id).cloned();
+        let title = row
+            .as_ref()
+            .and_then(|row| row.title.clone())
+            .map(|title| title.trim().to_owned())
+            .filter(|title| !title.is_empty())
+            .unwrap_or_else(|| "Recording".to_owned());
+        let sample_rate = row
+            .as_ref()
+            .and_then(|row| row.sample_rate)
+            .unwrap_or(crate::recorder_view::SAMPLE_RATE);
+        let samples = row
+            .as_ref()
+            .map(|row| row.final_sample_count.unwrap_or(row.durable_offset))
+            .unwrap_or(0);
+        self.ui.recorder.page = Page::Detail;
+        self.ui.recorder.current_id = Some(id.clone());
+        self.ui.recorder.detail = Some(RecorderDetail {
+            id: id.clone(),
+            title,
+            sample_rate,
+            samples,
+            peaks: Vec::new(),
+            peaks_loaded: false,
+            transcript_loaded: false,
+            position_samples: 0,
+            notice: None,
+        });
+        self.ui.recorder.transcript.clear();
+        self.ui.recorder.transcript.recording_id = Some(id.clone());
+        self.recorder_request(RecorderAction::Detail { id: id.clone() });
+        self.recorder_request(RecorderAction::Transcript { id: id.clone() });
+        self.recorder_request(RecorderAction::Peaks {
+            id,
+            buckets: self.recorder_detail_buckets(),
+        });
+        self.ui.recorder.focus = "detail.back".into();
+    }
+
+    /// Return from a recording's detail page to the list, keeping that row
+    /// selected. Never deletes.
+    pub(crate) fn recorder_back(&mut self) {
+        if self.ui.recorder.page != Page::Detail {
+            return;
+        }
+        let id = self
+            .ui
+            .recorder
+            .detail
+            .as_ref()
+            .map(|detail| detail.id.clone());
+        self.ui.recorder.page = Page::Recent;
+        self.ui.recorder.detail = None;
+        if let Some(index) =
+            id.and_then(|id| self.ui.recorder.recent.iter().position(|row| row.id == id))
+        {
+            self.ui.recorder.focus = format!("recent.{index}");
+        }
+        self.recorder_request(RecorderAction::List);
+        self.recorder_sync_focus();
+    }
+
+    /// Move the playhead; the player replaces this next.
+    pub(crate) fn recorder_seek(&mut self, seconds: i64) {
+        if let Some(detail) = self.ui.recorder.detail.as_mut() {
+            detail.notice = None;
+            let rate = detail.sample_rate;
+            detail.seek_by(seconds, rate);
+        }
+    }
+
+    /// Space and the play control are a placeholder until audio lands.
+    pub(crate) fn recorder_playback_placeholder(&mut self) {
+        if self.ui.recorder.page != Page::Detail {
+            return;
+        }
+        if let Some(detail) = self.ui.recorder.detail.as_mut() {
+            detail.notice = Some("Playback coming soon".to_owned());
+        }
+        self.ui.recorder.focus = "detail.play".into();
+    }
+
+    fn recorder_detail_focus_move(&mut self, delta: isize) {
+        let view = self.recorder_view(Width::Wide);
+        let rows = view.detail.as_ref().map_or(0, |detail| detail.rows.len());
+        if rows == 0 {
+            return;
+        }
+        let current = self
+            .ui
+            .recorder
+            .focus
+            .strip_prefix("detail.segment.")
+            .and_then(|n| n.parse::<usize>().ok())
+            .or_else(|| view.detail.as_ref().and_then(|detail| detail.active))
+            .unwrap_or(0);
+        let next = (current as isize + delta).clamp(0, rows as isize - 1) as usize;
+        self.ui.recorder.focus = format!("detail.segment.{next}");
     }
 
     /// The selected list row's id, following the view's newest-first order.
@@ -546,6 +668,21 @@ impl App {
         if let Some(id) = self.recorder_selected_id() {
             self.ui.recorder.menu = Some(id);
             self.ui.recorder.menu_index = 0;
+        }
+    }
+
+    /// A click on a list row's body opens that recording's detail page.
+    pub(crate) fn recorder_row_click(&mut self, index: usize) {
+        self.ui.recorder.focus = format!("recent.{index}");
+        self.ui.recorder.menu = None;
+        if let Some(id) = self
+            .ui
+            .recorder
+            .recent
+            .get(index)
+            .map(|recording| recording.id.clone())
+        {
+            self.recorder_open_detail(id);
         }
     }
 
@@ -736,6 +873,39 @@ impl App {
             }
             return true;
         }
+        if self.ui.recorder.page == Page::Detail {
+            match name {
+                "esc" | "backspace" => {
+                    self.recorder_back();
+                    return true;
+                }
+                "left" => {
+                    self.recorder_seek(-5);
+                    return true;
+                }
+                "right" => {
+                    self.recorder_seek(5);
+                    return true;
+                }
+                "space" => {
+                    self.recorder_playback_placeholder();
+                    return true;
+                }
+                "enter" => {
+                    self.recorder_activate_focus();
+                    return true;
+                }
+                "up" => {
+                    self.recorder_detail_focus_move(-1);
+                    return true;
+                }
+                "down" => {
+                    self.recorder_detail_focus_move(1);
+                    return true;
+                }
+                _ => {}
+            }
+        }
         if self.ui.recorder.page == Page::Recent && matches!(name, "backspace" | "delete") {
             self.recorder_delete();
             return true;
@@ -858,6 +1028,32 @@ impl App {
             self.recorder_scroll_to_live();
             return;
         }
+        if focus == "detail.back" {
+            self.recorder_back();
+            return;
+        }
+        if focus == "detail.play" {
+            self.recorder_playback_placeholder();
+            return;
+        }
+        if focus == "detail.copy" {
+            self.recorder_copy();
+            return;
+        }
+        if let Some(index) = focus
+            .strip_prefix("detail.segment.")
+            .and_then(|n| n.parse::<usize>().ok())
+        {
+            let start = self
+                .recorder_view(Width::Wide)
+                .detail
+                .and_then(|detail| detail.rows.get(index).map(|row| row.start));
+            if let (Some(start), Some(detail)) = (start, self.ui.recorder.detail.as_mut()) {
+                detail.notice = None;
+                detail.seek(start);
+            }
+            return;
+        }
         if let Some(index) = focus
             .strip_prefix("recent.")
             .and_then(|n| n.parse::<usize>().ok())
@@ -869,12 +1065,7 @@ impl App {
                 .get(index)
                 .map(|recording| recording.id.clone())
             {
-                self.ui.recorder.current_id = Some(id.clone());
-                self.ui.recorder.page = Page::Recorder;
-                self.ui.recorder.transcript.clear();
-                self.recorder_request(RecorderAction::Detail { id: id.clone() });
-                self.recorder_request(RecorderAction::Transcript { id });
-                self.recorder_sync_focus();
+                self.recorder_open_detail(id);
             }
             return;
         }
@@ -982,6 +1173,19 @@ impl App {
                         .or(self.ui.recorder.current_id.as_deref())
                         .unwrap_or_default()
                         .to_owned();
+                    if let Some(detail) = self.ui.recorder.detail.as_mut() {
+                        if detail.id == id {
+                            if let Some(rate) = value["sample_rate"].as_u64() {
+                                detail.sample_rate = rate.max(1);
+                            }
+                            let samples = value["final_sample_count"]
+                                .as_u64()
+                                .or_else(|| value["durable_offset"].as_u64());
+                            if let Some(samples) = samples {
+                                detail.samples = samples;
+                            }
+                        }
+                    }
                     if let Some(core) = core_from_value(&id, &value) {
                         self.ui.recorder.current_id = Some(core.id.clone());
                         self.ui.recorder.core = Some(core);
@@ -1006,7 +1210,40 @@ impl App {
                             self.ui.recorder.transcript.clear();
                         }
                         self.ui.recorder.transcript.replace_page(&input);
-                        self.ui.recorder.current_id = Some(id);
+                        self.ui.recorder.current_id = Some(id.clone());
+                        if let Some(detail) = self.ui.recorder.detail.as_mut() {
+                            if detail.id == id {
+                                detail.transcript_loaded = true;
+                            }
+                        }
+                    }
+                }
+                Err(error) => self.toast(Level::Warning, error),
+            },
+            RecorderUpdate::Peaks {
+                id,
+                buckets: _,
+                result,
+            } => match result {
+                Ok(value) => {
+                    if let Some(detail) = self.ui.recorder.detail.as_mut() {
+                        if detail.id == id {
+                            detail.peaks = value["buckets"]
+                                .as_array()
+                                .map(|rows| {
+                                    rows.iter()
+                                        .map(|value| value.as_f64().unwrap_or(0.0) as f32)
+                                        .collect()
+                                })
+                                .unwrap_or_default();
+                            detail.peaks_loaded = true;
+                            if let Some(rate) = value["sample_rate"].as_u64() {
+                                detail.sample_rate = rate.max(1);
+                            }
+                            if let Some(samples) = value["samples"].as_u64() {
+                                detail.samples = samples;
+                            }
+                        }
                     }
                 }
                 Err(error) => self.toast(Level::Warning, error),
