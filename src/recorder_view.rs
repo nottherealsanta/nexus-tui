@@ -204,6 +204,10 @@ fn default_recent_limit() -> usize {
 pub struct RecentRecording {
     #[serde(default)]
     pub id: String,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub sample_rate: Option<u64>,
     pub capture_state: CapturePhase,
     #[serde(default)]
     pub created_at: String,
@@ -296,10 +300,18 @@ pub struct RecorderButton {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecentItem {
+    pub id: String,
+    pub label: String,
+    pub subtitle: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RecentView {
     pub empty: Option<String>,
     pub notice: Option<String>,
     pub rows: Vec<String>,
+    pub items: Vec<RecentItem>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -353,7 +365,16 @@ pub struct RecorderView {
 
 /// Format captured samples as `mm:ss` below one hour and `h:mm:ss` from it.
 pub fn format_elapsed(samples: u64) -> String {
-    let seconds = samples / SAMPLE_RATE;
+    format_seconds(samples / SAMPLE_RATE)
+}
+
+/// Format `samples` at an explicit `sample_rate`; the list page uses it when
+/// Core reports a rate other than the recorder's 16 kHz default.
+fn format_duration(samples: u64, sample_rate: Option<u64>) -> String {
+    format_seconds(samples / sample_rate.unwrap_or(SAMPLE_RATE).max(1))
+}
+
+fn format_seconds(seconds: u64) -> String {
     let (hours, minutes, seconds) = (seconds / 3_600, (seconds / 60) % 60, seconds % 60);
     if hours > 0 {
         format!("{hours}:{minutes:02}:{seconds:02}")
@@ -941,20 +962,25 @@ fn recent_view(manifest: &Manifest, input: &RecorderViewInput) -> RecorderView {
         .as_ref()
         .map(|r| r.limit.max(1))
         .unwrap_or(RECENT_LIMIT);
-    let rows: Vec<String> = input
+    let mut recordings: Vec<&RecentRecording> = input
         .recent
         .as_ref()
-        .map(|recent| {
-            recent
-                .recordings
-                .iter()
-                .map(|recording| recent_row(manifest, recording))
-                .collect()
-        })
+        .map(|recent| recent.recordings.iter().collect())
         .unwrap_or_default();
+    // GET /api/recordings is newest first; keep that order explicit here so the
+    // list page never depends on the transport's ordering.
+    recordings.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+    let rows: Vec<String> = recordings
+        .iter()
+        .map(|recording| recent_row(manifest, recording))
+        .collect();
+    let items: Vec<RecentItem> = recordings
+        .iter()
+        .map(|recording| recent_item(recording))
+        .collect();
     let empty = rows
         .is_empty()
-        .then(|| manifest.ui_text("recorder.recent.empty", &[]));
+        .then(|| manifest.ui_text("recorder.library.empty", &[]));
     let notice = input
         .recent
         .as_ref()
@@ -991,11 +1017,36 @@ fn recent_view(manifest: &Manifest, input: &RecorderViewInput) -> RecorderView {
             empty,
             notice,
             rows,
+            items,
         }),
         rows: Vec::new(),
         level: None,
         follow: input.view.transcript_follow,
         jump_live: false,
+    }
+}
+
+/// One row of the recordings list page: the title (or its date when untitled)
+/// and a muted date/duration second line.
+fn recent_item(recording: &RecentRecording) -> RecentItem {
+    let date = recent_date(&recording.created_at);
+    let samples = recording
+        .final_sample_count
+        .unwrap_or(recording.durable_offset);
+    let duration = format_duration(samples, recording.sample_rate);
+    let title = recording
+        .title
+        .as_deref()
+        .map(str::trim)
+        .filter(|title| !title.is_empty());
+    let (label, subtitle) = match title {
+        Some(title) => (title.to_owned(), format!("{date} · {duration}")),
+        None => (date, duration),
+    };
+    RecentItem {
+        id: recording.id.clone(),
+        label,
+        subtitle,
     }
 }
 

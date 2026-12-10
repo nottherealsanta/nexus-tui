@@ -11540,7 +11540,13 @@ fn draw_recorder(cx: &Cx, buf: &mut Buffer, area: Rect, hits: &mut HitMap) {
     let max_height = area.height.saturating_sub(2).max(8);
     let height = ((u32::from(area.height) * 7 / 10) as u16).clamp(8, max_height);
     let b = modal_box(area, MODAL_LARGE, height);
-    let title = cx.app.manifest.ui_text("recorder.title", &[]);
+    let page = cx.app.ui.recorder.page;
+    let title_key = if page == Page::Recent {
+        "recorder.library.title"
+    } else {
+        "recorder.title"
+    };
+    let title = cx.app.manifest.ui_text(title_key, &[]);
     let m = modal(cx, buf, area, b, &title, hits);
     let tier = if m.w >= 72 {
         crate::recorder_view::Width::Wide
@@ -11548,7 +11554,6 @@ fn draw_recorder(cx: &Cx, buf: &mut Buffer, area: Rect, hits: &mut HitMap) {
         crate::recorder_view::Width::Compact
     };
     let view = cx.app.recorder_view(tier);
-    let page = cx.app.ui.recorder.page;
 
     let value = cx.st(PRIMARY, RAISED);
     let muted = cx.st(MUTED, RAISED);
@@ -11556,18 +11561,10 @@ fn draw_recorder(cx: &Cx, buf: &mut Buffer, area: Rect, hits: &mut HitMap) {
 
     if page == Page::Recent {
         if let Some(recent) = view.recent.as_ref() {
-            let heading = cx.app.manifest.ui_text("recorder.recent.title", &[]);
-            put(
-                buf,
-                m.x,
-                m.body.y,
-                &truncate(&heading, m.w as usize, cx.ell()),
-                cx.st(PRIMARY, RAISED).add_modifier(Modifier::BOLD),
-                m.w,
-            );
-            let mut y = m.body.y + 2;
-            let rows_bottom = action_y.saturating_sub(1);
-            let visible = rows_bottom.saturating_sub(y) as usize;
+            let dot_y = m.hint_y.saturating_sub(2);
+            let label_y = m.hint_y.saturating_sub(1);
+            let list_bottom = dot_y.saturating_sub(1);
+            let mut y = m.body.y;
             let selected_index = cx
                 .app
                 .ui
@@ -11575,46 +11572,89 @@ fn draw_recorder(cx: &Cx, buf: &mut Buffer, area: Rect, hits: &mut HitMap) {
                 .focus
                 .strip_prefix("recent.")
                 .and_then(|n| n.parse::<usize>().ok());
+            let visible = list_bottom.saturating_sub(y) as usize / 2;
             let mut top = (selected_index.unwrap_or(0) + 1).saturating_sub(visible);
             if let Some(selected) = selected_index {
                 if selected < top {
                     top = selected;
                 }
             }
-            for (i, row) in recent.rows.iter().enumerate().skip(top) {
-                if y >= rows_bottom {
+            for (i, item) in recent.items.iter().enumerate().skip(top) {
+                if y + 1 >= list_bottom {
                     break;
                 }
                 let selected = cx.app.ui.recorder.focus == format!("recent.{i}");
-                if selected {
-                    let style = band(cx, buf, &m, y, "interactive.row_selected");
-                    put(
-                        buf,
-                        m.x,
-                        y,
-                        &truncate(row, m.w as usize, cx.ell()),
-                        style,
-                        m.w,
-                    );
+                let title_style = if selected {
+                    band(cx, buf, &m, y, "interactive.row_selected");
+                    band(cx, buf, &m, y + 1, "interactive.row_selected");
+                    cx.st(PRIMARY, SELECTED).add_modifier(Modifier::BOLD)
                 } else {
-                    put(
-                        buf,
-                        m.x,
-                        y,
-                        &truncate(row, m.w as usize, cx.ell()),
-                        value,
-                        m.w,
-                    );
-                }
-                hits.add(Rect::new(m.x, y, m.w, 1), Target::RecorderRecent(i));
-                y += 1;
+                    value
+                };
+                put(
+                    buf,
+                    m.x,
+                    y,
+                    &truncate(&item.label, m.w as usize, cx.ell()),
+                    title_style,
+                    m.w,
+                );
+                put(
+                    buf,
+                    m.x,
+                    y + 1,
+                    &truncate(&item.subtitle, m.w as usize, cx.ell()),
+                    if selected {
+                        cx.st(MUTED, SELECTED)
+                    } else {
+                        muted
+                    },
+                    m.w,
+                );
+                hits.add(Rect::new(m.x, y, m.w, 2), Target::RecorderRecent(i));
+                y += 2;
             }
             if let Some(empty) = recent.empty.as_deref() {
-                put(buf, m.x, y.max(m.body.y + 2), empty, muted, m.w);
+                put(buf, m.x, m.body.y, empty, muted, m.w);
             }
             if let Some(notice) = recent.notice.as_deref() {
-                put(buf, m.x, action_y.saturating_sub(1), notice, muted, m.w);
+                put(buf, m.x, list_bottom, notice, muted, m.w);
             }
+
+            // The list page's footer is the one action: a red record dot with
+            // its label beneath, centred in the modal.
+            let new_label = cx.app.manifest.ui_text("recorder.library.new", &[]);
+            let dot = "\u{25cf}";
+            let focused = cx.app.ui.recorder.focus == "recorder.start";
+            let dot_style = if focused {
+                cx.st("status.error", SELECTED).add_modifier(Modifier::BOLD)
+            } else {
+                cx.st("status.error", RAISED)
+            };
+            let label_style = if focused {
+                cx.st(PRIMARY, RAISED).add_modifier(Modifier::BOLD)
+            } else {
+                value
+            };
+            let dot_w = width(dot) as u16;
+            let label_w = width(&new_label) as u16;
+            let dot_x = m.x + m.w.saturating_sub(dot_w) / 2;
+            let label_x = m.x + m.w.saturating_sub(label_w) / 2;
+            put(buf, dot_x, dot_y, dot, dot_style, dot_w);
+            put(
+                buf,
+                label_x,
+                label_y,
+                &truncate(&new_label, m.w as usize, cx.ell()),
+                label_style,
+                m.w,
+            );
+            let hit_x = dot_x.min(label_x);
+            let hit_w = dot_w.max(label_w);
+            hits.add(
+                Rect::new(hit_x, dot_y, hit_w, 2),
+                Target::RecorderButton("recorder.start".into()),
+            );
         }
     } else {
         let mut y = m.body.y;
@@ -11796,6 +11836,7 @@ fn draw_recorder(cx: &Cx, buf: &mut Buffer, area: Rect, hits: &mut HitMap) {
     }
 
     // Action row: enabled buttons first, then disabled ones (muted, no focus).
+    // The recordings list replaces it with its New recording footer.
     let mut x = m.x;
     let mut draw_button = |x: u16, button: &crate::recorder_view::RecorderButton| {
         let label = format!("[ {} ]", button.label);
@@ -11821,11 +11862,13 @@ fn draw_recorder(cx: &Cx, buf: &mut Buffer, area: Rect, hits: &mut HitMap) {
         }
         x + w + 1
     };
-    for button in &view.buttons {
-        x = draw_button(x, button);
-    }
-    for button in &view.disabled {
-        x = draw_button(x, button);
+    if page != Page::Recent {
+        for button in &view.buttons {
+            x = draw_button(x, button);
+        }
+        for button in &view.disabled {
+            x = draw_button(x, button);
+        }
     }
     put(
         buf,

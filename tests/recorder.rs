@@ -251,7 +251,8 @@ fn the_recording_flow_matches_the_shared_scenario() {
     assert!(a.recorder_modal());
     assert!(!fake.mic_open);
     assert_eq!(a.ui.recorder.focus, "recorder.start");
-    assert_eq!(header(&a), "Record");
+    assert_eq!(header(&a), "Recorder");
+    assert_eq!(a.ui.recorder.page, nexus_tui::recorder_view::Page::Recent);
     clear(&mut fake);
 
     // 1. start recording
@@ -388,7 +389,12 @@ fn the_recording_flow_matches_the_shared_scenario() {
     assert_eq!(a.ui.recorder.focus, "recorder.minimize");
     clear(&mut fake);
 
-    // 13. Core reports stopped and the transcript catching up
+    // 13. Core reports stopped and the modal returns to the recordings list
+    fake.recent = vec![json!({
+        "id": ID, "capture_state": "stopped", "created_at": "2026-11-26T14:02:00",
+        "final_sample_count": 240000, "durable_offset": 240000,
+        "transcription_state": "complete", "holes": 0,
+    })];
     send_event(
         &mut fake,
         &mut a,
@@ -402,32 +408,28 @@ fn the_recording_flow_matches_the_shared_scenario() {
                "final_sample_count": 240000, "complete": true, "holes": 0,
                "lag_seconds": 7, "reason": "stopped"}),
     );
+    fake.run(&mut a);
+    assert_requests(&fake, &[("GET", "/api/recordings?limit=50")]);
+    assert_eq!(a.ui.recorder.page, nexus_tui::recorder_view::Page::Recent);
+    assert_eq!(a.ui.recorder.focus, "recent.0");
     let view = a.recorder_view(Width::Wide);
-    assert_eq!(view.header, "Finishing transcript");
-    assert_eq!(view.capture.as_deref(), Some("Stopped · 00:15"));
     assert_eq!(
-        view.audio.as_deref(),
-        Some("Audio saved · Finishing transcript")
+        view.recent.as_ref().unwrap().rows,
+        ["26 Nov 14:02 · 00:15 · Complete"]
     );
-    assert_eq!(
-        view.transcript_status.as_deref(),
-        Some("Catching up · 7s behind")
-    );
+    let item = &view.recent.as_ref().unwrap().items[0];
+    assert_eq!(item.label, "26 Nov 14:02");
+    assert_eq!(item.subtitle, "00:15");
     assert_eq!(
         view.buttons
             .iter()
             .map(|b| b.id.as_str())
             .collect::<Vec<_>>(),
-        [
-            "recorder.copy_transcript",
-            "recorder.recent",
-            "recorder.start"
-        ]
+        ["recorder.start", "recorder.delete"]
     );
-    assert_eq!(a.ui.recorder.focus, "recorder.copy_transcript");
-    assert_requests(&fake, &[]);
+    clear(&mut fake);
 
-    // 14. Core reports the transcript complete
+    // 14. Core reports the transcript complete; the list stays put
     send_event(
         &mut fake,
         &mut a,
@@ -441,33 +443,13 @@ fn the_recording_flow_matches_the_shared_scenario() {
                "final_sample_count": 240000, "complete": true, "holes": 0,
                "lag_seconds": 0, "reason": "transcription"}),
     );
-    let view = a.recorder_view(Width::Wide);
-    assert_eq!(view.header, "Record");
-    assert_eq!(view.audio.as_deref(), Some("Audio saved"));
-    assert_eq!(view.transcript_status.as_deref(), Some("Complete"));
+    assert_eq!(a.ui.recorder.page, nexus_tui::recorder_view::Page::Recent);
 
-    // 15. open Recent recordings
-    fake.recent = vec![json!({
-        "id": ID, "capture_state": "stopped", "created_at": "2026-11-26T14:02:00",
-        "final_sample_count": 240000, "durable_offset": 240000,
-        "transcription_state": "complete", "holes": 0,
-    })];
+    // 15. the Recent command refreshes the list page
     step(&mut fake, &mut a, "recorder.recent");
     assert_requests(&fake, &[("GET", "/api/recordings?limit=50")]);
     assert_eq!(a.ui.recorder.page, nexus_tui::recorder_view::Page::Recent);
     assert_eq!(a.ui.recorder.focus, "recent.0");
-    let view = a.recorder_view(Width::Wide);
-    assert_eq!(
-        view.recent.as_ref().unwrap().rows,
-        ["26 Nov 14:02 · 00:15 · Complete"]
-    );
-    assert_eq!(
-        view.buttons
-            .iter()
-            .map(|b| b.id.as_str())
-            .collect::<Vec<_>>(),
-        ["recorder.start", "recorder.delete"]
-    );
     clear(&mut fake);
 
     // 16. delete asks first
@@ -482,16 +464,58 @@ fn the_recording_flow_matches_the_shared_scenario() {
     assert_eq!(a.ui.recorder.focus, "recent.0");
     assert_requests(&fake, &[]);
 
-    // 18. esc returns to the recorder page
-    press(&mut a, &["esc"]);
-    assert_eq!(a.ui.recorder.page, nexus_tui::recorder_view::Page::Recorder);
-    assert_eq!(a.ui.recorder.focus, "recorder.copy_transcript");
-    assert_requests(&fake, &[]);
-
-    // 19. esc closes when nothing is capturing
+    // 18. esc on the list closes the modal
     press(&mut a, &["esc"]);
     assert!(!a.recorder_modal());
     assert_requests(&fake, &[]);
+}
+
+#[test]
+fn opening_without_capture_lands_on_the_list_start_is_live_and_stop_returns() {
+    let _mic = mic_lock();
+    let mut a = app();
+    let mut fake = Fake::new();
+
+    step(&mut fake, &mut a, "recorder.open");
+    assert!(a.recorder_modal());
+    assert_eq!(a.ui.recorder.page, nexus_tui::recorder_view::Page::Recent);
+    assert_eq!(a.ui.recorder.focus, "recorder.start");
+    let view = a.recorder_view(Width::Wide);
+    assert_eq!(view.header, "Recorder");
+    assert_eq!(
+        view.recent
+            .as_ref()
+            .and_then(|recent| recent.empty.as_deref()),
+        Some("No recordings yet.")
+    );
+    clear(&mut fake);
+
+    step(&mut fake, &mut a, "recorder.start");
+    assert!(fake.mic_open);
+    assert_eq!(a.ui.recorder.page, nexus_tui::recorder_view::Page::Recorder);
+    assert_eq!(header(&a), "● REC 00:00");
+    clear(&mut fake);
+
+    step(&mut fake, &mut a, "recorder.stop");
+    assert!(!fake.mic_open);
+    assert_eq!(a.ui.recorder.page, nexus_tui::recorder_view::Page::Recorder);
+
+    fake.owner = Some(owner(CapturePhase::Stopped, 112000, false));
+    fake.recent = vec![json!({
+        "id": ID, "title": "Interview", "sample_rate": 16000,
+        "capture_state": "stopped", "created_at": "2026-11-26T14:02:00",
+        "final_sample_count": 112000, "durable_offset": 112000,
+        "transcription_state": "complete", "holes": 0,
+    })];
+    fake.status(&mut a);
+    fake.run(&mut a);
+
+    assert_eq!(a.ui.recorder.page, nexus_tui::recorder_view::Page::Recent);
+    assert_eq!(a.ui.recorder.focus, "recent.0");
+    let view = a.recorder_view(Width::Wide);
+    let item = &view.recent.as_ref().unwrap().items[0];
+    assert_eq!(item.label, "Interview");
+    assert_eq!(item.subtitle, "26 Nov 14:02 · 00:07");
 }
 
 #[test]

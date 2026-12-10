@@ -20010,7 +20010,6 @@ impl App {
             Target::RecorderButton(id) => self.run_command(&id),
             Target::RecorderRecent(index) => {
                 self.ui.recorder.focus = format!("recent.{index}");
-                self.recorder_activate_focus();
             }
             Target::RecorderJumpLive => {
                 self.ui.recorder.focus = "jump_live".into();
