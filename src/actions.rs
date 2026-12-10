@@ -264,6 +264,7 @@ pub enum ApiCall {
     },
     /// The local search service's status (Settings › Tools).
     SearchServiceStatus,
+    PwaServiceStatus,
     /// Start the local search service and wait until it answers.
     SearchServiceStart,
     /// What the browser tools need on Core's machine (Settings › Browser).
@@ -566,6 +567,7 @@ impl ApiCall {
             | ApiCall::Seen { .. }
             | ApiCall::Presence => "",
             ApiCall::SearchServiceStatus
+            | ApiCall::PwaServiceStatus
             | ApiCall::BrowserStatus
             | ApiCall::BrowserInstall
             | ApiCall::McpList { .. }
@@ -709,6 +711,7 @@ pub struct Done {
     pub voice: Option<Value>,
     /// Core's `/api/search/service` answer.
     pub search_service: Option<Value>,
+    pub pwa_service: Option<Value>,
     /// Core's `/api/browser` answer.
     pub browser_status: Option<Value>,
     /// Core's answer for a new Nexus browser tab.
@@ -1529,6 +1532,13 @@ async fn execute(api: &CoreApi, call: &ApiCall) -> Result<Done, String> {
         }
         ApiCall::SearchServiceStatus => {
             done.search_service = Some(api.http.get("/api/search/service", &[]).await.map_err(e)?);
+        }
+        ApiCall::PwaServiceStatus => {
+            let services = api.http.get("/api/services", &[]).await.map_err(e)?;
+            done.pwa_service = services["services"]
+                .as_array()
+                .and_then(|rows| rows.iter().find(|row| row["id"] == "pwa"))
+                .cloned();
         }
         ApiCall::BrowserStatus => {
             done.browser_status = Some(api.http.get("/api/browser", &[]).await.map_err(e)?);

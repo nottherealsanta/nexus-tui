@@ -2757,6 +2757,19 @@ fn the_tools_grid_edits_with_enter_then_left_right_and_toggles_with_enter() {
     a.execute("app.settings");
     a.ui.settings_section = "tools".into();
     a.ui.settings_nav_focus = false;
+    let (buffer, lines) = draw(&mut a, 170, 50);
+    let label_color = |label: &str| {
+        let (y, x) = lines
+            .iter()
+            .enumerate()
+            .find_map(|(y, line)| line.find(label).map(|x| (y, x)))
+            .unwrap();
+        buffer[(x as u16, y as u16)].fg
+    };
+    assert_eq!(
+        label_color("Phone app (PWA)"),
+        label_color("Web search service")
+    );
     let rows = a.settings_rows();
     let items = a.settings_items();
     a.ui.settings_row = rows
@@ -2778,6 +2791,78 @@ fn the_tools_grid_edits_with_enter_then_left_right_and_toggles_with_enter() {
     let (_, frame) = draw(&mut a, 120, 36);
     let text = frame.join("\n");
     assert!(text.contains("[●grep]"), "{text}");
+}
+
+#[test]
+fn phone_app_status_events_and_toggle() {
+    let mut a = app();
+    a.state.config =
+        Some(serde_json::json!({"revision":"cfg-1", "values":{"pwa":{"enabled":false}}}));
+    a.execute("app.settings");
+    assert!(a.effects.iter().any(|e| matches!(
+        e,
+        Effect::Api(nexus_tui::actions::ApiCall::PwaServiceStatus)
+    )));
+    for (i, (state, expected)) in [
+        ("off", "Off"),
+        ("building", "Building the phone app…"),
+        ("starting", "Starting…"),
+        ("running", "https://phone.example"),
+        ("failed", "Build failed"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let event = global_event(
+            &a,
+            1000 + i as i64,
+            "pwa.changed",
+            serde_json::json!({"id":"pwa", "state":state, "url":"https://phone.example", "error":"Build failed", "note":"Use Safari"}),
+        );
+        a.apply_sync(nexus_tui::sync::SyncMsg::Event(event));
+        assert_eq!(a.pwa_status_lines()[0], expected);
+        if state == "running" {
+            assert_eq!(a.pwa_status_lines()[1], "Use Safari");
+        }
+    }
+    a.ui.settings_section = "tools".into();
+    a.ui.settings_nav_focus = false;
+    let rows = a.settings_rows();
+    let items = a.settings_items();
+    a.ui.settings_row = rows
+        .iter()
+        .position(
+            |at| matches!(&items[*at], SettingsItem::Row { row, .. } if row.id == "tools.pwa"),
+        )
+        .unwrap();
+    a.effects.clear();
+    press(&mut a, &["enter"]);
+    assert!(a.effects.iter().any(|e| matches!(e, Effect::Sync(nexus_tui::sync::Command::PatchConfig { revision, path, value }) if revision == "cfg-1" && path == "pwa.enabled" && value == &serde_json::json!(true))));
+}
+
+#[test]
+#[ignore]
+fn phone_app_running_screenshot() {
+    let Ok(dir) = std::env::var("PWA_SHOTS") else {
+        return;
+    };
+    let mut a = app();
+    a.state.config =
+        Some(serde_json::json!({"revision":"cfg-1", "values":{"pwa":{"enabled":true}}}));
+    a.execute("app.settings");
+    a.ui.settings_section = "tools".into();
+    a.ui.settings_nav_focus = false;
+    a.ui.pwa_service = Some(
+        serde_json::json!({"id":"pwa", "state":"running", "url":"https://nexus.example.ts.net", "note":"Available over Tailscale"}),
+    );
+    draw(&mut a, 170, 50);
+    let buffer = nexus_tui::render::render_buffer(&mut a, 170, 50);
+    let (fg, bg) = nexus_tui::svg::page_colors(false);
+    std::fs::write(
+        format!("{dir}/pwa-running.svg"),
+        nexus_tui::svg::to_svg(&buffer, fg, bg),
+    )
+    .unwrap();
 }
 
 #[test]

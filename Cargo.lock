@@ -1311,7 +1311,7 @@ dependencies = [
 [[package]]
 name = "nexus-interface"
 version = "0.10.0"
-source = "git+https://github.com/nottherealsanta/nexus-interface?rev=a954d29bf78119f9c9c7c40bab39fe90163f2b7c#a954d29bf78119f9c9c7c40bab39fe90163f2b7c"
+source = "git+https://github.com/nottherealsanta/nexus-interface?rev=14103e7d#14103e7d7d6ce48a57ab8c4b7a1e046c0da9a73a"
 
 [[package]]
 name = "nexus-mermaid"
