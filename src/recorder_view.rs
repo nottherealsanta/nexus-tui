@@ -128,6 +128,8 @@ pub struct DetailInput {
     pub loaded: bool,
     #[serde(default)]
     pub audio_error: Option<String>,
+    #[serde(default)]
+    pub audio_loading: bool,
 }
 
 /// One transcript block on the detail page, with its own muted timestamp.
@@ -157,6 +159,8 @@ pub struct DetailView {
     pub playing: bool,
     pub loaded: bool,
     pub audio_error: Option<String>,
+    /// Shown next to the disabled play control while the WAV is fetching.
+    pub loading: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -1231,9 +1235,12 @@ fn detail_view(manifest: &Manifest, input: &RecorderViewInput) -> RecorderView {
             position: format_position(detail.position_samples, sample_rate),
             duration: format_position(detail.samples, sample_rate),
             peaks: detail.peaks,
-            hint: manifest.ui_text("recorder.hint.recent", &[]),
+            hint: "esc back · enter seek · ←/→ 5 s".to_owned(),
             playing: detail.playing,
             loaded: detail.loaded,
+            loading: detail
+                .audio_loading
+                .then(|| manifest.ui_text("recorder.detail.loading", &[])),
             audio_error: detail.audio_error,
         }),
         rows: Vec::new(),

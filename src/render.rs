@@ -11830,14 +11830,21 @@ fn draw_recorder(cx: &Cx, buf: &mut Buffer, area: Rect, hits: &mut HitMap) {
             if enabled {
                 hits.add(Rect::new(m.x, play_y, 2, 1), Target::RecorderDetailPlay);
             }
-            put(
-                buf,
-                m.x + 2,
-                play_y,
-                &format!("{} / {}", detail.position, detail.duration),
-                muted,
-                m.w.saturating_sub(2),
-            );
+            let time = format!("{} / {}", detail.position, detail.duration);
+            put(buf, m.x + 2, play_y, &time, muted, m.w.saturating_sub(2));
+            if let Some(loading) = detail.loading.as_deref() {
+                let x = m.x + 2 + width(&time) as u16 + 2;
+                if x < m.x + m.w {
+                    put(
+                        buf,
+                        x,
+                        play_y,
+                        &truncate(loading, (m.x + m.w - x) as usize, cx.ell()),
+                        muted,
+                        m.x + m.w - x,
+                    );
+                }
+            }
 
             let notice_y = play_y + 1;
             let transcript_top = notice_y + 1;
@@ -11851,10 +11858,25 @@ fn draw_recorder(cx: &Cx, buf: &mut Buffer, area: Rect, hits: &mut HitMap) {
                 .strip_prefix("detail.segment.")
                 .and_then(|n| n.parse::<usize>().ok())
                 .or(detail.active);
-            let top = anchor
+            let auto_top = anchor
                 .map(|anchor| anchor.saturating_sub(rows_fit.saturating_sub(1) / 2))
                 .unwrap_or(0)
                 .min(detail.rows.len().saturating_sub(rows_fit));
+            cx.app.ui.recorder.detail_auto_top.set(auto_top);
+            cx.app.ui.recorder.detail_viewport.set(rows_fit);
+            let top = cx
+                .app
+                .recorder_detail_top(std::time::Instant::now(), auto_top)
+                .min(detail.rows.len().saturating_sub(rows_fit));
+            hits.add(
+                Rect::new(
+                    m.x,
+                    transcript_top,
+                    m.w,
+                    transcript_bottom.saturating_sub(transcript_top),
+                ),
+                Target::RecorderDetailTranscript,
+            );
             for (line, (index, row)) in detail
                 .rows
                 .iter()
@@ -11933,29 +11955,27 @@ fn draw_recorder(cx: &Cx, buf: &mut Buffer, area: Rect, hits: &mut HitMap) {
                 Target::RecorderButton("recorder.copy_transcript".into()),
             );
 
-            let notice = detail
-                .audio_error
-                .as_deref()
-                .or(cx
-                    .app
-                    .ui
-                    .recorder
-                    .detail
-                    .as_ref()
-                    .and_then(|detail| detail.notice.as_deref()))
-                .unwrap_or(&detail.hint);
-            put(
-                buf,
-                m.x,
-                notice_y,
-                &truncate(notice, m.w as usize, cx.ell()),
-                if detail.audio_error.is_some() {
-                    cx.st("status.warning", RAISED)
-                } else {
-                    muted
-                },
-                m.w,
-            );
+            let notice = detail.audio_error.as_deref().or(cx
+                .app
+                .ui
+                .recorder
+                .detail
+                .as_ref()
+                .and_then(|detail| detail.notice.as_deref()));
+            if let Some(notice) = notice {
+                put(
+                    buf,
+                    m.x,
+                    notice_y,
+                    &truncate(notice, m.w as usize, cx.ell()),
+                    if detail.audio_error.is_some() {
+                        cx.st("status.warning", RAISED)
+                    } else {
+                        muted
+                    },
+                    m.w,
+                );
+            }
         }
     } else {
         let mut y = m.body.y;

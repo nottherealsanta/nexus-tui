@@ -19526,6 +19526,9 @@ impl App {
                     self.ui.files_blank_menu = Some((ev.column, ev.row));
                 }
             }
+            MouseEventKind::Drag(MouseButton::Left) if self.ui.recorder.wave_drag => {
+                self.recorder_wave_seek(ev.column);
+            }
             MouseEventKind::Drag(MouseButton::Left) if self.ui.rail_drag.is_some() => {
                 let mut drag = self.ui.rail_drag.unwrap();
                 if ev.row != drag.start_row {
@@ -19608,6 +19611,7 @@ impl App {
                 }
             }
             MouseEventKind::Up(MouseButton::Left) => {
+                self.ui.recorder.wave_drag = false;
                 self.ui.turn_rail_scrub = false;
                 if self.terminal_panel.selecting {
                     self.terminal_panel.selecting = false;
@@ -19848,6 +19852,16 @@ impl App {
     }
 
     fn wheel(&mut self, x: u16, y: u16, delta: isize) {
+        if self.recorder_modal()
+            && self.ui.recorder.page == crate::recorder_view::Page::Detail
+            && matches!(
+                self.hits.at(x, y),
+                Some(Target::RecorderDetailTranscript | Target::RecorderDetailSegment(_))
+            )
+        {
+            self.recorder_detail_scroll(delta.signum(), Instant::now());
+            return;
+        }
         if self.ui.overlay.is_some() {
             if matches!(
                 self.ui.overlay.as_ref().map(|o| &o.kind),
@@ -20044,19 +20058,15 @@ impl App {
             Target::RecorderDetailBack => self.recorder_back(),
             Target::RecorderDetailPlay => self.recorder_toggle_playback(),
             Target::RecorderDetailWave(column) => {
-                let detail = self.ui.recorder.detail.as_ref();
+                self.ui.recorder.wave_drag = true;
                 let columns = usize::from(crate::paint::modal_inner_width(self.size.0, 88));
-                let sample = crate::recorder_view::sample_for_column(
-                    usize::from(column),
-                    columns,
-                    detail.map_or(0, |detail| detail.samples),
-                );
-                self.recorder_seek_to(sample);
+                self.recorder_wave_seek_column(column, columns);
             }
             Target::RecorderDetailSegment(index) => {
                 self.ui.recorder.focus = format!("detail.segment.{index}");
                 self.recorder_activate_focus();
             }
+            Target::RecorderDetailTranscript => {}
             Target::RecorderDialogButton(index) => {
                 match self.ui.recorder.dialog.as_mut() {
                     Some(crate::ui::RecorderDialog::Quit { button }) => *button = index,
