@@ -501,12 +501,6 @@ pub fn active_detail_row(rows: &[DetailRow], sample: u64) -> Option<usize> {
         .map(|(index, _)| index)
 }
 
-/// Format `samples` at an explicit `sample_rate`; the list page uses it when
-/// Core reports a rate other than the recorder's 16 kHz default.
-fn format_duration(samples: u64, sample_rate: Option<u64>) -> String {
-    format_seconds(samples / sample_rate.unwrap_or(SAMPLE_RATE).max(1))
-}
-
 fn format_seconds(seconds: u64) -> String {
     let (hours, minutes, seconds) = (seconds / 3_600, (seconds / 60) % 60, seconds % 60);
     if hours > 0 {
@@ -1257,7 +1251,7 @@ fn recent_item(recording: &RecentRecording) -> RecentItem {
     let samples = recording
         .final_sample_count
         .unwrap_or(recording.durable_offset);
-    let duration = format_duration(samples, recording.sample_rate);
+    let duration = format_position(samples, recording.sample_rate.unwrap_or(SAMPLE_RATE));
     let title = recording
         .title
         .as_deref()
@@ -1279,7 +1273,7 @@ fn recent_row(manifest: &Manifest, recording: &RecentRecording) -> String {
     let samples = recording
         .final_sample_count
         .unwrap_or(recording.durable_offset);
-    let t = format_elapsed(samples);
+    let t = format_position(samples, recording.sample_rate.unwrap_or(SAMPLE_RATE));
     let mut status = match recording.capture_state {
         CapturePhase::Starting | CapturePhase::Recording | CapturePhase::Stopping => {
             manifest.ui_text("recorder.status.recording", &[])

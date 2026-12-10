@@ -11541,12 +11541,17 @@ fn draw_recorder(cx: &Cx, buf: &mut Buffer, area: Rect, hits: &mut HitMap) {
     let height = ((u32::from(area.height) * 7 / 10) as u16).clamp(8, max_height);
     let b = modal_box(area, MODAL_LARGE, height);
     let page = cx.app.ui.recorder.page;
-    let title_key = if page == Page::Recent || page == Page::Detail {
+    let title_key = if page == Page::Recent {
         "recorder.library.title"
     } else {
         "recorder.title"
     };
-    let title = cx.app.manifest.ui_text(title_key, &[]);
+    // The detail page's first line is its own `← name`, so it has no modal title.
+    let title = if page == Page::Detail {
+        String::new()
+    } else {
+        cx.app.manifest.ui_text(title_key, &[])
+    };
     let m = modal(cx, buf, area, b, &title, hits);
     let tier = if m.w >= 72 {
         crate::recorder_view::Width::Wide
@@ -11561,8 +11566,8 @@ fn draw_recorder(cx: &Cx, buf: &mut Buffer, area: Rect, hits: &mut HitMap) {
 
     if page == Page::Recent {
         if let Some(recent) = view.recent.as_ref() {
-            let dot_y = m.hint_y.saturating_sub(2);
-            let label_y = m.hint_y.saturating_sub(1);
+            let dot_y = m.hint_y.saturating_sub(3);
+            let label_y = m.hint_y.saturating_sub(2);
             let list_bottom = dot_y.saturating_sub(1);
             let mut y = m.body.y;
             let selected_index = cx
@@ -11680,35 +11685,47 @@ fn draw_recorder(cx: &Cx, buf: &mut Buffer, area: Rect, hits: &mut HitMap) {
                         .map(|label| width(label) as u16 + 4)
                         .max()
                         .unwrap_or(24)
-                        .max(24)
+                        .max(14)
                         .min(m.w);
-                    let menu_h = labels.len() as u16;
+                    let menu_h = (labels.len() as u16).saturating_add(2);
                     let row_y = (m.body.y + (index.saturating_sub(top) as u16) * 2)
                         .min(list_bottom.saturating_sub(2));
-                    let menu_y = (row_y + 2)
+                    // Directly under the row's `⋯`, right-aligned to it.
+                    let more_right = m.x + m.w.saturating_sub(2);
+                    let menu_x = more_right.saturating_sub(menu_w).max(m.x);
+                    let menu_y = (row_y + 1)
                         .min(list_bottom.saturating_sub(menu_h))
-                        .max(m.body.y);
-                    let menu_x = m.x + m.w.saturating_sub(menu_w + 1);
+                        .max(m.r.y + 1);
                     let menu = Rect::new(menu_x, menu_y, menu_w, menu_h);
                     clear(buf, menu, cx.st(PRIMARY, RAISED));
+                    let block = ratatui::widgets::Block::default()
+                        .borders(ratatui::widgets::Borders::ALL)
+                        .border_style(cx.st("border.strong", RAISED))
+                        .style(cx.st(PRIMARY, RAISED));
+                    ratatui::widgets::Widget::render(block, menu, buf);
                     hits.add(menu, Target::Swallow);
                     for (i, label) in labels.iter().enumerate() {
-                        let rect = Rect::new(menu.x, menu.y + i as u16, menu.width, 1);
+                        let rect = Rect::new(
+                            menu.x + 1,
+                            menu.y + 1 + i as u16,
+                            menu.width.saturating_sub(2),
+                            1,
+                        );
                         let selected = i == cx.app.ui.recorder.menu_index;
                         if selected {
                             clear(buf, rect, cx.st(PRIMARY, SELECTED));
                         }
                         put(
                             buf,
-                            rect.x + 2,
+                            rect.x + 1,
                             rect.y,
-                            &truncate(label, rect.width.saturating_sub(3) as usize, cx.ell()),
+                            &truncate(label, rect.width.saturating_sub(1) as usize, cx.ell()),
                             if selected {
                                 cx.st(PRIMARY, SELECTED).add_modifier(Modifier::BOLD)
                             } else {
                                 value
                             },
-                            rect.width.saturating_sub(3),
+                            rect.width.saturating_sub(1),
                         );
                         hits.add(rect, Target::RecorderMenuItem(i));
                     }
@@ -11720,11 +11737,9 @@ fn draw_recorder(cx: &Cx, buf: &mut Buffer, area: Rect, hits: &mut HitMap) {
             let new_label = cx.app.manifest.ui_text("recorder.library.new", &[]);
             let dot = "\u{25cf}";
             let focused = cx.app.ui.recorder.focus == "recorder.start";
-            let dot_style = if focused {
-                cx.st("status.error", SELECTED).add_modifier(Modifier::BOLD)
-            } else {
-                cx.st("status.error", RAISED)
-            };
+            let dot_style = cx
+                .st("status.error", if focused { SELECTED } else { RAISED })
+                .add_modifier(Modifier::BOLD);
             let label_style = if focused {
                 cx.st(PRIMARY, RAISED).add_modifier(Modifier::BOLD)
             } else {
@@ -11753,12 +11768,13 @@ fn draw_recorder(cx: &Cx, buf: &mut Buffer, area: Rect, hits: &mut HitMap) {
     } else if page == Page::Detail {
         if let Some(detail) = view.detail.as_ref() {
             let title_style = cx.st(PRIMARY, RAISED).add_modifier(Modifier::BOLD);
+            let top_y = m.r.y + 1;
             let back = "\u{2190}";
             let back_focused = cx.app.ui.recorder.focus == "detail.back";
             put(
                 buf,
                 m.x,
-                m.body.y,
+                top_y,
                 back,
                 if back_focused {
                     cx.st(ACCENT, SELECTED).add_modifier(Modifier::BOLD)
@@ -11767,11 +11783,11 @@ fn draw_recorder(cx: &Cx, buf: &mut Buffer, area: Rect, hits: &mut HitMap) {
                 },
                 1,
             );
-            hits.add(Rect::new(m.x, m.body.y, 2, 1), Target::RecorderDetailBack);
+            hits.add(Rect::new(m.x, top_y, 2, 1), Target::RecorderDetailBack);
             put(
                 buf,
                 m.x + 2,
-                m.body.y,
+                top_y,
                 &truncate(&detail.title, m.w.saturating_sub(2) as usize, cx.ell()),
                 title_style,
                 m.w.saturating_sub(2),
@@ -11779,7 +11795,7 @@ fn draw_recorder(cx: &Cx, buf: &mut Buffer, area: Rect, hits: &mut HitMap) {
 
             // One row of peaks resampled to the modal's inner width: played
             // columns in the accent, upcoming muted, the playhead in full text.
-            let wave_y = m.body.y + 1;
+            let wave_y = top_y + 1;
             let columns = m.w as usize;
             let peaks = crate::recorder_view::waveform_columns(&detail.peaks, columns);
             let playhead = if detail.samples > 0 {
@@ -11805,7 +11821,7 @@ fn draw_recorder(cx: &Cx, buf: &mut Buffer, area: Rect, hits: &mut HitMap) {
                 );
             }
 
-            let play_y = m.body.y + 2;
+            let play_y = top_y + 2;
             let play = if detail.playing {
                 "\u{23f8}"
             } else {
@@ -12191,11 +12207,17 @@ fn draw_recorder(cx: &Cx, buf: &mut Buffer, area: Rect, hits: &mut HitMap) {
             x = draw_button(x, button);
         }
     }
+    // Esc closes the list modal, so the list's hint says close rather than back.
+    let hint = if page == Page::Recent {
+        view.hint.replace("esc back", "esc close")
+    } else {
+        view.hint.clone()
+    };
     put(
         buf,
         m.x,
         m.hint_y,
-        &truncate(&view.hint, m.w as usize, cx.ell()),
+        &truncate(&hint, m.w as usize, cx.ell()),
         muted,
         m.w,
     );
