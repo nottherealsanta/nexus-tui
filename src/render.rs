@@ -10425,16 +10425,24 @@ fn draw_context_meter(
             m.w,
         );
     }
-    let more = Rect::new(m.x, b.bottom() - 2, m.w.min(12), 1);
+    let more = Rect::new(m.x, b.bottom() - 2, m.w.min(8), 1);
     put(
         buf,
         more.x,
         more.y,
-        "Enter More",
-        cx.st(PRIMARY, RAISED).add_modifier(Modifier::BOLD),
+        "[ More ]",
+        cx.st(PRIMARY, SELECTED).add_modifier(Modifier::BOLD),
         more.width,
     );
     hits.add(more, Target::ContextMore);
+    put(
+        buf,
+        more.right() + 1,
+        more.y,
+        "Enter",
+        cx.st(MUTED, RAISED),
+        m.w.saturating_sub(more.width + 1),
+    );
 }
 
 /// One body row of the worktree modal, in scroll order.

@@ -548,7 +548,7 @@ default) plays a rising cue when a root session and all its subagents have finis
 a higher cue when one needs input; `NEXUS_COMPLETION_SOUNDS=off` silences both.
 
 Click the composer context meter for occupancy, remaining tokens, price tiers when known, cached-input
-percentage, and session token usage and cost. There is no hover readout. Click **More** or press Enter
+percentage, and session token usage and cost. There is no hover readout. Click the **More** button or press Enter
 to open **Context** in the right sidebar for the estimated breakdown, session counts and usage.
 When the sidebar has focus, Left/Right switch between **Context** and
 **Subagents**. Use Up/Down to scroll Context or select a subagent, and Enter to open the selected session.
