@@ -75,9 +75,6 @@ pub struct Heights {
     pub banner: u16,
     pub waiting: u16,
     pub composer: u16,
-    /// Pending inputs: their cards fill the top rows of `composer`, drawn over the timeline
-    /// instead of taking its rows (unless a waiting card is showing).
-    pub overlay: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -371,16 +368,11 @@ pub fn session_rects(body: Rect, mut h: Heights) -> (Rect, Rect, Rect, Rect, Rec
     );
     let waiting = r(col.x, composer.y - h.waiting, col.width, h.waiting);
     let timeline_y = banner.y + banner.height;
-    let overlay = if h.waiting == 0 {
-        crate::render::composer_without_pending(r(0, 0, col.width, h.composer), h.overlay).y
-    } else {
-        0
-    };
     let timeline = r(
         col.x,
         timeline_y,
         col.width,
-        (waiting.y + overlay).saturating_sub(timeline_y),
+        waiting.y.saturating_sub(timeline_y),
     );
     (heading, banner, timeline, waiting, composer)
 }
@@ -658,7 +650,7 @@ mod tests {
     }
 
     #[test]
-    fn pending_cards_overlay_the_timeline_without_resizing_it() {
+    fn pending_cards_reserve_timeline_rows_without_moving_the_input() {
         let body = Rect::new(0, 0, 80, 40);
         let at = |pending: usize, waiting: u16| {
             let composer = 9 + if pending == 0 {
@@ -671,7 +663,6 @@ mod tests {
                 Heights {
                     composer,
                     waiting,
-                    overlay: pending,
                     ..Default::default()
                 },
             )
@@ -679,12 +670,12 @@ mod tests {
         let (_, _, base, _, c0) = at(0, 0);
         for n in 1..=6 {
             let (_, _, t, _, c) = at(n, 0);
-            assert_eq!(t, base, "{n} pending");
+            assert_eq!(t.bottom(), c.y, "{n} pending");
+            assert_eq!(base.height - t.height, n.min(4) as u16 + 2);
             assert_eq!(c.bottom(), c0.bottom());
-            assert!(c.y < c0.y, "the cards sit above the old composer top");
-            assert!(t.bottom() > c.y, "the timeline runs under the cards");
+            assert_eq!(crate::render::composer_without_pending(c, n), c0);
         }
-        // With a waiting card showing, rows are reserved as before.
+        // A waiting card reserves its own space above the pending inputs.
         let (_, _, t, w, c) = at(2, 5);
         assert_eq!(t.bottom(), w.y);
         assert_eq!(w.bottom(), c.y);

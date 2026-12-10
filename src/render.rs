@@ -176,7 +176,6 @@ fn render_frame(frame: &mut Frame, app: &mut App) {
                     banner: 0,
                     waiting: 0,
                     composer: 3,
-                    overlay: 0,
                 });
             regions.centre = area;
             regions.timeline = Rect::new(
@@ -1177,7 +1176,6 @@ fn heights(app: &App, w: u16) -> Heights {
         banner,
         waiting,
         composer,
-        overlay: app.pending_inputs().len(),
     }
 }
 

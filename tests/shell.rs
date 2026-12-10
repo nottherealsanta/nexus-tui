@@ -2919,8 +2919,7 @@ fn queued_messages_do_not_add_message_rail_marks() {
         },
     );
     assert_eq!(app.pending_inputs().len(), 2);
-    // The pending-input cards overlay the timeline's bottom rows, so read the row from the
-    // timeline itself.
+    // Check the queued turn's timeline row separately from the pending cards.
     let rows: Vec<String> = nexus_tui::timeline::build(&app, &app.theme, 0, 100)
         .lines
         .iter()
