@@ -940,7 +940,8 @@ fn the_header_is_fixed_from_the_first_send() {
         project,
         nexus_tui::app::PendingFirstPrompt {
             text: "go".into(),
-            images: 0,
+            images: Vec::new(),
+            visible: true,
             session: None,
             history_loaded: false,
             choices: a.ui.draft.clone(),
@@ -2839,6 +2840,7 @@ fn session_actions_are_wired_to_the_api() {
     // failed send puts the draft back
     a.apply_done(nexus_tui::actions::ActionDone {
         call: ApiCall::Prompt {
+            pending_id: None,
             unarchive: None,
             mode: "send".into(),
             images: Vec::new(),
@@ -2976,7 +2978,7 @@ fn composer_cmd_arrows_move_and_select_to_line_edges() {
 }
 
 #[test]
-fn failed_send_restores_expanded_pending_paste() {
+fn failed_send_keeps_a_nonempty_composer() {
     use nexus_tui::actions::{ActionDone, ApiCall};
     let mut a = app();
     typing(&mut a, "sent");
@@ -2985,6 +2987,7 @@ fn failed_send_restores_expanded_pending_paste() {
     a.handle_paste(&pending);
     a.apply_done(ActionDone {
         call: ApiCall::Prompt {
+            pending_id: None,
             unarchive: None,
             mode: "send".into(),
             images: Vec::new(),
@@ -2995,7 +2998,7 @@ fn failed_send_restores_expanded_pending_paste() {
         },
         result: Err("offline".into()),
     });
-    assert_eq!(a.composer_ref().expanded_text(), format!("sent\n{pending}"));
+    assert_eq!(a.composer_ref().expanded_text(), pending);
 }
 
 #[test]

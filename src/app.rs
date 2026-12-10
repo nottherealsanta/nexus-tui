@@ -1119,7 +1119,8 @@ pub struct PendingTurn {
 #[derive(Debug, Clone)]
 pub struct PendingFirstPrompt {
     pub text: String,
-    pub images: usize,
+    pub images: Vec<String>,
+    pub visible: bool,
     pub session: Option<String>,
     pub history_loaded: bool,
     pub choices: Draft,
@@ -1137,7 +1138,16 @@ pub struct SettingsEdit {
     pub tools: bool,
 }
 
+pub struct PendingMessage {
+    pub id: u64,
+    pub mode: String,
+    pub text: String,
+    pub images: Vec<crate::images::Image>,
+}
+
 pub struct Ui {
+    pub pending_messages: HashMap<String, Vec<PendingMessage>>,
+    next_pending_message: u64,
     /// Sessions opened as tabs, in the order they were opened. Where each
     /// tab sits is `groups` (plan 45).
     pub tabs: Vec<String>,
@@ -1879,6 +1889,8 @@ impl App {
                 draft: Draft::default(),
                 first_prompts: HashMap::new(),
                 pending_turns: HashMap::new(),
+                pending_messages: HashMap::new(),
+                next_pending_message: 0,
                 pending_failed: HashMap::new(),
                 timing: HashMap::new(),
                 focus: Focus::Composer,
@@ -4979,6 +4991,7 @@ impl App {
         self.state.model.pinned = pinned;
         self.ui.overlay = None;
         self.ui.pending_turns.clear();
+        self.ui.pending_messages.clear();
         self.ui.pending_failed.clear();
         self.ui.timing.clear();
         self.ui.alerts.toasts.clear();
@@ -10087,6 +10100,18 @@ impl App {
                     .collect();
                 self.composer().take();
                 let images = std::mem::take(&mut self.composer().images);
+                let pending_id = self.ui.next_pending_message;
+                self.ui.next_pending_message = pending_id.wrapping_add(1);
+                self.ui
+                    .pending_messages
+                    .entry(id.clone())
+                    .or_default()
+                    .push(PendingMessage {
+                        id: pending_id,
+                        mode: mode.clone(),
+                        text: text.clone(),
+                        images: images.clone(),
+                    });
                 self.bump_timeline();
                 if mode == "send" && !self.is_busy(&id) {
                     // The same pending row as `/continue` (plan 37, D3): until Core's events show the turn.
@@ -10111,6 +10136,7 @@ impl App {
                     images,
                     pastes,
                     mode,
+                    pending_id: Some(pending_id),
                     draft: Some(draft),
                 });
             }
@@ -10142,7 +10168,8 @@ impl App {
                         project.clone(),
                         PendingFirstPrompt {
                             text: text.clone(),
-                            images: images.len(),
+                            images: images.iter().map(|image| image.name.clone()).collect(),
+                            visible: true,
                             session: None,
                             history_loaded: false,
                             choices: self.ui.draft.clone(),
@@ -10168,8 +10195,10 @@ impl App {
     pub fn pending_first_prompt(&self) -> Option<&PendingFirstPrompt> {
         let project = self.current_project()?;
         let pending = self.ui.first_prompts.get(&project)?;
-        (pending.session.as_deref() == self.viewed_id() && !self.first_prompt_confirmed(pending))
-            .then_some(pending)
+        (pending.visible
+            && pending.session.as_deref() == self.viewed_id()
+            && !self.first_prompt_confirmed(pending))
+        .then_some(pending)
     }
 
     fn first_prompt_confirmed(&self, pending: &PendingFirstPrompt) -> bool {
@@ -10352,6 +10381,12 @@ impl App {
     }
 
     pub fn apply_sync(&mut self, msg: SyncMsg) {
+        if matches!(&msg, SyncMsg::Connection(state) if !state.is_live()) {
+            self.ui.pending_messages.clear();
+            for pending in self.ui.first_prompts.values_mut() {
+                pending.visible = false;
+            }
+        }
         if matches!(
             msg,
             SyncMsg::Connection(crate::state::ConnectionState::Starting)
@@ -10697,11 +10732,46 @@ impl App {
                 self.settle_pending(&event.kind, sid, &event.data);
             }
         }
+        let confirmation = match &msg {
+            SyncMsg::Event(event) => event.session_id.as_ref().and_then(|id| {
+                if event.kind == "message.added" && event.data["role"] == "user" {
+                    Some((id.clone(), false))
+                } else if event.kind == "input.added" {
+                    Some((id.clone(), true))
+                } else {
+                    None
+                }
+            }),
+            _ => None,
+        };
         if snapshot {
+            self.ui.pending_messages.clear();
+            for pending in self.ui.first_prompts.values_mut() {
+                pending.visible = false;
+            }
             // A fresh snapshot is authoritative: an accepted start that never showed output is over.
             self.ui.pending_turns.retain(|_, p| !p.accepted || p.queued);
         }
         self.state.apply(msg);
+        if self.state.events_applied > applied_before {
+            if let Some((id, input)) = confirmation {
+                if !input {
+                    for pending in self.ui.first_prompts.values_mut() {
+                        if pending.session.as_deref() == Some(id.as_str()) {
+                            pending.visible = false;
+                        }
+                    }
+                }
+                if let Some(rows) = self.ui.pending_messages.get_mut(&id) {
+                    if let Some(index) = rows
+                        .iter()
+                        .position(|row| matches!(row.mode.as_str(), "steer" | "queue") == input)
+                    {
+                        rows.remove(index);
+                    }
+                }
+            }
+        }
         // First run: Core says this home has not seen the tour (`ui.onboarded` false). The config can arrive
         // before the connection is live, so every message gets another chance until it is offered.
         if config_arrived || !self.ui.onboarding_offered {
@@ -11859,7 +11929,22 @@ impl App {
                 }
             }
         }
-        if let (ApiCall::Prompt { session, mode, .. }, Err(_)) = (&done.call, &done.result) {
+        if let (
+            ApiCall::Prompt {
+                session,
+                mode,
+                pending_id,
+                ..
+            },
+            Err(_),
+        ) = (&done.call, &done.result)
+        {
+            if let Some(rows) = self.ui.pending_messages.get_mut(session) {
+                if let Some(index) = rows.iter().position(|row| Some(row.id) == *pending_id) {
+                    rows.remove(index);
+                }
+            }
+            self.bump_timeline();
             if mode == "send" {
                 self.ui.pending_turns.remove(session);
             }
@@ -11961,6 +12046,7 @@ impl App {
                             images: images.clone(),
                             pastes: pastes.clone(),
                             mode: "send".into(),
+                            pending_id: None,
                             draft: draft.clone(),
                         });
                     }
@@ -11999,22 +12085,29 @@ impl App {
                     ApiCall::Shell { session, .. } => session.clone(),
                     _ => String::new(),
                 };
-                if let Some(saved) = done.call.saved_draft() {
+                if let ApiCall::Prompt {
+                    session,
+                    text,
+                    images,
+                    draft,
+                    ..
+                } = &done.call
+                {
+                    let composer = self.ui.drafts.entry(session.clone()).or_default();
+                    if composer.is_empty() && composer.images.is_empty() {
+                        if let Some(saved) = draft {
+                            *composer = (**saved).clone();
+                        } else {
+                            composer.set_text(text);
+                            composer.images = images.clone();
+                        }
+                    }
+                } else if let Some(saved) = done.call.saved_draft() {
                     self.restore_composer(Some(&key), saved);
                 } else if let Some((_, text)) = done.call.draft() {
                     self.restore_draft(Some(&key), text);
                 }
                 match &done.call {
-                    ApiCall::Prompt {
-                        session, images, ..
-                    } => self
-                        .ui
-                        .drafts
-                        .entry(session.clone())
-                        .or_default()
-                        .images
-                        .splice(0..0, images.clone())
-                        .for_each(drop),
                     ApiCall::NewAndPrompt {
                         project, images, ..
                     } => self
@@ -18131,12 +18224,18 @@ impl App {
             }
             "agents" => {
                 out.push(PageLine::Heading("Defaults".into()));
-                out.push(PageLine::Text("Defaults for new sessions.".into(), Tone::Muted));
+                out.push(PageLine::Text(
+                    "Defaults for new sessions.".into(),
+                    Tone::Muted,
+                ));
                 for row in &rows {
                     out.push(setting(row));
                 }
                 out.push(PageLine::Heading("Subagents".into()));
-                out.push(PageLine::Text("Choose models and fallbacks for each subagent.".into(), Tone::Muted));
+                out.push(PageLine::Text(
+                    "Choose models and fallbacks for each subagent.".into(),
+                    Tone::Muted,
+                ));
                 for problem in &self.state.agent_problems {
                     let text = match (problem["path"].as_str(), problem["error"].as_str()) {
                         (Some(path), Some(error)) => format!("{path}: {error}"),
@@ -18168,7 +18267,10 @@ impl App {
                 out.push(PageLine::Heading(
                     self.manifest.ui_text("agents.builtin_heading", &[]),
                 ));
-                out.push(PageLine::Text("Agent definitions shipped with Nexus.".into(), Tone::Muted));
+                out.push(PageLine::Text(
+                    "Agent definitions shipped with Nexus.".into(),
+                    Tone::Muted,
+                ));
                 out.push(PageLine::Text("Customize copies one to ~/.nexus/agents so you can edit it; Reset restores the built-in.".into(), Tone::Muted));
                 for agent in self.builtin_agents() {
                     let name = agent["name"].as_str().unwrap_or_default().to_owned();
@@ -18217,7 +18319,11 @@ impl App {
                         label: model.clone(),
                         value: if on {
                             let odds = 100.0 / eligible as f64;
-                            let odds = if odds.fract() == 0.0 { format!("{odds:.0}%") } else { format!("{odds:.1}%") };
+                            let odds = if odds.fract() == 0.0 {
+                                format!("{odds:.0}%")
+                            } else {
+                                format!("{odds:.1}%")
+                            };
                             format!("● Connected · {odds}")
                         } else {
                             "● Not connected · —".into()
@@ -18230,7 +18336,11 @@ impl App {
                         },
                     });
                     if let Some(effort) = effort {
-                        let value = self.agent_effort(name, model).unwrap_or_else(|| self.agent_file_effort(name).map(|v| format!("Default ({v})")).unwrap_or_else(|| "Default".into()));
+                        let value = self.agent_effort(name, model).unwrap_or_else(|| {
+                            self.agent_file_effort(name)
+                                .map(|v| format!("Default ({v})"))
+                                .unwrap_or_else(|| "Default".into())
+                        });
                         let _ = effort;
                         out.push(PageLine::Sub(format!("Effort: {value} ▾")));
                     }
@@ -18254,7 +18364,16 @@ impl App {
                     let effort = self.effort_label(name, model);
                     out.push(PageLine::Item {
                         label: format!("{}. {model}", i + 1),
-                        value: format!("{}  {}{}", if on { "● Connected" } else { "● Not connected" }, if i > 0 { "↑" } else { " " }, if i + 1 < fallbacks.len() { "↓" } else { " " }),
+                        value: format!(
+                            "{}  {}{}",
+                            if on {
+                                "● Connected"
+                            } else {
+                                "● Not connected"
+                            },
+                            if i > 0 { "↑" } else { " " },
+                            if i + 1 < fallbacks.len() { "↓" } else { " " }
+                        ),
                         tone: if on { Tone::Secondary } else { Tone::Warning },
                         action: PageAction::Ref {
                             agent: name.to_owned(),
@@ -18263,7 +18382,11 @@ impl App {
                         },
                     });
                     if let Some(effort) = effort {
-                        let value = self.agent_effort(name, model).unwrap_or_else(|| self.agent_file_effort(name).map(|v| format!("Default ({v})")).unwrap_or_else(|| "Default".into()));
+                        let value = self.agent_effort(name, model).unwrap_or_else(|| {
+                            self.agent_file_effort(name)
+                                .map(|v| format!("Default ({v})"))
+                                .unwrap_or_else(|| "Default".into())
+                        });
                         let _ = effort;
                         out.push(PageLine::Sub(format!("Effort: {value} ▾")));
                     }

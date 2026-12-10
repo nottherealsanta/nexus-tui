@@ -847,6 +847,34 @@ pub fn build(app: &App, t: &Theme, frame: usize, width: usize) -> Timeline {
         clocked: std::cell::Cell::new(false),
     };
     b.run();
+    if let Some(rows) = app
+        .viewed_id()
+        .and_then(|id| app.ui.pending_messages.get(id))
+    {
+        for row in rows {
+            let bg = t.role_style("user_text");
+            let muted = b.st(MUTED, "surface.raised");
+            let mut lines = vec![String::new()];
+            lines.extend(row.images.iter().map(|image| format!("[{}]", image.name)));
+            lines.extend(text::wrap(&row.text, b.bw.saturating_sub(3).max(1)));
+            lines.push("sending…".to_owned());
+            lines.push(String::new());
+            for line in lines {
+                b.out.push(Rc::new(TLine {
+                    spans: vec![Span::styled(format!("   {line}"), muted)],
+                    bg: Some(bg),
+                    rail: Some(muted),
+                    focus: false,
+                    context_section: None,
+                    context_items: Vec::new(),
+                    paste: None,
+                    chips: Vec::new(),
+                    indent: 0,
+                    links: Vec::new(),
+                }));
+            }
+        }
+    }
     Timeline {
         lines: b.out,
         blocks: b.blocks,

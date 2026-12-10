@@ -191,6 +191,8 @@ pub enum ApiCall {
         images: Vec<crate::images::Image>,
         pastes: Vec<(String, String)>,
         mode: String,
+        /// Client-only identity of the optimistic row; never sent to Core.
+        pending_id: Option<u64>,
         /// The composer as it was before the send, to put back whole if it fails.
         draft: Option<Box<crate::composer::Composer>>,
     },
@@ -2039,6 +2041,7 @@ mod tests {
                 paths
             });
             let call = ApiCall::Prompt {
+                pending_id: None,
                 session: "child".into(),
                 unarchive: Some("root".into()),
                 text: "Continue".into(),
@@ -2064,6 +2067,7 @@ mod tests {
     #[test]
     fn failed_sends_hand_the_draft_back() {
         let c = ApiCall::Prompt {
+            pending_id: None,
             unarchive: None,
             mode: "send".into(),
             images: Vec::new(),
