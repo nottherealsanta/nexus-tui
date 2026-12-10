@@ -133,6 +133,8 @@ fn segment_from_value(value: &Value) -> Option<SegmentInput> {
 fn recent_from_value(value: &Value) -> Option<RecentRecording> {
     Some(RecentRecording {
         id: value["id"].as_str()?.to_owned(),
+        title: value["title"].as_str().map(str::to_owned),
+        sample_rate: value["sample_rate"].as_u64(),
         capture_state: phase(value["capture_state"].as_str().unwrap_or("stopped")),
         created_at: value["created_at"].as_str().unwrap_or("").to_owned(),
         durable_offset: value["durable_offset"].as_u64().unwrap_or(0),
@@ -344,12 +346,25 @@ impl App {
         }
     }
 
+    /// Return the open modal to the recordings list once capture has stopped.
+    fn recorder_return_to_list(&mut self) {
+        if self.recorder_modal()
+            && self.ui.recorder.page == Page::Recorder
+            && !self.recorder_active()
+        {
+            self.ui.recorder.page = Page::Recent;
+            self.recorder_request(RecorderAction::List);
+            self.recorder_sync_focus();
+        }
+    }
+
     /// Open the recorder modal. It never creates a recording or opens the mic.
     pub fn recorder_open(&mut self) {
         if !self.recorder_modal() {
             self.open_overlay(OverlayKind::Recorder);
         }
-        self.ui.recorder.page = Page::Recorder;
+        let active = self.recorder_active();
+        self.ui.recorder.page = if active { Page::Recorder } else { Page::Recent };
         self.ui.recorder.dialog = None;
         self.ui.recorder.failure =
             self.ui
@@ -365,7 +380,7 @@ impl App {
         }
         let view = self.recorder_view(Width::Wide);
         self.ui.recorder.focus = view.focus;
-        self.recorder_refresh(true);
+        self.recorder_refresh(active);
     }
 
     /// The interrupted pill clears only after the modal has been closed, not as
@@ -385,14 +400,10 @@ impl App {
         }
     }
 
-    /// Esc, the close affordance and Minimize: back to the recorder page, then
-    /// hide the modal. Never stops, discards or deletes.
+    /// Esc, the close affordance and Minimize hide the modal. Never stops,
+    /// discards or deletes; the recordings list closes directly, while capture
+    /// keeps running in the background.
     pub fn recorder_minimize(&mut self) {
-        if self.ui.recorder.page == Page::Recent {
-            self.ui.recorder.page = Page::Recorder;
-            self.recorder_sync_focus();
-            return;
-        }
         if self.recorder_modal() {
             self.recorder_mark_seen();
             self.close_overlay();
@@ -405,6 +416,9 @@ impl App {
         if self.recorder_active() {
             return;
         }
+        // Start is reached from the list page; a refusal belongs in the
+        // status view where the failure reason has room.
+        self.ui.recorder.page = Page::Recorder;
         if let Some(reason) = self.ui.recorder.startup_block.clone().or_else(|| {
             (self.ui.recorder.pending_starts > 0)
                 .then(|| "A previous recording start is still being recovered.".to_owned())
@@ -579,6 +593,10 @@ impl App {
                 "enter" | "space" => self.recorder_dialog_activate(),
                 _ => {}
             }
+            return true;
+        }
+        if self.ui.recorder.page == Page::Recent && matches!(name, "backspace" | "delete") {
+            self.recorder_delete();
             return true;
         }
         let view = self.recorder_view(Width::Wide);
@@ -778,6 +796,15 @@ impl App {
                     self.toast(Level::Warning, warning);
                 }
                 self.recorder_sync_focus();
+                if self
+                    .ui
+                    .recorder
+                    .owner
+                    .as_ref()
+                    .is_some_and(|owner| owner.phase == CapturePhase::Stopped)
+                {
+                    self.recorder_return_to_list();
+                }
             }
             RecorderUpdate::List(result) => match result {
                 Ok(values) => {
@@ -1111,8 +1138,12 @@ impl App {
                         self.manifest.ui_text("recorder.header.interrupted", &[]),
                     );
                 }
+                let stopped = core.capture_state == CapturePhase::Stopped;
                 self.ui.recorder.core = Some(core);
                 self.recorder_sync_focus();
+                if stopped {
+                    self.recorder_return_to_list();
+                }
             }
             "recorder.segment" => {
                 let Some(id) = data["id"].as_str() else {
