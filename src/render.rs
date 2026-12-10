@@ -3098,6 +3098,16 @@ fn draw_file_view(cx: &Cx, buf: &mut Buffer, r: Rect, back: bool, hits: &mut Hit
             let gutter = format!("{} ", cx.t.structure("rail"));
             let base_x = cx.app.file_source_text_x(r);
             let layout = crate::file_view::Layout::new(content, scroll, text_room, page);
+            for row_index in layout.rows.len()..page {
+                put(
+                    buf,
+                    r.x + 1 + digits as u16 + 1,
+                    top + row_index as u16,
+                    &gutter,
+                    cx.st("border.default", CANVAS),
+                    r.width.saturating_sub(digits as u16 + 2),
+                );
+            }
             for (row_index, row) in layout.rows.iter().enumerate() {
                 let y = top + row_index as u16;
                 let line_range = layout.line(row.line);
