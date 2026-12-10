@@ -50,6 +50,7 @@ impl std::fmt::Debug for Secret {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum ApiCall {
+    Presence,
     ProjectGit {
         project: String,
         worktree: Option<String>,
@@ -562,7 +563,8 @@ impl ApiCall {
             | ApiCall::ManagerSpeak { .. }
             | ApiCall::ManagerLive { .. }
             | ApiCall::ManagerSpeakStop
-            | ApiCall::Seen { .. } => "",
+            | ApiCall::Seen { .. }
+            | ApiCall::Presence => "",
             ApiCall::SearchServiceStatus
             | ApiCall::BrowserStatus
             | ApiCall::BrowserInstall
@@ -1753,6 +1755,9 @@ async fn execute(api: &CoreApi, call: &ApiCall) -> Result<Done, String> {
         }
         ApiCall::Seen { session } => {
             api.mark_seen(session).await.map_err(e)?;
+        }
+        ApiCall::Presence => {
+            api.report_presence().await.map_err(e)?;
         }
         ApiCall::Archive { session, archived } => {
             conflict(

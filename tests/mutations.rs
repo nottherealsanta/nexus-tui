@@ -2,6 +2,7 @@
 
 use std::sync::{Arc, Mutex};
 
+use nexus_tui::actions::{self, ApiCall};
 use nexus_tui::api::{CoreApi, Outcome, RequestId};
 use nexus_tui::transport::{Error, Http};
 use serde_json::json;
@@ -101,6 +102,24 @@ fn api(url: &str) -> CoreApi {
 }
 
 const SESSION: &str = r#"{"id":"ses_1","project_id":"prj_1","title":"T","revision":2,"status":"idle","archived":false}"#;
+
+#[tokio::test]
+async fn presence_action_posts_authenticated_activity() {
+    let (url, seen) = server(vec![Some((204, vec![], String::new()))]).await;
+    let done = actions::run(Some(api(&url)), ApiCall::Presence).await;
+    assert!(done.result.is_ok());
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.len(), 1);
+    assert!(seen[0].request_line.starts_with("POST /api/presence "));
+    assert_eq!(
+        seen[0].header("authorization").as_deref(),
+        Some("Bearer tok")
+    );
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&seen[0].body).unwrap(),
+        json!({"client": "tui", "active": true})
+    );
+}
 
 #[tokio::test]
 async fn a_lost_response_is_retried_with_the_same_key_and_replay_is_reported() {

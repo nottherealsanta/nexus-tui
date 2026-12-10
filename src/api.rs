@@ -1312,6 +1312,20 @@ impl CoreApi {
             .map(|_| ()))
     }
 
+    pub async fn report_presence(&self) -> Result<(), Error> {
+        self.http
+            .call(
+                Method::POST,
+                "/api/presence",
+                &[],
+                Some(&json!({"client": "tui", "active": true})),
+                None,
+                None,
+            )
+            .await?;
+        Ok(())
+    }
+
     /// Tell Core this client is showing the session (`session.seen` clears unread everywhere).
     pub async fn mark_seen(&self, id: &str) -> Result<(), Error> {
         self.http

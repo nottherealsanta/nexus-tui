@@ -11603,7 +11603,7 @@ impl App {
                 self.manager_done(done);
                 return;
             }
-            ApiCall::ManagerSpeakStop | ApiCall::Seen { .. } => return,
+            ApiCall::ManagerSpeakStop | ApiCall::Seen { .. } | ApiCall::Presence => return,
             _ => {}
         }
         if matches!(
@@ -21240,7 +21240,7 @@ impl ActionDone {
             | ApiCall::ManagerLive { .. }
             | ApiCall::ManagerSpeakStop => "Manager voice failed",
             ApiCall::Interrupt { .. } => "Interrupt failed",
-            ApiCall::Seen { .. } => "",
+            ApiCall::Seen { .. } | ApiCall::Presence => "",
             ApiCall::Archive { .. } => "Archive failed",
             ApiCall::Rename { .. } => "Rename failed",
             ApiCall::Delete { .. } => "Delete failed",
