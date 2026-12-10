@@ -12232,18 +12232,17 @@ impl App {
                 } else if let Some((_, text)) = done.call.draft() {
                     self.restore_draft(Some(&key), text);
                 }
-                match &done.call {
-                    ApiCall::NewAndPrompt {
-                        project, images, ..
-                    } => self
-                        .ui
+                if let ApiCall::NewAndPrompt {
+                    project, images, ..
+                } = &done.call
+                {
+                    self.ui
                         .drafts
                         .entry(Self::new_session_draft_key(project))
                         .or_default()
                         .images
                         .splice(0..0, images.clone())
-                        .for_each(drop),
-                    _ => {}
+                        .for_each(drop);
                 }
                 self.toast(Level::Error, format!("{name}: {e}"));
             }

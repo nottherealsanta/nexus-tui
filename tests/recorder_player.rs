@@ -166,7 +166,7 @@ fn reaching_the_end_stops_at_the_duration() {
     assert!(player.tick(t0 + Duration::from_secs(2)));
     assert!(!player.is_playing());
     assert_eq!(player.position(t0 + Duration::from_secs(3)), 16_000);
-    assert_eq!(player.toggle(t0 + Duration::from_secs(3)), true, "replay");
+    assert!(player.toggle(t0 + Duration::from_secs(3)), "replay");
     assert_eq!(player.position(t0 + Duration::from_secs(3)), 0);
 }
 
@@ -177,10 +177,10 @@ fn loading_rewinds_and_pause_and_toggle_track_the_state() {
     let t0 = Instant::now();
     player.load(vec![0.0; 32_000], 16_000).expect("load");
     assert!(!player.is_playing());
-    assert_eq!(player.toggle(t0), true);
+    assert!(player.toggle(t0));
     assert!(player.is_playing());
     player.seek(t0, 4_000);
-    assert_eq!(player.toggle(t0 + Duration::from_secs(1)), false);
+    assert!(!player.toggle(t0 + Duration::from_secs(1)));
     assert!(!player.is_playing());
     assert_eq!(player.position(t0 + Duration::from_secs(2)), 20_000);
 
