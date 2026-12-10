@@ -86,7 +86,7 @@ fn repeated_dictation_marks_once_and_empty_results_do_not_mark_typed_text() {
     let notice = nexus_tui::composer::VOICE_TRANSCRIPT_NOTICE;
     assert_eq!(
         a.composer_ref().text(),
-        format!("{notice}\n\ntyped first second")
+        format!("{notice}\ntyped first second")
     );
     a.composer().clear();
     a.composer().insert_str("fresh typed draft");
@@ -112,7 +112,7 @@ fn short_recording_inserts_plain_text_and_a_later_long_one_adds_the_notice() {
     assert_eq!(
         a.composer_ref().text(),
         format!(
-            "{notice}\n\n{} later long words",
+            "{notice}\n{} later long words",
             short["message"].as_str().unwrap()
         )
     );

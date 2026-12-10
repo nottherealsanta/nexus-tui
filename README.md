@@ -106,7 +106,7 @@ a default-header flash. Pending text is local submission state, not model contex
 failed creation restores the new-session draft, and failed submission after creation
 restores it in the created session. Creation opens the tab before prompt submission.
 
-Final dictation adds the editable note `[Voice transcript — may contain errors.]`
+Final dictation adds the editable note `[ transcribed voice ]`
 at the top of the composer, once per message (including mixed typed/dictated
 drafts), when the recording lasted at least 10 seconds. A shorter recording
 inserts its words as plain text with no note; a later recording of 10 seconds or

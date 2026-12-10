@@ -3987,15 +3987,6 @@ impl App {
         None
     }
 
-    fn tree_busy(&self, root: &str) -> bool {
-        self.state.model.sessions.values().any(|s| {
-            (s.status.as_deref() == Some("busy")
-                || self.state.model.running.contains_key(&s.id)
-                || self.ui.pending_turns.contains_key(&s.id))
-                && self.root_session(&s.id).as_deref() == Some(root)
-        })
-    }
-
     pub fn session_worktree<'a>(&'a self, session: &Session) -> Option<&'a Value> {
         let listing = self
             .state
@@ -7293,6 +7284,7 @@ impl App {
             self.toast(Level::Warning, READ_ONLY);
             return;
         }
+        self.ui.focus = Focus::Composer;
         let generation = self.ui.dictation.begin(self.draft_key());
         self.ui.dictation.anchor = self.composer_ref().before_cursor().len();
         self.api(ApiCall::VoiceStatus { generation });
@@ -10745,31 +10737,13 @@ impl App {
             SyncMsg::Event(event) if self.ui.sound => {
                 let kind = event.kind.as_str();
                 let finished_root = event.session_id.as_deref().and_then(|id| {
-                    // Wire diagnostics and streamed deltas can't change the tree's activity,
-                    // except when the first output settles a local pending start.
-                    let can_finish = matches!(
-                        kind,
-                        "session.status"
-                            | "session.created"
-                            | "session.updated"
-                            | "session.deleted"
-                            | "project.deleted"
-                            | "turn.recovered"
-                    ) || (self.ui.pending_turns.contains_key(id)
-                        && matches!(
-                            kind,
-                            "text_delta"
-                                | "reasoning_delta"
-                                | "tool_call_started"
-                                | "tool_args_delta"
-                                | "part_done"
-                                | "turn.summary"
-                                | "session.error"
-                        ));
-                    if !can_finish {
-                        return None;
-                    }
-                    self.root_session(id).filter(|root| self.tree_busy(root))
+                    self.root_session(id).filter(|root| {
+                        root == id
+                            && kind == "session.status"
+                            && event.data["turn_id"].as_str().is_some()
+                            && (event.data["status"].as_str() == Some("idle")
+                                || event.data["turn_finished"].as_bool() == Some(true))
+                    })
                 });
                 (
                     finished_root,
@@ -10900,10 +10874,7 @@ impl App {
                 .push(Effect::Sync(SyncCommand::Catalog(self.current_project())));
         }
         if self.state.events_applied > applied_before {
-            if finished_root
-                .as_deref()
-                .is_some_and(|id| !self.tree_busy(id))
-            {
+            if finished_root.is_some() {
                 self.effects.push(Effect::Sound(Sound::Finished));
             }
             if input_cue {
