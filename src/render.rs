@@ -2853,6 +2853,146 @@ fn draw_tooltip(cx: &Cx, buf: &mut Buffer, anchor: Rect, label: &str, hits: &mut
     hits.add(rect, Target::Swallow);
 }
 
+/// The image viewer: a caption with the name, pixel size and byte size over
+/// the image, centered and fit to the tab. A tiny image keeps its natural size.
+fn draw_file_image(
+    cx: &Cx,
+    buf: &mut Buffer,
+    r: Rect,
+    path: &str,
+    data: &Result<crate::file_info::FileImage, String>,
+) {
+    let base = path.rsplit('/').next().unwrap_or(path);
+    let body = Rect::new(
+        r.x + 1,
+        r.y + 1,
+        r.width.saturating_sub(2),
+        r.height.saturating_sub(2),
+    );
+    let hint = format!("{} Open in default app", crate::file_info::OPEN_DEFAULT_KEY);
+    let body = Rect::new(body.x, body.y, body.width, body.height.saturating_sub(2));
+    match data {
+        Ok(image) => {
+            let caption =
+                crate::file_info::image_caption(base, image.width, image.height, image.size);
+            let caption = truncate(&caption, r.width.saturating_sub(2) as usize, cx.ell());
+            let x = r.x
+                + 1
+                + r.width
+                    .saturating_sub(2)
+                    .saturating_sub(width(&caption) as u16)
+                    / 2;
+            put(
+                buf,
+                x,
+                r.y,
+                &caption,
+                cx.st(PRIMARY, CANVAS),
+                r.width.saturating_sub(1),
+            );
+            let mut viewer = cx.app.image_viewer.borrow_mut();
+            let font = viewer.font_size();
+            let (cols, rows) =
+                crate::images::fit_size(image.width, image.height, body.width, body.height, font);
+            let rect = Rect::new(
+                body.x + body.width.saturating_sub(cols) / 2,
+                body.y + body.height.saturating_sub(rows) / 2,
+                cols.min(body.width),
+                rows.min(body.height),
+            );
+            let key = format!("file:{path}");
+            if let Some(state) = viewer.protocol(&key, &image.data_url) {
+                let widget = ratatui_image::StatefulImage::<
+                    ratatui_image::protocol::StatefulProtocol,
+                >::new()
+                .resize(ratatui_image::Resize::Fit(None));
+                ratatui::widgets::StatefulWidget::render(widget, rect, buf, state);
+            }
+        }
+        Err(error) => {
+            let x = r.x + (r.width.saturating_sub(width(base) as u16)) / 2;
+            put(buf, x, r.y, base, cx.st(PRIMARY, CANVAS), r.width);
+            let x = r.x
+                + 1
+                + r.width
+                    .saturating_sub(2)
+                    .saturating_sub(width(error) as u16)
+                    / 2;
+            let y = body.y + body.height / 2;
+            put(
+                buf,
+                x,
+                y,
+                error,
+                cx.st("status.error", CANVAS),
+                r.width.saturating_sub(2),
+            );
+        }
+    }
+    put(
+        buf,
+        r.x + 1,
+        r.bottom().saturating_sub(1),
+        &hint,
+        cx.st(MUTED, CANVAS),
+        r.width.saturating_sub(1),
+    );
+}
+
+/// Core's `415 not_text` card: the file's facts and the default-app action,
+/// centered in the tab instead of handing the file to the OS on its own.
+fn draw_file_info(
+    cx: &Cx,
+    buf: &mut Buffer,
+    r: Rect,
+    path: &str,
+    info: &crate::file_info::FileInfo,
+) {
+    let base = path.rsplit('/').next().unwrap_or(path);
+    let card_w = r.width.saturating_sub(4).clamp(20, 64);
+    let card_h = r.height.saturating_sub(2).clamp(7, 9);
+    let card = crate::paint::modal_rect(r, card_w, card_h);
+    clear(buf, card, cx.st(PRIMARY, PANEL));
+    let block = ratatui::widgets::Block::default()
+        .borders(ratatui::widgets::Borders::ALL)
+        .border_style(cx.st("border.default", PANEL))
+        .style(cx.st(PRIMARY, PANEL));
+    ratatui::widgets::Widget::render(block, card, buf);
+    let inner = Rect::new(
+        card.x + 2,
+        card.y + 1,
+        card.width.saturating_sub(4),
+        card.height.saturating_sub(2),
+    );
+    let type_label = info.type_label().to_owned();
+    let size_label = info
+        .size
+        .map(crate::file_info::format_bytes)
+        .unwrap_or_else(|| "unknown".into());
+    let key = crate::file_info::OPEN_DEFAULT_KEY;
+    let rows: [(String, &str); 6] = [
+        (base.to_owned(), PRIMARY),
+        (String::new(), MUTED),
+        (format!("Type  {type_label}"), SECONDARY),
+        (format!("Size  {size_label}"), SECONDARY),
+        (info.reason_label().to_owned(), PRIMARY),
+        (format!("{key}  Open in default app"), MUTED),
+    ];
+    for (i, (line, token)) in rows.iter().enumerate() {
+        let y = inner.y + i as u16;
+        if y >= inner.bottom() {
+            break;
+        }
+        let line = truncate(line, inner.width as usize, cx.ell());
+        let x = if i == 0 || i == 4 {
+            inner.x + inner.width.saturating_sub(width(&line) as u16) / 2
+        } else {
+            inner.x
+        };
+        put(buf, x, y, &line, cx.st(token, PANEL), inner.width);
+    }
+}
+
 /// The file/diff panel. Wide, it sits beside the timeline; narrow, it covers
 /// the whole window (the composer included). When it hides a live session's
 /// approvals or question, the header says so.
@@ -2862,6 +3002,12 @@ fn draw_tooltip(cx: &Cx, buf: &mut Buffer, anchor: Rect, label: &str, hits: &mut
 /// row that holds the search. The text is drawn up to the row above it.
 fn draw_file_view(cx: &Cx, buf: &mut Buffer, r: Rect, back: bool, hits: &mut HitMap) {
     clear(buf, r, cx.st(PRIMARY, CANVAS));
+    if let Some((project, session, path, data)) = &cx.app.state.file_image {
+        if Some(project.clone()) == cx.app.current_project() && session == &cx.app.files_session() {
+            draw_file_image(cx, buf, r, path, data);
+            return;
+        }
+    }
     let Some((project, session, path, result)) = &cx.app.state.file else {
         put(
             buf,
@@ -2879,6 +3025,12 @@ fn draw_file_view(cx: &Cx, buf: &mut Buffer, r: Rect, back: bool, hits: &mut Hit
     };
     if Some(project.clone()) != cx.app.current_project() || session != &cx.app.files_session() {
         return;
+    }
+    if let Err(error) = result {
+        if let Some(info) = &error.info {
+            draw_file_info(cx, buf, r, path, info);
+            return;
+        }
     }
     let display = cx
         .app
@@ -3278,7 +3430,7 @@ fn draw_file_view(cx: &Cx, buf: &mut Buffer, r: Rect, back: bool, hits: &mut Hit
                 buf,
                 r.x + 1,
                 r.y + 2.min(r.height.saturating_sub(1)),
-                error,
+                &error.to_string(),
                 cx.st("status.error", CANVAS),
                 r.width.saturating_sub(1),
             );

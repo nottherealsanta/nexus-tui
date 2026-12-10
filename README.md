@@ -450,9 +450,15 @@ scrolling for long lines; the wheel scrolls the text without moving the cursor, 
 NSH currently soft-wraps, so long-line wrapping parity remains an unresolved verification gate,
 not an approved client difference. End reaches the insertion point after the final character. Markdown files (`.md`, `.markdown`)
 open as source; `ctrl+shift+p` toggles rendered prose (Mermaid fences drawn as in the timeline) and Find returns to the source first.
+Image files (`.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.bmp`, `.ico`) open in an image viewer instead: Core's raw file bytes are
+decoded and drawn centered and fit to the tab, never upscaled past their natural size, with a line naming the file, its pixel
+size (`W×H`) and byte size; the graphics protocol is used where the terminal has one and half blocks otherwise.
 When a session needs approval or an answer, its header shows `⚠ N waiting`.
 The selected file can be copied as an absolute path, inserted as `@path`, or opened in
-`$VISUAL`/`$EDITOR` with the terminal suspended. Core serves whole files up to 1 MiB.
+`$VISUAL`/`$EDITOR` with the terminal suspended. Core serves whole files up to 1 MiB as text. A binary file, a non-UTF-8 file,
+a video or a file over 1 MiB (415 `not_text`) keeps its tab and shows an info card centered in it instead: filename, type
+(the mime or `unknown`), size, `Binary file` or `File too large for the editor (max 1 MiB)`, and `o Open in default app` to
+hand it to the OS default application on Core's machine.
 
 The left Git tab (plan 40) shows the active worktree only (the open session's, else the main checkout): a
 `folder · branch` line, then `N files changed · +A −D` and `S staged · U unstaged · T untracked`, then the changes
@@ -1219,7 +1225,8 @@ Delete is permanent and asks for confirmation; a folder's descendant count is
 shown when Core can count it within its safety budget. Open with system app
 (row menu and palette) hands the file to the OS default application on Core's
 machine; opening a file Core cannot show as text (415 `not_text`: binary, not
-UTF-8, over 1 MiB) closes its tab and does the same. Open location (row menu)
+UTF-8, over 1 MiB) keeps its tab with the info card, and `o` opens it with the
+default app. Open location (row menu)
 shows the row in the system file manager on Core's machine (`?reveal=1`);
 right-clicking the blank area under the rows opens a menu with Open location
 (the workspace root), New file and New folder, created at the root.

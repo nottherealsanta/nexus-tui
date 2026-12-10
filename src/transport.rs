@@ -461,7 +461,19 @@ impl Http {
     /// A GET whose body is bytes (a stored artifact). Returns the body and its
     /// `content-type`.
     pub async fn get_bytes(&self, path: &str) -> Result<(Vec<u8>, Option<String>), Error> {
-        let resp = self.calls.get(format!("{}{}", self.base, path));
+        self.get_bytes_query(path, &[]).await
+    }
+
+    /// A GET whose body is bytes, with query parameters (a raw project file).
+    pub async fn get_bytes_query(
+        &self,
+        path: &str,
+        query: &[(&str, String)],
+    ) -> Result<(Vec<u8>, Option<String>), Error> {
+        let resp = self
+            .calls
+            .get(format!("{}{}", self.base, path))
+            .query(query);
         let resp = self.authorized(resp).send().await?;
         let status = resp.status().as_u16();
         let mime = resp

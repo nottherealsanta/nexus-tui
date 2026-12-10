@@ -5260,26 +5260,29 @@ impl App {
         });
     }
 
-    /// A file the editor cannot show (Core answered 415: binary, not UTF-8 or too large)
-    /// closes its tab and opens with the system instead.
-    fn open_unsupported_file_with_system(&mut self) {
-        if !self.ui.file_open {
-            return;
+    /// Hand the open file tab to the operating system's default application.
+    fn open_open_file_with_system(&mut self) {
+        let found = self
+            .state
+            .file
+            .as_ref()
+            .map(|(project, session, path, _)| (project.clone(), session.clone(), path.clone()))
+            .or_else(|| {
+                self.state
+                    .file_image
+                    .as_ref()
+                    .map(|(project, session, path, _)| {
+                        (project.clone(), session.clone(), path.clone())
+                    })
+            });
+        if let Some((project, session, path)) = found {
+            self.api(ApiCall::FileOpenSystem {
+                project,
+                session,
+                path,
+                reveal: false,
+            });
         }
-        let Some((project, session, path, Err(error))) = self.state.file.clone() else {
-            return;
-        };
-        if !error.starts_with("HTTP 415") || Some(&project) != self.current_project().as_ref() {
-            return;
-        }
-        self.close_panel();
-        self.state.file = None;
-        self.api(ApiCall::FileOpenSystem {
-            project,
-            session,
-            path,
-            reveal: false,
-        });
     }
 
     /// Show a file of the explorer's root (`path` relative to it) in the editor.
@@ -5300,16 +5303,33 @@ impl App {
     fn request_files(&mut self, path: String, file: bool) {
         if let Some(project) = self.current_project() {
             if file {
+                let session = self.files_session();
                 self.state.file = None;
+                self.state.file_image = None;
+                self.state.file_request = Some((project.clone(), session.clone(), path.clone()));
+                if crate::file_info::is_image_path(&path) {
+                    self.effects.push(Effect::Sync(SyncCommand::FileRaw {
+                        project,
+                        session,
+                        path,
+                    }));
+                } else {
+                    self.effects.push(Effect::Sync(SyncCommand::Files {
+                        project,
+                        session,
+                        path,
+                        file,
+                    }));
+                }
             } else {
                 self.state.file_dirs.remove(&path);
+                self.effects.push(Effect::Sync(SyncCommand::Files {
+                    project,
+                    session: self.files_session(),
+                    path,
+                    file,
+                }));
             }
-            self.effects.push(Effect::Sync(SyncCommand::Files {
-                project,
-                session: self.files_session(),
-                path,
-                file,
-            }));
         }
     }
 
@@ -5317,6 +5337,8 @@ impl App {
         self.state.file_dirs.clear();
         self.state.file_scope = None;
         self.state.file = None;
+        self.state.file_image = None;
+        self.state.file_request = None;
         self.ui.files_expanded.clear();
         self.ui.file_open = false;
         self.ui.file_edit = None;
@@ -10596,7 +10618,6 @@ impl App {
             }
         }
         if file_read {
-            self.open_unsupported_file_with_system();
             self.file_read();
         }
         if turn_closed || snapshot {
@@ -12787,7 +12808,14 @@ impl App {
 
     /// The source is on screen without an editor buffer (not Markdown prose).
     pub fn file_readonly(&self) -> bool {
-        self.ui.file_open && self.ui.file_edit.is_none() && !self.file_preview()
+        self.ui.file_open
+            && self.ui.file_edit.is_none()
+            && !self.file_preview()
+            && self
+                .state
+                .file
+                .as_ref()
+                .is_some_and(|(_, _, _, data)| data.is_ok())
     }
 
     /// The x where the read-only source's text starts, after the number column
@@ -13725,6 +13753,16 @@ impl App {
             return;
         }
         if self.ui.file_open && self.ui.overlay.is_none() && self.ui.dialog.is_none() {
+            let needs_default_app = self.state.file.as_ref().is_some_and(|(_, _, _, result)| {
+                result
+                    .as_ref()
+                    .err()
+                    .is_some_and(|error| error.info.is_some())
+            }) || self.state.file_image.is_some();
+            if needs_default_app && name == crate::file_info::OPEN_DEFAULT_KEY {
+                self.open_open_file_with_system();
+                return;
+            }
             if self.file_search_key(&ev, &name) {
                 return;
             }
