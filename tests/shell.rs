@@ -1427,19 +1427,25 @@ fn composer_capitalises_the_agent_and_shows_price_tier_occupancy() {
     );
     assert!(!all_contains(&rows, "ctrl+p commands"));
 
+    app.state.apply(nexus_tui::sync::SyncMsg::Context {
+        session: SESSION.into(),
+        data: serde_json::json!({"used": 52000, "window": 1000000, "exact": false}),
+    });
+    draw(&mut app, 160, 48);
     let context = app
         .hits
         .rect_of(&Target::ComposerContext)
         .expect("context numbers");
     app.mouse = Some((context.x + 1, context.y));
     let (_, rows) = draw(&mut app, 160, 48);
+    assert!(!all_contains(&rows, "Price tiers:"));
+
+    click(&mut app, context.x + 1, context.y);
+    let (_, rows) = draw(&mut app, 160, 48);
     let all = joined(&rows);
-    assert!(all.contains("Context: 52.0K of 1.0M tokens"), "{all}");
-    assert!(
-        all.contains("26.0% at 200.0K") && all.contains("5.2% of window"),
-        "{all}"
-    );
-    assert!(all.contains("Estimated from the latest request"), "{all}");
+    assert!(all.contains("~52.0K / 1.0M · 5%"), "{all}");
+    assert!(all.contains("Price tiers: 26.0% at 200K"), "{all}");
+    assert!(all.contains("Estimated context"), "{all}");
 }
 
 fn all_contains(rows: &[String], needle: &str) -> bool {
