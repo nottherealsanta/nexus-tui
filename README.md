@@ -20,6 +20,8 @@ cargo test --locked && cargo clippy --locked --all-targets -- -D warnings && car
 
 Tests need no Core. `tools/*` helper scripts need a Nexus Core checkout (`NEXUS_CORE_DIR`).
 
+In split layouts, opening a subagent or returning to its root stays in the root session tab without adding tabs to the other groups.
+
 
 The Ratatui terminal client for Nexus Core (Rust). It speaks only the Core HTTP
 API (`/api/*` plus the `/api/event` stream, see [docs/api.md](https://github.com/nottherealsanta/nexus/blob/main/docs/api.md)) and never
