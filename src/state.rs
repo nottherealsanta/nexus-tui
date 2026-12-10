@@ -137,6 +137,7 @@ pub struct AppState {
     pub last_model: String,
     pub config: Option<serde_json::Value>,
     pub context: std::collections::BTreeMap<String, serde_json::Value>,
+    pub subagent_usage: std::collections::BTreeMap<String, serde_json::Value>,
     /// Core's starting context for the newest draft it was asked about: the request and its answer.
     pub draft_context: Option<(serde_json::Value, Result<serde_json::Value, String>)>,
     pub inputs: std::collections::BTreeMap<String, serde_json::Value>,
@@ -194,6 +195,7 @@ impl Default for AppState {
             last_model: String::new(),
             config: None,
             context: std::collections::BTreeMap::new(),
+            subagent_usage: std::collections::BTreeMap::new(),
             draft_context: None,
             inputs: std::collections::BTreeMap::new(),
             config_error: None,
@@ -228,6 +230,9 @@ impl AppState {
                 self.inputs.insert(session, data);
             }
             SyncMsg::DraftContext { request, data } => self.draft_context = Some((request, data)),
+            SyncMsg::SubagentUsage { session, data } => {
+                self.subagent_usage.insert(session, data);
+            }
             SyncMsg::Context { session, mut data } => {
                 if data.get("parts").is_none() {
                     if let (Some(previous), Some(object)) =
