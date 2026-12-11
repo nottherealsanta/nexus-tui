@@ -5609,7 +5609,7 @@ fn sidebar_focus_colours_the_divider_and_fills_the_composer() {
     let focus_edge = app.theme.color("border.focus").unwrap();
     let primary = app.theme.color("text.primary").unwrap();
     let muted = app.theme.color("text.muted").unwrap();
-    let selected_fill = app.theme.color("interactive.row_selected").unwrap();
+    let unfocused_fill = app.theme.color("surface.composer_unfocused").unwrap();
     let panel = app.theme.color("surface.panel").unwrap();
 
     let (buf, rows) = draw(&mut app, 160, 48);
@@ -5687,8 +5687,8 @@ fn sidebar_focus_colours_the_divider_and_fills_the_composer() {
     );
     assert_eq!(
         buf[(draft_x, draft_y as u16)].bg,
-        selected_fill,
-        "the unfocused composer card is the selected fill"
+        unfocused_fill,
+        "the unfocused composer card uses its quiet fill"
     );
     let control_cells: Vec<(u16, u16)> = controls
         .iter()
@@ -5709,7 +5709,7 @@ fn sidebar_focus_colours_the_divider_and_fills_the_composer() {
         );
         assert_eq!(
             buf[(*x, *y)].bg,
-            selected_fill,
+            unfocused_fill,
             "{:?} sits on the gray card",
             controls[i]
         );
