@@ -8338,6 +8338,7 @@ fn draw_inline_list(cx: &Cx, buf: &mut Buffer, g: &Regions, hits: &mut HitMap) {
     let height = shown + detail_rows + 2;
     let area = Rect::new(r.x + 2, bottom - height, r.width.saturating_sub(4), height);
     clear(buf, area, cx.st(PRIMARY, RAISED));
+    hits.add(area, Target::Swallow);
     let base = cx.st(PRIMARY, RAISED);
     let muted = cx.st(MUTED, RAISED);
     let end = area.right().saturating_sub(2);
