@@ -172,6 +172,7 @@ pub const WIRED: &[&str] = &[
     "files.new_folder",
     "files.rename",
     "files.delete",
+    "files.refresh",
     "files.toggle_ignored",
     "files.root_toggle",
     "sidebar.focus",
@@ -5584,7 +5585,7 @@ impl App {
                 }
             }
             PaletteMode::RowMenu if self.ui.files_blank_menu.is_some() => {
-                for (i, id) in ["files.open_location", "files.new_file", "files.new_folder"]
+                for (i, id) in ["files.open_location", "files.new_file", "files.new_folder", "files.refresh"]
                     .iter()
                     .enumerate()
                 {
@@ -9272,6 +9273,7 @@ impl App {
                     });
                 }
             }
+            "files.refresh" => self.refresh_files(),
             "files.toggle_ignored" => {
                 self.ui.files_hide_ignored = !self.ui.files_hide_ignored;
                 self.ui.cursor.insert(Tab::Files, 0);
@@ -12839,6 +12841,23 @@ impl App {
         }
     }
 
+    /// Read the root and every open folder again; the old listings stay on screen until the new ones land.
+    fn refresh_files(&mut self) {
+        let Some(project) = self.current_project() else {
+            return;
+        };
+        let mut dirs: Vec<String> = self.ui.files_expanded.iter().cloned().collect();
+        dirs.push(String::new());
+        for path in dirs {
+            self.effects.push(Effect::Sync(SyncCommand::Files {
+                project: project.clone(),
+                session: self.files_session(),
+                path,
+                file: false,
+            }));
+        }
+    }
+
     fn disk_files_changed(&mut self, data: &Value) {
         if self.current_project().as_deref() != data["project_id"].as_str()
             || self.files_root().as_deref() != data["workspace"].as_str()
@@ -12846,11 +12865,7 @@ impl App {
             return;
         }
         if matches!(self.panel_id(), Some("files" | "file")) {
-            let mut dirs: Vec<String> = self.ui.files_expanded.iter().cloned().collect();
-            dirs.push(String::new());
-            for dir in dirs {
-                self.request_files(dir, false);
-            }
+            self.refresh_files();
         }
         if let Some((_, _, path, _)) = self.open_file_ref() {
             let changed = data["all"].as_bool() == Some(true)
