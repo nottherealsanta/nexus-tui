@@ -301,3 +301,15 @@ fn ctrl_f_toggles_the_favourite_and_stars_float_to_the_top() {
         Effect::Sync(nexus_tui::sync::Command::PatchConfig { .. })
     )));
 }
+
+#[test]
+fn a_click_outside_the_inline_list_closes_it_and_a_click_inside_does_not() {
+    let mut a = app();
+    press(&mut a, &["ctrl+m"]);
+    let (_, screen) = draw(&mut a, 200, 40);
+    let title = screen.iter().position(|r| r.contains("Change model")).unwrap() as u16;
+    click(&mut a, 20, title);
+    assert!(a.inline_list().is_some(), "the header is part of the list");
+    click(&mut a, 100, 1);
+    assert!(a.inline_list().is_none(), "a click elsewhere closes it");
+}

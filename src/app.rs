@@ -19424,6 +19424,15 @@ impl App {
             self.timeline_selection = None;
             self.ui.file_select = None;
         }
+        if ev.kind == MouseEventKind::Down(MouseButton::Left)
+            && self.ui.inline_own.is_some()
+            && !matches!(
+                self.hits.at(ev.column, ev.row),
+                Some(Target::CompletionRow(_) | Target::Swallow)
+            )
+        {
+            self.ui.inline_own = None;
+        }
         if self.annotate_mouse(&ev, pixel) {
             return;
         }
