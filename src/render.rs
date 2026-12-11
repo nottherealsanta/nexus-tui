@@ -7388,7 +7388,11 @@ fn draw_composer(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
     let ask = a.ask_current().filter(|_| ask_docked(a));
     let typing_here =
         a.ui.focus == Focus::Composer || (a.ui.focus == Focus::Waiting && ask.is_some());
-    let card_bg = if typing_here { PANEL } else { "surface.composer_unfocused" };
+    let card_bg = if typing_here {
+        PANEL
+    } else {
+        "surface.composer_unfocused"
+    };
     let base = cx.st(PRIMARY, card_bg);
     let comp_view = match ask.as_ref().and_then(|c| c.pick()) {
         Some(pick) => std::borrow::Cow::Owned(pick.input.clone()),
