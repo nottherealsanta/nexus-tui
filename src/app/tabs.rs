@@ -93,6 +93,8 @@ pub struct GroupsUi {
     pub bg: HashMap<(String, u16), (u64, std::rc::Rc<crate::timeline::Timeline>)>,
     /// The terminal list of this project has been read.
     pub terminals_loaded: bool,
+    /// The New session view last drawn: its project and whether its draft had content.
+    pub draft_seen: Option<(String, bool)>,
 }
 
 /// The diff tab id for a Git row.
@@ -211,9 +213,35 @@ impl App {
 
     // ---- keeping the tree and the live state together --------------------------------------
 
+    /// The New session tab appears once the new-session composer has content.
+    fn groups_open_draft_tab(&mut self) {
+        let seen = if self.viewed_id().is_none() && self.ui.view == View::Session {
+            self.current_project()
+                .map(|p| (p, !self.composer_ref().is_empty()))
+        } else {
+            None
+        };
+        // Only content added while the view is open creates the tab; coming
+        // back to a closed tab's draft does not.
+        if let (Some((p, false)), Some((q, true))) = (&self.ui.groups.draft_seen, &seen) {
+            if p == q {
+                self.open_draft_tab();
+            }
+        }
+        self.ui.groups.draft_seen = seen;
+    }
+
+    pub(super) fn open_draft_tab(&mut self) {
+        let blank = GTab::session(String::new());
+        if !self.ui.groups.layout.contains(&blank) {
+            self.groups_note_open(blank);
+        }
+    }
+
     /// Called every tick and before every draw: enter the project, mirror the
     /// open sessions, and make the live state follow the focused tab.
     pub fn groups_reconcile(&mut self) {
+        self.groups_open_draft_tab();
         self.groups_enter_project();
         self.groups_sync_sessions();
         self.groups_remember_file();
@@ -337,9 +365,7 @@ impl App {
         // A new-session draft has no worktree of its own: it stays in the layout
         // it was opened from. Otherwise the main checkout's layout would load and
         // its active session would replace the draft at once.
-        if self.viewed_id().is_none()
-            && self.ui.groups.project.as_deref() == Some(project.as_str())
-            && self.active_tab() == Some(GTab::session(String::new()))
+        if self.viewed_id().is_none() && self.ui.groups.project.as_deref() == Some(project.as_str())
         {
             return;
         }
@@ -1637,11 +1663,18 @@ impl App {
         if let Some(key) = &self.ui.groups.key {
             all.insert(key.clone(), self.ui.groups.layout.clone());
         }
+        // The New session draft tab lives in memory only.
+        for layout in all.values_mut() {
+            layout.remove_resource(&GTab::session(String::new()));
+        }
         all
     }
 
     pub fn load_layouts(&mut self, saved: BTreeMap<String, Layout>) {
         self.ui.groups.saved = saved;
+        for layout in self.ui.groups.saved.values_mut() {
+            layout.remove_resource(&GTab::session(String::new()));
+        }
     }
 
     // ---- pointer --------------------------------------------------------------------------

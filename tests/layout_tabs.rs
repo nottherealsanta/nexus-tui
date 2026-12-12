@@ -71,7 +71,7 @@ fn strip_text(app: &App, rows: &[String], group: u32) -> String {
 }
 
 #[test]
-fn an_empty_new_session_tab_stays_open_and_returning_restores_the_session() {
+fn a_new_session_tab_appears_when_text_is_typed_and_returning_restores_the_session() {
     let mut app = app_at(160, 48);
     let blank = Tab::session(String::new());
     assert!(!app.groups().contains(&blank));
@@ -80,7 +80,13 @@ fn an_empty_new_session_tab_stays_open_and_returning_restores_the_session() {
     app.execute("session.new");
     draw(&mut app, 160, 48);
     assert_eq!(app.viewed_id(), None);
-    assert!(app.groups().contains(&blank));
+    assert!(!app.groups().contains(&blank), "no tab until text is typed");
+    app.ui.focus = nexus_tui::ui::Focus::Composer;
+    typing(&mut app, "new session draft");
+    draw(&mut app, 160, 48);
+    assert_eq!(app.groups().find(&blank).len(), 1);
+    assert_eq!(app.active_tab(), Some(blank.clone()));
+    // Switch to the session tab and back.
     let (g, i) = app.groups().find(&Tab::session(SESSION))[0];
     app.click(Target::GroupTab(g, i));
     let (_, rows) = draw(&mut app, 160, 48);
@@ -92,16 +98,22 @@ fn an_empty_new_session_tab_stays_open_and_returning_restores_the_session() {
     app.click(Target::GroupTab(g, i));
     draw(&mut app, 160, 48);
     assert_eq!(app.viewed_id(), None);
-    assert!(app.composer_ref().text().is_empty());
-    app.ui.focus = nexus_tui::ui::Focus::Composer;
-    typing(&mut app, "new session draft");
+    assert_eq!(app.composer_ref().text(), "new session draft");
+    // New session while the tab exists activates it, no second tab.
     app.open_session(SESSION);
     draw(&mut app, 160, 48);
-    assert_eq!(app.composer_ref().text(), "existing session draft");
-    let (g, i) = app.groups().find(&blank)[0];
-    app.click(Target::GroupTab(g, i));
+    app.execute("session.new");
     draw(&mut app, 160, 48);
+    assert_eq!(app.groups().find(&blank).len(), 1);
+    assert_eq!(app.active_tab(), Some(blank.clone()));
     assert_eq!(app.composer_ref().text(), "new session draft");
+    // Clearing the text keeps the tab.
+    app.composer().set_text("");
+    draw(&mut app, 160, 48);
+    assert!(app.groups().contains(&blank));
+    app.composer().set_text("new session draft");
+    draw(&mut app, 160, 48);
+    // Closing keeps the draft; New session brings the tab back.
     app.execute("layout.tab_close");
     draw(&mut app, 160, 48);
     assert!(!app.groups().contains(&blank));
@@ -115,6 +127,108 @@ fn an_empty_new_session_tab_stays_open_and_returning_restores_the_session() {
     draw(&mut app, 160, 48);
     assert!(app.groups().contains(&blank));
     assert_eq!(app.composer_ref().text(), "new session draft");
+}
+
+#[test]
+fn new_session_without_typing_adds_no_tab_and_leaving_leaves_none() {
+    let mut app = app_at(160, 48);
+    let blank = Tab::session(String::new());
+    app.execute("session.new");
+    draw(&mut app, 160, 48);
+    assert_eq!(app.viewed_id(), None);
+    assert!(!app.groups().contains(&blank));
+    app.open_session(SESSION);
+    draw(&mut app, 160, 48);
+    assert!(!app.groups().contains(&blank));
+    assert_eq!(app.viewed_id(), Some(SESSION));
+}
+
+#[test]
+fn the_new_session_tab_and_text_survive_a_project_round_trip() {
+    let mut app = app_at(160, 48);
+    let blank = Tab::session(String::new());
+    let first = app.current_project().unwrap();
+    app.execute("session.new");
+    draw(&mut app, 160, 48);
+    app.ui.focus = nexus_tui::ui::Focus::Composer;
+    typing(&mut app, "draft in A");
+    draw(&mut app, 160, 48);
+    assert!(app.groups().contains(&blank));
+    let mut second = app.state.model.projects[&first].clone();
+    second.id = "second-project".into();
+    second.name = "Second".into();
+    app.state.model.projects.insert(second.id.clone(), second);
+    app.ui.project = Some("second-project".into());
+    draw(&mut app, 160, 48);
+    assert!(!app.groups().contains(&blank));
+    app.ui.project = Some(first.clone());
+    draw(&mut app, 160, 48);
+    assert!(app.groups().contains(&blank));
+    assert_eq!(app.viewed_id(), None);
+    assert_eq!(app.composer_ref().text(), "draft in A");
+}
+
+#[test]
+fn sending_replaces_the_new_session_tab_and_failure_keeps_it() {
+    let mut app = app_at(160, 48);
+    let blank = Tab::session(String::new());
+    let project = app.current_project().unwrap();
+    app.execute("session.new");
+    draw(&mut app, 160, 48);
+    app.ui.focus = nexus_tui::ui::Focus::Composer;
+    typing(&mut app, "hello there");
+    draw(&mut app, 160, 48);
+    app.composer().clear();
+    let call = || ApiCall::NewAndPrompt {
+        project: project.clone(),
+        text: "hello there".into(),
+        images: vec![],
+        pastes: Vec::new(),
+        fields: serde_json::json!({}),
+        draft: None,
+    };
+    app.apply_done(ActionDone {
+        call: call(),
+        result: Err("boom".into()),
+    });
+    draw(&mut app, 160, 48);
+    assert!(app.groups().contains(&blank));
+    assert_eq!(app.composer_ref().text(), "hello there");
+    let session: nexus_tui::api::Session = serde_json::from_value(serde_json::json!({
+        "id": "ses_new", "project_id": project, "directory": "/work/nexus-home/ws",
+        "title": "New session", "agent": "build",
+        "created": 1793113284.8, "updated": 1793113284.8, "revision": 1
+    }))
+    .unwrap();
+    app.composer().clear();
+    app.apply_done(ActionDone {
+        call: call(),
+        result: Ok(Done {
+            open: Some("ses_new".into()),
+            session: Some(session),
+            ..Done::default()
+        }),
+    });
+    draw(&mut app, 160, 48);
+    assert!(!app.groups().contains(&blank));
+    assert!(app.groups().contains(&Tab::session("ses_new")));
+    assert_eq!(app.viewed_id(), Some("ses_new"));
+}
+
+#[test]
+fn the_new_session_tab_is_not_saved_to_disk() {
+    let mut app = app_at(160, 48);
+    let blank = Tab::session(String::new());
+    app.execute("session.new");
+    draw(&mut app, 160, 48);
+    app.ui.focus = nexus_tui::ui::Focus::Composer;
+    typing(&mut app, "unsent");
+    draw(&mut app, 160, 48);
+    assert!(app.groups().contains(&blank));
+    let layouts = app.layouts_to_save();
+    assert!(!layouts.is_empty());
+    assert!(layouts.values().all(|l| !l.contains(&blank)));
+    assert!(app.groups().contains(&blank), "the live tab stays");
 }
 
 #[test]
@@ -1116,14 +1230,33 @@ fn subagent_navigation_does_not_add_tabs_to_either_group() {
     child.id = "child".into();
     child.parent_id = Some(SESSION.into());
     app.state.model.sessions.insert(child.id.clone(), child);
-    let before: Vec<_> = app.groups().groups().iter().map(|g| g.tabs.clone()).collect();
+    let before: Vec<_> = app
+        .groups()
+        .groups()
+        .iter()
+        .map(|g| g.tabs.clone())
+        .collect();
     app.open_session("child");
     draw(&mut app, 160, 48);
     assert_eq!(app.viewed_id(), Some("child"));
-    assert_eq!(before, app.groups().groups().iter().map(|g| g.tabs.clone()).collect::<Vec<_>>());
+    assert_eq!(
+        before,
+        app.groups()
+            .groups()
+            .iter()
+            .map(|g| g.tabs.clone())
+            .collect::<Vec<_>>()
+    );
     app.open_session(SESSION);
     draw(&mut app, 160, 48);
-    assert_eq!(before, app.groups().groups().iter().map(|g| g.tabs.clone()).collect::<Vec<_>>());
+    assert_eq!(
+        before,
+        app.groups()
+            .groups()
+            .iter()
+            .map(|g| g.tabs.clone())
+            .collect::<Vec<_>>()
+    );
 }
 
 fn history_of_second(app: &App, from: &str, to: &str) -> nexus_tui::api::History {
