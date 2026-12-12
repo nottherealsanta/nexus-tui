@@ -7817,7 +7817,7 @@ fn project_rail_counters_have_colors_overflow_and_hover_details() {
     .into_iter()
     .enumerate()
     {
-        let y = popup_y + 2 + i as u16;
+        let y = popup_y + 3 + i as u16;
         let line: String = (popup_x..120).map(|x| buf[(x, y)].symbol()).collect();
         assert!(line.contains(label), "{line:?}");
         assert_eq!(buf[(popup_x + 2, y)].fg, app.theme.color(token).unwrap());
@@ -7885,10 +7885,10 @@ fn the_rail_popup_sits_beside_the_rail_with_the_sidebar_open_or_closed() {
         let (_, rows) = draw(&mut app, 120, 36);
         let row = rows
             .iter()
-            .find(|row| row.contains("attention"))
+            .find(|row| row.contains("1 idle") && col_of(row, "1 idle") == 7)
             .unwrap_or_else(|| panic!("open {open}: {rows:#?}"));
         // The rail's five cells, then the popup's padding and the count.
-        assert_eq!(col_of(row, "attention"), 9, "open {open}: {row:?}");
+        assert_eq!(col_of(row, "1 idle"), 7, "open {open}: {row:?}");
     }
 }
 

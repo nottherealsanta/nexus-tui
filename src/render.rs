@@ -2299,7 +2299,36 @@ fn draw_rail(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
     }
 }
 
-/// The hovered rail project's name and activity, drawn right beside the rail
+/// The rail card's count lines as `(index into the four counts, text)`, zeros left out.
+fn rail_popup_details(counts: [usize; 4]) -> Vec<(usize, String)> {
+    ["attention", "unread", "running", "idle"]
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| counts[*i] > 0)
+        .map(|(i, label)| (i, format!("{} {label}", counts[i])))
+        .collect()
+}
+
+/// A path cut at the start so its last components stay visible.
+fn tail_path(path: &str, max: usize, ell: &str) -> String {
+    if width(path) <= max {
+        return path.to_owned();
+    }
+    let keep = max.saturating_sub(width(ell));
+    let mut tail: Vec<char> = Vec::new();
+    let mut used = 0;
+    for c in path.chars().rev() {
+        let cw = width(&c.to_string());
+        if used + cw > keep {
+            break;
+        }
+        used += cw;
+        tail.push(c);
+    }
+    format!("{ell}{}", tail.into_iter().rev().collect::<String>())
+}
+
+/// The hovered rail project's name, directory and activity, drawn right beside the rail
 /// (after everything else, so it is on top).
 fn draw_rail_popup(cx: &Cx, buf: &mut Buffer, r: Rect, limit: Rect) {
     let a = cx.app;
@@ -2328,19 +2357,18 @@ fn draw_rail_popup(cx: &Cx, buf: &mut Buffer, r: Rect, limit: Rect) {
     };
     let title = p.name.clone();
     let counts = rail_counts(a, &p.id);
-    let details = [
-        format!("{} attention", counts[0]),
-        format!("{} unread", counts[1]),
-        format!("{} running", counts[2]),
-        format!("{} idle", counts[3]),
-    ];
     let max = limit.right().saturating_sub(r.right() + 1).min(60) as usize;
     if max < 10 {
         return;
     }
-    let w = (width(&title).max(details.iter().map(|s| width(s)).max().unwrap_or(0)) + 4).min(max)
-        as u16;
-    let height = 7.min(limit.height);
+    let path = tail_path(&short_home(&p.path), max.saturating_sub(4), cx.ell());
+    let details = rail_popup_details(counts);
+    let w = (width(&title)
+        .max(width(&path))
+        .max(details.iter().map(|(_, s)| width(s)).max().unwrap_or(0))
+        + 4)
+    .min(max) as u16;
+    let height = (3 + details.len() as u16).min(limit.height);
     let pop = Rect::new(
         r.right(),
         band.y.min(limit.bottom().saturating_sub(height)),
@@ -2358,16 +2386,24 @@ fn draw_rail_popup(cx: &Cx, buf: &mut Buffer, r: Rect, limit: Rect) {
         cx.st(PRIMARY, bg).add_modifier(Modifier::BOLD),
         w - 3,
     );
-    for (i, detail) in details
+    put(
+        buf,
+        pop.x + 2,
+        pop.y + 2,
+        &truncate(&path, (w - 3) as usize, cx.ell()),
+        cx.st(MUTED, bg),
+        w - 3,
+    );
+    for (row, (i, detail)) in details
         .iter()
         .enumerate()
-        .take(pop.height.saturating_sub(2) as usize)
+        .take(pop.height.saturating_sub(3) as usize)
     {
-        let token = [MULTI, "status.info", "status.success", PRIMARY][i];
+        let token = [MULTI, "status.info", "status.success", PRIMARY][*i];
         put(
             buf,
             pop.x + 2,
-            pop.y + 2 + i as u16,
+            pop.y + 3 + row as u16,
             &truncate(detail, (w - 3) as usize, cx.ell()),
             cx.st(token, bg),
             w - 3,
@@ -14287,6 +14323,23 @@ fn draw_dialog(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rail_card_hides_zero_counts_and_keeps_original_indices() {
+        assert!(rail_popup_details([0; 4]).is_empty());
+        assert_eq!(
+            rail_popup_details([0, 3, 0, 1]),
+            vec![(1, "3 unread".to_owned()), (3, "1 idle".to_owned())]
+        );
+    }
+
+    #[test]
+    fn rail_card_path_is_home_short_and_keeps_its_tail() {
+        assert_eq!(tail_path("~/repos/x", 20, "…"), "~/repos/x");
+        let t = tail_path("~/repos/very/deep/nested/project", 14, "…");
+        assert_eq!(width(&t), 14);
+        assert!(t.starts_with('…') && t.ends_with("/project"));
+    }
     use crate::state::{AppState, ConnectionState};
     use crate::sync::SyncMsg;
     use crate::theme::{Mode, Options, Theme, Tier};
