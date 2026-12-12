@@ -713,6 +713,8 @@ pub enum OverlayKind {
     /// The compact linked-worktree details: full path, branch and the main
     /// checkout, each copyable.
     WorktreeInfo(WorktreeInfo),
+    /// Schedule a message for a new agent session, and the pending schedules.
+    Schedule(ScheduleUi),
 }
 
 /// What the worktree modal shows. It is copied when the modal opens so the
@@ -726,6 +728,82 @@ pub struct WorktreeInfo {
     pub linked: bool,
     /// First body row shown while the modal scrolls.
     pub top: usize,
+}
+
+/// The `/schedule` modal: its own form choices, separate from the current
+/// session and the new-session draft, plus the pending list's selection.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScheduleUi {
+    pub project: String,
+    /// Empty means Core's default (sent as null).
+    pub agent: String,
+    pub model: String,
+    pub effort: String,
+    pub message: Composer,
+    pub preset: SchedulePreset,
+    /// The typed `YYYY-MM-DD HH:MM` or `HH:MM` when `preset` is Custom.
+    pub custom: Composer,
+    pub focus: ScheduleFocus,
+    pub selected: usize,
+    pub top: usize,
+    /// Wall-clock seconds when the modal opened; presets resolve from it.
+    pub now: u64,
+    /// A submit error, shown inline under the form.
+    pub error: Option<String>,
+    /// False after a schedule lands: the list stays, `n` brings the form back.
+    pub show_form: bool,
+}
+
+impl Default for ScheduleUi {
+    fn default() -> Self {
+        Self {
+            project: String::new(),
+            agent: String::new(),
+            model: String::new(),
+            effort: String::new(),
+            message: Composer::new(),
+            preset: SchedulePreset::In1Hour,
+            custom: Composer::new(),
+            focus: ScheduleFocus::Project,
+            selected: 0,
+            top: 0,
+            now: 0,
+            error: None,
+            show_form: true,
+        }
+    }
+}
+
+/// The send-time choices, in the order the modal shows them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SchedulePreset {
+    In1Hour,
+    In2Hours,
+    Tomorrow9,
+    Custom,
+}
+
+impl SchedulePreset {
+    pub const ALL: [SchedulePreset; 4] = [
+        SchedulePreset::In1Hour,
+        SchedulePreset::In2Hours,
+        SchedulePreset::Tomorrow9,
+        SchedulePreset::Custom,
+    ];
+}
+
+/// Which part of the schedule modal owns the keys.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScheduleFocus {
+    Project,
+    Agent,
+    Model,
+    Effort,
+    Message,
+    Preset,
+    Custom,
+    List,
+    Submit,
 }
 
 /// Selection and expansion of the projects overview.
@@ -830,6 +908,10 @@ pub enum Confirmed {
     },
     /// Delete an automation's file and its history (plan 56).
     DeleteAutomation {
+        id: String,
+    },
+    /// Cancel a pending scheduled send.
+    CancelScheduledSend {
         id: String,
     },
     /// Remove an MCP server: (project, name).
@@ -1338,6 +1420,14 @@ pub enum Target {
     AutomationToggle(usize),
     /// An automation's `[run]` action: check it now.
     AutomationRun(usize),
+    /// One field of the schedule modal, by its place in the form.
+    ScheduleField(ScheduleFocus),
+    /// One send-time preset in the schedule modal, by position.
+    SchedulePreset(usize),
+    /// The schedule modal's `Schedule` button.
+    ScheduleSubmit,
+    /// One pending scheduled send: select it.
+    ScheduleEntry(usize),
     TerminalCopy,
     TerminalAttach,
     TerminalTakeControl,

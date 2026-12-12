@@ -10058,6 +10058,22 @@ fn hint_row(cx: &Cx, buf: &mut Buffer, m: &Modal, hints: &[(&str, &str)]) -> u16
     x
 }
 
+fn selector_arrows(cx: &Cx) -> &'static str {
+    if cx.t.opts.ascii {
+        "< >"
+    } else {
+        "\u{2039} \u{203a}"
+    }
+}
+
+fn selector_keys(cx: &Cx) -> &'static str {
+    if cx.t.opts.ascii {
+        "< >"
+    } else {
+        "\u{2190}/\u{2192}"
+    }
+}
+
 fn updown(cx: &Cx) -> &'static str {
     if cx.t.opts.ascii {
         "up/down"
@@ -10182,6 +10198,7 @@ fn draw_overlay(cx: &Cx, buf: &mut Buffer, area: Rect, o: &Overlay, hits: &mut H
             open,
             top,
         } => draw_automations(cx, buf, area, *all, *selected, *open, *top, hits),
+        OverlayKind::Schedule(schedule) => draw_schedule(cx, buf, area, schedule, hits),
         OverlayKind::Projects(o) => draw_projects_overview(cx, buf, area, o, hits),
         OverlayKind::WorktreeInfo(info) => draw_worktree_info(cx, buf, area, info, hits),
         OverlayKind::ContextMeter => {
@@ -13514,6 +13531,354 @@ pub(crate) fn automation_body(app: &App, index: usize) -> Option<String> {
         .as_str()
         .and_then(|id| app.ui.automation_details.get(id));
     Some(crate::app::automations::automation_details(summary, detail))
+}
+
+/// The `/schedule` modal: a form for a new session's message and time, and
+/// the pending scheduled sends below it.
+fn draw_schedule(cx: &Cx, buf: &mut Buffer, area: Rect, s: &ScheduleUi, hits: &mut HitMap) {
+    let app = cx.app;
+    let message_lines = s.message.lines().len().clamp(1, 4);
+    let custom_error = (s.preset == SchedulePreset::Custom && !s.custom.text().trim().is_empty())
+        .then(|| crate::app::schedule::custom_time(&s.custom.text(), s.now).err())
+        .flatten();
+    let error = custom_error.or_else(|| s.error.clone());
+    let list_rows = app
+        .scheduled_sends()
+        .len()
+        .clamp(1, crate::app::schedule::SCHEDULE_LIST_ROWS);
+    let height = if s.show_form {
+        18 + message_lines + usize::from(error.is_some()) + list_rows
+    } else {
+        7 + list_rows
+    };
+    let cap = usize::from(area.height.saturating_sub(2)).max(12);
+    let b = modal_box(area, MODAL_LARGE, height.min(cap) as u16);
+    let m = modal(cx, buf, area, b, "Schedule a message", hits);
+    let bottom = m.body.y + m.body.height;
+    let mut y = m.body.y;
+
+    let field = |cx: &Cx,
+                 buf: &mut Buffer,
+                 y: u16,
+                 label: &str,
+                 value: &str,
+                 focus: ScheduleFocus,
+                 hits: &mut HitMap| {
+        let focused = s.focus == focus;
+        let style = if focused {
+            band(cx, buf, &m, y, PRIMARY)
+        } else {
+            cx.st(PRIMARY, RAISED)
+        };
+        let row = Rect::new(m.x, y, m.w, 1);
+        put(
+            buf,
+            m.x,
+            y,
+            &format!("{label:<10}"),
+            if focused { style } else { cx.st(MUTED, RAISED) },
+            m.w,
+        );
+        let value = if matches!(
+            focus,
+            ScheduleFocus::Project
+                | ScheduleFocus::Agent
+                | ScheduleFocus::Model
+                | ScheduleFocus::Effort
+        ) {
+            format!("{value} {}", selector_arrows(cx))
+        } else {
+            value.to_owned()
+        };
+        let value = truncate(&value, m.w.saturating_sub(11) as usize, cx.ell());
+        put(buf, m.x + 10, y, &value, style, m.w.saturating_sub(10));
+        hits.add(row, Target::ScheduleField(focus));
+    };
+
+    let project = app
+        .state
+        .model
+        .projects
+        .get(&s.project)
+        .map_or(s.project.as_str(), |p| p.name.as_str())
+        .to_owned();
+    let agent = if s.agent.is_empty() {
+        "Default"
+    } else {
+        &s.agent
+    };
+    let model = if s.model.is_empty() {
+        "Default".to_owned()
+    } else {
+        app.state
+            .models
+            .iter()
+            .find(|m| m["ref"].as_str() == Some(s.model.as_str()))
+            .and_then(|m| m["name"].as_str().filter(|n| !n.is_empty()))
+            .map_or_else(|| s.model.clone(), str::to_owned)
+    };
+    let effort = if s.effort.is_empty() {
+        "Default"
+    } else {
+        &s.effort
+    };
+    if s.show_form {
+        if y < bottom {
+            field(
+                cx,
+                buf,
+                y,
+                "Project",
+                &project,
+                ScheduleFocus::Project,
+                hits,
+            );
+            y += 1;
+        }
+        if y < bottom {
+            field(cx, buf, y, "Agent", agent, ScheduleFocus::Agent, hits);
+            y += 1;
+        }
+        if y < bottom {
+            field(cx, buf, y, "Model", &model, ScheduleFocus::Model, hits);
+            y += 1;
+        }
+        if y < bottom {
+            field(cx, buf, y, "Effort", effort, ScheduleFocus::Effort, hits);
+            y += 1;
+        }
+        y += 1; // blank
+        if y < bottom {
+            let focused = s.focus == ScheduleFocus::Message;
+            put(
+                buf,
+                m.x,
+                y,
+                "Message",
+                if focused {
+                    cx.st(PRIMARY, RAISED).add_modifier(Modifier::BOLD)
+                } else {
+                    cx.st(MUTED, RAISED)
+                },
+                m.w,
+            );
+            hits.add(
+                Rect::new(m.x, y, m.w, 1),
+                Target::ScheduleField(ScheduleFocus::Message),
+            );
+            y += 1;
+        }
+        let inner = usize::from(m.w.saturating_sub(3));
+        let placeholder = s.message.is_empty();
+        for index in 0..message_lines {
+            if y >= bottom {
+                break;
+            }
+            let style = if s.focus == ScheduleFocus::Message {
+                cx.st(PRIMARY, RAISED)
+            } else {
+                cx.st(SECONDARY, RAISED)
+            };
+            put(
+                buf,
+                m.x,
+                y,
+                if s.focus == ScheduleFocus::Message {
+                    "│ "
+                } else {
+                    "  "
+                },
+                if s.focus == ScheduleFocus::Message {
+                    cx.st(ACCENT, RAISED)
+                } else {
+                    cx.st(MUTED, RAISED)
+                },
+                2,
+            );
+            let text = if placeholder {
+                "Type the message…".to_owned()
+            } else {
+                s.message.lines().get(index).cloned().unwrap_or_default()
+            };
+            put(
+                buf,
+                m.x + 2,
+                y,
+                &truncate(&text, inner, cx.ell()),
+                if placeholder {
+                    cx.st(MUTED, RAISED)
+                } else {
+                    style
+                },
+                m.w.saturating_sub(2),
+            );
+            hits.add(
+                Rect::new(m.x, y, m.w, 1),
+                Target::ScheduleField(ScheduleFocus::Message),
+            );
+            y += 1;
+        }
+        y += 1; // blank
+        if y < bottom {
+            let resolved = crate::app::schedule::schedule_resolved(s);
+            let value = match resolved {
+                Ok(at) => format!(
+                    "{}{}{}",
+                    crate::app::schedule::preset_name(s.preset),
+                    cx.sep(),
+                    at
+                ),
+                Err(_) => crate::app::schedule::preset_name(s.preset).to_owned(),
+            };
+            field(cx, buf, y, "Send at", &value, ScheduleFocus::Preset, hits);
+            y += 1;
+        }
+        if s.preset == SchedulePreset::Custom && y < bottom {
+            field(
+                cx,
+                buf,
+                y,
+                "When",
+                &s.custom.text(),
+                ScheduleFocus::Custom,
+                hits,
+            );
+            y += 1;
+        }
+        if let Some(error) = &error {
+            if y < bottom {
+                put(
+                    buf,
+                    m.x,
+                    y,
+                    &truncate(error, usize::from(m.w), cx.ell()),
+                    cx.st("status.error", RAISED),
+                    m.w,
+                );
+                y += 1;
+            }
+        }
+        if y < bottom {
+            let focused = s.focus == ScheduleFocus::Submit;
+            let label = " Schedule ";
+            let width = text::width(label) as u16;
+            let x = m.x + m.w.saturating_sub(width);
+            let style = if focused {
+                cx.st(PRIMARY, SELECTED).add_modifier(Modifier::BOLD)
+            } else {
+                cx.st(PRIMARY, SELECTED)
+            };
+            put(buf, x, y, label, style, width);
+            hits.add(Rect::new(x, y, width, 1), Target::ScheduleSubmit);
+            y += 1;
+        }
+        y += 1; // blank
+    }
+    if y < bottom {
+        heading(cx, buf, &m, y, "Scheduled");
+        y += 1;
+    }
+    let entries = app.scheduled_sends();
+    if entries.is_empty() {
+        if y < bottom {
+            let text = if let Some(error) = &app.ui.scheduled_sends_error {
+                format!("Could not read scheduled sends: {error}")
+            } else if app.ui.scheduled_sends.is_none() {
+                "Loading…".to_owned()
+            } else {
+                "Nothing scheduled.".to_owned()
+            };
+            let tone = if app.ui.scheduled_sends_error.is_some() {
+                "status.error"
+            } else {
+                MUTED
+            };
+            put(
+                buf,
+                m.x,
+                y,
+                &truncate(&text, usize::from(m.w), cx.ell()),
+                cx.st(tone, RAISED),
+                m.w,
+            );
+        }
+    } else {
+        for (index, entry) in entries.iter().enumerate().skip(s.top) {
+            if y >= bottom {
+                break;
+            }
+            let selected = index == s.selected;
+            let focused = selected && s.focus == ScheduleFocus::List;
+            let style = if focused {
+                band(cx, buf, &m, y, PRIMARY)
+            } else if selected {
+                cx.st(PRIMARY, RAISED)
+            } else {
+                cx.st(SECONDARY, RAISED)
+            };
+            let at = entry["deliver_at"]
+                .as_str()
+                .and_then(crate::app::schedule::parse_rfc3339)
+                .map(|at| crate::app::schedule::local_label(at, s.now))
+                .unwrap_or_else(|| "?".into());
+            let project = entry["project"]
+                .as_str()
+                .and_then(|id| app.state.model.projects.get(id))
+                .map_or_else(|| "project".to_owned(), |p| p.name.clone());
+            let agent = entry["agent"].as_str().unwrap_or("default");
+            let model = entry["model"].as_str().unwrap_or("default");
+            let first = entry["text"]
+                .as_str()
+                .unwrap_or("")
+                .lines()
+                .next()
+                .unwrap_or("")
+                .trim();
+            let line = format!("{at} · {project} · {agent} / {model} · {first}");
+            put(
+                buf,
+                m.x,
+                y,
+                &truncate(&line, usize::from(m.w), cx.ell()),
+                style,
+                m.w,
+            );
+            hits.add(Rect::new(m.x, y, m.w, 1), Target::ScheduleEntry(index));
+            y += 1;
+        }
+        if entries.len() > s.top + list_rows && y < bottom {
+            put(
+                buf,
+                m.x,
+                y,
+                &format!("+{} more", entries.len() - s.top - list_rows),
+                cx.st(MUTED, RAISED),
+                m.w,
+            );
+        }
+    }
+    let mut hints = Vec::new();
+    if s.focus == ScheduleFocus::List && !entries.is_empty() {
+        hints.push(("enter", "send now"));
+        hints.push(("d", "cancel"));
+    }
+    if s.show_form {
+        if matches!(
+            s.focus,
+            ScheduleFocus::Project
+                | ScheduleFocus::Agent
+                | ScheduleFocus::Model
+                | ScheduleFocus::Effort
+        ) {
+            hints.push((selector_keys(cx), "change"));
+        }
+        hints.push(("tab", "next"));
+        hints.push(("ctrl+enter", "schedule"));
+    } else {
+        hints.push(("n", "new"));
+    }
+    hints.push(("esc", "close"));
+    hint_row(cx, buf, &m, &hints);
 }
 
 /// How far the arrows scroll inside an open automation before moving on.
