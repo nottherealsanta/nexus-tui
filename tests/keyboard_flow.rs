@@ -122,7 +122,7 @@ fn the_focused_rail_project_shows_its_full_name_and_counts_and_enter_opens_it() 
     let text = overview_text(&mut app);
     assert!(text.contains(&name), "{text}");
     assert!(
-        text.contains("attention") && text.contains("idle"),
+        !text.contains("0 attention") && !text.contains("0 idle"),
         "{text}"
     );
     press(&mut app, &["enter"]);
