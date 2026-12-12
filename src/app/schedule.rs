@@ -201,6 +201,49 @@ impl App {
         }
     }
 
+    /// `n` with the form hidden: start another schedule, keeping the list.
+    fn schedule_new(&mut self) {
+        let Some(project) = self.current_project() else {
+            self.toast(Level::Info, "Open a project to schedule a message");
+            return;
+        };
+        let draft = &self.ui.draft;
+        let pick = |value: &Option<String>| {
+            value
+                .as_deref()
+                .filter(|v| !v.is_empty())
+                .unwrap_or_default()
+                .to_owned()
+        };
+        let agent = pick(&draft.agent);
+        let model = pick(&draft.model);
+        let effort = pick(&draft.effort);
+        let Some(schedule) = self.schedule_ui_mut() else {
+            return;
+        };
+        schedule.project = project;
+        schedule.agent = agent;
+        schedule.model = model;
+        schedule.effort = effort;
+        schedule.message.clear();
+        schedule.custom.clear();
+        schedule.preset = SchedulePreset::In1Hour;
+        schedule.focus = ScheduleFocus::Project;
+        schedule.error = None;
+        schedule.show_form = true;
+        schedule.now = now_secs() as u64;
+    }
+
+    fn schedule_list_move(&mut self, delta: isize) {
+        let total = self.scheduled_sends().len();
+        if let Some(schedule) = self.schedule_ui_mut() {
+            let selected = (schedule.selected as isize + delta)
+                .clamp(0, total.saturating_sub(1) as isize) as usize;
+            schedule.selected = selected;
+            schedule.top = schedule_top(selected, schedule.top);
+        }
+    }
+
     pub(crate) fn schedule_pick_preset(&mut self, index: usize) {
         let Some(preset) = SchedulePreset::ALL.get(index).copied() else {
             return;
@@ -326,6 +369,17 @@ impl App {
             self.close_overlay();
             return true;
         }
+        if !schedule.show_form {
+            match name {
+                "n" => self.schedule_new(),
+                "up" => self.schedule_list_move(-1),
+                "down" => self.schedule_list_move(1),
+                "enter" => self.send_scheduled_now(),
+                "d" => self.ask_cancel_scheduled(),
+                _ => {}
+            }
+            return true;
+        }
         if name == "ctrl+enter" {
             self.schedule_submit();
             return true;
@@ -390,21 +444,8 @@ impl App {
                 }
             },
             ScheduleFocus::List => match name {
-                "up" => {
-                    if let Some(schedule) = self.schedule_ui_mut() {
-                        schedule.selected = schedule.selected.saturating_sub(1);
-                        schedule.top = schedule_top(schedule.selected, schedule.top);
-                    }
-                }
-                "down" => {
-                    let total = self.scheduled_sends().len();
-                    if let Some(schedule) = self.schedule_ui_mut() {
-                        if total > 0 {
-                            schedule.selected = (schedule.selected + 1).min(total - 1);
-                            schedule.top = schedule_top(schedule.selected, schedule.top);
-                        }
-                    }
-                }
+                "up" => self.schedule_list_move(-1),
+                "down" => self.schedule_list_move(1),
                 "enter" => self.send_scheduled_now(),
                 "d" => self.ask_cancel_scheduled(),
                 _ => {}
@@ -422,22 +463,13 @@ impl App {
         if self.schedule_ui().is_none() {
             return;
         }
-        let Some(record) = data["scheduled_send"].as_object() else {
+        let record = &data["scheduled_send"];
+        if record["id"].as_str().is_none() {
             return;
-        };
-        let Some(id) = record.get("id").and_then(Value::as_str) else {
-            return;
-        };
-        let id = id.to_owned();
-        let pending = record.get("state").and_then(Value::as_str) == Some("pending");
+        }
         let total = {
-            let list = self.ui.scheduled_sends.get_or_insert_with(Vec::new);
-            list.retain(|entry| entry["id"].as_str() != Some(id.as_str()));
-            if pending {
-                list.push(Value::Object(record.clone()));
-            }
-            sort_scheduled(list);
-            list.len()
+            upsert_scheduled(&mut self.ui.scheduled_sends, record);
+            self.ui.scheduled_sends.as_ref().map_or(0, Vec::len)
         };
         if let Some(schedule) = self.schedule_ui_mut() {
             schedule.selected = schedule.selected.min(total.saturating_sub(1));
@@ -469,16 +501,33 @@ impl App {
                 self.ui.scheduled_sends_error = Some(clean_error(error));
             }
             (ApiCall::ScheduleSend { .. }, Ok(result)) => {
-                let when = result
+                let record = result
                     .scheduled_send
                     .as_ref()
+                    .and_then(|reply| reply.get("scheduled_send"));
+                let when = record
                     .and_then(|record| record["deliver_at"].as_str())
                     .and_then(parse_rfc3339)
                     .or_else(|| {
                         self.schedule_ui()
                             .and_then(|schedule| schedule_deliver_at(schedule).ok())
                     });
-                self.close_overlay();
+                let selected = record.map(|record| {
+                    upsert_scheduled(&mut self.ui.scheduled_sends, record);
+                    let id = record["id"].as_str();
+                    self.scheduled_sends()
+                        .iter()
+                        .position(|entry| entry["id"].as_str() == id)
+                });
+                if let Some(schedule) = self.schedule_ui_mut() {
+                    schedule.show_form = false;
+                    schedule.focus = ScheduleFocus::List;
+                    schedule.error = None;
+                    if let Some(Some(index)) = selected {
+                        schedule.selected = index;
+                        schedule.top = schedule_top(index, schedule.top);
+                    }
+                }
                 let label = when
                     .map(|at| local_label(at, now_secs() as u64))
                     .unwrap_or_else(|| "the chosen time".into());
@@ -535,6 +584,21 @@ fn sort_scheduled(list: &mut [Value]) {
             .unwrap_or("")
             .cmp(b["deliver_at"].as_str().unwrap_or(""))
     });
+}
+
+/// Add or replace the record a write or event reports; finished records leave
+/// the pending list.
+fn upsert_scheduled(list: &mut Option<Vec<Value>>, record: &Value) {
+    let Some(id) = record["id"].as_str() else {
+        return;
+    };
+    let pending = record["state"].as_str() == Some("pending");
+    let list = list.get_or_insert_with(Vec::new);
+    list.retain(|entry| entry["id"].as_str() != Some(id));
+    if pending {
+        list.push(record.clone());
+    }
+    sort_scheduled(list);
 }
 
 fn remove_scheduled(list: &mut Option<Vec<Value>>, id: &str) {
@@ -638,17 +702,24 @@ fn clock_parts(text: &str) -> Option<(u32, u32)> {
     (h < 24 && m < 60).then_some((h, m))
 }
 
-/// `16:40` on the same local day, otherwise `Dec 14 16:40`.
+/// `16:40` today, `Dec 14 16:40` another day this year, and
+/// `2030-01-15 14:30` in another year.
 pub(crate) fn local_label(at: u64, now: u64) -> String {
     let clock = crate::timeline::local_clock(at as f64).unwrap_or_else(|| utc_clock(at));
-    if local_ymd(at) == local_ymd(now) {
-        clock
-    } else {
-        match crate::timeline::local_date(at as f64) {
-            Some(date) => format!("{date} {clock}"),
-            None => clock,
-        }
+    let (date, now_date) = match (local_ymd(at), local_ymd(now)) {
+        (Some(date), Some(now_date)) => (date, now_date),
+        _ => return clock,
+    };
+    if date == now_date {
+        return clock;
     }
+    if date.0 == now_date.0 {
+        return match crate::timeline::local_date(at as f64) {
+            Some(day) => format!("{day} {clock}"),
+            None => clock,
+        };
+    }
+    format!("{:04}-{:02}-{:02} {clock}", date.0, date.1, date.2)
 }
 
 /// A UTC RFC3339 timestamp (`2026-12-14T09:00:00Z`).
@@ -842,5 +913,16 @@ mod tests {
         let now = 1_800_000_000;
         assert!(custom_time("08:00", now).unwrap() > now);
         assert!(custom_time("08:00", now).unwrap() < now + 86_400);
+    }
+
+    #[test]
+    fn local_labels_are_today_this_year_or_another_year() {
+        let now = local_epoch(2026, 12, 13, 12, 0).unwrap();
+        let today = local_epoch(2026, 12, 13, 16, 40).unwrap();
+        assert_eq!(local_label(today, now), "16:40");
+        let this_year = local_epoch(2026, 12, 14, 9, 0).unwrap();
+        assert_eq!(local_label(this_year, now), "Dec 14 09:00");
+        let later = local_epoch(2030, 1, 15, 14, 30).unwrap();
+        assert_eq!(local_label(later, now), "2030-01-15 14:30");
     }
 }

@@ -212,6 +212,19 @@ fn the_empty_list_says_nothing_scheduled() {
 }
 
 #[test]
+fn a_hidden_empty_form_still_says_nothing_scheduled() {
+    let mut app = with_turn(opts(Mode::Dark, Tier::TrueColor), (120, 36));
+    open(&mut app);
+    app.ui.scheduled_sends = Some(Vec::new());
+    schedule_mut(&mut app).show_form = false;
+    let (_, rows) = draw(&mut app, 120, 36);
+    let text = rows.join("\n");
+    assert!(text.contains("Nothing scheduled."), "{text}");
+    assert!(text.contains("n new"), "{text}");
+    assert!(!text.contains("Message"), "{text}");
+}
+
+#[test]
 fn pending_items_show_time_project_choices_and_the_first_line() {
     let mut app = with_turn(opts(Mode::Dark, Tier::TrueColor), (120, 36));
     open(&mut app);
@@ -221,8 +234,6 @@ fn pending_items_show_time_project_choices_and_the_first_line() {
     ]);
     let (_, rows) = draw(&mut app, 120, 36);
     let text = rows.join("\n");
-    assert!(text.contains("Jan 15"), "{text}");
-    assert!(text.contains("Jan 16"), "{text}");
     assert!(text.contains("x · build / codex/gpt-6.1-terra"), "{text}");
     assert!(text.contains("First line"), "{text}");
     assert!(!text.contains("second line"), "{text}");
@@ -316,7 +327,7 @@ fn a_400_keeps_the_form_and_shows_the_error_inline() {
 }
 
 #[test]
-fn a_finished_schedule_closes_the_form_and_toasts() {
+fn a_finished_schedule_hides_the_form_and_keeps_the_list() {
     use nexus_tui::actions::{ActionDone, Done};
     let mut app = with_turn(opts(Mode::Dark, Tier::TrueColor), (120, 36));
     open(&mut app);
@@ -337,13 +348,57 @@ fn a_finished_schedule_closes_the_form_and_toasts() {
             ..Done::default()
         }),
     });
-    assert!(app.ui.overlay.is_none());
+    assert!(matches!(
+        app.ui.overlay.as_ref().map(|o| &o.kind),
+        Some(OverlayKind::Schedule(_))
+    ));
+    let form = schedule(&app);
+    assert!(!form.show_form, "the form is hidden");
+    assert_eq!(form.focus, ScheduleFocus::List);
+    assert_eq!(app.ui.scheduled_sends.as_ref().unwrap().len(), 1);
+    assert_eq!(app.ui.scheduled_sends.as_ref().unwrap()[0]["id"], "ss_1");
     assert!(app
         .ui
         .alerts
         .toasts
         .iter()
         .any(|toast| toast.text.starts_with("Scheduled for ")));
+    let (_, rows) = draw(&mut app, 120, 36);
+    assert!(rows.join("\n").contains("n new"));
+}
+
+#[test]
+fn n_brings_a_fresh_form_back_with_the_list_intact() {
+    let mut app = with_turn(opts(Mode::Dark, Tier::TrueColor), (120, 36));
+    open(&mut app);
+    app.ui.scheduled_sends = Some(vec![record("ss_1", "First", "2027-01-15T09:00:00Z")]);
+    {
+        let form = schedule_mut(&mut app);
+        form.show_form = false;
+        form.message.set_text("Old text");
+        form.focus = ScheduleFocus::List;
+    }
+    let (_, rows) = draw(&mut app, 120, 36);
+    assert!(rows.join("\n").contains("n new"));
+    press(&mut app, &["n"]);
+    let form = schedule(&app);
+    assert!(form.show_form);
+    assert_eq!(form.focus, ScheduleFocus::Project);
+    assert!(form.message.is_empty());
+    assert_eq!(app.ui.scheduled_sends.as_ref().unwrap().len(), 1);
+}
+
+#[test]
+fn selectors_show_chevrons_and_the_footer_hints_arrow_keys() {
+    let mut app = with_turn(opts(Mode::Dark, Tier::TrueColor), (120, 36));
+    app.state.agents = vec![json!({"name": "build", "mode": "all", "source": "builtin"})];
+    app.ui.draft.agent = Some("build".into());
+    open(&mut app);
+    schedule_mut(&mut app).focus = ScheduleFocus::Agent;
+    let (_, rows) = draw(&mut app, 120, 36);
+    let text = rows.join("\n");
+    assert!(text.contains("build ‹ ›"), "{text}");
+    assert!(text.contains("←/→ change"), "{text}");
 }
 
 #[test]

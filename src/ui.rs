@@ -750,6 +750,8 @@ pub struct ScheduleUi {
     pub now: u64,
     /// A submit error, shown inline under the form.
     pub error: Option<String>,
+    /// False after a schedule lands: the list stays, `n` brings the form back.
+    pub show_form: bool,
 }
 
 impl Default for ScheduleUi {
@@ -767,6 +769,7 @@ impl Default for ScheduleUi {
             top: 0,
             now: 0,
             error: None,
+            show_form: true,
         }
     }
 }
