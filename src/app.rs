@@ -7900,7 +7900,21 @@ impl App {
             self.effects
                 .push(Effect::Sync(SyncCommand::ProjectWorktrees(project)));
         }
-        self.groups_note_open(crate::groups::Tab::session(String::new()));
+        let blank = crate::groups::Tab::session(String::new());
+        let has_draft = self.current_project().is_some_and(|p| {
+            self.ui
+                .drafts
+                .get(&Self::new_session_draft_key(&p))
+                .is_some_and(|c| !c.is_empty())
+        });
+        if self.ui.groups.layout.contains(&blank) {
+            self.groups_note_open(blank);
+        } else if has_draft {
+            self.open_draft_tab();
+        } else {
+            self.ui.groups.draft_seen = self.current_project().map(|p| (p, false));
+            self.ui.groups.synced = self.active_tab();
+        }
         self.show_new_session_live();
     }
 
