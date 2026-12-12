@@ -5666,19 +5666,10 @@ fn sidebar_focus_colours_the_divider_and_fills_the_composer() {
     let edge = &buf[(left.right() - 1, edge_y)];
     assert_eq!(edge.fg, focus_edge, "the divider carries the focus ring");
     assert_eq!(edge.symbol(), app.theme.structure("rail"));
-    let (fr, fg, fb) = match focus_edge {
-        Color::Rgb(r, g, b) => (r, g, b),
-        other => panic!("truecolor focus colour: {other:?}"),
-    };
-    let (sr, sg, sb) = match app.theme.color("surface.sidebar").unwrap() {
-        Color::Rgb(r, g, b) => (r, g, b),
-        other => panic!("truecolor sidebar surface: {other:?}"),
-    };
-    let fade = |focus: u8, base: u8| (f32::from(focus) * 0.2 + f32::from(base) * 0.8).round() as u8;
     assert_eq!(
-        edge.bg,
-        Color::Rgb(fade(fr, sr), fade(fg, sg), fade(fb, sb)),
-        "the divider cell fades focus into the sidebar surface"
+        Some(edge.bg),
+        app.theme.color("surface.sidebar"),
+        "the divider cell keeps the plain sidebar surface (no focus tint)"
     );
     assert_eq!(
         buf[(draft_x, draft_y as u16)].fg,

@@ -1778,7 +1778,7 @@ fn draw_toasts(cx: &Cx, buf: &mut Buffer, g: &Regions, hits: &mut HitMap) {
 /// The sidebar's edge column. The surface step is the edge; only where the
 /// surfaces collapse (ANSI-16, monochrome) is a `│` drawn. While the sidebar
 /// (or the project rail feeding it) has keyboard focus, the edge is a `│` in
-/// `border.focus`, with a faint focus-tinted background in truecolor.
+/// `border.focus` on the plain sidebar surface (no tint).
 fn draw_sidebar_edge(cx: &Cx, buf: &mut Buffer, x: u16, r: Rect) {
     if r.width <= crate::layout::RAIL_WIDTH {
         let canvas = cx.st(PRIMARY, CANVAS).bg.unwrap_or(Color::Reset);
@@ -1803,17 +1803,7 @@ fn draw_sidebar_edge(cx: &Cx, buf: &mut Buffer, x: u16, r: Rect) {
     );
     let focused = matches!(cx.app.ui.focus, Focus::Sidebar | Focus::Rail);
     if focused {
-        let mut style = cx.st("border.focus", SIDEBAR);
-        if cx.t.opts.tier == crate::theme::Tier::TrueColor {
-            if let (Some(Color::Rgb(fr, fg, fb)), Some(Color::Rgb(br, bg, bb))) =
-                (cx.t.color("border.focus"), cx.t.color(SIDEBAR))
-            {
-                let fade = |focus: u8, base: u8| {
-                    (f32::from(focus) * 0.2 + f32::from(base) * 0.8).round() as u8
-                };
-                style = style.bg(Color::Rgb(fade(fr, br), fade(fg, bg), fade(fb, bb)));
-            }
-        }
+        let style = cx.st("border.focus", SIDEBAR);
         for y in r.y..r.bottom() {
             put(buf, x, y, cx.t.structure("rail"), style, 1);
         }
