@@ -28,6 +28,7 @@ use crate::ui::*;
 pub(crate) mod automations;
 pub mod mcp;
 mod recorder;
+pub(crate) mod schedule;
 pub mod tabs;
 
 pub use mcp::McpKey;
@@ -273,6 +274,7 @@ pub const WIRED: &[&str] = &[
     "sessions.archived_filter",
     "sessions.automation_filter",
     "automations.open",
+    "schedule.open",
     "turn.fold_toggle",
     "turn.fold_all_but_last",
     "turn.unfold_all",
@@ -1238,6 +1240,9 @@ pub struct Ui {
     pub automations_error: Option<String>,
     /// Each opened automation's details (its file and recent checks), by id.
     pub automation_details: HashMap<String, Value>,
+    /// Pending scheduled sends as Core last answered them, and why the last read failed.
+    pub scheduled_sends: Option<Vec<Value>>,
+    pub scheduled_sends_error: Option<String>,
     pub unread_sessions: HashSet<String>,
     pub failed_sessions: HashSet<String>,
     pub notify: Notify,
@@ -1949,6 +1954,8 @@ impl App {
                 automations: None,
                 automations_error: None,
                 automation_details: HashMap::new(),
+                scheduled_sends: None,
+                scheduled_sends_error: None,
                 unread_sessions: HashSet::new(),
                 failed_sessions: HashSet::new(),
                 notify: Notify::default(),
@@ -9324,6 +9331,7 @@ impl App {
                 self.ui.side_top = 0;
             }
             "automations.open" => self.open_automations(),
+            "schedule.open" => self.open_schedule(),
             "waiting.allow_once"
             | "waiting.allow_session"
             | "waiting.deny"
@@ -9914,6 +9922,10 @@ impl App {
             Confirmed::DeleteAutomation { id } => {
                 self.apply_restore(restore);
                 self.delete_automation(id);
+            }
+            Confirmed::CancelScheduledSend { id } => {
+                self.apply_restore(restore);
+                self.cancel_scheduled_send(id);
             }
             Confirmed::ResumeArchived { session, mode } => {
                 self.apply_restore(restore);
@@ -10970,6 +10982,7 @@ impl App {
                         self.refresh_automations();
                     }
                     "automation.notified" => self.automation_notified(&data),
+                    "scheduled_send.updated" => self.scheduled_send_updated(&data),
                     "skills.changed" => {
                         let own_learn = self.ui.learn_install_pending
                             || self
@@ -11177,6 +11190,16 @@ impl App {
         }
         if matches!(done.call, ApiCall::AutomationAction { .. }) {
             self.automations_done(&done);
+        }
+        if matches!(
+            done.call,
+            ApiCall::ScheduledSends
+                | ApiCall::ScheduleSend { .. }
+                | ApiCall::CancelScheduledSend { .. }
+                | ApiCall::SendScheduledNow { .. }
+        ) {
+            self.schedule_done(&done);
+            return;
         }
         if let ApiCall::OpenBrowserTab { url, .. } = &done.call {
             match &done.result {
@@ -14584,6 +14607,12 @@ impl App {
         }
         if matches!(
             self.ui.overlay.as_ref().map(|o| &o.kind),
+            Some(OverlayKind::Schedule(_))
+        ) {
+            return self.schedule_key(ev, name);
+        }
+        if matches!(
+            self.ui.overlay.as_ref().map(|o| &o.kind),
             Some(OverlayKind::ContextMeter)
         ) && matches!(name, "enter" | "m")
         {
@@ -15037,6 +15066,7 @@ impl App {
             Some(OverlayKind::ImagePreview { .. })
             | Some(OverlayKind::ContextMeter)
             | Some(OverlayKind::Projects(_))
+            | Some(OverlayKind::Schedule(_))
             | Some(OverlayKind::Annotate(_))
             | Some(OverlayKind::Recorder)
             | None => {}
@@ -20341,6 +20371,10 @@ impl App {
             Target::AutomationEntry(index) => self.automation_entry_toggle(Some(index)),
             Target::AutomationToggle(index) => self.automation_action(Some(index), "toggle"),
             Target::AutomationRun(index) => self.automation_action(Some(index), "run"),
+            Target::ScheduleField(focus) => self.schedule_focus(focus),
+            Target::SchedulePreset(index) => self.schedule_pick_preset(index),
+            Target::ScheduleEntry(index) => self.schedule_pick_entry(index),
+            Target::ScheduleSubmit => self.schedule_submit(),
             Target::SideRow(i) => {
                 self.ui.focus = Focus::Sidebar;
                 self.ui.cursor.insert(self.ui.tab, i);
@@ -21499,6 +21533,10 @@ impl ActionDone {
                 "Could not read automations"
             }
             ApiCall::AutomationAction { .. } => "Automation action failed",
+            ApiCall::ScheduledSends => "Could not read scheduled sends",
+            ApiCall::ScheduleSend { .. } => "Could not schedule the message",
+            ApiCall::CancelScheduledSend { .. } => "Could not cancel the scheduled send",
+            ApiCall::SendScheduledNow { .. } => "Could not send the scheduled message",
             ApiCall::Inspector { .. }
             | ApiCall::InspectorHead { .. }
             | ApiCall::InspectorRecord { .. } => "Inspector failed to load",

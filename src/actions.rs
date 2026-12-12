@@ -164,6 +164,20 @@ pub enum ApiCall {
         id: String,
         action: String,
     },
+    /// Pending scheduled sends (`GET /api/scheduled-sends`).
+    ScheduledSends,
+    /// Schedule a message for a new session.
+    ScheduleSend {
+        body: Value,
+    },
+    /// Cancel one pending scheduled send.
+    CancelScheduledSend {
+        id: String,
+    },
+    /// Send one pending scheduled send now.
+    SendScheduledNow {
+        id: String,
+    },
     TerminalClose {
         id: String,
     },
@@ -604,6 +618,10 @@ impl ApiCall {
                 "delete" => "Automation deleted",
                 _ => "Automation checked",
             },
+            ApiCall::ScheduledSends => "",
+            ApiCall::ScheduleSend { .. } => "",
+            ApiCall::CancelScheduledSend { .. } => "Scheduled send cancelled",
+            ApiCall::SendScheduledNow { .. } => "Scheduled message sent",
             ApiCall::Archive { archived: true, .. } => "Archived",
             ApiCall::Archive { .. } => "Unarchived",
             ApiCall::Rename { .. } => "Renamed",
@@ -727,6 +745,9 @@ pub struct Done {
     /// Core's `/api/automation` list, or one automation's details.
     pub automations: Option<Value>,
     pub automation: Option<Value>,
+    /// Core's pending scheduled sends, or the record a write returned.
+    pub scheduled_sends: Option<Value>,
+    pub scheduled_send: Option<Value>,
 }
 
 /// One write to an MCP server (Settings › MCP).
@@ -1084,6 +1105,58 @@ async fn execute(api: &CoreApi, call: &ApiCall) -> Result<Done, String> {
                 ));
             }
             done.automation = Some(reply);
+        }
+        ApiCall::ScheduledSends => {
+            done.scheduled_sends =
+                Some(api.http.get("/api/scheduled-sends", &[]).await.map_err(e)?);
+        }
+        ApiCall::ScheduleSend { body } => {
+            done.scheduled_send = Some(
+                api.http
+                    .call(
+                        reqwest::Method::POST,
+                        "/api/scheduled-sends",
+                        &[],
+                        Some(body),
+                        None,
+                        None,
+                    )
+                    .await
+                    .map_err(e)?
+                    .body,
+            );
+        }
+        ApiCall::CancelScheduledSend { id } => {
+            done.scheduled_send = Some(
+                api.http
+                    .call(
+                        reqwest::Method::DELETE,
+                        &format!("/api/scheduled-sends/{id}"),
+                        &[],
+                        None,
+                        None,
+                        None,
+                    )
+                    .await
+                    .map_err(e)?
+                    .body,
+            );
+        }
+        ApiCall::SendScheduledNow { id } => {
+            done.scheduled_send = Some(
+                api.http
+                    .call(
+                        reqwest::Method::POST,
+                        &format!("/api/scheduled-sends/{id}/send-now"),
+                        &[],
+                        None,
+                        None,
+                        None,
+                    )
+                    .await
+                    .map_err(e)?
+                    .body,
+            );
         }
         ApiCall::TerminalBusy { id } => {
             // An unreadable answer asks rather than closing a terminal that may be busy.
