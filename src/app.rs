@@ -4190,8 +4190,7 @@ impl App {
     }
 
     /// `(live kernels, running background shells)` for the location strip. The
-    /// shells are the agent's bash jobs; user terminals are counted separately
-    /// by `terminal_shell_count`.
+    /// shells are the agent's bash jobs, not the user's terminal tabs.
     pub fn resource_counts(&self) -> (usize, usize) {
         (
             self.view_kernels().len(),
@@ -4270,18 +4269,6 @@ impl App {
         if let Some(id) = id {
             self.api(ApiCall::StopJob { id });
         }
-    }
-
-    /// The terminals the user has open: one per terminal tab, wherever it sits.
-    pub fn terminal_shell_count(&self) -> usize {
-        self.ui
-            .groups
-            .layout
-            .tabs()
-            .into_iter()
-            .filter(|t| t.kind == crate::groups::Kind::Terminal)
-            .collect::<HashSet<_>>()
-            .len()
     }
 
     pub fn side_entries(&self) -> Vec<SideEntry> {
@@ -20606,7 +20593,6 @@ impl App {
                     open: None,
                 });
             }
-            Target::ComposerTerminals => self.execute("terminal.open"),
             Target::TerminalRename => self.execute("terminal.rename"),
             Target::TerminalReleaseControl => self.execute("terminal.release"),
             Target::TerminalCopy => self.execute("terminal.copy"),

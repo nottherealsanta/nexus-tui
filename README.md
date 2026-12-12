@@ -1165,8 +1165,8 @@ TUI can be driven by hand in a browser.
   shows the latest reported input tokens, the percentage of any known
   pricing-tier boundary and of the context window; hovering explains them. The
   location strip keeps the current path and branch, centered gray indicators for a live
-  kernel, running background shells and terminal shells when present. The kernel and
-  background-shell indicators open separate detail lists; terminal shells open the dock,
+  kernel, running background shells and browser tabs when present. The kernel and
+  background-shell indicators open separate detail lists,
   and a rule below it shows context occupancy when idle (against the first
   pricing tier until reached, then the window); during a turn an
   agent-coloured segment moves along it (stationary with reduced motion, a

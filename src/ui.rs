@@ -1324,7 +1324,6 @@ pub enum Target {
     ComposerResources,
     ComposerShells,
     ComposerSubagents,
-    ComposerTerminals,
     /// A kernel or shell in the kernels-and-shells modal: select it and open or
     /// close its details.
     ResourceEntry(usize),

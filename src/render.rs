@@ -8101,7 +8101,6 @@ fn draw_strip(cx: &Cx, buf: &mut Buffer, r: Rect, start: u16, hits: &mut HitMap)
     let icon = cx.t.control("worktree");
     // Each indicator is absent when its corresponding resource count is zero.
     let (kernels, jobs) = a.resource_counts();
-    let shells = a.terminal_shell_count();
     let tabs = a.browser_tab_count();
     let mut parts = Vec::new();
     if kernels > 0 {
@@ -8126,12 +8125,6 @@ fn draw_strip(cx: &Cx, buf: &mut Buffer, r: Rect, start: u16, hits: &mut HitMap)
                 if total == 1 { "subagent" } else { "subagents" }
             ),
             Target::ComposerSubagents,
-        ));
-    }
-    if shells > 0 {
-        parts.push((
-            format!("{shells} terminal shell"),
-            Target::ComposerTerminals,
         ));
     }
     let chip = if parts.is_empty() {

@@ -58,7 +58,6 @@ fn strip_counts_and_modal_list() {
         .expect("the location strip has a kernel indicator")
         .clone();
     assert!(strip.contains("1 shell"), "strip: {strip:?}");
-    assert!(app.hits.rect_of(&Target::ComposerTerminals).is_none());
 
     let chip = app
         .hits
@@ -78,7 +77,7 @@ fn strip_counts_and_modal_list() {
     click(&mut app, chip.x, chip.y);
     let shown = draw(&mut app, 160, 50).1.join("\n");
     assert!(
-        app.groups().group_count() == 1 && app.terminal_shell_count() == 0,
+        app.groups().group_count() == 1,
         "{shown}"
     );
     assert!(!shown.contains("Kernels (1)"), "{shown}");
@@ -90,7 +89,7 @@ fn strip_counts_and_modal_list() {
 }
 
 #[test]
-fn background_and_terminal_shells_are_separate_and_clickable() {
+fn a_user_terminal_tab_adds_no_location_chip() {
     let mut app = with_resources();
     draw(&mut app, 160, 50);
     app.terminal_panel.terminals.push(
@@ -112,9 +111,8 @@ fn background_and_terminal_shells_are_separate_and_clickable() {
     let (_, rows) = draw(&mut app, 160, 50);
     let shown = rows.join("\n");
     assert!(shown.contains("1 shell"), "{shown}");
-    assert!(shown.contains("1 terminal shell"), "{shown}");
+    assert!(!shown.contains("terminal shell"), "{shown}");
     assert!(app.hits.rect_of(&Target::ComposerResources).is_some());
-    assert!(app.hits.rect_of(&Target::ComposerTerminals).is_some());
 }
 
 #[test]
@@ -153,15 +151,10 @@ fn a_running_job_and_a_user_terminal_are_counted_separately() {
     // The user's terminal is a tab; focus goes back to the session to click its chip.
     app.execute("layout.focus_up");
     assert_eq!(app.resource_counts().1, 1);
-    assert_eq!(app.terminal_shell_count(), 1);
     let (_, rows) = draw(&mut app, 160, 50);
     let shown = rows.join("\n");
-    assert!(shown.contains("1 terminal shell"), "{shown}");
+    assert!(!shown.contains("terminal shell"), "{shown}");
     assert!(shown.contains("1 shell"), "{shown}");
-    let chip = app.hits.rect_of(&Target::ComposerTerminals).unwrap();
-    click(&mut app, chip.x, chip.y);
-    // The chip does what Ctrl+` does: the terminal's tab is in front.
-    assert!(app.terminal_tab_focused());
 }
 
 #[test]
@@ -172,7 +165,6 @@ fn no_kernel_or_shell_leaves_the_strip_unmarked() {
     assert!(!rows.join("\n").contains("kernel"));
     assert!(!rows.join("\n").contains("0 shell"));
     assert!(app.hits.rect_of(&Target::ComposerResources).is_none());
-    assert!(app.hits.rect_of(&Target::ComposerTerminals).is_none());
 }
 
 fn stops(app: &nexus_tui::app::App) -> Vec<String> {
