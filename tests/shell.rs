@@ -2781,11 +2781,16 @@ fn the_message_rail_appears_after_two_messages_and_jumps_between_them() {
         app.timeline_top() > first_top,
         "alt+down moves to message #2"
     );
+    // Alt+Up no longer means a previous turn; the bare key stays on the project rail.
+    let after_down = app.timeline_top();
     press(&mut app, &["alt+up"]);
+    let _ = draw(&mut app, 120, 36);
+    assert_eq!(app.timeline_top(), after_down, "alt+up does not move turns");
+    press(&mut app, &["["]);
     let _ = draw(&mut app, 120, 36);
     assert!(
         app.timeline_top() <= first_top + 1,
-        "alt+up returns to message #1"
+        "[ returns to message #1"
     );
     // The setting turns it off; the scroll bar is back in charge.
     app.ui.turn_rail = false;

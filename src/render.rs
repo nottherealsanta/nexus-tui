@@ -1961,6 +1961,8 @@ pub(crate) enum RailItem {
     /// The chevrons shown while the projects overflow: one page up / down.
     ScrollUp,
     ScrollDown,
+    Automations,
+    Scheduled,
     Usage,
     Add,
     Settings,
@@ -1969,21 +1971,43 @@ pub(crate) enum RailItem {
 /// The corner counters and the label between them, and a separating row.
 const RAIL_ITEM: u16 = 4;
 
+/// Rows the rail's bottom buttons need at this height. The newest buttons give way first on a
+/// short rail: Automations, then Scheduled, then Usage, keeping Add and Settings last.
+fn rail_footer_rows(r: Rect) -> u16 {
+    // Each threshold leaves a row above the buttons and one project tile, so the list never
+    // becomes a column of buttons with no projects.
+    let buttons = if r.height >= 20 {
+        5
+    } else if r.height >= 17 {
+        4
+    } else if r.height >= 9 {
+        3
+    } else if r.height >= 6 {
+        2
+    } else if r.height >= 3 {
+        1
+    } else {
+        0
+    };
+    buttons * 3
+}
+
 /// How many project tiles the rail has room for. When `total` tiles overflow, a row at each end
 /// is kept for the ▲ / ▼ chevrons.
 pub(crate) fn rail_capacity(r: Rect, total: usize) -> usize {
-    // One row above the first tile, then Usage, the add control and Settings (3 rows each) at the foot.
-    let fits = (r.height.saturating_sub(10) / RAIL_ITEM) as usize;
+    // One row above the first tile, then the bottom buttons (3 rows each) at the foot.
+    let footer = rail_footer_rows(r);
+    let fits = (r.height.saturating_sub(1 + footer) / RAIL_ITEM) as usize;
     if total <= fits {
         fits
     } else {
-        (r.height.saturating_sub(11) / RAIL_ITEM) as usize
+        (r.height.saturating_sub(2 + footer) / RAIL_ITEM) as usize
     }
 }
 
 /// Whether the projects overflow the rail, so the chevrons are shown.
 pub(crate) fn rail_overflows(r: Rect, total: usize) -> bool {
-    total > (r.height.saturating_sub(10) / RAIL_ITEM) as usize
+    total > (r.height.saturating_sub(1 + rail_footer_rows(r)) / RAIL_ITEM) as usize
 }
 
 /// A chevron moves the rail by one page: every visible tile but one, so the tile
@@ -2014,6 +2038,7 @@ pub(crate) fn rail_layout(a: &App, r: Rect) -> Vec<(RailItem, Rect)> {
     let entries = a.rail_project_ids();
     let shown = rail_capacity(r, entries.len());
     let top = rail_top(a, shown);
+    let footer = rail_footer_rows(r);
     let mut out = Vec::new();
     if rail_overflows(r, entries.len()) && r.height >= 10 {
         if top > 0 {
@@ -2022,7 +2047,7 @@ pub(crate) fn rail_layout(a: &App, r: Rect) -> Vec<(RailItem, Rect)> {
         if top + shown < entries.len() {
             out.push((
                 RailItem::ScrollDown,
-                Rect::new(r.x, r.bottom() - 10, r.width, 1),
+                Rect::new(r.x, r.bottom() - (footer + 1), r.width, 1),
             ));
         }
     }
@@ -2030,6 +2055,18 @@ pub(crate) fn rail_layout(a: &App, r: Rect) -> Vec<(RailItem, Rect)> {
     for i in (top..entries.len()).take(shown) {
         out.push((RailItem::Project(i), Rect::new(r.x, y, r.width, RAIL_ITEM)));
         y += RAIL_ITEM;
+    }
+    if footer >= 15 {
+        out.push((
+            RailItem::Automations,
+            Rect::new(r.x, r.bottom() - 15, r.width, 3),
+        ));
+    }
+    if footer >= 12 {
+        out.push((
+            RailItem::Scheduled,
+            Rect::new(r.x, r.bottom() - 12, r.width, 3),
+        ));
     }
     if r.height >= 9 {
         out.push((RailItem::Usage, Rect::new(r.x, r.bottom() - 9, r.width, 3)));
@@ -2168,6 +2205,18 @@ fn draw_rail(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
                 let style = cx.st(if hovered { PRIMARY } else { MUTED }, SIDEBAR);
                 put(buf, centre, band.y, glyph, style, 1);
                 hits.add(band, Target::RailPage(if up { -1 } else { 1 }));
+            }
+            RailItem::Automations => {
+                let style = cx.st(if hovered { PRIMARY } else { MUTED }, SIDEBAR);
+                let glyph = if cx.t.opts.ascii { "*" } else { "⟳" };
+                put(buf, centre, band.y + 1, glyph, style, 1);
+                hits.add(band, Target::RailAutomations);
+            }
+            RailItem::Scheduled => {
+                let style = cx.st(if hovered { PRIMARY } else { MUTED }, SIDEBAR);
+                let glyph = if cx.t.opts.ascii { "@" } else { "◷" };
+                put(buf, centre, band.y + 1, glyph, style, 1);
+                hits.add(band, Target::RailScheduled);
             }
             RailItem::Usage => {
                 let style = cx.st(if hovered { PRIMARY } else { MUTED }, SIDEBAR);
@@ -10199,6 +10248,9 @@ fn draw_overlay(cx: &Cx, buf: &mut Buffer, area: Rect, o: &Overlay, hits: &mut H
             top,
         } => draw_automations(cx, buf, area, *all, *selected, *open, *top, hits),
         OverlayKind::Schedule(schedule) => draw_schedule(cx, buf, area, schedule, hits),
+        OverlayKind::Scheduled { selected, top } => {
+            draw_scheduled(cx, buf, area, *selected, *top, hits)
+        }
         OverlayKind::Projects(o) => draw_projects_overview(cx, buf, area, o, hits),
         OverlayKind::WorktreeInfo(info) => draw_worktree_info(cx, buf, area, info, hits),
         OverlayKind::ContextMeter => {
@@ -13535,6 +13587,48 @@ pub(crate) fn automation_body(app: &App, index: usize) -> Option<String> {
 
 /// The `/schedule` modal: a form for a new session's message and time, and
 /// the pending scheduled sends below it.
+pub(crate) struct ScheduledRow {
+    at: String,
+    project: String,
+    agent: String,
+    model: String,
+    first: String,
+    failed: bool,
+    error: Option<String>,
+}
+
+/// One scheduled send as both lists show it; the project name prefers the name stored with the
+/// record, then this client's project name, then the id.
+pub(crate) fn scheduled_row(app: &App, entry: &Value, now: u64) -> ScheduledRow {
+    let at = entry["deliver_at"]
+        .as_str()
+        .and_then(crate::app::schedule::parse_rfc3339)
+        .map(|at| crate::app::schedule::local_label(at, now))
+        .unwrap_or_else(|| "?".into());
+    let agent = entry["agent"]
+        .as_str()
+        .filter(|a| !a.is_empty())
+        .unwrap_or("default")
+        .to_owned();
+    let model = entry["model"]
+        .as_str()
+        .filter(|m| !m.is_empty())
+        .unwrap_or("default")
+        .to_owned();
+    ScheduledRow {
+        at,
+        project: crate::app::schedule::scheduled_project_name(app, entry),
+        agent,
+        model,
+        first: crate::app::schedule::first_line(entry["text"].as_str().unwrap_or("")),
+        failed: entry["state"].as_str() == Some("failed"),
+        error: entry["error"]
+            .as_str()
+            .filter(|e| !e.is_empty())
+            .map(str::to_owned),
+    }
+}
+
 fn draw_schedule(cx: &Cx, buf: &mut Buffer, area: Rect, s: &ScheduleUi, hits: &mut HitMap) {
     let app = cx.app;
     let message_lines = s.message.lines().len().clamp(1, 4);
@@ -13816,25 +13910,20 @@ fn draw_schedule(cx: &Cx, buf: &mut Buffer, area: Rect, s: &ScheduleUi, hits: &m
             } else {
                 cx.st(SECONDARY, RAISED)
             };
-            let at = entry["deliver_at"]
-                .as_str()
-                .and_then(crate::app::schedule::parse_rfc3339)
-                .map(|at| crate::app::schedule::local_label(at, s.now))
-                .unwrap_or_else(|| "?".into());
-            let project = entry["project"]
-                .as_str()
-                .and_then(|id| app.state.model.projects.get(id))
-                .map_or_else(|| "project".to_owned(), |p| p.name.clone());
-            let agent = entry["agent"].as_str().unwrap_or("default");
-            let model = entry["model"].as_str().unwrap_or("default");
-            let first = entry["text"]
-                .as_str()
-                .unwrap_or("")
-                .lines()
-                .next()
-                .unwrap_or("")
-                .trim();
-            let line = format!("{at} · {project} · {agent} / {model} · {first}");
+            let row = scheduled_row(app, entry, s.now);
+            let mark = if row.failed {
+                if cx.t.opts.ascii {
+                    "x "
+                } else {
+                    "✗ "
+                }
+            } else {
+                ""
+            };
+            let line = format!(
+                "{mark}{} · {} · {} / {} · {}",
+                row.at, row.project, row.agent, row.model, row.first
+            );
             put(
                 buf,
                 m.x,
@@ -13858,9 +13947,13 @@ fn draw_schedule(cx: &Cx, buf: &mut Buffer, area: Rect, s: &ScheduleUi, hits: &m
         }
     }
     let mut hints = Vec::new();
-    if s.focus == ScheduleFocus::List && !entries.is_empty() {
-        hints.push(("enter", "send now"));
-        hints.push(("d", "cancel"));
+    if s.focus == ScheduleFocus::List {
+        if let Some(entry) = entries.get(s.selected) {
+            if entry["state"].as_str() != Some("failed") {
+                hints.push(("enter", "send now"));
+                hints.push(("d", "cancel"));
+            }
+        }
     }
     if s.show_form {
         if matches!(
@@ -13877,6 +13970,212 @@ fn draw_schedule(cx: &Cx, buf: &mut Buffer, area: Rect, s: &ScheduleUi, hits: &m
     } else {
         hints.push(("n", "new"));
     }
+    hints.push(("esc", "close"));
+    hint_row(cx, buf, &m, &hints);
+}
+
+/// Line offsets and heights of the Scheduled messages rows: a failed row adds a line for its
+/// reason, so the list is laid out in lines rather than records.
+pub(crate) fn scheduled_offsets(app: &App) -> Vec<(usize, usize)> {
+    let mut y = 0;
+    app.scheduled_sends()
+        .iter()
+        .map(|entry| {
+            let start = y;
+            let height = if entry["state"].as_str() == Some("failed") {
+                2
+            } else {
+                1
+            };
+            y += height;
+            (start, height)
+        })
+        .collect()
+}
+
+/// Rows visible inside the Scheduled messages modal.
+pub(crate) fn scheduled_page(app: &App, area: Rect) -> usize {
+    let lines = scheduled_offsets(app)
+        .last()
+        .map_or(1, |(start, height)| start + height);
+    let height = (lines + 6).clamp(8, 40) as u16;
+    modal_box(area, MODAL_LARGE, height)
+        .height
+        .saturating_sub(6)
+        .max(1) as usize
+}
+
+/// The first line drawn, keeping the selected record inside the page. The result is always a
+/// record's first line.
+pub(crate) fn scheduled_top(app: &App, selected: usize, top: usize, area: Rect) -> usize {
+    let offsets = scheduled_offsets(app);
+    let page = scheduled_page(app, area);
+    let Some(&(start, height)) = offsets.get(selected) else {
+        return 0;
+    };
+    let last = offsets.last().map_or(0, |(start, _)| *start);
+    let top = top.min(last);
+    if start < top || start + height > top + page {
+        let target = start + height;
+        offsets
+            .iter()
+            .map(|(start, _)| *start)
+            .filter(|candidate| *candidate <= start && target - *candidate <= page)
+            .max()
+            .unwrap_or(start)
+    } else {
+        top
+    }
+}
+
+/// Pending and failed scheduled messages of every project (`scheduled.open`), as one list:
+/// the arrows move, Enter sends a pending message now or copies a failed one, `d` cancels a
+/// pending message after asking or dismisses a failed one.
+fn draw_scheduled(
+    cx: &Cx,
+    buf: &mut Buffer,
+    area: Rect,
+    selected: usize,
+    top: usize,
+    hits: &mut HitMap,
+) {
+    let app = cx.app;
+    let quiet = cx.st(MUTED, RAISED);
+    let entries = app.scheduled_sends();
+    let offsets = scheduled_offsets(app);
+    let now = now_secs() as u64;
+    let lines = offsets.last().map_or(1, |(start, height)| start + height);
+    let height = (lines + 6).clamp(8, 40) as u16;
+    let b = modal_box(area, MODAL_LARGE, height);
+    let m = modal(cx, buf, area, b, "Scheduled messages", hits);
+    let selected = selected.min(entries.len().saturating_sub(1));
+    let top = top.min(offsets.last().map_or(0, |(start, _)| *start));
+    let mut y = m.body.y;
+    let bottom = m.body.bottom();
+    if let Some(error) = &app.ui.scheduled_sends_error {
+        put(
+            buf,
+            m.x,
+            y,
+            &truncate(
+                &format!("Could not read scheduled sends: {error}"),
+                usize::from(m.w),
+                cx.ell(),
+            ),
+            cx.st("status.error", RAISED),
+            m.w,
+        );
+    } else if app.ui.scheduled_sends.is_none() {
+        put(buf, m.x, y, "Loading…", quiet, m.w);
+    } else if entries.is_empty() {
+        put(buf, m.x, y, "No scheduled messages", quiet, m.w);
+    } else {
+        for (index, entry) in entries.iter().enumerate() {
+            let (start, _) = offsets[index];
+            if start < top {
+                continue;
+            }
+            if y >= bottom {
+                break;
+            }
+            let row = scheduled_row(app, entry, now);
+            let picked = index == selected;
+            if picked {
+                band(cx, buf, &m, y, PRIMARY);
+            }
+            let base = if picked {
+                cx.st(PRIMARY, SELECTED).add_modifier(Modifier::BOLD)
+            } else {
+                cx.st(SECONDARY, RAISED)
+            };
+            let error_style = if picked {
+                cx.st("status.error", SELECTED).add_modifier(Modifier::BOLD)
+            } else {
+                cx.st("status.error", RAISED)
+            };
+            let mark = if row.failed {
+                if cx.t.opts.ascii {
+                    "x "
+                } else {
+                    "✗ "
+                }
+            } else if cx.t.opts.ascii {
+                "@ "
+            } else {
+                "◷ "
+            };
+            put(
+                buf,
+                m.x,
+                y,
+                mark,
+                if row.failed { error_style } else { base },
+                2,
+            );
+            let action = if row.failed {
+                ("[copy]", Target::ScheduledCopy(index))
+            } else {
+                ("[send now]", Target::ScheduledSendNow(index))
+            };
+            let action_w = width(action.0) as u16;
+            let room = m.w.saturating_sub(2 + action_w + 1);
+            let main = format!(
+                "{} · {} · {} / {} · {}",
+                row.at, row.project, row.agent, row.model, row.first
+            );
+            put(
+                buf,
+                m.x + 2,
+                y,
+                &truncate(&main, usize::from(room), cx.ell()),
+                base,
+                room,
+            );
+            let x = m.x + m.w - action_w;
+            put(
+                buf,
+                x,
+                y,
+                action.0,
+                if picked {
+                    cx.st("status.info", SELECTED).add_modifier(Modifier::BOLD)
+                } else {
+                    cx.st("status.info", RAISED)
+                },
+                action_w,
+            );
+            hits.add(Rect::new(m.x, y, m.w, 1), Target::ScheduledEntry(index));
+            hits.add(Rect::new(x, y, action_w, 1), action.1);
+            y += 1;
+            if row.failed && y < bottom {
+                let error = format!(
+                    "not sent: {}",
+                    row.error.as_deref().unwrap_or("unknown error")
+                );
+                put(
+                    buf,
+                    m.x + 2,
+                    y,
+                    &truncate(&error, usize::from(m.w.saturating_sub(2)), cx.ell()),
+                    error_style,
+                    m.w.saturating_sub(2),
+                );
+                hits.add(Rect::new(m.x, y, m.w, 1), Target::ScheduledEntry(index));
+                y += 1;
+            }
+        }
+    }
+    let mut hints = Vec::new();
+    if let Some(entry) = entries.get(selected) {
+        if entry["state"].as_str() == Some("failed") {
+            hints.push(("enter", "copy text"));
+            hints.push(("d", "dismiss"));
+        } else {
+            hints.push(("enter", "send now"));
+            hints.push(("d", "cancel"));
+        }
+    }
+    hints.push((updown(cx), "move"));
     hints.push(("esc", "close"));
     hint_row(cx, buf, &m, &hints);
 }

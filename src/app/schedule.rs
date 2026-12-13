@@ -9,6 +9,30 @@ use crate::ui::{ScheduleFocus, SchedulePreset, ScheduleUi};
 /// Pending rows the modal shows at once.
 pub(crate) const SCHEDULE_LIST_ROWS: usize = 5;
 
+/// Whether a record belongs in the lists: pending, or failed and not dismissed. Sent, cancelled
+/// and dismissed records leave.
+pub(crate) fn scheduled_listed(entry: &Value) -> bool {
+    entry["dismissed"].as_bool() != Some(true)
+        && matches!(entry["state"].as_str(), Some("pending" | "failed"))
+}
+
+/// The name to show for a scheduled send's project: the name stored at create time, then this
+/// client's project name, then the raw id.
+pub(crate) fn scheduled_project_name(app: &App, entry: &Value) -> String {
+    entry["project_name"]
+        .as_str()
+        .filter(|n| !n.is_empty())
+        .map(str::to_owned)
+        .or_else(|| {
+            entry["project"]
+                .as_str()
+                .and_then(|id| app.state.model.projects.get(id))
+                .map(|p| p.name.clone())
+        })
+        .or_else(|| entry["project"].as_str().map(str::to_owned))
+        .unwrap_or_else(|| "Unknown project".to_owned())
+}
+
 impl App {
     /// Open the modal on the current project and read the pending list.
     pub(crate) fn open_schedule(&mut self) {
@@ -57,7 +81,7 @@ impl App {
 
     /// Read the pending list from Core, if the modal is open.
     pub(crate) fn refresh_scheduled_sends(&mut self) {
-        if self.schedule_ui().is_none() {
+        if self.schedule_ui().is_none() && !self.scheduled_open() {
             return;
         }
         self.ui.scheduled_sends = None;
@@ -277,21 +301,33 @@ impl App {
 
     /// Ctrl+Enter and the button: validate the form and ask Core to schedule.
     pub(crate) fn schedule_submit(&mut self) {
-        let Some(schedule) = self.schedule_ui_mut() else {
+        let Some(schedule) = self.schedule_ui() else {
             return;
         };
         let text = schedule.message.text();
         if text.trim().is_empty() {
-            schedule.error = Some("Type a message first".into());
+            self.schedule_error("Type a message first");
             return;
         }
         let at = match schedule_deliver_at(schedule) {
             Ok(at) => at,
             Err(error) => {
-                schedule.error = Some(error);
+                self.schedule_error(error);
                 return;
             }
         };
+        let model = if schedule.model.is_empty() {
+            self.schedule_default_model(&schedule.agent)
+        } else {
+            schedule.model.clone()
+        };
+        if model.is_empty() {
+            self.schedule_error("Choose a model first");
+            return;
+        }
+        let agent = schedule.agent.clone();
+        let effort = schedule.effort.clone();
+        let project = schedule.project.clone();
         let optional = |value: &str| {
             if value.is_empty() {
                 Value::Null
@@ -300,24 +336,56 @@ impl App {
             }
         };
         let body = serde_json::json!({
-            "project": schedule.project,
-            "agent": optional(&schedule.agent),
-            "model": optional(&schedule.model),
-            "effort": optional(&schedule.effort),
+            "project": project,
+            "agent": optional(&agent),
+            "model": model,
+            "effort": optional(&effort),
             "text": text,
             "deliver_at": rfc3339_utc(at),
         });
-        schedule.error = None;
+        self.schedule_error("");
         self.api(ApiCall::ScheduleSend { body });
+    }
+
+    /// Show an error in the modal's form (an empty string clears it).
+    fn schedule_error(&mut self, error: impl Into<String>) {
+        if let Some(schedule) = self.schedule_ui_mut() {
+            let error = error.into();
+            schedule.error = (!error.is_empty()).then_some(error);
+        }
+    }
+
+    /// The model a new session with this agent would get, for a "Default" choice that Core now
+    /// rejects: the new-session composer's own resolution, or the agent's catalog model.
+    fn schedule_default_model(&self, agent: &str) -> String {
+        let draft_agent = self
+            .ui
+            .draft
+            .agent
+            .clone()
+            .or_else(|| self.draft_plan("agent"))
+            .unwrap_or_else(|| "build".into());
+        if agent.is_empty() || agent == draft_agent {
+            return self.effective_model(None);
+        }
+        self.state
+            .agents
+            .iter()
+            .find(|a| a["name"].as_str() == Some(agent))
+            .and_then(|a| a["model"].as_str())
+            .filter(|m| !m.is_empty())
+            .map_or_else(|| self.state.last_model.clone(), str::to_owned)
     }
 
     /// Enter on the pending list: send the selected schedule now.
     fn send_scheduled_now(&mut self) {
-        let Some(id) = self
-            .selected_scheduled()
-            .and_then(|entry| entry["id"].as_str())
-            .map(str::to_owned)
-        else {
+        let Some(entry) = self.selected_scheduled() else {
+            return;
+        };
+        if entry["state"].as_str() != Some("pending") {
+            return;
+        }
+        let Some(id) = entry["id"].as_str().map(str::to_owned) else {
             return;
         };
         self.api(ApiCall::SendScheduledNow { id });
@@ -328,6 +396,9 @@ impl App {
         let Some(entry) = self.selected_scheduled() else {
             return;
         };
+        if entry["state"].as_str() != Some("pending") {
+            return;
+        }
         let Some(id) = entry["id"].as_str().map(str::to_owned) else {
             return;
         };
@@ -460,11 +531,37 @@ impl App {
 
     /// A `scheduled_send.updated` wire event: keep an open modal's list current.
     pub(crate) fn scheduled_send_updated(&mut self, data: &Value) {
-        if self.schedule_ui().is_none() {
-            return;
-        }
         let record = &data["scheduled_send"];
-        if record["id"].as_str().is_none() {
+        let Some(id) = record["id"].as_str() else {
+            return;
+        };
+        // A send that failed at fire time tells the user once, whether or not a list is open.
+        if record["state"].as_str() == Some("failed")
+            && record["dismissed"].as_bool() != Some(true)
+            && self.ui.notified_scheduled_failures.insert(id.to_owned())
+        {
+            let title = "Scheduled message not sent";
+            let body = format!(
+                "{}: {}",
+                scheduled_project_name(self, record),
+                record["error"]
+                    .as_str()
+                    .filter(|e| !e.is_empty())
+                    .unwrap_or("unknown error")
+            );
+            if self.ui.notify != Notify::Off {
+                self.effects
+                    .push(Effect::Notify(format!("Nexus: {title}: {body}")));
+            }
+            let now = self.clock;
+            self.ui
+                .alerts
+                .push_for(Level::Error, format!("{title}\n{body}"), None, now);
+            if self.ui.sound {
+                self.effects.push(Effect::Sound(Sound::Input));
+            }
+        }
+        if self.schedule_ui().is_none() && !self.scheduled_open() {
             return;
         }
         let total = {
@@ -474,6 +571,9 @@ impl App {
         if let Some(schedule) = self.schedule_ui_mut() {
             schedule.selected = schedule.selected.min(total.saturating_sub(1));
             schedule.top = schedule_top(schedule.selected, schedule.top);
+        }
+        if let Some(selected) = self.scheduled_selected_mut() {
+            *selected = (*selected).min(total.saturating_sub(1));
         }
     }
 
@@ -487,7 +587,7 @@ impl App {
                     .as_ref()
                     .and_then(|v| v["scheduled_sends"].as_array().cloned())
                     .unwrap_or_default();
-                list.retain(|entry| entry["state"].as_str() == Some("pending"));
+                list.retain(|entry| scheduled_listed(entry));
                 sort_scheduled(&mut list);
                 let total = list.len();
                 self.ui.scheduled_sends = Some(list);
@@ -561,13 +661,23 @@ impl App {
                     format!("Could not send now: {}", clean_error(error)),
                 );
             }
+            (ApiCall::DismissScheduledSend { id }, Ok(_)) => {
+                remove_scheduled(&mut self.ui.scheduled_sends, id);
+                self.toast(Level::Info, "Scheduled message dismissed");
+            }
+            (ApiCall::DismissScheduledSend { .. }, Err(error)) => {
+                self.toast(
+                    Level::Warning,
+                    format!("Could not dismiss the message: {}", clean_error(error)),
+                );
+            }
             _ => {}
         }
     }
 }
 
 /// Keep the selected pending row inside the visible page.
-fn schedule_top(selected: usize, top: usize) -> usize {
+pub(crate) fn schedule_top(selected: usize, top: usize) -> usize {
     if selected < top {
         selected
     } else if selected >= top + SCHEDULE_LIST_ROWS {
@@ -577,7 +687,7 @@ fn schedule_top(selected: usize, top: usize) -> usize {
     }
 }
 
-fn sort_scheduled(list: &mut [Value]) {
+pub(crate) fn sort_scheduled(list: &mut [Value]) {
     list.sort_by(|a, b| {
         a["deliver_at"]
             .as_str()
@@ -586,22 +696,22 @@ fn sort_scheduled(list: &mut [Value]) {
     });
 }
 
-/// Add or replace the record a write or event reports; finished records leave
-/// the pending list.
-fn upsert_scheduled(list: &mut Option<Vec<Value>>, record: &Value) {
+/// Add or replace the record a write or event reports; records that are no longer listed (sent,
+/// cancelled, dismissed) leave.
+pub(crate) fn upsert_scheduled(list: &mut Option<Vec<Value>>, record: &Value) {
     let Some(id) = record["id"].as_str() else {
         return;
     };
-    let pending = record["state"].as_str() == Some("pending");
+    let listed = scheduled_listed(record);
     let list = list.get_or_insert_with(Vec::new);
     list.retain(|entry| entry["id"].as_str() != Some(id));
-    if pending {
+    if listed {
         list.push(record.clone());
     }
     sort_scheduled(list);
 }
 
-fn remove_scheduled(list: &mut Option<Vec<Value>>, id: &str) {
+pub(crate) fn remove_scheduled(list: &mut Option<Vec<Value>>, id: &str) {
     if let Some(list) = list {
         list.retain(|entry| entry["id"].as_str() != Some(id));
     }
@@ -617,7 +727,7 @@ pub(crate) fn clean_error(error: &str) -> String {
     error.to_owned()
 }
 
-fn first_line(text: &str) -> String {
+pub(crate) fn first_line(text: &str) -> String {
     let line = text.lines().next().unwrap_or("").trim();
     if line.is_empty() {
         "(empty message)".into()

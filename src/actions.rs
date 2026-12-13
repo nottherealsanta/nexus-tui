@@ -174,6 +174,10 @@ pub enum ApiCall {
     CancelScheduledSend {
         id: String,
     },
+    /// Dismiss one failed scheduled send (`DELETE`; it stays in history but leaves the list).
+    DismissScheduledSend {
+        id: String,
+    },
     /// Send one pending scheduled send now.
     SendScheduledNow {
         id: String,
@@ -621,6 +625,7 @@ impl ApiCall {
             ApiCall::ScheduledSends => "",
             ApiCall::ScheduleSend { .. } => "",
             ApiCall::CancelScheduledSend { .. } => "Scheduled send cancelled",
+            ApiCall::DismissScheduledSend { .. } => "Scheduled message dismissed",
             ApiCall::SendScheduledNow { .. } => "Scheduled message sent",
             ApiCall::Archive { archived: true, .. } => "Archived",
             ApiCall::Archive { .. } => "Unarchived",
@@ -1127,6 +1132,22 @@ async fn execute(api: &CoreApi, call: &ApiCall) -> Result<Done, String> {
             );
         }
         ApiCall::CancelScheduledSend { id } => {
+            done.scheduled_send = Some(
+                api.http
+                    .call(
+                        reqwest::Method::DELETE,
+                        &format!("/api/scheduled-sends/{id}"),
+                        &[],
+                        None,
+                        None,
+                        None,
+                    )
+                    .await
+                    .map_err(e)?
+                    .body,
+            );
+        }
+        ApiCall::DismissScheduledSend { id } => {
             done.scheduled_send = Some(
                 api.http
                     .call(

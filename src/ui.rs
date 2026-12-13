@@ -699,6 +699,12 @@ pub enum OverlayKind {
         /// Rows scrolled inside the open entry.
         top: usize,
     },
+    /// Pending and failed scheduled messages of every project (`scheduled.open`).
+    Scheduled {
+        selected: usize,
+        /// The first row drawn.
+        top: usize,
+    },
     /// The full text of one alert (a toast or a past notification), wrapped
     /// and scrollable (DESIGN_PLAN.md D15). `back` is the notifications row
     /// it was opened from; Esc returns there.
@@ -1325,6 +1331,10 @@ pub enum Target {
     Tab(Tab),
     SettingsEntry,
     UsageRefresh,
+    /// The rail's Automations button.
+    RailAutomations,
+    /// The rail's Scheduled button.
+    RailScheduled,
     /// The rail's Usage button.
     RailUsage,
     /// A rail chevron: one page of projects up (-1) or down (+1).
@@ -1428,6 +1438,12 @@ pub enum Target {
     ScheduleSubmit,
     /// One pending scheduled send: select it.
     ScheduleEntry(usize),
+    /// One row of the Scheduled messages list.
+    ScheduledEntry(usize),
+    /// A Scheduled messages row's `[send now]` action.
+    ScheduledSendNow(usize),
+    /// A failed Scheduled messages row's `[copy]` action.
+    ScheduledCopy(usize),
     TerminalCopy,
     TerminalAttach,
     TerminalTakeControl,

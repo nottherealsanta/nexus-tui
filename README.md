@@ -151,15 +151,23 @@ counting root sessions, with archived sessions left out and subagents counted un
 their root. Counts above nine display `*`, and a project with no counts shows a
 three-cell muted rule. Hovering shows the full project name, its directory (home as `~`, muted, tail kept when long) and the `N attention`, `N unread`, `N running` and `N idle` lines that are above zero right beside the rail, over the sidebar when it is open. A `+`
 Add project control opens Core's native folder picker on the machine running Core. If it is unavailable, an inline absolute-path editor opens with the error. Cancel leaves projects unchanged.
-Add project and Settings are pinned together at the rail's foot, below the projects,
-each three cells high with no gap between them or below Settings. When there are more projects than fit, the mouse wheel over the rail scrolls them (the rail otherwise keeps the current project in view). A right-click opens a project's
+The rail's foot is pinned below the projects, each control three cells high with no gap: Automations (`⟳`), Scheduled (`◷`), Usage (`◔`), Add project (`+`) and Settings (`⚙`), in that order. On a short rail the newest controls give way first, Automations then Scheduled then Usage, so at least one project stays visible. When there are more projects than fit, the mouse wheel over the rail scrolls them (the rail otherwise keeps the current project in view). A right-click opens a project's
 actions. Activating a project restores
 its open tabs and last selected session or new-session view in this client; pressing
 the project already open toggles its Sessions sidebar. On first
 selection it falls back to its newest unarchived root session or an empty new-session
 view. New-session composer text and images are kept separately per project, for the
-client process. The left sidebar (D03) lists the current project only (`ctrl+k` opens
-the switcher). `+ New session` and `Search sessions` are pinned above the session list, while `Show archived` is pinned at the bottom, even when the list is empty. The archive control lists archived sessions after the active ones, with a rule between the two.
+client process.
+The Scheduled button (`scheduled.open`, also `/scheduled`) opens **Scheduled messages**: every
+project's pending and failed sends in time order, with time, project, agent/model and the
+message's first line. Pending rows send now on Enter and cancel after asking on `d`; failed rows
+copy their text on Enter and dismiss on `d`, and show their reason in the error colour. A live
+`scheduled_send.updated` removes sent, cancelled and dismissed records, and a failed send raises
+a **Scheduled message not sent** notification (`Nexus: Scheduled message not sent: <project>:
+<error>`) once. `/schedule` still opens its own form and lists the same pending and failed
+records. The scheduler now always posts a concrete model: a Default choice resolves like a new
+session's model, and without one the form says "Choose a model first".
+The left sidebar (D03) lists the current project only (`ctrl+k` opens the switcher). `+ New session` and `Search sessions` are pinned above the session list, while `Show archived` is pinned at the bottom, even when the list is empty. The archive control lists archived sessions after the active ones, with a rule between the two.
 You can type and send in an archived session: **Resume archived session** warns
 that a large uncached context may be slower and cost more, and that code kernels
 restart fresh. Cancel keeps the draft; Resume unarchives the whole tree before

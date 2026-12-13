@@ -152,7 +152,7 @@ fn a_two_hour_preset_sends_the_exact_post_body() {
 }
 
 #[test]
-fn unset_choices_are_null_and_do_not_touch_the_draft() {
+fn unset_choices_are_null_and_a_default_model_is_concrete() {
     let mut app = with_turn(opts(Mode::Dark, Tier::TrueColor), (120, 36));
     app.ui.draft.agent = Some("draft-agent".into());
     app.ui.draft.model = Some("draft/model".into());
@@ -176,9 +176,40 @@ fn unset_choices_are_null_and_do_not_touch_the_draft() {
         })
         .expect("the schedule POST");
     assert_eq!(body["agent"], serde_json::Value::Null);
-    assert_eq!(body["model"], serde_json::Value::Null);
+    assert_eq!(
+        body["model"], "draft/model",
+        "Default resolves to what a new session would use"
+    );
     assert_eq!(body["effort"], serde_json::Value::Null);
     assert_eq!(app.ui.draft, draft, "the new-session draft is untouched");
+}
+
+#[test]
+fn no_resolvable_default_model_blocks_scheduling() {
+    let mut app = with_turn(opts(Mode::Dark, Tier::TrueColor), (120, 36));
+    app.ui.draft.model = None;
+    app.state.last_model.clear();
+    app.state.agents.clear();
+    open(&mut app);
+    {
+        let schedule = schedule_mut(&mut app);
+        schedule.now = 1_800_000_000;
+        schedule.model.clear();
+        schedule.message.set_text("Later");
+    }
+    press(&mut app, &["ctrl+enter"]);
+    assert!(
+        api_calls(&app)
+            .iter()
+            .all(|call| !matches!(call, ApiCall::ScheduleSend { .. })),
+        "nothing is posted without a model"
+    );
+    assert_eq!(
+        schedule(&app).error.as_deref(),
+        Some("Choose a model first")
+    );
+    let (_, rows) = draw(&mut app, 120, 36);
+    assert!(rows.join("\n").contains("Choose a model first"));
 }
 
 #[test]
@@ -333,6 +364,7 @@ fn a_finished_schedule_hides_the_form_and_keeps_the_list() {
     open(&mut app);
     schedule_mut(&mut app).now = 1_800_000_000;
     schedule_mut(&mut app).preset = SchedulePreset::In1Hour;
+    schedule_mut(&mut app).model = "codex/gpt-6.1-terra".into();
     schedule_mut(&mut app).message.set_text("Later");
     press(&mut app, &["ctrl+enter"]);
     let call = api_calls(&app)

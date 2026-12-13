@@ -319,21 +319,21 @@ fn rail_chevrons_page_through_projects_when_they_overflow() {
         assert!(r.y > down.y, "{target:?}");
     }
     let first = visible_projects(&app);
-    assert_eq!(first, vec![0, 1, 2]);
+    assert_eq!(first, vec![0]);
     // One page = every visible tile but one.
     click(&mut app, down.x, down.y);
     let (_, rows) = draw(&mut app, 80, 24);
     save("tui-rail-scroll-80x24-middle.txt", &rows.join("\n"));
-    assert_eq!(visible_projects(&app), vec![2, 3, 4]);
+    assert_eq!(visible_projects(&app), vec![1]);
     assert!(app.hits.rect_of(&Target::RailPage(-1)).is_some());
     assert!(app.hits.rect_of(&Target::RailPage(1)).is_some());
     // The hover popup sits at the scrolled tile.
-    let band = app.hits.rect_of(&Target::RailProject(3)).unwrap();
+    let band = app.hits.rect_of(&Target::RailProject(1)).unwrap();
     mouse(&mut app, MouseEventKind::Moved, band.x, band.y + 1);
     let (_, rows) = draw(&mut app, 80, 24);
-    assert!(rows[band.y as usize + 1].contains("Extra 0") || rows.join("\n").contains("Extra 0"));
+    assert!(rows[band.y as usize + 1].contains("Bravo") || rows.join("\n").contains("Bravo"));
     // To the end: ▲ only.
-    for _ in 0..4 {
+    for _ in 0..20 {
         if let Some(d) = app.hits.rect_of(&Target::RailPage(1)) {
             click(&mut app, d.x, d.y);
             draw(&mut app, 80, 24);
@@ -346,7 +346,7 @@ fn rail_chevrons_page_through_projects_when_they_overflow() {
     let up = app.hits.rect_of(&Target::RailPage(-1)).expect("up chevron");
     click(&mut app, up.x, up.y);
     draw(&mut app, 80, 24);
-    assert!(visible_projects(&app)[0] < 6);
+    assert!(visible_projects(&app)[0] < 8);
     // The wheel scrolls too.
     let band = app
         .hits
@@ -367,7 +367,7 @@ fn rail_chevrons_page_through_projects_when_they_overflow() {
 #[test]
 fn rail_has_no_chevrons_when_everything_fits() {
     let mut app = many_projects(3);
-    let (_, rows) = draw(&mut app, 80, 24);
+    let (_, rows) = draw(&mut app, 80, 60);
     assert!(app.hits.rect_of(&Target::RailPage(1)).is_none());
     assert!(app.hits.rect_of(&Target::RailPage(-1)).is_none());
     assert!(!rail_column(&rows).contains('▼') && !rail_column(&rows).contains('▲'));

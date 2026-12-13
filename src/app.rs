@@ -29,6 +29,7 @@ pub(crate) mod automations;
 pub mod mcp;
 mod recorder;
 pub(crate) mod schedule;
+pub(crate) mod scheduled;
 pub mod tabs;
 
 pub use mcp::McpKey;
@@ -275,6 +276,7 @@ pub const WIRED: &[&str] = &[
     "sessions.automation_filter",
     "automations.open",
     "schedule.open",
+    "scheduled.open",
     "turn.fold_toggle",
     "turn.fold_all_but_last",
     "turn.unfold_all",
@@ -1243,6 +1245,8 @@ pub struct Ui {
     /// Pending scheduled sends as Core last answered them, and why the last read failed.
     pub scheduled_sends: Option<Vec<Value>>,
     pub scheduled_sends_error: Option<String>,
+    /// Failed scheduled sends already announced, so each failure notifies once.
+    pub notified_scheduled_failures: HashSet<String>,
     pub unread_sessions: HashSet<String>,
     pub failed_sessions: HashSet<String>,
     pub notify: Notify,
@@ -1956,6 +1960,7 @@ impl App {
                 automation_details: HashMap::new(),
                 scheduled_sends: None,
                 scheduled_sends_error: None,
+                notified_scheduled_failures: HashSet::new(),
                 unread_sessions: HashSet::new(),
                 failed_sessions: HashSet::new(),
                 notify: Notify::default(),
@@ -9332,6 +9337,7 @@ impl App {
             }
             "automations.open" => self.open_automations(),
             "schedule.open" => self.open_schedule(),
+            "scheduled.open" => self.open_scheduled(),
             "waiting.allow_once"
             | "waiting.allow_session"
             | "waiting.deny"
@@ -11196,6 +11202,7 @@ impl App {
             ApiCall::ScheduledSends
                 | ApiCall::ScheduleSend { .. }
                 | ApiCall::CancelScheduledSend { .. }
+                | ApiCall::DismissScheduledSend { .. }
                 | ApiCall::SendScheduledNow { .. }
         ) {
             self.schedule_done(&done);
@@ -14613,6 +14620,13 @@ impl App {
         }
         if matches!(
             self.ui.overlay.as_ref().map(|o| &o.kind),
+            Some(OverlayKind::Scheduled { .. })
+        ) && self.scheduled_key(name)
+        {
+            return true;
+        }
+        if matches!(
+            self.ui.overlay.as_ref().map(|o| &o.kind),
             Some(OverlayKind::ContextMeter)
         ) && matches!(name, "enter" | "m")
         {
@@ -14978,6 +14992,22 @@ impl App {
     fn overlay_move(&mut self, delta: isize) {
         let n_notices = self.ui.alerts.history.len();
         let area = self.regions.area;
+        let scheduled_cursor = match self.ui.overlay.as_ref().map(|o| &o.kind) {
+            Some(OverlayKind::Scheduled { selected, top }) => Some((*selected, *top)),
+            _ => None,
+        };
+        let scheduled = scheduled_cursor.map(|(selected, top)| {
+            let len = self.scheduled_sends().len();
+            if len == 0 {
+                return (selected, top);
+            }
+            let selected =
+                (selected as isize + delta).clamp(0, len.saturating_sub(1) as isize) as usize;
+            (
+                selected,
+                crate::render::scheduled_top(self, selected, top, area),
+            )
+        });
         // The kernels-and-shells list: its length and how far its open entry scrolls.
         let resources = match self.ui.overlay.as_ref().map(|o| &o.kind) {
             Some(OverlayKind::Resources {
@@ -15021,6 +15051,12 @@ impl App {
             }) => {
                 let (len, extra) = resources;
                 entry_list_step(selected, *open, top, extra, len, delta);
+            }
+            Some(OverlayKind::Scheduled { selected, top }) => {
+                if let Some((next, next_top)) = scheduled {
+                    *selected = next;
+                    *top = next_top;
+                }
             }
             Some(OverlayKind::Palette(_)) => self.palette_move(delta),
             Some(OverlayKind::Notifications { selected }) => {
@@ -20346,6 +20382,8 @@ impl App {
                 self.run_command(id);
             }
             Target::SettingsEntry => self.run_command("app.settings"),
+            Target::RailAutomations => self.run_command("automations.open"),
+            Target::RailScheduled => self.run_command("scheduled.open"),
             Target::RailUsage => self.run_command("app.usage"),
             Target::RailPage(dir) => {
                 if let Some(rail) = self.regions.rail {
@@ -20374,6 +20412,9 @@ impl App {
             Target::ScheduleField(focus) => self.schedule_focus(focus),
             Target::SchedulePreset(index) => self.schedule_pick_preset(index),
             Target::ScheduleEntry(index) => self.schedule_pick_entry(index),
+            Target::ScheduledEntry(index) => self.scheduled_select(index),
+            Target::ScheduledSendNow(index) => self.scheduled_send_now_at(index),
+            Target::ScheduledCopy(index) => self.scheduled_copy_at(index),
             Target::ScheduleSubmit => self.schedule_submit(),
             Target::SideRow(i) => {
                 self.ui.focus = Focus::Sidebar;
@@ -21536,6 +21577,7 @@ impl ActionDone {
             ApiCall::ScheduledSends => "Could not read scheduled sends",
             ApiCall::ScheduleSend { .. } => "Could not schedule the message",
             ApiCall::CancelScheduledSend { .. } => "Could not cancel the scheduled send",
+            ApiCall::DismissScheduledSend { .. } => "Could not dismiss the scheduled message",
             ApiCall::SendScheduledNow { .. } => "Could not send the scheduled message",
             ApiCall::Inspector { .. }
             | ApiCall::InspectorHead { .. }
