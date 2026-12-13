@@ -1,143 +1,163 @@
-//! The `/schedule` modal: opening it, its form, the pending list and its keys.
+//! Schedule mode of the new-session composer (`schedule.open`): the strip, its keys, the
+//! usage-reset choice and the POST body.
 
 mod common;
 use common::*;
 
 use nexus_tui::actions::ApiCall;
-use nexus_tui::api::Frame;
-use nexus_tui::app::Effect;
-use nexus_tui::sync::SyncMsg;
+use nexus_tui::app::{App, Effect};
 use nexus_tui::theme::{Mode, Tier};
-use nexus_tui::ui::{Confirmed, OverlayKind, ScheduleFocus, SchedulePreset, ScheduleUi, Target};
+use nexus_tui::ui::{ScheduleCompose, ScheduleField, SchedulePreset, Target};
 use serde_json::json;
 
-fn project_id(app: &nexus_tui::app::App) -> String {
+fn app() -> App {
+    let mut app = with_turn(opts(Mode::Dark, Tier::TrueColor), (120, 36));
+    // A live client has drawn the session before the user asks to schedule.
+    draw(&mut app, 120, 36);
+    app
+}
+
+fn project_id(app: &App) -> String {
     app.state.model.sessions[SESSION].project_id.clone()
 }
 
-#[allow(dead_code)]
-fn schedule(app: &nexus_tui::app::App) -> &ScheduleUi {
-    match app.ui.overlay.as_ref().map(|o| &o.kind) {
-        Some(OverlayKind::Schedule(schedule)) => schedule,
-        other => panic!("expected the schedule modal, got {other:?}"),
-    }
+fn schedule(app: &App) -> &ScheduleCompose {
+    app.ui
+        .schedule
+        .as_ref()
+        .expect("the composer is in schedule mode")
 }
 
-fn schedule_mut(app: &mut nexus_tui::app::App) -> &mut ScheduleUi {
-    match app.ui.overlay.as_mut().map(|o| &mut o.kind) {
-        Some(OverlayKind::Schedule(schedule)) => schedule,
-        other => panic!("expected the schedule modal, got {other:?}"),
-    }
+fn schedule_mut(app: &mut App) -> &mut ScheduleCompose {
+    app.ui
+        .schedule
+        .as_mut()
+        .expect("the composer is in schedule mode")
 }
 
-fn api_calls(app: &nexus_tui::app::App) -> Vec<ApiCall> {
+fn open(app: &mut App) {
+    app.run_command("schedule.open");
+    app.effects.clear();
+}
+
+fn api_calls(app: &App) -> Vec<ApiCall> {
     app.effects
         .iter()
-        .filter_map(|e| match e {
+        .filter_map(|effect| match effect {
             Effect::Api(call) => Some(call.clone()),
             _ => None,
         })
         .collect()
 }
 
-fn open(app: &mut nexus_tui::app::App) {
-    app.run_command("schedule.open");
-}
-
-fn global_event(
-    app: &nexus_tui::app::App,
-    id: i64,
-    data: serde_json::Value,
-) -> nexus_tui::api::Event {
-    let generation = app.state.model.generation.as_deref().unwrap();
-    let value = json!({
-        "id": id,
-        "type": "scheduled_send.updated",
-        "session_id": null,
-        "cursor": format!("{generation}:{id}"),
-        "time": 1793113317.0,
-        "data": data,
-    });
-    let Frame::Event(event) = Frame::from_value("scheduled_send.updated", None, &value).unwrap()
-    else {
-        panic!("expected a global event")
-    };
-    event
-}
-
-fn record(id: &str, text: &str, deliver_at: &str) -> serde_json::Value {
-    json!({
-        "id": id,
-        "project": project_id_of(),
-        "directory": null,
-        "agent": "build",
-        "model": "codex/gpt-6.1-terra",
-        "effort": null,
-        "worktree": false,
-        "text": text,
-        "deliver_at": deliver_at,
-        "created_at": "2027-01-15T08:00:00Z",
-        "state": "pending",
-        "session_id": null,
-        "sent_at": null,
-        "late": false,
-        "error": null
-    })
-}
-
-/// A stable project id for the synchronous JSON helper.
-fn project_id_of() -> String {
-    "prj_1a17de160d3c070dfda".into()
-}
-
-#[test]
-fn slash_schedule_opens_the_modal_and_reads_the_pending_list() {
-    let mut app = with_turn(opts(Mode::Dark, Tier::TrueColor), (120, 36));
-    typing(&mut app, "/schedule");
-    press(&mut app, &["enter"]);
-    let schedule = schedule(&app);
-    assert_eq!(schedule.project, project_id(&app));
-    assert!(matches!(schedule.focus, ScheduleFocus::Project));
-    assert!(api_calls(&app).contains(&ApiCall::ScheduledSends));
-    let (_, rows) = draw(&mut app, 120, 36);
-    let text = rows.join("\n");
-    assert!(text.contains("Schedule a message"), "{text}");
-    assert!(text.contains("SCHEDULED"), "{text}");
-    assert!(text.contains("In 1 hour"), "{text}");
-}
-
-#[test]
-fn the_palette_command_opens_it_too() {
-    let mut app = with_turn(opts(Mode::Dark, Tier::TrueColor), (120, 36));
-    app.execute("schedule.open");
-    assert!(matches!(
-        app.ui.overlay.as_ref().map(|o| &o.kind),
-        Some(OverlayKind::Schedule(_))
-    ));
-}
-
-#[test]
-fn a_two_hour_preset_sends_the_exact_post_body() {
-    let mut app = with_turn(opts(Mode::Dark, Tier::TrueColor), (120, 36));
-    open(&mut app);
-    {
-        let schedule = schedule_mut(&mut app);
-        schedule.now = 1_800_000_000;
-        schedule.preset = SchedulePreset::In2Hours;
-        schedule.message.set_text("Check the build\nand report");
-        schedule.agent = "scout".into();
-        schedule.model = "codex/gpt-6.1-terra".into();
-        schedule.effort = "high".into();
-    }
-    app.effects.clear();
-    press(&mut app, &["ctrl+enter"]);
-    let body = api_calls(&app)
+fn schedule_body(app: &App) -> serde_json::Value {
+    api_calls(app)
         .into_iter()
         .find_map(|call| match call {
             ApiCall::ScheduleSend { body } => Some(body),
             _ => None,
         })
-        .expect("the schedule POST");
+        .expect("the scheduled-send POST")
+}
+
+/// Epoch seconds for an RFC3339 timestamp with a numeric offset, so tests do not depend on the
+/// machine's timezone.
+fn parse_rfc3339(text: &str) -> i64 {
+    let (date, rest) = text.split_once('T').unwrap();
+    let (time, offset) = if let Some(time) = rest.strip_suffix('Z') {
+        (time, 0i64)
+    } else {
+        let index = rest.rfind(['+', '-']).unwrap();
+        let (time, offset) = rest.split_at(index);
+        let sign = &offset[..1];
+        let (hours, minutes) = offset[1..].split_once(':').unwrap();
+        let minutes = hours.parse::<i64>().unwrap() * 60 + minutes.parse::<i64>().unwrap();
+        (time, if sign == "-" { -minutes } else { minutes })
+    };
+    let mut date = date.split('-');
+    let year: i64 = date.next().unwrap().parse().unwrap();
+    let month: i64 = date.next().unwrap().parse().unwrap();
+    let day: i64 = date.next().unwrap().parse().unwrap();
+    let mut time = time.split(':');
+    let hour: i64 = time.next().unwrap().parse().unwrap();
+    let minute: i64 = time.next().unwrap().parse().unwrap();
+    let second: i64 = time.next().unwrap_or("0").parse().unwrap();
+    let y = year - i64::from(month <= 2);
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400;
+    let mp = month + if month > 2 { -3 } else { 9 };
+    let doy = (153 * mp + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    days * 86_400 + hour * 3_600 + minute * 60 + second - offset * 60
+}
+
+#[test]
+fn slash_schedule_opens_the_new_session_composer_and_shows_the_strip() {
+    let mut app = app();
+    app.ui.draft.model = Some("codex/gpt-6.1-terra".into());
+    app.run_command("schedule.open");
+    assert!(
+        app.viewed_id().is_none(),
+        "the new-session composer is open"
+    );
+    let schedule = schedule(&app);
+    assert_eq!(schedule.project, app.current_project().unwrap());
+    assert_eq!(schedule.preset, SchedulePreset::In1Hour);
+    assert!(!schedule.focused);
+    assert!(api_calls(&app).contains(&ApiCall::UsagePreview));
+
+    let (_, rows) = draw(&mut app, 120, 36);
+    let text = rows.join("\n");
+    assert!(text.contains("Schedule"), "{text}");
+    assert!(text.contains("Project ‹ x ›"), "{text}");
+    assert!(text.contains("Send at: ‹ In 1 hour ›"), "{text}");
+    assert!(text.contains("enter schedule"), "{text}");
+    assert!(text.contains('◷'), "{text}");
+}
+
+#[test]
+fn the_palette_command_opens_it_too() {
+    let mut app = app();
+    app.execute("schedule.open");
+    assert!(app.ui.schedule.is_some());
+}
+
+#[test]
+fn the_clock_button_enters_schedule_mode_only_in_the_new_session_composer() {
+    let mut app = app();
+    draw(&mut app, 120, 36);
+    assert!(
+        app.hits.rect_of(&Target::ScheduleClock).is_none(),
+        "an existing session has no clock button"
+    );
+    app.run_command("session.new");
+    app.ui.draft.model = Some("codex/gpt-6.1-terra".into());
+    draw(&mut app, 120, 36);
+    let clock = app
+        .hits
+        .rect_of(&Target::ScheduleClock)
+        .expect("the clock button");
+    click(&mut app, clock.x, clock.y);
+    assert!(app.ui.schedule.is_some());
+}
+
+#[test]
+fn a_two_hour_preset_sends_the_exact_post_body() {
+    let mut app = app();
+    open(&mut app);
+    app.ui.draft.agent = Some("scout".into());
+    app.ui.draft.model = Some("codex/gpt-6.1-terra".into());
+    app.ui.draft.effort = Some("high".into());
+    app.composer().set_text("Check the build\nand report");
+    {
+        let schedule = schedule_mut(&mut app);
+        schedule.now = 1_800_000_000;
+        schedule.preset = SchedulePreset::In2Hours;
+    }
+    app.effects.clear();
+    press(&mut app, &["enter"]);
+    let body = schedule_body(&app);
     assert_eq!(
         body,
         json!({
@@ -146,58 +166,39 @@ fn a_two_hour_preset_sends_the_exact_post_body() {
             "model": "codex/gpt-6.1-terra",
             "effort": "high",
             "text": "Check the build\nand report",
-            "deliver_at": "2027-01-15T10:00:00Z"
+            "deliver_at": body["deliver_at"],
         })
     );
+    let at = parse_rfc3339(body["deliver_at"].as_str().unwrap());
+    assert_eq!(at, 1_800_000_000 + 7_200);
 }
 
 #[test]
-fn unset_choices_are_null_and_a_default_model_is_concrete() {
-    let mut app = with_turn(opts(Mode::Dark, Tier::TrueColor), (120, 36));
-    app.ui.draft.agent = Some("draft-agent".into());
-    app.ui.draft.model = Some("draft/model".into());
-    app.ui.draft.effort = Some("low".into());
-    let draft = app.ui.draft.clone();
+fn unset_draft_choices_are_null_and_the_model_is_concrete() {
+    let mut app = app();
     open(&mut app);
-    {
-        let schedule = schedule_mut(&mut app);
-        schedule.now = 1_800_000_000;
-        schedule.agent.clear();
-        schedule.model.clear();
-        schedule.effort.clear();
-        schedule.message.set_text("Later");
-    }
-    press(&mut app, &["ctrl+enter"]);
-    let body = api_calls(&app)
-        .into_iter()
-        .find_map(|call| match call {
-            ApiCall::ScheduleSend { body } => Some(body),
-            _ => None,
-        })
-        .expect("the schedule POST");
+    app.ui.draft.agent = None;
+    app.ui.draft.effort = None;
+    app.ui.draft.model = Some("draft/model".into());
+    app.composer().set_text("Later");
+    app.effects.clear();
+    press(&mut app, &["enter"]);
+    let body = schedule_body(&app);
     assert_eq!(body["agent"], serde_json::Value::Null);
-    assert_eq!(
-        body["model"], "draft/model",
-        "Default resolves to what a new session would use"
-    );
     assert_eq!(body["effort"], serde_json::Value::Null);
-    assert_eq!(app.ui.draft, draft, "the new-session draft is untouched");
+    assert_eq!(body["model"], "draft/model");
 }
 
 #[test]
-fn no_resolvable_default_model_blocks_scheduling() {
-    let mut app = with_turn(opts(Mode::Dark, Tier::TrueColor), (120, 36));
+fn without_a_concrete_model_the_strip_asks_for_one_and_enter_posts_nothing() {
+    let mut app = app();
+    open(&mut app);
     app.ui.draft.model = None;
     app.state.last_model.clear();
     app.state.agents.clear();
-    open(&mut app);
-    {
-        let schedule = schedule_mut(&mut app);
-        schedule.now = 1_800_000_000;
-        schedule.model.clear();
-        schedule.message.set_text("Later");
-    }
-    press(&mut app, &["ctrl+enter"]);
+    app.composer().set_text("Later");
+    app.effects.clear();
+    press(&mut app, &["enter"]);
     assert!(
         api_calls(&app)
             .iter()
@@ -213,131 +214,154 @@ fn no_resolvable_default_model_blocks_scheduling() {
 }
 
 #[test]
-fn the_form_choices_start_from_the_draft_without_mutating_it() {
-    let mut app = with_turn(opts(Mode::Dark, Tier::TrueColor), (120, 36));
-    app.state.models = vec![
-        json!({"ref": "codex/gpt-6.1-terra", "name": "GPT", "efforts": ["low", "high"]}),
-        json!({"ref": "claude/opus", "name": "Opus", "efforts": ["low", "high"]}),
-    ];
-    app.ui.draft.agent = Some("draft-agent".into());
-    app.ui.draft.model = Some("draft/model".into());
-    app.ui.draft.effort = Some("low".into());
+fn alt_up_focuses_the_strip_and_esc_returns_then_leaves_keeping_the_text() {
+    let mut app = app();
     open(&mut app);
-    let form = schedule(&app);
-    assert_eq!(form.agent, "draft-agent");
-    assert_eq!(form.model, "draft/model");
-    assert_eq!(form.effort, "low");
-    press(&mut app, &["tab", "tab", "right"]);
-    assert_ne!(schedule(&app).model, "draft/model");
-    assert_eq!(app.ui.draft.model.as_deref(), Some("draft/model"));
-    assert_eq!(app.ui.draft.effort.as_deref(), Some("low"));
+    app.composer().set_text("Later");
+    press(&mut app, &["alt+up"]);
+    assert!(schedule(&app).focused);
+    press(&mut app, &["tab"]);
+    assert_eq!(schedule(&app).field, ScheduleField::SendAt);
+    press(&mut app, &["esc"]);
+    assert!(app.ui.schedule.is_some(), "esc in the strip keeps the mode");
+    assert!(!schedule(&app).focused);
+    press(&mut app, &["esc"]);
+    assert!(
+        app.ui.schedule.is_none(),
+        "esc in the composer leaves the mode"
+    );
+    assert_eq!(app.composer().text(), "Later", "the text is kept");
 }
 
 #[test]
-fn the_empty_list_says_nothing_scheduled() {
-    let mut app = with_turn(opts(Mode::Dark, Tier::TrueColor), (120, 36));
+fn the_strip_changes_project_and_preset_with_left_and_right() {
+    let mut app = app();
+    let original = project_id(&app);
+    let mut other = app.state.model.projects[&original].clone();
+    other.id = "prj_other".into();
+    other.name = "Other".into();
+    other.position = Some(99);
+    app.state.model.projects.insert(other.id.clone(), other);
     open(&mut app);
-    app.ui.scheduled_sends = Some(Vec::new());
+    press(&mut app, &["alt+up"]);
+    assert_eq!(schedule(&app).field, ScheduleField::Project);
+    press(&mut app, &["right"]);
+    assert_eq!(schedule(&app).project, "prj_other");
+    assert_eq!(
+        app.current_project().unwrap(),
+        original,
+        "the strip project is strip-local"
+    );
+    press(&mut app, &["tab", "right"]);
+    assert_eq!(schedule(&app).preset, SchedulePreset::In2Hours);
     let (_, rows) = draw(&mut app, 120, 36);
-    assert!(rows.join("\n").contains("Nothing scheduled."));
+    assert!(rows.join("\n").contains("Project ‹ Other ›"));
 }
 
 #[test]
-fn a_hidden_empty_form_still_says_nothing_scheduled() {
-    let mut app = with_turn(opts(Mode::Dark, Tier::TrueColor), (120, 36));
+fn the_strip_hint_names_the_strip_keys() {
+    let mut app = app();
     open(&mut app);
-    app.ui.scheduled_sends = Some(Vec::new());
-    schedule_mut(&mut app).show_form = false;
+    press(&mut app, &["alt+up"]);
     let (_, rows) = draw(&mut app, 120, 36);
     let text = rows.join("\n");
-    assert!(text.contains("Nothing scheduled."), "{text}");
-    assert!(text.contains("n new"), "{text}");
-    assert!(!text.contains("Message"), "{text}");
+    assert!(text.contains("←/→ change"), "{text}");
+    assert!(text.contains("esc back"), "{text}");
 }
 
 #[test]
-fn pending_items_show_time_project_choices_and_the_first_line() {
-    let mut app = with_turn(opts(Mode::Dark, Tier::TrueColor), (120, 36));
+fn the_usage_reset_choice_names_the_provider_and_delivers_60s_after_the_reset() {
+    let mut app = app();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs_f64();
+    app.ui.usage_snapshot = Some(json!({
+        "fetched": now,
+        "providers": [{
+            "id": "claude",
+            "label": "Claude",
+            "windows": [
+                {"label": "Weekly", "used_percent": 100.0, "resets_at": now + 7_200.0},
+                {"label": "5h", "used_percent": 40.0, "resets_at": now + 1_800.0},
+            ],
+        }],
+    }));
     open(&mut app);
-    app.ui.scheduled_sends = Some(vec![
-        record("ss_1", "First line\nsecond line", "2027-01-15T09:00:00Z"),
-        record("ss_2", "Another", "2027-01-16T09:00:00Z"),
-    ]);
+    app.ui.draft.model = Some("claude/opus".into());
+    let reset = (now + 1_800.0) as u64;
+    let full = (now + 7_200.0) as u64;
+    schedule_mut(&mut app).preset = SchedulePreset::UsageReset;
+    app.composer().set_text("Later");
     let (_, rows) = draw(&mut app, 120, 36);
     let text = rows.join("\n");
-    assert!(text.contains("x · build / codex/gpt-6.1-terra"), "{text}");
-    assert!(text.contains("First line"), "{text}");
-    assert!(!text.contains("second line"), "{text}");
-}
+    assert!(text.contains("When Claude usage resets"), "{text}");
 
-#[test]
-fn d_asks_before_cancelling_and_the_answer_deletes_it() {
-    let mut app = with_turn(opts(Mode::Dark, Tier::TrueColor), (120, 36));
-    open(&mut app);
-    app.ui.scheduled_sends = Some(vec![record("ss_1", "First line", "2027-01-15T09:00:00Z")]);
-    schedule_mut(&mut app).focus = ScheduleFocus::List;
     app.effects.clear();
-    press(&mut app, &["d"]);
-    assert!(matches!(
-        app.ui.dialog.as_ref().map(|d| &d.action),
-        Some(Confirmed::CancelScheduledSend { id }) if id == "ss_1"
-    ));
+    press(&mut app, &["enter"]);
+    let body = schedule_body(&app);
+    let at = parse_rfc3339(body["deliver_at"].as_str().unwrap());
+    let expected = (full.max(reset) + 60) as i64;
+    assert!(
+        (at - expected).abs() <= 2,
+        "{at} should be 60 s after the latest full window ({expected})"
+    );
+}
+
+#[test]
+fn the_usage_reset_choice_is_hidden_without_a_model_or_a_future_reset() {
+    let mut app = app();
+    open(&mut app);
+    app.ui.draft.model = Some("claude/opus".into());
+    app.ui.usage_snapshot = Some(json!({
+        "fetched": 1.0,
+        "providers": [{
+            "id": "claude",
+            "label": "Claude",
+            "windows": [{"label": "Weekly", "used_percent": 100.0, "resets_at": 1.0}],
+        }],
+    }));
+    schedule_mut(&mut app).preset = SchedulePreset::UsageReset;
+    app.composer().set_text("Later");
+    app.effects.clear();
+    press(&mut app, &["enter"]);
     assert!(
         api_calls(&app)
             .iter()
-            .all(|call| !matches!(call, ApiCall::CancelScheduledSend { .. })),
-        "nothing is deleted before the answer"
+            .all(|call| !matches!(call, ApiCall::ScheduleSend { .. })),
+        "nothing is posted when no reset time is known"
     );
-    press(&mut app, &["right", "enter"]);
-    assert!(api_calls(&app).contains(&ApiCall::CancelScheduledSend { id: "ss_1".into() }));
+    assert_eq!(schedule(&app).error.as_deref(), Some("No usage reset time"));
 }
 
 #[test]
-fn enter_on_the_list_sends_now() {
-    let mut app = with_turn(opts(Mode::Dark, Tier::TrueColor), (120, 36));
+fn a_custom_time_is_typed_and_used() {
+    let mut app = app();
     open(&mut app);
-    app.ui.scheduled_sends = Some(vec![record("ss_1", "First line", "2027-01-15T09:00:00Z")]);
-    schedule_mut(&mut app).focus = ScheduleFocus::List;
+    app.ui.draft.model = Some("codex/gpt-6.1-terra".into());
+    app.composer().set_text("Later");
+    {
+        let schedule = schedule_mut(&mut app);
+        schedule.now = 1_800_000_000;
+        schedule.preset = SchedulePreset::Custom;
+        schedule.field = ScheduleField::Custom;
+    }
+    press(&mut app, &["alt+up"]);
+    typing(&mut app, "20:00");
     app.effects.clear();
-    press(&mut app, &["enter"]);
-    assert!(api_calls(&app).contains(&ApiCall::SendScheduledNow { id: "ss_1".into() }));
+    press(&mut app, &["enter", "enter"]);
+    let body = schedule_body(&app);
+    let at = parse_rfc3339(body["deliver_at"].as_str().unwrap());
+    assert_eq!(at, 1_800_000_000 + 6 * 3_600 + 30 * 60);
 }
 
 #[test]
-fn a_wire_event_keeps_the_open_list_current() {
-    let mut app = with_turn(opts(Mode::Dark, Tier::TrueColor), (120, 36));
-    open(&mut app);
-    app.ui.scheduled_sends = Some(vec![record("ss_1", "First line", "2027-01-15T09:00:00Z")]);
-    let event = global_event(
-        &app,
-        90,
-        json!({"scheduled_send": record("ss_2", "Fresh", "2027-01-15T08:30:00Z")}),
-    );
-    app.apply_sync(SyncMsg::Event(event));
-    let entries = app.ui.scheduled_sends.as_deref().unwrap();
-    assert_eq!(entries.len(), 2);
-    assert_eq!(entries[0]["id"], "ss_2", "sorted by deliver_at");
-
-    let event = global_event(
-        &app,
-        91,
-        json!({"scheduled_send": {
-            "id": "ss_1", "state": "sent", "deliver_at": "2027-01-15T09:00:00Z",
-            "text": "First line", "project": project_id_of(), "session_id": "ses_new"
-        }}),
-    );
-    app.apply_sync(SyncMsg::Event(event));
-    let entries = app.ui.scheduled_sends.as_deref().unwrap();
-    assert_eq!(entries.len(), 1);
-    assert_eq!(entries[0]["id"], "ss_2");
-}
-
-#[test]
-fn a_400_keeps_the_form_and_shows_the_error_inline() {
+fn a_400_shows_in_the_strip_and_keeps_the_text() {
     use nexus_tui::actions::ActionDone;
-    let mut app = with_turn(opts(Mode::Dark, Tier::TrueColor), (120, 36));
+    let mut app = app();
     open(&mut app);
-    schedule_mut(&mut app).message.set_text("Later");
+    app.ui.draft.model = Some("codex/gpt-6.1-terra".into());
+    app.composer().set_text("Later");
     let call = ApiCall::ScheduleSend {
         body: json!({"project": project_id(&app)}),
     };
@@ -345,28 +369,25 @@ fn a_400_keeps_the_form_and_shows_the_error_inline() {
         call,
         result: Err("HTTP 400: deliver_at is in the past".into()),
     });
-    assert!(matches!(
-        app.ui.overlay.as_ref().map(|o| &o.kind),
-        Some(OverlayKind::Schedule(_))
-    ));
+    assert!(app.ui.schedule.is_some());
     assert_eq!(
         schedule(&app).error.as_deref(),
         Some("deliver_at is in the past")
     );
+    assert_eq!(app.composer().text(), "Later");
     let (_, rows) = draw(&mut app, 120, 36);
-    assert!(rows.join("\n").contains("deliver_at is in the past"));
+    let text = rows.join("\n");
+    assert!(text.contains("deliver_at is in the past"), "{text}");
 }
 
 #[test]
-fn a_finished_schedule_hides_the_form_and_keeps_the_list() {
+fn a_finished_schedule_clears_the_composer_and_leaves_schedule_mode() {
     use nexus_tui::actions::{ActionDone, Done};
-    let mut app = with_turn(opts(Mode::Dark, Tier::TrueColor), (120, 36));
+    let mut app = app();
     open(&mut app);
-    schedule_mut(&mut app).now = 1_800_000_000;
-    schedule_mut(&mut app).preset = SchedulePreset::In1Hour;
-    schedule_mut(&mut app).model = "codex/gpt-6.1-terra".into();
-    schedule_mut(&mut app).message.set_text("Later");
-    press(&mut app, &["ctrl+enter"]);
+    app.ui.draft.model = Some("codex/gpt-6.1-terra".into());
+    app.composer().set_text("Later");
+    press(&mut app, &["enter"]);
     let call = api_calls(&app)
         .into_iter()
         .find(|call| matches!(call, ApiCall::ScheduleSend { .. }))
@@ -375,79 +396,57 @@ fn a_finished_schedule_hides_the_form_and_keeps_the_list() {
         call,
         result: Ok(Done {
             scheduled_send: Some(json!({
-                "scheduled_send": record("ss_1", "Later", "2027-01-15T09:00:00Z")
+                "scheduled_send": {
+                    "id": "ss_1", "project": project_id(&app), "project_name": "x",
+                    "agent": "build", "model": "codex/gpt-6.1-terra", "effort": null,
+                    "text": "Later", "deliver_at": "2027-01-15T09:00:00Z",
+                    "created_at": "2027-01-15T08:00:00Z", "state": "pending",
+                    "session_id": null, "sent_at": null, "late": false, "error": null,
+                    "dismissed": false
+                }
             })),
             ..Done::default()
         }),
     });
-    assert!(matches!(
-        app.ui.overlay.as_ref().map(|o| &o.kind),
-        Some(OverlayKind::Schedule(_))
-    ));
-    let form = schedule(&app);
-    assert!(!form.show_form, "the form is hidden");
-    assert_eq!(form.focus, ScheduleFocus::List);
-    assert_eq!(app.ui.scheduled_sends.as_ref().unwrap().len(), 1);
-    assert_eq!(app.ui.scheduled_sends.as_ref().unwrap()[0]["id"], "ss_1");
+    assert!(app.ui.schedule.is_none());
+    assert!(app.composer().is_empty());
     assert!(app
         .ui
         .alerts
         .toasts
         .iter()
         .any(|toast| toast.text.starts_with("Scheduled for ")));
-    let (_, rows) = draw(&mut app, 120, 36);
-    assert!(rows.join("\n").contains("n new"));
 }
 
 #[test]
-fn n_brings_a_fresh_form_back_with_the_list_intact() {
-    let mut app = with_turn(opts(Mode::Dark, Tier::TrueColor), (120, 36));
+fn a_draft_with_a_paste_is_refused_as_text_only() {
+    let mut app = app();
     open(&mut app);
-    app.ui.scheduled_sends = Some(vec![record("ss_1", "First", "2027-01-15T09:00:00Z")]);
-    {
-        let form = schedule_mut(&mut app);
-        form.show_form = false;
-        form.message.set_text("Old text");
-        form.focus = ScheduleFocus::List;
-    }
-    let (_, rows) = draw(&mut app, 120, 36);
-    assert!(rows.join("\n").contains("n new"));
-    press(&mut app, &["n"]);
-    let form = schedule(&app);
-    assert!(form.show_form);
-    assert_eq!(form.focus, ScheduleFocus::Project);
-    assert!(form.message.is_empty());
-    assert_eq!(app.ui.scheduled_sends.as_ref().unwrap().len(), 1);
-}
-
-#[test]
-fn selectors_show_chevrons_and_the_footer_hints_arrow_keys() {
-    let mut app = with_turn(opts(Mode::Dark, Tier::TrueColor), (120, 36));
-    app.state.agents = vec![json!({"name": "build", "mode": "all", "source": "builtin"})];
-    app.ui.draft.agent = Some("build".into());
-    open(&mut app);
-    schedule_mut(&mut app).focus = ScheduleFocus::Agent;
+    app.ui.draft.model = Some("codex/gpt-6.1-terra".into());
+    app.composer().paste(&"long pasted line\n".repeat(200));
+    assert!(!app.composer().pastes().is_empty());
+    app.effects.clear();
+    press(&mut app, &["enter"]);
+    assert!(
+        api_calls(&app)
+            .iter()
+            .all(|call| !matches!(call, ApiCall::ScheduleSend { .. })),
+        "pastes are not scheduled"
+    );
+    assert_eq!(
+        schedule(&app).error.as_deref(),
+        Some("Scheduled messages are text only")
+    );
     let (_, rows) = draw(&mut app, 120, 36);
     let text = rows.join("\n");
-    assert!(text.contains("build ‹ ›"), "{text}");
-    assert!(text.contains("←/→ change"), "{text}");
+    assert!(text.contains("Scheduled messages are text only"), "{text}");
 }
 
 #[test]
-fn clicking_a_pending_row_selects_it() {
-    let mut app = with_turn(opts(Mode::Dark, Tier::TrueColor), (140, 44));
+fn leaving_the_new_session_screen_ends_schedule_mode() {
+    let mut app = app();
     open(&mut app);
-    app.ui.scheduled_sends = Some(vec![
-        record("ss_1", "First", "2027-01-15T09:00:00Z"),
-        record("ss_2", "Second", "2027-01-16T09:00:00Z"),
-    ]);
-    schedule_mut(&mut app).selected = 0;
-    draw(&mut app, 140, 44);
-    let row = app
-        .hits
-        .rect_of(&Target::ScheduleEntry(1))
-        .expect("the second pending row");
-    click(&mut app, row.x + 4, row.y);
-    assert_eq!(schedule(&app).selected, 1);
-    assert_eq!(schedule(&app).focus, ScheduleFocus::List);
+    assert!(app.ui.schedule.is_some());
+    app.open_session(SESSION);
+    assert!(app.ui.schedule.is_none());
 }

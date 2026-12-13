@@ -1,6 +1,6 @@
 //! The Scheduled messages view (`scheduled.open`, `/scheduled`): the rail button, the list of
 //! every project's pending and failed sends, its per-state actions, live updates and the
-//! failure notification. The `/schedule` modal shares the list.
+//! failure notification. Schedule mode of the composer (`schedule.open`) shares the list.
 
 mod common;
 use common::*;
@@ -368,22 +368,6 @@ fn the_notification_falls_back_to_the_local_project_name_then_the_id() {
             .any(|toast| toast.text.contains("prj_gone: boom")),
         "the raw id"
     );
-}
-
-#[test]
-fn the_schedule_modal_list_keeps_failed_rows() {
-    let mut app = app();
-    app.run_command("schedule.open");
-    let event = global_event(&app, 90, json!({"scheduled_send": failed("ss_1", "boom")}));
-    app.apply_sync(SyncMsg::Event(event));
-    let entries = app.ui.scheduled_sends.as_deref().unwrap();
-    assert_eq!(entries.len(), 1);
-    assert_eq!(entries[0]["state"], "failed");
-    let (_, rows) = draw(&mut app, 120, 40);
-    let text = rows.join("\n");
-    assert!(text.contains("Schedule a message"), "{text}");
-    assert!(text.contains("First line"), "{text}");
-    assert!(text.contains('✗'), "a failed mark: {text}");
 }
 
 #[test]

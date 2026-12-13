@@ -164,9 +164,20 @@ message's first line. Pending rows send now on Enter and cancel after asking on 
 copy their text on Enter and dismiss on `d`, and show their reason in the error colour. A live
 `scheduled_send.updated` removes sent, cancelled and dismissed records, and a failed send raises
 a **Scheduled message not sent** notification (`Nexus: Scheduled message not sent: <project>:
-<error>`) once. `/schedule` still opens its own form and lists the same pending and failed
-records. The scheduler now always posts a concrete model: a Default choice resolves like a new
-session's model, and without one the form says "Choose a model first".
+<error>`) once.
+`/schedule` (or the clock button beside the new-session composer's send hint) puts the
+new-session composer into **schedule mode**; from an existing session it opens the
+new-session composer for the current project first. A strip above the composer holds the
+project (`‹ ›`, strip-local), the send time (`In 1 hour`, `In 2 hours`, `Tomorrow 09:00`,
+`When <provider> usage resets` when the model's provider reports a future reset, or
+`Custom…` with a typed time), the resolved local time and an `×`. Alt+Up moves into the strip;
+Tab/Shift+Tab walk its fields, ←/→ change them, and Enter or Esc return to the composer. The
+composer's agent, model and effort chips are its own; Send reads `Schedule` (hint
+`enter schedule`) and Enter posts the message. Success clears the composer, leaves schedule
+mode and says `Scheduled for <time>`; a Core error shows in the strip and keeps the text.
+Images and pastes are refused (`Scheduled messages are text only`). A concrete model is
+required, and without one the strip says "Choose a model first". Esc in the composer or the
+strip's `×` leaves schedule mode and keeps the text.
 The left sidebar (D03) lists the current project only (`ctrl+k` opens the switcher). `+ New session` and `Search sessions` are pinned above the session list, while `Show archived` is pinned at the bottom, even when the list is empty. The archive control lists archived sessions after the active ones, with a rule between the two.
 You can type and send in an archived session: **Resume archived session** warns
 that a large uncached context may be slower and cost more, and that code kernels

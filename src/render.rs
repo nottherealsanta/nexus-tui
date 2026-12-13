@@ -1169,6 +1169,17 @@ fn heights(app: &App, w: u16) -> Heights {
             }
             + composer_image_rows(w, images),
     );
+    // Schedule mode draws its strip above the composer card, on two rows when the centre is narrow
+    // (plan 83).
+    if let Some(schedule) = app.schedule_mode() {
+        composer += if schedule.error.is_some() {
+            3
+        } else if w < 185 {
+            2
+        } else {
+            1
+        };
+    }
     if app.ask_current().is_some() && app.size.1 < 20 {
         composer = composer.min(3);
     }
@@ -7136,8 +7147,151 @@ fn draw_working(cx: &Cx, buf: &mut Buffer, start: u16, y: u16, end: u16) {
         end.saturating_sub(x),
     );
 }
+/// Schedule mode's strip above the new-session composer: the project, the send-at choice, the
+/// resolved local time, any error, and the `×` that leaves the mode (plan 83). It wraps onto a
+/// second row when the centre is narrow.
+fn draw_schedule_strip(cx: &Cx, buf: &mut Buffer, r: Rect, s: &ScheduleCompose, hits: &mut HitMap) {
+    if r.height == 0 || r.width < 8 {
+        return;
+    }
+    let app = cx.app;
+    clear(buf, r, cx.st(SECONDARY, CANVAS));
+    let end = r.right().saturating_sub(2);
+    let sep = cx.sep();
+    let gap = format!(" {sep} ");
+    let ascii = cx.t.opts.ascii;
+    let (open, close) = if ascii {
+        ("<", ">")
+    } else {
+        ("\u{2039}", "\u{203a}")
+    };
+    let cancel_x = end.saturating_sub(1);
+    put(
+        buf,
+        cancel_x,
+        r.y,
+        if ascii { "x" } else { "\u{00d7}" },
+        cx.st(PRIMARY, CANVAS),
+        1,
+    );
+    hits.add(Rect::new(cancel_x, r.y, 1, 1), Target::ScheduleCancel);
 
-/// The composer's attachment strip: a muted name row over a square thumbnail
+    let primary = cx.st(PRIMARY, CANVAS);
+    let focused_style = cx.st(PRIMARY, SELECTED).add_modifier(Modifier::BOLD);
+    let mut parts: Vec<(String, ratatui::style::Style, Option<Target>)> = Vec::new();
+    parts.push((
+        "Schedule".to_owned(),
+        cx.st(ACCENT, CANVAS).add_modifier(Modifier::BOLD),
+        None,
+    ));
+    let project = format!(
+        "Project {open} {} {close}",
+        app.schedule_project_label(&s.project)
+    );
+    parts.push((
+        project,
+        if s.focused && s.field == ScheduleField::Project {
+            focused_style
+        } else {
+            primary
+        },
+        Some(Target::ScheduleProject),
+    ));
+    let choice = match s.preset {
+        SchedulePreset::UsageReset => app
+            .schedule_usage_reset()
+            .map(|(_, provider)| format!("When {provider} usage resets"))
+            .unwrap_or_else(|| crate::app::schedule::preset_name(s.preset).to_owned()),
+        preset => crate::app::schedule::preset_name(preset).to_owned(),
+    };
+    parts.push((
+        format!("Send at: {open} {choice} {close}"),
+        if s.focused && s.field == ScheduleField::SendAt {
+            focused_style
+        } else {
+            primary
+        },
+        Some(Target::ScheduleSendAt),
+    ));
+    if s.preset == SchedulePreset::Custom {
+        let typed = s.custom.text();
+        let text = if typed.is_empty() {
+            "YYYY-MM-DD HH:MM or HH:MM".to_owned()
+        } else {
+            typed
+        };
+        parts.push((
+            format!("When: {text}"),
+            if s.focused && s.field == ScheduleField::Custom {
+                focused_style
+            } else if s.custom.is_empty() {
+                cx.st(MUTED, CANVAS)
+            } else {
+                primary
+            },
+            Some(Target::ScheduleCustom),
+        ));
+    }
+    // The resolved local time, or the error that replaced it; without a concrete model the strip
+    // says what to choose first.
+    let model = app.effective_model(None);
+    let (text, tone) = if let Some(error) = &s.error {
+        (error.clone(), "status.error")
+    } else if model.is_empty() {
+        ("Choose a model first".to_owned(), "status.warning")
+    } else {
+        match app.schedule_resolved() {
+            Ok(at) => (at, SECONDARY),
+            Err(error) => (error, "status.error"),
+        }
+    };
+    parts.push((text, cx.st(tone, CANVAS), None));
+
+    // Lay the parts out in reading order, wrapping once when the strip has a second row.
+    let mut row = 0u16;
+    let mut x = r.x + 2;
+    let flow_end = end.saturating_sub(2);
+    for (index, (text, style, target)) in parts.into_iter().enumerate() {
+        let text_w = width(&text) as u16;
+        let gap_w = if index == 0 { 0 } else { width(&gap) as u16 };
+        if index > 0 && x + gap_w + text_w > flow_end && row + 1 < r.height {
+            row += 1;
+            x = r.x + 2;
+        } else if index > 0 {
+            x = put(
+                buf,
+                x,
+                r.y + row,
+                &gap,
+                cx.st(MUTED, CANVAS),
+                flow_end.saturating_sub(x),
+            );
+        }
+        let start = x;
+        x = put(buf, x, r.y + row, &text, style, flow_end.saturating_sub(x));
+        if let Some(target) = target {
+            hits.add(
+                Rect::new(start, r.y + row, x.saturating_sub(start), 1),
+                target,
+            );
+        }
+    }
+    if s.focused {
+        let hint = format!("\u{2190}/\u{2192} change {sep} esc back");
+        let hint = if ascii {
+            format!("left/right change {sep} esc back")
+        } else {
+            hint
+        };
+        let hint_w = width(&hint) as u16;
+        let hint_x = end.saturating_sub(2 + hint_w);
+        let hint_row = r.y + r.height.saturating_sub(1);
+        if hint_x > r.x + 2 {
+            put(buf, hint_x, hint_row, &hint, cx.st(MUTED, CANVAS), hint_w);
+        }
+    }
+}
+
 /// for every image, wrapping when the width runs out.
 fn draw_composer_images(
     cx: &Cx,
@@ -7194,6 +7348,20 @@ fn draw_composer(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
             r.width.saturating_sub(4),
         );
         return;
+    }
+    // Schedule mode puts its strip in the rows above the card (plan 83).
+    let mut r = r;
+    if let Some(schedule) = cx.app.schedule_mode() {
+        let strip = if schedule.error.is_some() {
+            3
+        } else if r.width < 100 {
+            2
+        } else {
+            1
+        }
+        .min(r.height);
+        draw_schedule_strip(cx, buf, Rect::new(r.x, r.y, r.width, strip), schedule, hits);
+        r = Rect::new(r.x, r.y + strip, r.width, r.height.saturating_sub(strip));
     }
     let inputs = cx.app.pending_inputs();
     let composer = composer_without_pending(r, inputs.len());
@@ -7461,8 +7629,9 @@ fn draw_composer(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
     let r = composer_content(r);
     let a = cx.app;
     let ask = a.ask_current().filter(|_| ask_docked(a));
-    let typing_here =
-        a.ui.focus == Focus::Composer || (a.ui.focus == Focus::Waiting && ask.is_some());
+    let typing_here = (a.ui.focus == Focus::Composer
+        || (a.ui.focus == Focus::Waiting && ask.is_some()))
+        && !a.schedule_mode().is_some_and(|s| s.focused);
     let card_bg = if typing_here {
         PANEL
     } else {
@@ -7737,8 +7906,19 @@ fn draw_composer(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
     let send_label = "[Send]";
     let dictation_width =
         width(stop_label) + usize::from(!stop_label.is_empty()) + width(send_label);
+    // The new-session composer shows the clock button and its send hint; in schedule mode the
+    // hint reads `enter schedule` (plan 83).
+    let schedule_hint = a.viewed_id().is_none().then(|| {
+        if a.schedule_mode().is_some() {
+            "enter schedule"
+        } else {
+            "enter send"
+        }
+    });
+    let clock_glyph = if cx.t.opts.ascii { "S" } else { "\u{25f7}" };
+    let hint_extra = schedule_hint.map_or(0, |hint| width(clock_glyph) + 1 + width(hint) + 2);
     let mut meter_on = false;
-    let right_width = |meter_on: bool| {
+    let base_right_width = |meter_on: bool| {
         if dictation_actions {
             return dictation_width;
         }
@@ -7754,6 +7934,7 @@ fn draw_composer(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
             }
         }
     };
+    let right_width = |meter_on: bool| base_right_width(meter_on) + hint_extra;
     loop {
         let left_width = width(&agent_label)
             + width(&cx.sep())
@@ -7803,15 +7984,34 @@ fn draw_composer(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
         }
     }
     let end = panel.right().saturating_sub(2);
-    let rw = right_width(meter_on) as u16;
-    let right_x = end.saturating_sub(rw);
+    let rw = base_right_width(meter_on) as u16;
+    let right_x = end.saturating_sub(rw + hint_extra as u16);
+    let summary_x = end.saturating_sub(rw);
+    if let Some(hint) = schedule_hint {
+        let clock_w = width(clock_glyph) as u16;
+        let hint_w = width(hint) as u16;
+        let hint_x = right_x + clock_w + 1;
+        put(
+            buf,
+            right_x,
+            cy,
+            clock_glyph,
+            cx.st(SECONDARY, card_bg),
+            clock_w,
+        );
+        put(buf, hint_x, cy, hint, cx.st(MUTED, card_bg), hint_w);
+        hits.add(
+            Rect::new(right_x, cy, clock_w + 1 + hint_w, 1),
+            Target::ScheduleClock,
+        );
+    }
     if dictation_actions {
         let stop = dictation == Phase::Recording;
         let send = !a.ui.dictation.send_after;
         for (x, label, enabled, target) in [
-            (right_x, stop_label, stop, Target::DictationStop),
+            (summary_x, stop_label, stop, Target::DictationStop),
             (
-                right_x + width(stop_label) as u16 + u16::from(!stop_label.is_empty()),
+                summary_x + width(stop_label) as u16 + u16::from(!stop_label.is_empty()),
                 send_label,
                 send,
                 Target::DictationSend,
@@ -7831,10 +8031,10 @@ fn draw_composer(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
             }
         }
     } else if let Some((label, target)) = action {
-        put(buf, right_x, cy, label, cx.st(MUTED, card_bg), rw);
-        hits.add(Rect::new(right_x, cy, rw, 1), target);
+        put(buf, summary_x, cy, label, cx.st(MUTED, card_bg), rw);
+        hits.add(Rect::new(summary_x, cy, rw, 1), target);
     } else {
-        let mut x = right_x;
+        let mut x = summary_x;
         if let (true, Some(fraction)) = (meter_on, fraction) {
             let filled = cx.st(PRIMARY, card_bg).patch(cx.t.agent_style(agent_name));
             crate::paint::meter(
@@ -7857,7 +8057,7 @@ fn draw_composer(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
             end.saturating_sub(x),
         );
         if usage.is_some() || a.viewed_id().is_none() {
-            let rect = Rect::new(right_x, cy, rw, 1);
+            let rect = Rect::new(summary_x, cy, rw, 1);
             hits.add(rect, Target::ComposerContext);
         }
     }
@@ -10107,22 +10307,6 @@ fn hint_row(cx: &Cx, buf: &mut Buffer, m: &Modal, hints: &[(&str, &str)]) -> u16
     x
 }
 
-fn selector_arrows(cx: &Cx) -> &'static str {
-    if cx.t.opts.ascii {
-        "< >"
-    } else {
-        "\u{2039} \u{203a}"
-    }
-}
-
-fn selector_keys(cx: &Cx) -> &'static str {
-    if cx.t.opts.ascii {
-        "< >"
-    } else {
-        "\u{2190}/\u{2192}"
-    }
-}
-
 fn updown(cx: &Cx) -> &'static str {
     if cx.t.opts.ascii {
         "up/down"
@@ -10247,7 +10431,6 @@ fn draw_overlay(cx: &Cx, buf: &mut Buffer, area: Rect, o: &Overlay, hits: &mut H
             open,
             top,
         } => draw_automations(cx, buf, area, *all, *selected, *open, *top, hits),
-        OverlayKind::Schedule(schedule) => draw_schedule(cx, buf, area, schedule, hits),
         OverlayKind::Scheduled { selected, top } => {
             draw_scheduled(cx, buf, area, *selected, *top, hits)
         }
@@ -13585,8 +13768,7 @@ pub(crate) fn automation_body(app: &App, index: usize) -> Option<String> {
     Some(crate::app::automations::automation_details(summary, detail))
 }
 
-/// The `/schedule` modal: a form for a new session's message and time, and
-/// the pending scheduled sends below it.
+/// One scheduled send as the Scheduled messages list shows it.
 pub(crate) struct ScheduledRow {
     at: String,
     project: String,
@@ -13627,351 +13809,6 @@ pub(crate) fn scheduled_row(app: &App, entry: &Value, now: u64) -> ScheduledRow 
             .filter(|e| !e.is_empty())
             .map(str::to_owned),
     }
-}
-
-fn draw_schedule(cx: &Cx, buf: &mut Buffer, area: Rect, s: &ScheduleUi, hits: &mut HitMap) {
-    let app = cx.app;
-    let message_lines = s.message.lines().len().clamp(1, 4);
-    let custom_error = (s.preset == SchedulePreset::Custom && !s.custom.text().trim().is_empty())
-        .then(|| crate::app::schedule::custom_time(&s.custom.text(), s.now).err())
-        .flatten();
-    let error = custom_error.or_else(|| s.error.clone());
-    let list_rows = app
-        .scheduled_sends()
-        .len()
-        .clamp(1, crate::app::schedule::SCHEDULE_LIST_ROWS);
-    let height = if s.show_form {
-        18 + message_lines + usize::from(error.is_some()) + list_rows
-    } else {
-        7 + list_rows
-    };
-    let cap = usize::from(area.height.saturating_sub(2)).max(12);
-    let b = modal_box(area, MODAL_LARGE, height.min(cap) as u16);
-    let m = modal(cx, buf, area, b, "Schedule a message", hits);
-    let bottom = m.body.y + m.body.height;
-    let mut y = m.body.y;
-
-    let field = |cx: &Cx,
-                 buf: &mut Buffer,
-                 y: u16,
-                 label: &str,
-                 value: &str,
-                 focus: ScheduleFocus,
-                 hits: &mut HitMap| {
-        let focused = s.focus == focus;
-        let style = if focused {
-            band(cx, buf, &m, y, PRIMARY)
-        } else {
-            cx.st(PRIMARY, RAISED)
-        };
-        let row = Rect::new(m.x, y, m.w, 1);
-        put(
-            buf,
-            m.x,
-            y,
-            &format!("{label:<10}"),
-            if focused { style } else { cx.st(MUTED, RAISED) },
-            m.w,
-        );
-        let value = if matches!(
-            focus,
-            ScheduleFocus::Project
-                | ScheduleFocus::Agent
-                | ScheduleFocus::Model
-                | ScheduleFocus::Effort
-        ) {
-            format!("{value} {}", selector_arrows(cx))
-        } else {
-            value.to_owned()
-        };
-        let value = truncate(&value, m.w.saturating_sub(11) as usize, cx.ell());
-        put(buf, m.x + 10, y, &value, style, m.w.saturating_sub(10));
-        hits.add(row, Target::ScheduleField(focus));
-    };
-
-    let project = app
-        .state
-        .model
-        .projects
-        .get(&s.project)
-        .map_or(s.project.as_str(), |p| p.name.as_str())
-        .to_owned();
-    let agent = if s.agent.is_empty() {
-        "Default"
-    } else {
-        &s.agent
-    };
-    let model = if s.model.is_empty() {
-        "Default".to_owned()
-    } else {
-        app.state
-            .models
-            .iter()
-            .find(|m| m["ref"].as_str() == Some(s.model.as_str()))
-            .and_then(|m| m["name"].as_str().filter(|n| !n.is_empty()))
-            .map_or_else(|| s.model.clone(), str::to_owned)
-    };
-    let effort = if s.effort.is_empty() {
-        "Default"
-    } else {
-        &s.effort
-    };
-    if s.show_form {
-        if y < bottom {
-            field(
-                cx,
-                buf,
-                y,
-                "Project",
-                &project,
-                ScheduleFocus::Project,
-                hits,
-            );
-            y += 1;
-        }
-        if y < bottom {
-            field(cx, buf, y, "Agent", agent, ScheduleFocus::Agent, hits);
-            y += 1;
-        }
-        if y < bottom {
-            field(cx, buf, y, "Model", &model, ScheduleFocus::Model, hits);
-            y += 1;
-        }
-        if y < bottom {
-            field(cx, buf, y, "Effort", effort, ScheduleFocus::Effort, hits);
-            y += 1;
-        }
-        y += 1; // blank
-        if y < bottom {
-            let focused = s.focus == ScheduleFocus::Message;
-            put(
-                buf,
-                m.x,
-                y,
-                "Message",
-                if focused {
-                    cx.st(PRIMARY, RAISED).add_modifier(Modifier::BOLD)
-                } else {
-                    cx.st(MUTED, RAISED)
-                },
-                m.w,
-            );
-            hits.add(
-                Rect::new(m.x, y, m.w, 1),
-                Target::ScheduleField(ScheduleFocus::Message),
-            );
-            y += 1;
-        }
-        let inner = usize::from(m.w.saturating_sub(3));
-        let placeholder = s.message.is_empty();
-        for index in 0..message_lines {
-            if y >= bottom {
-                break;
-            }
-            let style = if s.focus == ScheduleFocus::Message {
-                cx.st(PRIMARY, RAISED)
-            } else {
-                cx.st(SECONDARY, RAISED)
-            };
-            put(
-                buf,
-                m.x,
-                y,
-                if s.focus == ScheduleFocus::Message {
-                    "│ "
-                } else {
-                    "  "
-                },
-                if s.focus == ScheduleFocus::Message {
-                    cx.st(ACCENT, RAISED)
-                } else {
-                    cx.st(MUTED, RAISED)
-                },
-                2,
-            );
-            let text = if placeholder {
-                "Type the message…".to_owned()
-            } else {
-                s.message.lines().get(index).cloned().unwrap_or_default()
-            };
-            put(
-                buf,
-                m.x + 2,
-                y,
-                &truncate(&text, inner, cx.ell()),
-                if placeholder {
-                    cx.st(MUTED, RAISED)
-                } else {
-                    style
-                },
-                m.w.saturating_sub(2),
-            );
-            hits.add(
-                Rect::new(m.x, y, m.w, 1),
-                Target::ScheduleField(ScheduleFocus::Message),
-            );
-            y += 1;
-        }
-        y += 1; // blank
-        if y < bottom {
-            let resolved = crate::app::schedule::schedule_resolved(s);
-            let value = match resolved {
-                Ok(at) => format!(
-                    "{}{}{}",
-                    crate::app::schedule::preset_name(s.preset),
-                    cx.sep(),
-                    at
-                ),
-                Err(_) => crate::app::schedule::preset_name(s.preset).to_owned(),
-            };
-            field(cx, buf, y, "Send at", &value, ScheduleFocus::Preset, hits);
-            y += 1;
-        }
-        if s.preset == SchedulePreset::Custom && y < bottom {
-            field(
-                cx,
-                buf,
-                y,
-                "When",
-                &s.custom.text(),
-                ScheduleFocus::Custom,
-                hits,
-            );
-            y += 1;
-        }
-        if let Some(error) = &error {
-            if y < bottom {
-                put(
-                    buf,
-                    m.x,
-                    y,
-                    &truncate(error, usize::from(m.w), cx.ell()),
-                    cx.st("status.error", RAISED),
-                    m.w,
-                );
-                y += 1;
-            }
-        }
-        if y < bottom {
-            let focused = s.focus == ScheduleFocus::Submit;
-            let label = " Schedule ";
-            let width = text::width(label) as u16;
-            let x = m.x + m.w.saturating_sub(width);
-            let style = if focused {
-                cx.st(PRIMARY, SELECTED).add_modifier(Modifier::BOLD)
-            } else {
-                cx.st(PRIMARY, SELECTED)
-            };
-            put(buf, x, y, label, style, width);
-            hits.add(Rect::new(x, y, width, 1), Target::ScheduleSubmit);
-            y += 1;
-        }
-        y += 1; // blank
-    }
-    if y < bottom {
-        heading(cx, buf, &m, y, "Scheduled");
-        y += 1;
-    }
-    let entries = app.scheduled_sends();
-    if entries.is_empty() {
-        if y < bottom {
-            let text = if let Some(error) = &app.ui.scheduled_sends_error {
-                format!("Could not read scheduled sends: {error}")
-            } else if app.ui.scheduled_sends.is_none() {
-                "Loading…".to_owned()
-            } else {
-                "Nothing scheduled.".to_owned()
-            };
-            let tone = if app.ui.scheduled_sends_error.is_some() {
-                "status.error"
-            } else {
-                MUTED
-            };
-            put(
-                buf,
-                m.x,
-                y,
-                &truncate(&text, usize::from(m.w), cx.ell()),
-                cx.st(tone, RAISED),
-                m.w,
-            );
-        }
-    } else {
-        for (index, entry) in entries.iter().enumerate().skip(s.top) {
-            if y >= bottom {
-                break;
-            }
-            let selected = index == s.selected;
-            let focused = selected && s.focus == ScheduleFocus::List;
-            let style = if focused {
-                band(cx, buf, &m, y, PRIMARY)
-            } else if selected {
-                cx.st(PRIMARY, RAISED)
-            } else {
-                cx.st(SECONDARY, RAISED)
-            };
-            let row = scheduled_row(app, entry, s.now);
-            let mark = if row.failed {
-                if cx.t.opts.ascii {
-                    "x "
-                } else {
-                    "✗ "
-                }
-            } else {
-                ""
-            };
-            let line = format!(
-                "{mark}{} · {} · {} / {} · {}",
-                row.at, row.project, row.agent, row.model, row.first
-            );
-            put(
-                buf,
-                m.x,
-                y,
-                &truncate(&line, usize::from(m.w), cx.ell()),
-                style,
-                m.w,
-            );
-            hits.add(Rect::new(m.x, y, m.w, 1), Target::ScheduleEntry(index));
-            y += 1;
-        }
-        if entries.len() > s.top + list_rows && y < bottom {
-            put(
-                buf,
-                m.x,
-                y,
-                &format!("+{} more", entries.len() - s.top - list_rows),
-                cx.st(MUTED, RAISED),
-                m.w,
-            );
-        }
-    }
-    let mut hints = Vec::new();
-    if s.focus == ScheduleFocus::List {
-        if let Some(entry) = entries.get(s.selected) {
-            if entry["state"].as_str() != Some("failed") {
-                hints.push(("enter", "send now"));
-                hints.push(("d", "cancel"));
-            }
-        }
-    }
-    if s.show_form {
-        if matches!(
-            s.focus,
-            ScheduleFocus::Project
-                | ScheduleFocus::Agent
-                | ScheduleFocus::Model
-                | ScheduleFocus::Effort
-        ) {
-            hints.push((selector_keys(cx), "change"));
-        }
-        hints.push(("tab", "next"));
-        hints.push(("ctrl+enter", "schedule"));
-    } else {
-        hints.push(("n", "new"));
-    }
-    hints.push(("esc", "close"));
-    hint_row(cx, buf, &m, &hints);
 }
 
 /// Line offsets and heights of the Scheduled messages rows: a failed row adds a line for its

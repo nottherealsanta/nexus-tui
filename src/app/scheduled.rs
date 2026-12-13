@@ -1,6 +1,6 @@
 //! The Scheduled messages view (`scheduled.open`, `/scheduled`): pending and failed scheduled
-//! sends of every project, with send-now, cancel, copy and dismiss. The `/schedule` modal shares
-//! the list (`app/schedule.rs`), so both show failed records (docs/scheduled-sends.md).
+//! sends of every project, with send-now, cancel, copy and dismiss. The composer's schedule mode
+//! shares the list (`app/schedule.rs`), so both show failed records (docs/scheduled-sends.md).
 
 use super::schedule::first_line;
 use super::*;

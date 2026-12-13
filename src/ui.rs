@@ -719,8 +719,6 @@ pub enum OverlayKind {
     /// The compact linked-worktree details: full path, branch and the main
     /// checkout, each copyable.
     WorktreeInfo(WorktreeInfo),
-    /// Schedule a message for a new agent session, and the pending schedules.
-    Schedule(ScheduleUi),
 }
 
 /// What the worktree modal shows. It is copied when the modal opens so the
@@ -736,80 +734,57 @@ pub struct WorktreeInfo {
     pub top: usize,
 }
 
-/// The `/schedule` modal: its own form choices, separate from the current
-/// session and the new-session draft, plus the pending list's selection.
+/// Schedule mode of the new-session composer (`schedule.open`): the strip above
+/// the composer, separate from the draft it sends (plan 83).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ScheduleUi {
+pub struct ScheduleCompose {
+    /// The project the scheduled session will belong to; strip-local, so
+    /// changing it never switches the open project.
     pub project: String,
-    /// Empty means Core's default (sent as null).
-    pub agent: String,
-    pub model: String,
-    pub effort: String,
-    pub message: Composer,
     pub preset: SchedulePreset,
     /// The typed `YYYY-MM-DD HH:MM` or `HH:MM` when `preset` is Custom.
     pub custom: Composer,
-    pub focus: ScheduleFocus,
-    pub selected: usize,
-    pub top: usize,
-    /// Wall-clock seconds when the modal opened; presets resolve from it.
-    pub now: u64,
-    /// A submit error, shown inline under the form.
+    /// Which strip field owns ←/→ (and whether Custom owns typing).
+    pub field: ScheduleField,
+    /// True while the strip, rather than the composer, owns the keys.
+    pub focused: bool,
+    /// A submit error, shown in the strip.
     pub error: Option<String>,
-    /// False after a schedule lands: the list stays, `n` brings the form back.
-    pub show_form: bool,
+    /// Wall-clock seconds when schedule mode opened; presets resolve from it.
+    pub now: u64,
 }
 
-impl Default for ScheduleUi {
+impl Default for ScheduleCompose {
     fn default() -> Self {
         Self {
             project: String::new(),
-            agent: String::new(),
-            model: String::new(),
-            effort: String::new(),
-            message: Composer::new(),
             preset: SchedulePreset::In1Hour,
             custom: Composer::new(),
-            focus: ScheduleFocus::Project,
-            selected: 0,
-            top: 0,
-            now: 0,
+            field: ScheduleField::Project,
+            focused: false,
             error: None,
-            show_form: true,
+            now: 0,
         }
     }
 }
 
-/// The send-time choices, in the order the modal shows them.
+/// The strip's fields, in the order Tab walks them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScheduleField {
+    Project,
+    SendAt,
+    Custom,
+}
+
+/// The send-time choices, in the order the strip cycles them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SchedulePreset {
     In1Hour,
     In2Hours,
     Tomorrow9,
+    /// Deliver 60 s after the selected model's provider resets (plan 83).
+    UsageReset,
     Custom,
-}
-
-impl SchedulePreset {
-    pub const ALL: [SchedulePreset; 4] = [
-        SchedulePreset::In1Hour,
-        SchedulePreset::In2Hours,
-        SchedulePreset::Tomorrow9,
-        SchedulePreset::Custom,
-    ];
-}
-
-/// Which part of the schedule modal owns the keys.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ScheduleFocus {
-    Project,
-    Agent,
-    Model,
-    Effort,
-    Message,
-    Preset,
-    Custom,
-    List,
-    Submit,
 }
 
 /// Selection and expansion of the projects overview.
@@ -1430,14 +1405,16 @@ pub enum Target {
     AutomationToggle(usize),
     /// An automation's `[run]` action: check it now.
     AutomationRun(usize),
-    /// One field of the schedule modal, by its place in the form.
-    ScheduleField(ScheduleFocus),
-    /// One send-time preset in the schedule modal, by position.
-    SchedulePreset(usize),
-    /// The schedule modal's `Schedule` button.
-    ScheduleSubmit,
-    /// One pending scheduled send: select it.
-    ScheduleEntry(usize),
+    /// The new-session composer's clock button: enter schedule mode.
+    ScheduleClock,
+    /// The schedule strip's Project field: focus it.
+    ScheduleProject,
+    /// The schedule strip's Send at field: focus it.
+    ScheduleSendAt,
+    /// The schedule strip's custom-time field: focus it.
+    ScheduleCustom,
+    /// The schedule strip's `×`: leave schedule mode and keep the text.
+    ScheduleCancel,
     /// One row of the Scheduled messages list.
     ScheduledEntry(usize),
     /// A Scheduled messages row's `[send now]` action.

@@ -1245,6 +1245,8 @@ pub struct Ui {
     /// Pending scheduled sends as Core last answered them, and why the last read failed.
     pub scheduled_sends: Option<Vec<Value>>,
     pub scheduled_sends_error: Option<String>,
+    /// The new-session composer's schedule mode, with its strip (plan 83).
+    pub schedule: Option<crate::ui::ScheduleCompose>,
     /// Failed scheduled sends already announced, so each failure notifies once.
     pub notified_scheduled_failures: HashSet<String>,
     pub unread_sessions: HashSet<String>,
@@ -1960,6 +1962,7 @@ impl App {
                 automation_details: HashMap::new(),
                 scheduled_sends: None,
                 scheduled_sends_error: None,
+                schedule: None,
                 notified_scheduled_failures: HashSet::new(),
                 unread_sessions: HashSet::new(),
                 failed_sessions: HashSet::new(),
@@ -7894,6 +7897,7 @@ impl App {
 
     /// Show the new-session screen: no session is created until a message is sent.
     fn show_new_session(&mut self) {
+        self.ui.schedule = None;
         if let Some(project) = self.current_project() {
             self.state.project_worktrees.remove(&project);
             self.effects
@@ -8003,6 +8007,7 @@ impl App {
 
     pub(crate) fn open_session_live(&mut self, id: &str) {
         self.stash_edit();
+        self.ui.schedule = None;
         if let Some(root) = self.root_session(id) {
             if !self.ui.tabs.contains(&root) {
                 self.ui.tabs.push(root.clone());
@@ -14110,6 +14115,19 @@ impl App {
             self.ui.file_select = None;
             return;
         }
+        if name == "esc"
+            && self.schedule_mode().is_some()
+            && self.ui.overlay.is_none()
+            && self.ui.dialog.is_none()
+            && self.ui.edit.is_none()
+        {
+            if self.schedule_mode().is_some_and(|s| s.focused) {
+                self.schedule_focus_composer();
+            } else {
+                self.leave_schedule();
+            }
+            return;
+        }
         if name == "esc" && self.recorder_modal() {
             self.recorder_key(&ev, "esc");
             return;
@@ -14614,12 +14632,6 @@ impl App {
         }
         if matches!(
             self.ui.overlay.as_ref().map(|o| &o.kind),
-            Some(OverlayKind::Schedule(_))
-        ) {
-            return self.schedule_key(ev, name);
-        }
-        if matches!(
-            self.ui.overlay.as_ref().map(|o| &o.kind),
             Some(OverlayKind::Scheduled { .. })
         ) && self.scheduled_key(name)
         {
@@ -15102,7 +15114,6 @@ impl App {
             Some(OverlayKind::ImagePreview { .. })
             | Some(OverlayKind::ContextMeter)
             | Some(OverlayKind::Projects(_))
-            | Some(OverlayKind::Schedule(_))
             | Some(OverlayKind::Annotate(_))
             | Some(OverlayKind::Recorder)
             | None => {}
@@ -15413,6 +15424,16 @@ impl App {
     }
 
     fn composer_key(&mut self, ev: &KeyEvent, name: &str) {
+        if self.schedule_mode().is_some() {
+            if self.schedule_mode().is_some_and(|s| s.focused) {
+                self.schedule_strip_key(ev, name);
+                return;
+            }
+            if name == "alt+up" {
+                self.schedule_focus_strip();
+                return;
+            }
+        }
         if let Some(cmd) = self
             .focus_contexts()
             .iter()
@@ -15421,6 +15442,17 @@ impl App {
             // Printable keys (`@`, `/`) are text unless their command is wired.
             let printable = keys::printable(ev).is_some();
             if !(printable && !WIRED.contains(&cmd.as_str())) {
+                if self.schedule_mode().is_some()
+                    && matches!(
+                        cmd.as_str(),
+                        "session.send"
+                            | "composer.steer"
+                            | "composer.queue"
+                            | "composer.interrupt_send"
+                    )
+                {
+                    return self.schedule_submit();
+                }
                 if cmd == "session.send" || cmd == "composer.steer" {
                     return self.send();
                 }
@@ -20409,13 +20441,14 @@ impl App {
             Target::AutomationEntry(index) => self.automation_entry_toggle(Some(index)),
             Target::AutomationToggle(index) => self.automation_action(Some(index), "toggle"),
             Target::AutomationRun(index) => self.automation_action(Some(index), "run"),
-            Target::ScheduleField(focus) => self.schedule_focus(focus),
-            Target::SchedulePreset(index) => self.schedule_pick_preset(index),
-            Target::ScheduleEntry(index) => self.schedule_pick_entry(index),
+            Target::ScheduleClock => self.open_schedule(),
+            Target::ScheduleProject => self.schedule_pick_field(crate::ui::ScheduleField::Project),
+            Target::ScheduleSendAt => self.schedule_pick_field(crate::ui::ScheduleField::SendAt),
+            Target::ScheduleCustom => self.schedule_pick_field(crate::ui::ScheduleField::Custom),
+            Target::ScheduleCancel => self.leave_schedule(),
             Target::ScheduledEntry(index) => self.scheduled_select(index),
             Target::ScheduledSendNow(index) => self.scheduled_send_now_at(index),
             Target::ScheduledCopy(index) => self.scheduled_copy_at(index),
-            Target::ScheduleSubmit => self.schedule_submit(),
             Target::SideRow(i) => {
                 self.ui.focus = Focus::Sidebar;
                 self.ui.cursor.insert(self.ui.tab, i);

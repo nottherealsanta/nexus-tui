@@ -1,13 +1,8 @@
-//! The `/schedule` modal: schedule a message for a new agent session, and
-//! list, cancel or send-now the pending ones (docs/scheduled-sends.md). Its
-//! project, agent, model and effort choices live in the modal and never touch
-//! the current session or the new-session draft.
+//! Scheduled sends: schedule mode of the new-session composer (`schedule.open`) and the
+//! helpers it shares with the Scheduled messages view (`app/scheduled.rs`, plan 83).
 
 use super::*;
-use crate::ui::{ScheduleFocus, SchedulePreset, ScheduleUi};
-
-/// Pending rows the modal shows at once.
-pub(crate) const SCHEDULE_LIST_ROWS: usize = 5;
+use crate::ui::{ScheduleCompose, ScheduleField, SchedulePreset};
 
 /// Whether a record belongs in the lists: pending, or failed and not dismissed. Sent, cancelled
 /// and dismissed records leave.
@@ -34,502 +29,345 @@ pub(crate) fn scheduled_project_name(app: &App, entry: &Value) -> String {
 }
 
 impl App {
-    /// Open the modal on the current project and read the pending list.
+    /// Enter schedule mode in the new-session composer, opening it first when an existing
+    /// session is in view (`schedule.open`, the clock button).
     pub(crate) fn open_schedule(&mut self) {
+        if self.schedule_mode().is_some() {
+            self.schedule_focus_strip();
+            return;
+        }
         let Some(project) = self.current_project() else {
             self.toast(Level::Info, "Open a project to schedule a message");
             return;
         };
-        let draft = &self.ui.draft;
-        let pick = |value: &Option<String>| {
-            value
-                .as_deref()
-                .filter(|v| !v.is_empty())
-                .unwrap_or_default()
-                .to_owned()
-        };
-        let schedule = ScheduleUi {
+        if self.viewed_id().is_some() {
+            self.show_new_session();
+        }
+        let now = now_secs() as u64;
+        self.ui.schedule = Some(ScheduleCompose {
             project,
-            agent: pick(&draft.agent),
-            model: pick(&draft.model),
-            effort: pick(&draft.effort),
-            now: now_secs() as u64,
-            ..ScheduleUi::default()
-        };
-        self.open_overlay(OverlayKind::Schedule(schedule));
-        self.refresh_scheduled_sends();
+            now,
+            ..ScheduleCompose::default()
+        });
+        self.ui.focus = Focus::Composer;
+        // The usage-reset choice reads Core's provider usage; refresh it for the strip.
+        self.api(ApiCall::UsagePreview);
     }
 
-    pub(crate) fn schedule_ui(&self) -> Option<&ScheduleUi> {
-        match self.ui.overlay.as_ref().map(|o| &o.kind) {
-            Some(OverlayKind::Schedule(schedule)) => Some(schedule),
-            _ => None,
+    /// Leave schedule mode; the draft stays.
+    pub(crate) fn leave_schedule(&mut self) {
+        self.ui.schedule = None;
+    }
+
+    /// Schedule mode, only while the new-session composer is the one in view.
+    pub(crate) fn schedule_mode(&self) -> Option<&ScheduleCompose> {
+        self.ui
+            .schedule
+            .as_ref()
+            .filter(|_| self.viewed_id().is_none())
+    }
+
+    pub(crate) fn schedule_mode_mut(&mut self) -> Option<&mut ScheduleCompose> {
+        let active = self.viewed_id().is_none();
+        self.ui.schedule.as_mut().filter(|_| active)
+    }
+
+    /// The strip's fields, in Tab order; Custom is only a field while it is chosen.
+    pub(crate) fn schedule_fields(&self) -> Vec<ScheduleField> {
+        let mut fields = vec![ScheduleField::Project, ScheduleField::SendAt];
+        if self
+            .schedule_mode()
+            .is_some_and(|s| s.preset == SchedulePreset::Custom)
+        {
+            fields.push(ScheduleField::Custom);
+        }
+        fields
+    }
+
+    /// Alt+Up from the composer: the strip takes the keys.
+    pub(crate) fn schedule_focus_strip(&mut self) {
+        if let Some(schedule) = self.schedule_mode_mut() {
+            schedule.focused = true;
         }
     }
 
-    pub(crate) fn schedule_ui_mut(&mut self) -> Option<&mut ScheduleUi> {
-        match self.ui.overlay.as_mut().map(|o| &mut o.kind) {
-            Some(OverlayKind::Schedule(schedule)) => Some(schedule),
-            _ => None,
+    /// Enter or Esc in the strip: the composer takes the keys again.
+    pub(crate) fn schedule_focus_composer(&mut self) {
+        if let Some(schedule) = self.schedule_mode_mut() {
+            schedule.focused = false;
         }
+        self.ui.focus = Focus::Composer;
     }
 
-    /// The pending scheduled sends as the list shows them.
-    pub(crate) fn scheduled_sends(&self) -> &[Value] {
-        self.ui.scheduled_sends.as_deref().unwrap_or(&[])
-    }
-
-    /// Read the pending list from Core, if the modal is open.
-    pub(crate) fn refresh_scheduled_sends(&mut self) {
-        if self.schedule_ui().is_none() && !self.scheduled_open() {
+    fn schedule_move_field(&mut self, forward: bool) {
+        let fields = self.schedule_fields();
+        let Some(schedule) = self.schedule_mode_mut() else {
             return;
-        }
-        self.ui.scheduled_sends = None;
-        self.ui.scheduled_sends_error = None;
-        self.api(ApiCall::ScheduledSends);
-    }
-
-    fn schedule_agents(&self) -> Vec<String> {
-        let mut out = vec![String::new()];
-        for agent in &self.state.agents {
-            if !matches!(agent["mode"].as_str(), Some("all" | "primary")) {
-                continue;
-            }
-            if let Some(name) = agent["name"].as_str().filter(|n| !n.is_empty()) {
-                if !out.iter().any(|o| o == name) {
-                    out.push(name.to_owned());
-                }
-            }
-        }
-        out
-    }
-
-    fn schedule_models(&self) -> Vec<String> {
-        let mut out = vec![String::new()];
-        for model in &self.state.models {
-            if model["zmx"].as_bool() == Some(true) {
-                continue;
-            }
-            if let Some(reference) = model["ref"].as_str().filter(|r| !r.is_empty()) {
-                if !out.iter().any(|o| o == reference) {
-                    out.push(reference.to_owned());
-                }
-            }
-        }
-        out
-    }
-
-    /// The effort levels for the modal's model, from the same catalog the
-    /// new-session effort picker reads; `low`..`high` when it lists none.
-    fn schedule_efforts(&self, model: &str) -> Vec<String> {
-        let mut out = vec![String::new()];
-        let effective = if model.is_empty() {
-            self.effective_model(None)
+        };
+        let index = fields
+            .iter()
+            .position(|field| *field == schedule.field)
+            .unwrap_or(0);
+        let next = if forward {
+            (index + 1) % fields.len()
         } else {
-            model.to_owned()
+            (index + fields.len() - 1) % fields.len()
         };
-        let mut levels = self.model_efforts(&effective);
-        if levels.is_empty() {
-            levels = ["low", "medium", "high"]
-                .iter()
-                .map(|s| (*s).to_owned())
-                .collect();
-        }
-        for level in levels {
-            if !out.iter().any(|o| o == &level) {
-                out.push(level);
-            }
-        }
-        out
+        schedule.field = fields[next];
     }
 
-    fn schedule_options(&self, focus: ScheduleFocus, model: &str) -> Vec<String> {
-        match focus {
-            ScheduleFocus::Project => self.project_ids(),
-            ScheduleFocus::Agent => self.schedule_agents(),
-            ScheduleFocus::Model => self.schedule_models(),
-            ScheduleFocus::Effort => self.schedule_efforts(model),
-            _ => Vec::new(),
-        }
+    fn schedule_project_options(&self) -> Vec<String> {
+        self.project_ids()
     }
 
-    /// Step a selector field's choice (`delta` -1/1), wrapping at both ends.
-    fn schedule_cycle(&mut self, focus: ScheduleFocus, delta: isize) {
-        let Some(current) = self.schedule_ui().map(|s| match focus {
-            ScheduleFocus::Project => s.project.clone(),
-            ScheduleFocus::Agent => s.agent.clone(),
-            ScheduleFocus::Model => s.model.clone(),
-            ScheduleFocus::Effort => s.effort.clone(),
-            _ => String::new(),
-        }) else {
-            return;
-        };
-        let model = self
-            .schedule_ui()
-            .map(|s| s.model.clone())
-            .unwrap_or_default();
-        let options = self.schedule_options(focus, &model);
+    /// The project name the strip shows.
+    pub(crate) fn schedule_project_label(&self, id: &str) -> String {
+        self.state
+            .model
+            .projects
+            .get(id)
+            .map(|p| p.name.clone())
+            .filter(|n| !n.is_empty())
+            .unwrap_or_else(|| id.to_owned())
+    }
+
+    fn schedule_cycle_project(&mut self, delta: isize) {
+        let options = self.schedule_project_options();
         if options.is_empty() {
             return;
         }
-        let index = options.iter().position(|o| o == &current).unwrap_or(0);
-        let next = (index as isize + delta).rem_euclid(options.len() as isize) as usize;
-        let value = options[next].clone();
-        let Some(schedule) = self.schedule_ui_mut() else {
+        let Some(schedule) = self.schedule_mode_mut() else {
             return;
         };
-        match focus {
-            ScheduleFocus::Project => schedule.project = value,
-            ScheduleFocus::Agent => schedule.agent = value,
-            ScheduleFocus::Model => {
-                if schedule.model != value {
-                    schedule.effort.clear();
-                }
-                schedule.model = value;
+        let index = options
+            .iter()
+            .position(|id| *id == schedule.project)
+            .unwrap_or(0);
+        let next = (index as isize + delta).rem_euclid(options.len() as isize) as usize;
+        schedule.project = options[next].clone();
+        schedule.error = None;
+    }
+
+    /// The provider a model reference belongs to: its `provider/model` prefix, as the composer
+    /// shows it, falling back to Core's usual `codex` for a bare id.
+    fn schedule_provider(model: &str) -> &str {
+        model
+            .split_once('/')
+            .map_or("codex", |(provider, _)| provider)
+    }
+
+    /// The selected model's provider row in the last usage snapshot.
+    fn schedule_usage_row(&self, model: &str) -> Option<&Value> {
+        let provider = Self::schedule_provider(model);
+        self.ui
+            .usage_snapshot
+            .as_ref()?
+            .get("providers")?
+            .as_array()?
+            .iter()
+            .find(|row| row["id"].as_str() == Some(provider))
+    }
+
+    /// When the selected model's provider next resets, and its display name: the latest
+    /// `resets_at` among windows at 100% or more, else the soonest future one (plan 83). The
+    /// scheduled time is 60 s after it.
+    pub(crate) fn schedule_usage_reset(&self) -> Option<(u64, String)> {
+        let model = self.effective_model(None);
+        if model.is_empty() {
+            return None;
+        }
+        let row = self.schedule_usage_row(&model)?;
+        let label = row["label"]
+            .as_str()
+            .or(row["id"].as_str())
+            .unwrap_or_else(|| Self::schedule_provider(&model))
+            .to_owned();
+        let now = now_secs();
+        let mut full: Option<f64> = None;
+        let mut soonest: Option<f64> = None;
+        let windows: Vec<&Value> = row["windows"].as_array().into_iter().flatten().collect();
+        for window in windows {
+            let Some(reset) = window["resets_at"]
+                .as_f64()
+                .filter(|r| r.is_finite() && *r > now)
+            else {
+                continue;
+            };
+            let used = window["used_percent"].as_f64().unwrap_or(0.0);
+            if used >= 100.0 {
+                full = Some(full.map_or(reset, |at| at.max(reset)));
             }
-            ScheduleFocus::Effort => schedule.effort = value,
+            soonest = Some(soonest.map_or(reset, |at| at.min(reset)));
+        }
+        let reset = full.or(soonest)?;
+        let at = reset.max(now) as u64 + 60;
+        Some((at, label))
+    }
+
+    /// The Send-at choices the strip offers; the usage-reset choice is hidden when there is no
+    /// concrete model or no future reset.
+    pub(crate) fn schedule_presets(&self) -> Vec<SchedulePreset> {
+        let mut presets = vec![
+            SchedulePreset::In1Hour,
+            SchedulePreset::In2Hours,
+            SchedulePreset::Tomorrow9,
+        ];
+        if self.schedule_usage_reset().is_some() {
+            presets.push(SchedulePreset::UsageReset);
+        }
+        presets.push(SchedulePreset::Custom);
+        presets
+    }
+
+    fn schedule_cycle_preset(&mut self, delta: isize) {
+        let presets = self.schedule_presets();
+        if presets.is_empty() {
+            return;
+        }
+        let Some(schedule) = self.schedule_mode_mut() else {
+            return;
+        };
+        let index = presets
+            .iter()
+            .position(|preset| *preset == schedule.preset)
+            .unwrap_or(0);
+        let next = (index as isize + delta).rem_euclid(presets.len() as isize) as usize;
+        schedule.preset = presets[next];
+        schedule.field = if schedule.preset == SchedulePreset::Custom {
+            ScheduleField::Custom
+        } else {
+            ScheduleField::SendAt
+        };
+        schedule.error = None;
+    }
+
+    /// The strip's keys while it owns focus. Esc and Enter return to the composer with schedule
+    /// mode still on; Tab moves fields; ←/→ change the focused field.
+    pub(crate) fn schedule_strip_key(&mut self, ev: &KeyEvent, name: &str) -> bool {
+        let Some(field) = self.schedule_mode().map(|s| s.field) else {
+            return false;
+        };
+        match name {
+            "esc" | "enter" => {
+                self.schedule_focus_composer();
+                return true;
+            }
+            "tab" => {
+                self.schedule_move_field(true);
+                return true;
+            }
+            "shift+tab" => {
+                self.schedule_move_field(false);
+                return true;
+            }
             _ => {}
         }
-    }
-
-    /// Move focus through the form, the pending list and the button.
-    fn schedule_move_focus(&mut self, forward: bool) {
-        let Some(schedule) = self.schedule_ui_mut() else {
-            return;
-        };
-        let mut order = vec![
-            ScheduleFocus::Project,
-            ScheduleFocus::Agent,
-            ScheduleFocus::Model,
-            ScheduleFocus::Effort,
-            ScheduleFocus::Message,
-            ScheduleFocus::Preset,
-        ];
-        if schedule.preset == SchedulePreset::Custom {
-            order.push(ScheduleFocus::Custom);
+        match field {
+            ScheduleField::Project => match name {
+                "left" | "up" => self.schedule_cycle_project(-1),
+                "right" | "down" | "space" => self.schedule_cycle_project(1),
+                _ => {}
+            },
+            ScheduleField::SendAt => match name {
+                "left" | "up" => self.schedule_cycle_preset(-1),
+                "right" | "down" | "space" => self.schedule_cycle_preset(1),
+                _ => {}
+            },
+            ScheduleField::Custom => {
+                if let Some(schedule) = self.schedule_mode_mut() {
+                    edit_buffer(&mut schedule.custom, ev, name, true);
+                    schedule.error = None;
+                }
+            }
         }
-        order.push(ScheduleFocus::List);
-        order.push(ScheduleFocus::Submit);
-        let index = order.iter().position(|f| *f == schedule.focus).unwrap_or(0);
-        let next = if forward {
-            (index + 1) % order.len()
-        } else {
-            (index + order.len() - 1) % order.len()
-        };
-        schedule.focus = order[next];
+        true
     }
 
-    pub(crate) fn schedule_focus(&mut self, focus: ScheduleFocus) {
-        if let Some(schedule) = self.schedule_ui_mut() {
-            schedule.focus = focus;
-        }
-    }
-
-    /// `n` with the form hidden: start another schedule, keeping the list.
-    fn schedule_new(&mut self) {
-        let Some(project) = self.current_project() else {
-            self.toast(Level::Info, "Open a project to schedule a message");
-            return;
-        };
-        let draft = &self.ui.draft;
-        let pick = |value: &Option<String>| {
-            value
-                .as_deref()
-                .filter(|v| !v.is_empty())
-                .unwrap_or_default()
-                .to_owned()
-        };
-        let agent = pick(&draft.agent);
-        let model = pick(&draft.model);
-        let effort = pick(&draft.effort);
-        let Some(schedule) = self.schedule_ui_mut() else {
-            return;
-        };
-        schedule.project = project;
-        schedule.agent = agent;
-        schedule.model = model;
-        schedule.effort = effort;
-        schedule.message.clear();
-        schedule.custom.clear();
-        schedule.preset = SchedulePreset::In1Hour;
-        schedule.focus = ScheduleFocus::Project;
-        schedule.error = None;
-        schedule.show_form = true;
-        schedule.now = now_secs() as u64;
-    }
-
-    fn schedule_list_move(&mut self, delta: isize) {
-        let total = self.scheduled_sends().len();
-        if let Some(schedule) = self.schedule_ui_mut() {
-            let selected = (schedule.selected as isize + delta)
-                .clamp(0, total.saturating_sub(1) as isize) as usize;
-            schedule.selected = selected;
-            schedule.top = schedule_top(selected, schedule.top);
-        }
-    }
-
-    pub(crate) fn schedule_pick_preset(&mut self, index: usize) {
-        let Some(preset) = SchedulePreset::ALL.get(index).copied() else {
-            return;
-        };
-        if let Some(schedule) = self.schedule_ui_mut() {
-            schedule.preset = preset;
-            schedule.focus = if preset == SchedulePreset::Custom {
-                ScheduleFocus::Custom
-            } else {
-                ScheduleFocus::Preset
-            };
-            schedule.error = None;
-        }
-    }
-
-    pub(crate) fn schedule_pick_entry(&mut self, index: usize) {
-        let total = self.scheduled_sends().len();
-        if index >= total {
-            return;
-        }
-        if let Some(schedule) = self.schedule_ui_mut() {
-            schedule.selected = index;
-            schedule.focus = ScheduleFocus::List;
-        }
-    }
-
-    fn selected_scheduled(&self) -> Option<&Value> {
-        let schedule = self.schedule_ui()?;
-        self.scheduled_sends().get(schedule.selected)
-    }
-
-    /// Ctrl+Enter and the button: validate the form and ask Core to schedule.
+    /// Enter in the composer while in schedule mode: validate and ask Core to schedule.
     pub(crate) fn schedule_submit(&mut self) {
-        let Some(schedule) = self.schedule_ui() else {
+        let Some(schedule) = self.schedule_mode() else {
             return;
         };
-        let text = schedule.message.text();
+        let text = self.composer_ref().expanded_text();
+        if !self.composer_ref().images.is_empty() || !self.composer_ref().pastes().is_empty() {
+            self.schedule_error("Scheduled messages are text only");
+            return;
+        }
         if text.trim().is_empty() {
             self.schedule_error("Type a message first");
             return;
         }
-        let at = match schedule_deliver_at(schedule) {
+        let model = self.effective_model(None);
+        if model.is_empty() {
+            self.schedule_error("Choose a model first");
+            return;
+        }
+        let at = match self.schedule_deliver_at(schedule) {
             Ok(at) => at,
             Err(error) => {
                 self.schedule_error(error);
                 return;
             }
         };
-        let model = if schedule.model.is_empty() {
-            self.schedule_default_model(&schedule.agent)
-        } else {
-            schedule.model.clone()
-        };
-        if model.is_empty() {
-            self.schedule_error("Choose a model first");
-            return;
-        }
-        let agent = schedule.agent.clone();
-        let effort = schedule.effort.clone();
         let project = schedule.project.clone();
-        let optional = |value: &str| {
-            if value.is_empty() {
-                Value::Null
-            } else {
-                Value::String(value.to_owned())
-            }
-        };
+        let agent = self.ui.draft.agent.clone().filter(|a| !a.is_empty());
+        let effort = self.ui.draft.effort.clone().filter(|e| !e.is_empty());
         let body = serde_json::json!({
             "project": project,
-            "agent": optional(&agent),
+            "agent": agent,
             "model": model,
-            "effort": optional(&effort),
+            "effort": effort,
             "text": text,
-            "deliver_at": rfc3339_utc(at),
+            "deliver_at": rfc3339_local(at),
         });
-        self.schedule_error("");
+        if let Some(schedule) = self.schedule_mode_mut() {
+            schedule.error = None;
+        }
         self.api(ApiCall::ScheduleSend { body });
     }
 
-    /// Show an error in the modal's form (an empty string clears it).
+    /// When the strip's choice fires, as epoch seconds.
+    fn schedule_deliver_at(&self, schedule: &ScheduleCompose) -> Result<u64, String> {
+        match schedule.preset {
+            SchedulePreset::In1Hour => Ok(schedule.now + 3_600),
+            SchedulePreset::In2Hours => Ok(schedule.now + 7_200),
+            SchedulePreset::Tomorrow9 => tomorrow_at_nine(schedule.now)
+                .ok_or_else(|| "Could not resolve tomorrow's time".to_owned()),
+            SchedulePreset::UsageReset => self
+                .schedule_usage_reset()
+                .map(|(at, _)| at)
+                .ok_or_else(|| "No usage reset time".to_owned()),
+            SchedulePreset::Custom => custom_time(&schedule.custom.text(), schedule.now),
+        }
+    }
+
+    /// The resolved local time next to the strip's choice, or why it is invalid.
+    pub(crate) fn schedule_resolved(&self) -> Result<String, String> {
+        let schedule = self
+            .schedule_mode()
+            .ok_or_else(|| "Schedule mode is off".to_owned())?;
+        let at = self.schedule_deliver_at(schedule)?;
+        Ok(local_label(at, now_secs() as u64))
+    }
+
+    /// Show an error in the strip (an empty string clears it).
     fn schedule_error(&mut self, error: impl Into<String>) {
-        if let Some(schedule) = self.schedule_ui_mut() {
+        if let Some(schedule) = self.schedule_mode_mut() {
             let error = error.into();
             schedule.error = (!error.is_empty()).then_some(error);
         }
     }
 
-    /// The model a new session with this agent would get, for a "Default" choice that Core now
-    /// rejects: the new-session composer's own resolution, or the agent's catalog model.
-    fn schedule_default_model(&self, agent: &str) -> String {
-        let draft_agent = self
-            .ui
-            .draft
-            .agent
-            .clone()
-            .or_else(|| self.draft_plan("agent"))
-            .unwrap_or_else(|| "build".into());
-        if agent.is_empty() || agent == draft_agent {
-            return self.effective_model(None);
+    /// A click on a strip field: focus it (and the strip).
+    pub(crate) fn schedule_pick_field(&mut self, field: ScheduleField) {
+        if let Some(schedule) = self.schedule_mode_mut() {
+            schedule.field = field;
+            schedule.focused = true;
         }
-        self.state
-            .agents
-            .iter()
-            .find(|a| a["name"].as_str() == Some(agent))
-            .and_then(|a| a["model"].as_str())
-            .filter(|m| !m.is_empty())
-            .map_or_else(|| self.state.last_model.clone(), str::to_owned)
+        self.ui.focus = Focus::Composer;
     }
 
-    /// Enter on the pending list: send the selected schedule now.
-    fn send_scheduled_now(&mut self) {
-        let Some(entry) = self.selected_scheduled() else {
-            return;
-        };
-        if entry["state"].as_str() != Some("pending") {
-            return;
-        }
-        let Some(id) = entry["id"].as_str().map(str::to_owned) else {
-            return;
-        };
-        self.api(ApiCall::SendScheduledNow { id });
-    }
-
-    /// `d` on the pending list: ask before cancelling it.
-    fn ask_cancel_scheduled(&mut self) {
-        let Some(entry) = self.selected_scheduled() else {
-            return;
-        };
-        if entry["state"].as_str() != Some("pending") {
-            return;
-        }
-        let Some(id) = entry["id"].as_str().map(str::to_owned) else {
-            return;
-        };
-        let when = entry["deliver_at"]
-            .as_str()
-            .and_then(parse_rfc3339)
-            .map(|at| local_label(at, now_secs() as u64))
-            .unwrap_or_else(|| "that time".into());
-        let text = entry["text"].as_str().unwrap_or("");
-        let preview = first_line(text);
-        self.ui.dialog = Some(Dialog::new(
-            "Cancel scheduled send",
-            vec![
-                format!("\"{preview}\""),
-                format!("Scheduled for {when}."),
-                "It will not be sent.".into(),
-            ],
-            "Keep",
-            "Cancel send",
-            true,
-            Confirmed::CancelScheduledSend { id },
-            0,
-            self.restore_point(),
-        ));
-    }
-
-    /// The confirmation said yes: cancel the schedule in Core.
-    pub(crate) fn cancel_scheduled_send(&mut self, id: String) {
-        self.api(ApiCall::CancelScheduledSend { id });
-    }
-
-    /// The modal's keys. While it is open it owns every key, so typing in its
-    /// fields never reaches the composer or a global shortcut.
-    pub(crate) fn schedule_key(&mut self, ev: &KeyEvent, name: &str) -> bool {
-        let Some(schedule) = self.schedule_ui() else {
-            return false;
-        };
-        if name == "esc" {
-            self.close_overlay();
-            return true;
-        }
-        if !schedule.show_form {
-            match name {
-                "n" => self.schedule_new(),
-                "up" => self.schedule_list_move(-1),
-                "down" => self.schedule_list_move(1),
-                "enter" => self.send_scheduled_now(),
-                "d" => self.ask_cancel_scheduled(),
-                _ => {}
-            }
-            return true;
-        }
-        if name == "ctrl+enter" {
-            self.schedule_submit();
-            return true;
-        }
-        if name == "tab" {
-            self.schedule_move_focus(true);
-            return true;
-        }
-        if name == "shift+tab" {
-            self.schedule_move_focus(false);
-            return true;
-        }
-        let focus = schedule.focus;
-        match focus {
-            ScheduleFocus::Project
-            | ScheduleFocus::Agent
-            | ScheduleFocus::Model
-            | ScheduleFocus::Effort => match name {
-                "left" | "up" => self.schedule_cycle(focus, -1),
-                "right" | "down" | "space" => self.schedule_cycle(focus, 1),
-                "enter" => self.schedule_move_focus(true),
-                _ => {}
-            },
-            ScheduleFocus::Message => match name {
-                "enter" | "alt+enter" | "shift+enter" => {
-                    if let Some(schedule) = self.schedule_ui_mut() {
-                        schedule.message.newline();
-                    }
-                }
-                _ => {
-                    if let Some(schedule) = self.schedule_ui_mut() {
-                        edit_composer(&mut schedule.message, ev, name);
-                    }
-                }
-            },
-            ScheduleFocus::Preset => match name {
-                "left" | "up" => {
-                    let index = SchedulePreset::ALL
-                        .iter()
-                        .position(|p| *p == schedule.preset)
-                        .unwrap_or(0);
-                    self.schedule_pick_preset((index + 3) % 4);
-                    self.schedule_focus(ScheduleFocus::Preset);
-                }
-                "right" | "down" | "space" => {
-                    let index = SchedulePreset::ALL
-                        .iter()
-                        .position(|p| *p == schedule.preset)
-                        .unwrap_or(0);
-                    self.schedule_pick_preset((index + 1) % 4);
-                }
-                "enter" => self.schedule_move_focus(true),
-                _ => {}
-            },
-            ScheduleFocus::Custom => match name {
-                "enter" => self.schedule_move_focus(true),
-                _ => {
-                    if let Some(schedule) = self.schedule_ui_mut() {
-                        edit_buffer(&mut schedule.custom, ev, name, true);
-                        schedule.error = None;
-                    }
-                }
-            },
-            ScheduleFocus::List => match name {
-                "up" => self.schedule_list_move(-1),
-                "down" => self.schedule_list_move(1),
-                "enter" => self.send_scheduled_now(),
-                "d" => self.ask_cancel_scheduled(),
-                _ => {}
-            },
-            ScheduleFocus::Submit => match name {
-                "enter" | "space" => self.schedule_submit(),
-                _ => {}
-            },
-        }
-        true
-    }
-
-    /// A `scheduled_send.updated` wire event: keep an open modal's list current.
+    /// A `scheduled_send.updated` wire event: notify a failure, and keep an open list current.
     pub(crate) fn scheduled_send_updated(&mut self, data: &Value) {
         let record = &data["scheduled_send"];
         let Some(id) = record["id"].as_str() else {
@@ -561,23 +399,19 @@ impl App {
                 self.effects.push(Effect::Sound(Sound::Input));
             }
         }
-        if self.schedule_ui().is_none() && !self.scheduled_open() {
+        if !self.scheduled_open() {
             return;
         }
         let total = {
             upsert_scheduled(&mut self.ui.scheduled_sends, record);
             self.ui.scheduled_sends.as_ref().map_or(0, Vec::len)
         };
-        if let Some(schedule) = self.schedule_ui_mut() {
-            schedule.selected = schedule.selected.min(total.saturating_sub(1));
-            schedule.top = schedule_top(schedule.selected, schedule.top);
-        }
         if let Some(selected) = self.scheduled_selected_mut() {
             *selected = (*selected).min(total.saturating_sub(1));
         }
     }
 
-    /// Core's answers for the pending list and the three writes.
+    /// Core's answers for the pending list and the scheduled-send writes.
     pub(crate) fn schedule_done(&mut self, done: &ActionDone) {
         match (&done.call, &done.result) {
             (ApiCall::ScheduledSends, Ok(result)) => {
@@ -591,9 +425,8 @@ impl App {
                 sort_scheduled(&mut list);
                 let total = list.len();
                 self.ui.scheduled_sends = Some(list);
-                if let Some(schedule) = self.schedule_ui_mut() {
-                    schedule.selected = schedule.selected.min(total.saturating_sub(1));
-                    schedule.top = schedule_top(schedule.selected, schedule.top);
+                if let Some(selected) = self.scheduled_selected_mut() {
+                    *selected = (*selected).min(total.saturating_sub(1));
                 }
             }
             (ApiCall::ScheduledSends, Err(error)) => {
@@ -609,24 +442,15 @@ impl App {
                     .and_then(|record| record["deliver_at"].as_str())
                     .and_then(parse_rfc3339)
                     .or_else(|| {
-                        self.schedule_ui()
-                            .and_then(|schedule| schedule_deliver_at(schedule).ok())
+                        self.schedule_mode()
+                            .and_then(|schedule| self.schedule_deliver_at(schedule).ok())
                     });
-                let selected = record.map(|record| {
+                if let Some(record) = record {
                     upsert_scheduled(&mut self.ui.scheduled_sends, record);
-                    let id = record["id"].as_str();
-                    self.scheduled_sends()
-                        .iter()
-                        .position(|entry| entry["id"].as_str() == id)
-                });
-                if let Some(schedule) = self.schedule_ui_mut() {
-                    schedule.show_form = false;
-                    schedule.focus = ScheduleFocus::List;
-                    schedule.error = None;
-                    if let Some(Some(index)) = selected {
-                        schedule.selected = index;
-                        schedule.top = schedule_top(index, schedule.top);
-                    }
+                }
+                if self.schedule_mode().is_some() {
+                    self.composer().clear();
+                    self.leave_schedule();
                 }
                 let label = when
                     .map(|at| local_label(at, now_secs() as u64))
@@ -634,8 +458,8 @@ impl App {
                 self.toast(Level::Success, format!("Scheduled for {label}"));
             }
             (ApiCall::ScheduleSend { .. }, Err(error)) => {
-                if let Some(schedule) = self.schedule_ui_mut() {
-                    schedule.error = Some(clean_error(error));
+                if self.schedule_mode().is_some() {
+                    self.schedule_error(clean_error(error));
                 }
             }
             (ApiCall::CancelScheduledSend { id }, Ok(_)) => {
@@ -674,16 +498,15 @@ impl App {
             _ => {}
         }
     }
-}
 
-/// Keep the selected pending row inside the visible page.
-pub(crate) fn schedule_top(selected: usize, top: usize) -> usize {
-    if selected < top {
-        selected
-    } else if selected >= top + SCHEDULE_LIST_ROWS {
-        selected + 1 - SCHEDULE_LIST_ROWS
-    } else {
-        top
+    /// The scheduled sends as Core last answered them.
+    pub(crate) fn scheduled_sends(&self) -> &[Value] {
+        self.ui.scheduled_sends.as_deref().unwrap_or(&[])
+    }
+
+    /// Cancel a pending scheduled send, after the dialog's answer.
+    pub(crate) fn cancel_scheduled_send(&mut self, id: String) {
+        self.api(ApiCall::CancelScheduledSend { id });
     }
 }
 
@@ -736,31 +559,16 @@ pub(crate) fn first_line(text: &str) -> String {
     }
 }
 
-/// The label the modal shows for a preset.
+/// The label the strip shows for a preset; the usage-reset choice names its provider in the
+/// strip, so this is the generic wording.
 pub(crate) fn preset_name(preset: SchedulePreset) -> &'static str {
     match preset {
         SchedulePreset::In1Hour => "In 1 hour",
         SchedulePreset::In2Hours => "In 2 hours",
         SchedulePreset::Tomorrow9 => "Tomorrow 09:00",
+        SchedulePreset::UsageReset => "When usage resets",
         SchedulePreset::Custom => "Custom…",
     }
-}
-
-/// When the selected preset fires, as epoch seconds.
-fn schedule_deliver_at(schedule: &ScheduleUi) -> Result<u64, String> {
-    match schedule.preset {
-        SchedulePreset::In1Hour => Ok(schedule.now + 3_600),
-        SchedulePreset::In2Hours => Ok(schedule.now + 7_200),
-        SchedulePreset::Tomorrow9 => tomorrow_at_nine(schedule.now)
-            .ok_or_else(|| "Could not resolve tomorrow's time".to_owned()),
-        SchedulePreset::Custom => custom_time(&schedule.custom.text(), schedule.now),
-    }
-}
-
-/// The resolved local time next to the chosen preset, or why it is invalid.
-pub(crate) fn schedule_resolved(schedule: &ScheduleUi) -> Result<String, String> {
-    let at = schedule_deliver_at(schedule)?;
-    Ok(local_label(at, schedule.now))
 }
 
 /// `HH:MM` (next occurrence) or `YYYY-MM-DD HH:MM`, in local time.
@@ -836,6 +644,28 @@ pub(crate) fn local_label(at: u64, now: u64) -> String {
 pub(crate) fn rfc3339_utc(at: u64) -> String {
     let (y, m, d, h, min, s) = utc_parts(at);
     format!("{y:04}-{m:02}-{d:02}T{h:02}:{min:02}:{s:02}Z")
+}
+
+/// A local RFC3339 timestamp with its UTC offset (`2026-12-14T09:00:00+01:00`), as Core's
+/// scheduled-send API takes it.
+pub(crate) fn rfc3339_local(at: u64) -> String {
+    let Some(tm) = local_tm(at) else {
+        return rfc3339_utc(at);
+    };
+    let offset = local_offset_minutes(at).unwrap_or(0);
+    let sign = if offset < 0 { '-' } else { '+' };
+    let offset = offset.unsigned_abs();
+    format!(
+        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}{sign}{:02}:{:02}",
+        1900 + tm.tm_year,
+        tm.tm_mon + 1,
+        tm.tm_mday,
+        tm.tm_hour,
+        tm.tm_min,
+        tm.tm_sec,
+        offset / 60,
+        offset % 60,
+    )
 }
 
 /// Epoch seconds for an RFC3339 timestamp, including a numeric offset.
@@ -932,6 +762,18 @@ fn local_tm(at: u64) -> Option<libc::tm> {
 
 #[cfg(not(unix))]
 fn local_tm(_at: u64) -> Option<libc::tm> {
+    None
+}
+
+/// The local UTC offset in minutes (east positive) at `at`.
+#[cfg(unix)]
+fn local_offset_minutes(at: u64) -> Option<i64> {
+    let tm = local_tm(at)?;
+    Some(tm.tm_gmtoff / 60)
+}
+
+#[cfg(not(unix))]
+fn local_offset_minutes(_at: u64) -> Option<i64> {
     None
 }
 
