@@ -1439,6 +1439,10 @@ pub enum Target {
     /// One pending scheduled send: select it.
     ScheduleEntry(usize),
     /// One row of the Scheduled messages list.
+    /// A pending scheduled send in the session sidebar's Scheduled group (click opens the view; right-click the menu).
+    SidebarScheduled(usize),
+    /// The Scheduled group's header.
+    SidebarScheduledGroup,
     ScheduledEntry(usize),
     /// A Scheduled messages row's `[send now]` action.
     ScheduledSendNow(usize),

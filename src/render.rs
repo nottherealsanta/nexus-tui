@@ -3935,7 +3935,8 @@ fn draw_sessions(cx: &Cx, buf: &mut Buffer, r: Rect, focused: bool, hits: &mut H
         cx.st("border.default", SIDEBAR),
         bottom_rule.width,
     );
-    let list = Rect::new(r.x, r.y + 3, r.width, r.height - 5);
+    let mut list = Rect::new(r.x, r.y + 3, r.width, r.height - 5);
+    list = draw_scheduled_group(cx, buf, list, hits);
     let entries = a.side_entries();
     if entries.is_empty() {
         let msg = if a.state.model.projects.is_empty() {
@@ -4189,6 +4190,67 @@ fn draw_sessions(cx: &Cx, buf: &mut Buffer, r: Rect, focused: bool, hits: &mut H
             }
         }
     }
+}
+
+/// The Scheduled group above the session list: a header with the count and one dimmed row per
+/// pending send of this project. Returns the area left for sessions.
+fn draw_scheduled_group(cx: &Cx, buf: &mut Buffer, list: Rect, hits: &mut HitMap) -> Rect {
+    let a = cx.app;
+    let pending = a.sidebar_scheduled();
+    // Leave room for at least a few session rows.
+    let shown = pending
+        .len()
+        .min((list.height as usize).saturating_sub(6).min(5));
+    if pending.is_empty() || shown == 0 {
+        return list;
+    }
+    let muted = cx.st(MUTED, SIDEBAR);
+    let header = Rect::new(list.x, list.y, list.width, 1);
+    if cx.hovered(header) {
+        clear(buf, header, muted.patch(cx.st(PRIMARY, SIDEBAR)));
+    }
+    put(
+        buf,
+        header.x + 2,
+        header.y,
+        &truncate(
+            &format!("Scheduled ({})", pending.len()),
+            header.width.saturating_sub(4) as usize,
+            cx.ell(),
+        ),
+        muted.add_modifier(Modifier::BOLD),
+        header.width.saturating_sub(3),
+    );
+    hits.add(header, Target::SidebarScheduledGroup);
+    let now = now_secs() as u64;
+    let glyph = if cx.t.opts.ascii { "@" } else { "◷" };
+    for (i, entry) in pending.iter().take(shown).enumerate() {
+        let y = list.y + 1 + i as u16;
+        let rr = Rect::new(list.x, y, list.width, 1);
+        if cx.hovered(rr) {
+            clear(buf, rr, cx.st(PRIMARY, SIDEBAR));
+        }
+        let at = entry["deliver_at"]
+            .as_str()
+            .and_then(crate::app::schedule::parse_rfc3339)
+            .map(|at| crate::app::schedule::local_label(at, now))
+            .unwrap_or_else(|| "?".into());
+        let line = format!(
+            "{glyph} {at} {}",
+            crate::app::schedule::first_line(entry["text"].as_str().unwrap_or(""))
+        );
+        put(
+            buf,
+            rr.x + 1,
+            y,
+            &truncate(&line, rr.width.saturating_sub(3) as usize, cx.ell()),
+            muted,
+            rr.width.saturating_sub(2),
+        );
+        hits.add(rr, Target::SidebarScheduled(i));
+    }
+    let used = 2 + shown as u16;
+    Rect::new(list.x, list.y + used, list.width, list.height - used)
 }
 
 /// The mark slot of a session row from its attention data: waiting, error,
@@ -10177,6 +10239,12 @@ fn draw_overlay(cx: &Cx, buf: &mut Buffer, area: Rect, o: &Overlay, hits: &mut H
         OverlayKind::Recorder => draw_recorder(cx, buf, area, hits),
         OverlayKind::Palette(p) => {
             let anchor = match p.mode {
+                PaletteMode::RowMenu if cx.app.ui.scheduled_menu.is_some() => cx
+                    .app
+                    .ui
+                    .scheduled_menu
+                    .as_ref()
+                    .map(|(_, x, y)| Rect::new(*x, y.saturating_sub(1), 5, 1)),
                 PaletteMode::RowMenu => match cx.app.ui.files_blank_menu {
                     Some((x, y)) => Some(Rect::new(x, y.saturating_sub(1), 5, 1)),
                     None => hits.rect_of(&Target::SideRow(cx.app.cursor(cx.app.ui.tab))),
