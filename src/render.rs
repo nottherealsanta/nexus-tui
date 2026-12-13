@@ -8650,6 +8650,7 @@ fn draw_inline_list(cx: &Cx, buf: &mut Buffer, g: &Regions, hits: &mut HitMap) {
     let first = first.min(total.saturating_sub(shown as usize));
     let model = list.kind == crate::app::InlineKind::Model;
     let band = cx.st(PRIMARY, SELECTED).bg.unwrap_or_default();
+    let current_band = cx.st(PRIMARY, PANEL).bg.unwrap_or_default();
     if total == 0 {
         let note = if list.query.is_empty() {
             "Nothing to choose from.".to_owned()
@@ -8683,21 +8684,16 @@ fn draw_inline_list(cx: &Cx, buf: &mut Buffer, g: &Regions, hits: &mut HitMap) {
         let y = area.y + 1 + offset as u16;
         let line = Rect::new(area.x, y, area.width, 1);
         let on = i == selected;
-        let style = if on { base.bg(band) } else { base };
+        let style = if on {
+            base.bg(band)
+        } else if row.current {
+            base.bg(current_band)
+        } else {
+            base
+        };
         clear(buf, line, style);
         let hint_style = style.patch(cx.t.fg(MUTED));
-        let mark_style = style.patch(cx.t.fg(ACCENT));
         let mut x = area.x + 3;
-        let mark = if row.current {
-            if cx.t.opts.ascii {
-                "*"
-            } else {
-                "\u{2713}"
-            }
-        } else {
-            " "
-        };
-        x = put(buf, x, y, mark, mark_style, 1) + 1;
         if model {
             let star = if row.favorite {
                 if cx.t.opts.ascii {
@@ -14618,7 +14614,7 @@ fn draw_help(cx: &Cx, buf: &mut Buffer, area: Rect, top: usize, hits: &mut HitMa
     rows.extend([
         ("ctrl+o / ctrl+s".into(), "Switch session".into()),
         ("ctrl+l".into(), "Toggle right sidebar".into()),
-        ("ctrl+t".into(), "Cycle effort".into()),
+        ("ctrl+t".into(), "Change effort".into()),
         (
             "ctrl+x m/n/o/g".into(),
             "Model, new, sessions, agent".into(),

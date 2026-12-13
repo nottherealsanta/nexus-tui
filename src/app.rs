@@ -14303,7 +14303,7 @@ impl App {
                     return;
                 }
                 "ctrl+t" => {
-                    self.cycle_effort();
+                    self.run_command("model.effort");
                     return;
                 }
                 _ => {}
