@@ -30,6 +30,7 @@ pub mod mcp;
 mod recorder;
 pub(crate) mod schedule;
 pub(crate) mod scheduled;
+pub(crate) mod scheduled_sidebar;
 pub mod tabs;
 
 pub use mcp::McpKey;
@@ -1226,6 +1227,10 @@ pub struct Ui {
     pub files_hide_ignored: bool,
     /// Where the Files sidebar's blank-area menu was opened (its anchor), while that menu is the row menu.
     pub files_blank_menu: Option<(u16, u16)>,
+    /// The Scheduled sidebar row whose menu is open (record id, anchor), while that menu is the row menu.
+    pub scheduled_menu: Option<(String, u16, u16)>,
+    /// Pending scheduled sends of every project as Core last reported them (the sidebar group shows the current project's).
+    pub sidebar_scheduled: Vec<Value>,
     pub files_project_root: bool,
     pub composer_drag: Option<(usize, usize)>,
     pub scope_all: bool,
@@ -1947,6 +1952,8 @@ impl App {
                 files_expanded: std::collections::BTreeSet::new(),
                 files_hide_ignored: false,
                 files_blank_menu: None,
+                scheduled_menu: None,
+                sidebar_scheduled: Vec::new(),
                 files_project_root: true,
                 composer_drag: None,
                 scope_all: false,
@@ -5586,6 +5593,30 @@ impl App {
                     ));
                 }
             }
+            PaletteMode::RowMenu if self.ui.scheduled_menu.is_some() => {
+                for (i, (id, label)) in [
+                    (crate::app::scheduled_sidebar::MENU_SEND_NOW, "Send now"),
+                    (crate::app::scheduled_sidebar::MENU_CANCEL, "Cancel"),
+                ]
+                .iter()
+                .enumerate()
+                {
+                    let Some(score) = fuzzy(&q, label) else {
+                        continue;
+                    };
+                    scored.push((
+                        score,
+                        i,
+                        PaletteItem {
+                            kind: PaletteKind::Command((*id).to_owned()),
+                            label: (*label).to_owned(),
+                            hint: String::new(),
+                            category: "scheduled".into(),
+                            reason: None,
+                        },
+                    ));
+                }
+            }
             PaletteMode::RowMenu if self.ui.files_blank_menu.is_some() => {
                 for (i, id) in ["files.open_location", "files.new_file", "files.new_folder", "files.refresh"]
                     .iter()
@@ -6361,7 +6392,8 @@ impl App {
         self.close_overlay();
         match item.kind {
             PaletteKind::Command(id) => {
-                if self.ui.files_blank_menu.take().is_some() && id == "files.open_location" {
+                if self.sidebar_scheduled_menu_pick(&id) {
+                } else if self.ui.files_blank_menu.take().is_some() && id == "files.open_location" {
                     self.reveal_location(String::new());
                 } else {
                     self.execute(&id);
@@ -8972,6 +9004,7 @@ impl App {
             "project.overview" => self.open_projects_overview(),
             "sidebar.row_menu" => {
                 self.ui.files_blank_menu = None;
+                self.ui.scheduled_menu = None;
                 self.open_palette(PaletteMode::RowMenu);
             }
             "session.switch" => self.open_palette(PaletteMode::Sessions),
@@ -10691,6 +10724,7 @@ impl App {
             }
         }
         if matches!(&msg, SyncMsg::Snapshot { .. }) {
+            self.api(ApiCall::ScheduledSends);
             self.manager_restore();
         }
         if let SyncMsg::Event(event) = &msg {
@@ -10993,7 +11027,10 @@ impl App {
                         self.refresh_automations();
                     }
                     "automation.notified" => self.automation_notified(&data),
-                    "scheduled_send.updated" => self.scheduled_send_updated(&data),
+                    "scheduled_send.updated" => {
+                        self.sidebar_scheduled_upsert(&data["scheduled_send"]);
+                        self.scheduled_send_updated(&data);
+                    }
                     "skills.changed" => {
                         let own_learn = self.ui.learn_install_pending
                             || self
@@ -11202,6 +11239,7 @@ impl App {
         if matches!(done.call, ApiCall::AutomationAction { .. }) {
             self.automations_done(&done);
         }
+        self.sidebar_scheduled_done(&done);
         if matches!(
             done.call,
             ApiCall::ScheduledSends
@@ -19832,6 +19870,10 @@ impl App {
                     self.ui.focus = Focus::Rail;
                     self.ui.rail_cursor = i;
                     self.execute("sidebar.row_menu");
+                } else if let Some(Target::SidebarScheduled(i)) =
+                    self.hits.at(ev.column, ev.row).cloned()
+                {
+                    self.sidebar_scheduled_menu(i, (ev.column, ev.row));
                 } else if let Some(Target::SideRow(i)) = self.hits.at(ev.column, ev.row).cloned() {
                     self.ui.focus = Focus::Sidebar;
                     self.ui.cursor.insert(self.ui.tab, i);
@@ -19842,6 +19884,7 @@ impl App {
                 } else if let Some(Target::FilesBlank) = self.hits.at(ev.column, ev.row).cloned() {
                     self.ui.focus = Focus::Sidebar;
                     self.open_palette(PaletteMode::RowMenu);
+                    self.ui.scheduled_menu = None;
                     self.ui.files_blank_menu = Some((ev.column, ev.row));
                 }
             }
@@ -20446,6 +20489,9 @@ impl App {
             Target::ScheduleSendAt => self.schedule_pick_field(crate::ui::ScheduleField::SendAt),
             Target::ScheduleCustom => self.schedule_pick_field(crate::ui::ScheduleField::Custom),
             Target::ScheduleCancel => self.leave_schedule(),
+            Target::SidebarScheduled(_) | Target::SidebarScheduledGroup => {
+                self.run_command("scheduled.open")
+            }
             Target::ScheduledEntry(index) => self.scheduled_select(index),
             Target::ScheduledSendNow(index) => self.scheduled_send_now_at(index),
             Target::ScheduledCopy(index) => self.scheduled_copy_at(index),

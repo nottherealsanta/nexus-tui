@@ -1415,6 +1415,10 @@ pub enum Target {
     ScheduleCustom,
     /// The schedule strip's `×`: leave schedule mode and keep the text.
     ScheduleCancel,
+    /// A pending scheduled send in the session sidebar's Scheduled group (click opens the view; right-click the menu).
+    SidebarScheduled(usize),
+    /// The Scheduled group's header.
+    SidebarScheduledGroup,
     /// One row of the Scheduled messages list.
     ScheduledEntry(usize),
     /// A Scheduled messages row's `[send now]` action.
