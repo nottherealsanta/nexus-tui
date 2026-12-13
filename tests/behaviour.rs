@@ -137,12 +137,16 @@ fn model_agent_and_effort_pickers_use_core_catalog_data() {
 }
 
 #[test]
-fn ctrl_t_opens_the_effort_picker_instead_of_cycling() {
+fn ctrl_t_cycles_effort_instead_of_opening_the_picker() {
     let mut a = app();
     a.effects.clear();
     press(&mut a, &["ctrl+t"]);
-    assert!(a.ui.overlay.is_none(), "the effort list is inline");
-    assert!(a.inline_list().is_some(), "ctrl+t opens the effort selector");
+    assert!(a.ui.overlay.is_none());
+    assert!(a.inline_list().is_none(), "ctrl+t cycles; it does not open the effort selector");
+    assert!(
+        a.effects.iter().any(|e| matches!(e, Effect::Sync(nexus_tui::sync::Command::Catalog(_)))),
+        "cycle_effort ran"
+    );
 }
 
 #[test]
