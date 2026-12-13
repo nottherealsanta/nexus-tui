@@ -137,6 +137,15 @@ fn model_agent_and_effort_pickers_use_core_catalog_data() {
 }
 
 #[test]
+fn ctrl_t_opens_the_effort_picker_instead_of_cycling() {
+    let mut a = app();
+    a.effects.clear();
+    press(&mut a, &["ctrl+t"]);
+    assert!(a.ui.overlay.is_none(), "the effort list is inline");
+    assert!(a.inline_list().is_some(), "ctrl+t opens the effort selector");
+}
+
+#[test]
 fn shift_tab_cycles_eligible_agents_from_the_catalog_and_wraps() {
     let mut a = app();
     a.state.agents = vec![
