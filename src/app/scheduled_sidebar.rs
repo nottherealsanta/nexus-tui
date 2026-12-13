@@ -10,6 +10,11 @@ pub(crate) const MENU_SEND_NOW: &str = "scheduled.row_send_now";
 pub(crate) const MENU_CANCEL: &str = "scheduled.row_cancel";
 
 impl App {
+    /// Whether the rail shows its Scheduled button: some send is pending or failed.
+    pub(crate) fn rail_has_scheduled(&self) -> bool {
+        !self.ui.rail_scheduled.is_empty()
+    }
+
     /// This project's pending scheduled sends, in delivery order.
     pub(crate) fn sidebar_scheduled(&self) -> Vec<&Value> {
         let project = self.current_project();
@@ -31,6 +36,17 @@ impl App {
         };
         match &done.call {
             ApiCall::ScheduledSends => {
+                if let Some(all) = result
+                    .scheduled_sends
+                    .as_ref()
+                    .and_then(|v| v["scheduled_sends"].as_array())
+                {
+                    self.ui.rail_scheduled = all
+                        .iter()
+                        .filter(|r| scheduled_listed(r))
+                        .filter_map(|r| r["id"].as_str().map(str::to_owned))
+                        .collect();
+                }
                 if let Some(list) = result
                     .scheduled_sends
                     .as_ref()
@@ -59,6 +75,13 @@ impl App {
 
     /// `scheduled_send.updated`: upsert while pending, remove otherwise.
     pub(crate) fn sidebar_scheduled_upsert(&mut self, record: &Value) {
+        if let Some(id) = record["id"].as_str() {
+            if scheduled_listed(record) {
+                self.ui.rail_scheduled.insert(id.to_owned());
+            } else {
+                self.ui.rail_scheduled.remove(id);
+            }
+        }
         let mut list = Some(std::mem::take(&mut self.ui.sidebar_scheduled));
         if record["state"].as_str() == Some("pending") {
             upsert_scheduled(&mut list, record);

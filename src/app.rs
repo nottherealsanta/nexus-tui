@@ -1251,6 +1251,10 @@ pub struct Ui {
     pub automation_details: HashMap<String, Value>,
     /// Pending scheduled sends as Core last answered them, and why the last read failed.
     pub scheduled_sends: Option<Vec<Value>>,
+    /// Ids of every pending or failed scheduled send, and how many automations exist: the rail shows its
+    /// Scheduled and Automations buttons only when there are some.
+    pub rail_scheduled: std::collections::HashSet<String>,
+    pub rail_automations: usize,
     pub scheduled_sends_error: Option<String>,
     /// The new-session composer's schedule mode, with its strip (plan 83).
     pub schedule: Option<crate::ui::ScheduleCompose>,
@@ -1970,6 +1974,8 @@ impl App {
                 automations_error: None,
                 automation_details: HashMap::new(),
                 scheduled_sends: None,
+                rail_scheduled: Default::default(),
+                rail_automations: 0,
                 scheduled_sends_error: None,
                 schedule: None,
                 notified_scheduled_failures: HashSet::new(),
@@ -10728,6 +10734,7 @@ impl App {
         }
         if matches!(&msg, SyncMsg::Snapshot { .. }) {
             self.api(ApiCall::ScheduledSends);
+            self.api(ApiCall::Automations { project: None });
             self.manager_restore();
         }
         if let SyncMsg::Event(event) = &msg {
@@ -11027,6 +11034,7 @@ impl App {
             if let Some((kind, data)) = global_event {
                 match kind.as_str() {
                     "automation.updated" | "automation.fired" | "automation.run_stopped" => {
+                        self.api(ApiCall::Automations { project: None });
                         self.refresh_automations();
                     }
                     "automation.notified" => self.automation_notified(&data),
@@ -20248,7 +20256,7 @@ impl App {
         if let Some(rail) = self.regions.rail.filter(|r| contains(*r, x, y)) {
             // The rail shows a window of the projects: the wheel moves it.
             let total = self.rail_project_ids().len();
-            let shown = crate::render::rail_capacity(rail, total);
+            let shown = crate::render::rail_capacity(self, rail, total);
             let top = crate::render::rail_top(self, shown);
             let max = total.saturating_sub(shown);
             self.ui.rail_top = Some(top.saturating_add_signed(delta.signum()).min(max));
@@ -20466,7 +20474,7 @@ impl App {
             Target::RailPage(dir) => {
                 if let Some(rail) = self.regions.rail {
                     let total = self.rail_project_ids().len();
-                    let shown = crate::render::rail_capacity(rail, total);
+                    let shown = crate::render::rail_capacity(self, rail, total);
                     let top = crate::render::rail_top(self, shown);
                     let page = crate::render::rail_page(shown);
                     let max = total.saturating_sub(shown);
@@ -20487,7 +20495,6 @@ impl App {
             Target::AutomationEntry(index) => self.automation_entry_toggle(Some(index)),
             Target::AutomationToggle(index) => self.automation_action(Some(index), "toggle"),
             Target::AutomationRun(index) => self.automation_action(Some(index), "run"),
-            Target::ScheduleClock => self.open_schedule(),
             Target::ScheduleProject => self.schedule_pick_field(crate::ui::ScheduleField::Project),
             Target::ScheduleSendAt => self.schedule_pick_field(crate::ui::ScheduleField::SendAt),
             Target::ScheduleCustom => self.schedule_pick_field(crate::ui::ScheduleField::Custom),

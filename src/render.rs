@@ -1984,30 +1984,37 @@ const RAIL_ITEM: u16 = 4;
 
 /// Rows the rail's bottom buttons need at this height. The newest buttons give way first on a
 /// short rail: Automations, then Scheduled, then Usage, keeping Add and Settings last.
-fn rail_footer_rows(r: Rect) -> u16 {
-    // Each threshold leaves a row above the buttons and one project tile, so the list never
-    // becomes a column of buttons with no projects.
-    let buttons = if r.height >= 20 {
-        5
-    } else if r.height >= 17 {
-        4
-    } else if r.height >= 9 {
-        3
-    } else if r.height >= 6 {
-        2
-    } else if r.height >= 3 {
-        1
-    } else {
-        0
-    };
-    buttons * 3
+/// The footer buttons the rail has room for, top to bottom. Automations and Scheduled appear only
+/// when there is something to show; each threshold leaves a row above the buttons and one project
+/// tile, so the list never becomes a column of buttons with no projects.
+fn rail_footer_items(a: &App, r: Rect) -> Vec<RailItem> {
+    let mut all = vec![RailItem::Settings, RailItem::Add, RailItem::Usage];
+    if a.rail_has_scheduled() {
+        all.push(RailItem::Scheduled);
+    }
+    if a.rail_has_automations() {
+        all.push(RailItem::Automations);
+    }
+    let thresholds = [3u16, 6, 9, 17, 20];
+    let shown = all
+        .iter()
+        .enumerate()
+        .take_while(|(i, _)| r.height >= thresholds[*i])
+        .count();
+    all.truncate(shown);
+    all.reverse();
+    all
+}
+
+fn rail_footer_rows(a: &App, r: Rect) -> u16 {
+    rail_footer_items(a, r).len() as u16 * 3
 }
 
 /// How many project tiles the rail has room for. When `total` tiles overflow, a row at each end
 /// is kept for the ▲ / ▼ chevrons.
-pub(crate) fn rail_capacity(r: Rect, total: usize) -> usize {
+pub(crate) fn rail_capacity(a: &App, r: Rect, total: usize) -> usize {
     // One row above the first tile, then the bottom buttons (3 rows each) at the foot.
-    let footer = rail_footer_rows(r);
+    let footer = rail_footer_rows(a, r);
     let fits = (r.height.saturating_sub(1 + footer) / RAIL_ITEM) as usize;
     if total <= fits {
         fits
@@ -2017,8 +2024,8 @@ pub(crate) fn rail_capacity(r: Rect, total: usize) -> usize {
 }
 
 /// Whether the projects overflow the rail, so the chevrons are shown.
-pub(crate) fn rail_overflows(r: Rect, total: usize) -> bool {
-    total > (r.height.saturating_sub(1 + rail_footer_rows(r)) / RAIL_ITEM) as usize
+pub(crate) fn rail_overflows(a: &App, r: Rect, total: usize) -> bool {
+    total > (r.height.saturating_sub(1 + rail_footer_rows(a, r)) / RAIL_ITEM) as usize
 }
 
 /// A chevron moves the rail by one page: every visible tile but one, so the tile
@@ -2047,11 +2054,11 @@ pub(crate) fn rail_top(a: &App, shown: usize) -> usize {
 
 pub(crate) fn rail_layout(a: &App, r: Rect) -> Vec<(RailItem, Rect)> {
     let entries = a.rail_project_ids();
-    let shown = rail_capacity(r, entries.len());
+    let shown = rail_capacity(a, r, entries.len());
     let top = rail_top(a, shown);
-    let footer = rail_footer_rows(r);
+    let footer = rail_footer_rows(a, r);
     let mut out = Vec::new();
-    if rail_overflows(r, entries.len()) && r.height >= 10 {
+    if rail_overflows(a, r, entries.len()) && r.height >= 10 {
         if top > 0 {
             out.push((RailItem::ScrollUp, Rect::new(r.x, r.y, r.width, 1)));
         }
@@ -2067,29 +2074,11 @@ pub(crate) fn rail_layout(a: &App, r: Rect) -> Vec<(RailItem, Rect)> {
         out.push((RailItem::Project(i), Rect::new(r.x, y, r.width, RAIL_ITEM)));
         y += RAIL_ITEM;
     }
-    if footer >= 15 {
-        out.push((
-            RailItem::Automations,
-            Rect::new(r.x, r.bottom() - 15, r.width, 3),
-        ));
-    }
-    if footer >= 12 {
-        out.push((
-            RailItem::Scheduled,
-            Rect::new(r.x, r.bottom() - 12, r.width, 3),
-        ));
-    }
-    if r.height >= 9 {
-        out.push((RailItem::Usage, Rect::new(r.x, r.bottom() - 9, r.width, 3)));
-    }
-    if r.height >= 6 {
-        out.push((RailItem::Add, Rect::new(r.x, r.bottom() - 6, r.width, 3)));
-    }
-    if r.height >= 3 {
-        out.push((
-            RailItem::Settings,
-            Rect::new(r.x, r.bottom() - 3, r.width, 3),
-        ));
+    let items = rail_footer_items(a, r);
+    let mut y = r.bottom().saturating_sub(items.len() as u16 * 3);
+    for item in items {
+        out.push((item, Rect::new(r.x, y, r.width, 3)));
+        y += 3;
     }
     out
 }
@@ -7968,17 +7957,10 @@ fn draw_composer(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
     let send_label = "[Send]";
     let dictation_width =
         width(stop_label) + usize::from(!stop_label.is_empty()) + width(send_label);
-    // The new-session composer shows the clock button and its send hint; in schedule mode the
-    // hint reads `enter schedule` (plan 83).
-    let schedule_hint = a.viewed_id().is_none().then(|| {
-        if a.schedule_mode().is_some() {
-            "enter schedule"
-        } else {
-            "enter send"
-        }
-    });
-    let clock_glyph = if cx.t.opts.ascii { "S" } else { "\u{25f7}" };
-    let hint_extra = schedule_hint.map_or(0, |hint| width(clock_glyph) + 1 + width(hint) + 2);
+    // In schedule mode (`/schedule`) the new-session composer says what enter does.
+    let schedule_hint = (a.viewed_id().is_none() && a.schedule_mode().is_some())
+        .then_some("enter schedule");
+    let hint_extra = schedule_hint.map_or(0, |hint| width(hint) + 2);
     let mut meter_on = false;
     let base_right_width = |meter_on: bool| {
         if dictation_actions {
@@ -8050,21 +8032,13 @@ fn draw_composer(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
     let right_x = end.saturating_sub(rw + hint_extra as u16);
     let summary_x = end.saturating_sub(rw);
     if let Some(hint) = schedule_hint {
-        let clock_w = width(clock_glyph) as u16;
-        let hint_w = width(hint) as u16;
-        let hint_x = right_x + clock_w + 1;
         put(
             buf,
             right_x,
             cy,
-            clock_glyph,
-            cx.st(SECONDARY, card_bg),
-            clock_w,
-        );
-        put(buf, hint_x, cy, hint, cx.st(MUTED, card_bg), hint_w);
-        hits.add(
-            Rect::new(right_x, cy, clock_w + 1 + hint_w, 1),
-            Target::ScheduleClock,
+            hint,
+            cx.st(MUTED, card_bg),
+            width(hint) as u16,
         );
     }
     if dictation_actions {

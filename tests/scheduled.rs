@@ -90,8 +90,19 @@ fn selected(app: &mut App, index: usize) {
 }
 
 #[test]
+fn the_rail_hides_automations_and_scheduled_while_there_are_none() {
+    let mut app = app();
+    draw(&mut app, 120, 40);
+    assert!(app.hits.rect_of(&Target::RailAutomations).is_none());
+    assert!(app.hits.rect_of(&Target::RailScheduled).is_none());
+    assert!(app.hits.rect_of(&Target::RailUsage).is_some());
+}
+
+#[test]
 fn the_project_rail_orders_automations_scheduled_usage_add_and_settings() {
     let mut app = app();
+    app.ui.rail_automations = 1;
+    app.ui.rail_scheduled.insert("s1".into());
     let (_, _) = draw(&mut app, 120, 40);
     let automations = app
         .hits

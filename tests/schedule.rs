@@ -113,7 +113,7 @@ fn slash_schedule_opens_the_new_session_composer_and_shows_the_strip() {
     assert!(text.contains("Project ‹ x ›"), "{text}");
     assert!(text.contains("Send at: ‹ In 1 hour ›"), "{text}");
     assert!(text.contains("enter schedule"), "{text}");
-    assert!(text.contains('◷'), "{text}");
+    assert!(!text.contains('◷'), "{text}");
 }
 
 #[test]
@@ -124,22 +124,12 @@ fn the_palette_command_opens_it_too() {
 }
 
 #[test]
-fn the_clock_button_enters_schedule_mode_only_in_the_new_session_composer() {
+fn the_composer_has_no_clock_button() {
     let mut app = app();
-    draw(&mut app, 120, 36);
-    assert!(
-        app.hits.rect_of(&Target::ScheduleClock).is_none(),
-        "an existing session has no clock button"
-    );
     app.run_command("session.new");
-    app.ui.draft.model = Some("codex/gpt-6.1-terra".into());
     draw(&mut app, 120, 36);
-    let clock = app
-        .hits
-        .rect_of(&Target::ScheduleClock)
-        .expect("the clock button");
-    click(&mut app, clock.x, clock.y);
-    assert!(app.ui.schedule.is_some());
+    let (_, rows) = draw(&mut app, 120, 36);
+    assert!(!rows.join("\n").contains('◷'));
 }
 
 #[test]

@@ -305,6 +305,8 @@ fn save(name: &str, text: &str) {
 #[test]
 fn rail_chevrons_page_through_projects_when_they_overflow() {
     let mut app = many_projects(9);
+    app.ui.rail_automations = 1;
+    app.ui.rail_scheduled.insert("s1".into());
     let (_, rows) = draw(&mut app, 80, 24);
     save("tui-rail-scroll-80x24-top.txt", &rows.join("\n"));
     // Top of the list: only ▼; the bottom controls stay.

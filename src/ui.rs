@@ -1405,8 +1405,6 @@ pub enum Target {
     AutomationToggle(usize),
     /// An automation's `[run]` action: check it now.
     AutomationRun(usize),
-    /// The new-session composer's clock button: enter schedule mode.
-    ScheduleClock,
     /// The schedule strip's Project field: focus it.
     ScheduleProject,
     /// The schedule strip's Send at field: focus it.

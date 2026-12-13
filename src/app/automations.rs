@@ -38,6 +38,11 @@ impl App {
         }
     }
 
+    /// Whether the rail shows its Automations button: some automation exists.
+    pub(crate) fn rail_has_automations(&self) -> bool {
+        self.ui.rail_automations > 0
+    }
+
     /// The automations as the list shows them, in order.
     pub(crate) fn automation_entries(&self) -> Vec<&Value> {
         self.ui
@@ -276,7 +281,21 @@ impl App {
     /// Core's answers for the list, its details and its actions.
     pub(crate) fn automations_done(&mut self, done: &ActionDone) {
         match (&done.call, &done.result) {
-            (ApiCall::Automations { .. }, Ok(result)) => {
+            (ApiCall::Automations { project: None }, Ok(result)) if !self.automations_all().unwrap_or(false) => {
+                self.ui.rail_automations = result
+                    .automations
+                    .as_ref()
+                    .and_then(|v| v["automations"].as_array())
+                    .map_or(0, Vec::len);
+            }
+            (ApiCall::Automations { project }, Ok(result)) => {
+                if project.is_none() {
+                    self.ui.rail_automations = result
+                        .automations
+                        .as_ref()
+                        .and_then(|v| v["automations"].as_array())
+                        .map_or(0, Vec::len);
+                }
                 self.ui.automations_error = None;
                 self.ui.automations = result
                     .automations
