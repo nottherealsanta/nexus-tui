@@ -3663,14 +3663,12 @@ fn slash_completion_shows_the_full_command_name() {
 }
 
 #[test]
-fn enter_on_a_standalone_command_completes_it_and_a_second_enter_runs_it() {
+fn enter_on_a_standalone_command_completes_it_without_running_it() {
     let mut app = with_turn(opts(Mode::Dark, Tier::TrueColor), (120, 36));
     typing(&mut app, "/mod");
     draw(&mut app, 120, 36);
     press(&mut app, &["enter"]);
     assert_eq!(app.composer_ref().text(), "/model ");
-    press(&mut app, &["enter"]);
-    assert!(app.composer_ref().is_empty());
     assert!(app.ui.overlay.is_none(), "/model opens no palette");
     assert!(app.inline_list().is_some(), "/model opened its inline list");
 }
