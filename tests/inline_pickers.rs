@@ -98,9 +98,10 @@ fn the_model_header_rows_and_footer_are_drawn_above_the_composer() {
     assert!(text.contains("2 matches"), "{text}");
     assert!(text.contains("codex"), "{text}");
     assert!(
-        text.contains("\u{2713}") && text.contains("GPT 6"),
-        "{text}"
+        !text.contains("\u{2713}"),
+        "the current model is a row fill, not a tick: {text}"
     );
+    assert!(text.contains("GPT 6"), "{text}");
     let tray_start = screen
         .iter()
         .position(|r| r.contains("Change model"))
