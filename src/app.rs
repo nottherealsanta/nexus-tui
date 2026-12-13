@@ -263,6 +263,7 @@ pub const WIRED: &[&str] = &[
     "composer.history_search",
     "model.change",
     "model.effort",
+    "model.effort_cycle",
     "agent.change",
     "agent.cycle",
     "skills.learn",
@@ -347,6 +348,7 @@ const MUTATING: &[&str] = &[
     "turn.go_to",
     "model.change",
     "model.effort",
+    "model.effort_cycle",
     "agent.change",
     "agent.cycle",
     "skills.learn",
@@ -9021,6 +9023,7 @@ impl App {
             }
             "model.change" => self.open_inline(InlineKind::Model),
             "model.effort" => self.open_inline(InlineKind::Effort),
+            "model.effort_cycle" => self.cycle_effort(),
             "agent.change" => self.open_inline(InlineKind::Agent),
             "agent.cycle" => self.cycle_agent(),
             "session.rename" => {
@@ -14341,7 +14344,7 @@ impl App {
                     return;
                 }
                 "ctrl+t" => {
-                    self.run_command("model.effort");
+                    self.run_command("model.effort_cycle");
                     return;
                 }
                 _ => {}

@@ -14682,7 +14682,7 @@ fn draw_help(cx: &Cx, buf: &mut Buffer, area: Rect, top: usize, hits: &mut HitMa
     rows.extend([
         ("ctrl+o / ctrl+s".into(), "Switch session".into()),
         ("ctrl+l".into(), "Toggle right sidebar".into()),
-        ("ctrl+t".into(), "Change effort".into()),
+        ("ctrl+t".into(), "Cycle effort".into()),
         (
             "ctrl+x m/n/o/g".into(),
             "Model, new, sessions, agent".into(),
