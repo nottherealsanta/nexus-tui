@@ -177,6 +177,8 @@ fn slash_manager_parses_start_stop_and_text() {
     let mut a = app();
     a.effects.clear();
     typing(&mut a, "/manager");
+    // The first Enter only completes the suggestion; the second sends.
+    press(&mut a, &["enter"]);
     press(&mut a, &["enter"]);
     assert_eq!(manager_calls(&a)[0].0, "/api/manager/start");
     start(&mut a);

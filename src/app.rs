@@ -21265,16 +21265,7 @@ impl App {
             "tab" => self.completion_accept(),
             // The popup owns Shift+Tab too: it must not cycle the agent behind the list.
             "shift+tab" => {}
-            "enter" => {
-                let text = self.composer_ref().text();
-                if text.starts_with('/') && !text.contains(char::is_whitespace) {
-                    // A standalone `/command` runs the highlighted one, as if typed and sent.
-                    self.composer().set_text(&rows[index].value);
-                    self.send();
-                } else {
-                    self.completion_accept();
-                }
-            }
+            "enter" => self.completion_accept(),
             _ => return false,
         }
         true

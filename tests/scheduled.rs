@@ -131,6 +131,7 @@ fn slash_scheduled_opens_the_list_of_every_project() {
     let mut app = app();
     typing(&mut app, "/scheduled");
     press(&mut app, &["enter"]);
+    press(&mut app, &["enter"]);
     assert!(matches!(
         app.ui.overlay.as_ref().map(|o| &o.kind),
         Some(OverlayKind::Scheduled { .. })
