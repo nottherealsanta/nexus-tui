@@ -156,6 +156,42 @@ fn a_titled_approval_shows_its_title_and_reason_above_the_args() {
 }
 
 #[test]
+fn an_automation_approval_shows_action_schedule_agent_notify_and_prompt() {
+    let content = "---\ndescription: Run the project's unit tests every weekday morning\ncron: \"0 9 * * 1-5\"\nagent: build\nnotify: failures\n---\nRun the unit tests for the current project and report any failures.\nInclude the failing test names and a short summary of what broke.\n";
+    let mut app = approving(
+        "automation",
+        serde_json::json!({"action": "create", "name": "morning-tests", "content": content}),
+        (120, 36),
+    );
+    let (_, rows) = draw(&mut app, 120, 36);
+    let all = joined(&rows);
+    assert!(all.contains("Allow automation?"), "{all}");
+    assert!(all.contains("Create automation `morning-tests`"), "{all}");
+    let line = |text: &str| rows.iter().find(|r| r.contains(text)).unwrap_or_else(|| panic!("missing {text:?} in:\n{all}")).clone();
+    let schedule = line("Schedule");
+    assert!(schedule.contains("cron 0 9 * * 1-5"), "{schedule}");
+    let agent = line("Agent");
+    assert!(agent.contains("build"), "{agent}");
+    let notify = line("Notify");
+    assert!(notify.contains("failures"), "{notify}");
+    assert!(all.contains("Run the unit tests for the current project"), "{all}");
+    assert!(all.contains("Include the failing test names"), "{all}");
+    assert!(!all.contains("\\n"), "raw JSON newline escapes remain:\n{all}");
+    assert!(!all.contains("\"action\""), "raw JSON args remain:\n{all}");
+
+    let mut app = approving(
+        "automation",
+        serde_json::json!({"action": "delete", "name": "morning-tests"}),
+        (120, 36),
+    );
+    let all = joined(&draw(&mut app, 120, 36).1);
+    assert!(all.contains("Allow automation?"), "{all}");
+    assert!(all.contains("Delete automation `morning-tests`"), "{all}");
+    assert!(!all.contains("Schedule"), "{all}");
+    assert!(!all.contains("content"), "{all}");
+}
+
+#[test]
 fn a_long_parameter_value_wraps_instead_of_clipping_to_one_row() {
     // The ACP `execute` shape: one long single-line command.
     let command = "cd /private/tmp/acp-parity/ws && npm run build -- --mode production && ./scripts/verify-artifacts --fail-on-warning --output dist/report.json";
@@ -571,6 +607,21 @@ fn shots() {
             a.ui.focus = Focus::Waiting;
             write(
                 &format!("approval-{}x{}-{tag}", size.0, size.1),
+                &mut a,
+                size,
+                light,
+            );
+            let mut a = mk(size);
+            let content = "---\ndescription: Run the project's unit tests every weekday morning\ncron: \"0 9 * * 1-5\"\nagent: build\nnotify: failures\n---\nRun the unit tests for the current project and report any failures.\nInclude the failing test names and a short summary of what broke.\n";
+            perm(
+                &mut a,
+                "automation",
+                serde_json::json!({"action": "create", "name": "morning-tests", "content": content}),
+            );
+            a.tick(std::time::Instant::now());
+            a.ui.focus = Focus::Waiting;
+            write(
+                &format!("approval-automation-{}x{}-{tag}", size.0, size.1),
                 &mut a,
                 size,
                 light,

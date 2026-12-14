@@ -6052,6 +6052,8 @@ const WAIT_TABLE_ROWS: usize = 6;
 /// Rows a parameter value wraps to at most; a longer value ends in `…` (NSH:
 /// `WAIT_VALUE_ROWS` in `composer.tsx`).
 const WAIT_VALUE_ROWS: usize = 3;
+/// Logical prompt-body lines an automation approval shows before summarising the rest.
+const WAIT_BODY_LINES: usize = 12;
 
 /// One row of the waiting card, in order. Rows are listed whole, then dropped
 /// by priority (diff, blanks, pads, table entries and their value rows,
@@ -6063,6 +6065,8 @@ enum WRow {
     Sub,
     /// Why the tool asks, above its arguments (the Chrome approval's reason).
     Reason(String),
+    /// The action summary above an automation approval's details.
+    Summary(String),
     /// A parameter's label and its first value row; `true` when the value
     /// continues but its continuation rows were shed, so it ends in `…`.
     Table(String, String, bool),
@@ -6071,6 +6075,9 @@ enum WRow {
     TableValue(String, bool),
     Diff(Vec<ratatui::text::Span<'static>>),
     DiffNote(String),
+    /// A line of the automation's prompt body.
+    Body(String),
+    BodyNote(String),
     Ask(String),
     /// A muted line under a question (its selection rule or ticked count).
     Note(String),
@@ -6084,7 +6091,104 @@ enum WRow {
     Hint(usize),
 }
 
-type ApprovalParts = (String, Vec<(String, String)>, Option<crate::diff::Diff>);
+struct ApprovalParts {
+    table: Vec<(String, String)>,
+    diff: Option<crate::diff::Diff>,
+    summary: Option<String>,
+    body: Option<String>,
+}
+
+fn automation_value(raw: &str) -> String {
+    let value = raw.trim();
+    if value.len() >= 2 {
+        let first = value.as_bytes()[0];
+        let last = value.as_bytes()[value.len() - 1];
+        if (first == b'"' && last == b'"') || (first == b'\'' && last == b'\'') {
+            return value[1..value.len() - 1].to_owned();
+        }
+    }
+    value.to_owned()
+}
+
+/// An `automation` approval's action line, short key/value rows and prompt body.
+fn automation_approval(args: &Value) -> (String, Vec<(String, String)>, Option<String>) {
+    let action = args.get("action").and_then(Value::as_str).unwrap_or("").trim();
+    let name = args.get("name").and_then(Value::as_str).unwrap_or("").trim();
+    let mut chars = action.chars();
+    let verb = match chars.next() {
+        Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+        None => String::new(),
+    };
+    let summary = match (verb.is_empty(), name.is_empty()) {
+        (false, false) => format!("{verb} automation `{name}`"),
+        (false, true) => format!("{verb} automation"),
+        (true, false) => format!("Automation `{name}`"),
+        (true, true) => "Automation".to_owned(),
+    };
+    let mut rows = Vec::new();
+    let mut prompt = None;
+    if let Some(content) = args.get("content").and_then(Value::as_str) {
+        let normalized = content.replace("\r\n", "\n");
+        let mut lines = normalized.lines();
+        let has_frontmatter = lines.next().is_some_and(|l| l.trim() == "---");
+        let mut fields = std::collections::BTreeMap::new();
+        let mut body = Vec::new();
+        if has_frontmatter {
+            let mut closed = false;
+            for line in lines {
+                if !closed {
+                    if line.trim() == "---" {
+                        closed = true;
+                        continue;
+                    }
+                    if line.starts_with(' ') || line.starts_with('\t') {
+                        continue;
+                    }
+                    let line = line.trim();
+                    if line.is_empty() || line.starts_with('#') {
+                        continue;
+                    }
+                    if let Some((key, value)) = line.split_once(':') {
+                        let key = key.trim();
+                        if matches!(key, "cron" | "every" | "agent" | "notify") {
+                            fields.insert(key.to_owned(), automation_value(value));
+                        }
+                    }
+                } else {
+                    body.push(line);
+                }
+            }
+            if !closed {
+                fields.clear();
+                body = normalized.lines().collect();
+            }
+        } else {
+            body = normalized.lines().collect();
+        }
+        let field = |key: &str| fields.get(key).map(String::as_str).filter(|v| !v.is_empty());
+        let mut schedule = Vec::new();
+        if let Some(cron) = field("cron") {
+            schedule.push(format!("cron {cron}"));
+        }
+        if let Some(every) = field("every") {
+            schedule.push(format!("every {every}"));
+        }
+        if !schedule.is_empty() {
+            rows.push(("Schedule".to_owned(), schedule.join(" · ")));
+        }
+        if let Some(agent) = field("agent") {
+            rows.push(("Agent".to_owned(), agent.to_owned()));
+        }
+        if let Some(notify) = field("notify") {
+            rows.push(("Notify".to_owned(), notify.to_owned()));
+        }
+        let prompt_text = body.join("\n").trim().to_owned();
+        if !prompt_text.is_empty() {
+            prompt = Some(prompt_text);
+        }
+    }
+    (summary, rows, prompt)
+}
 
 fn ask_lines(text: &str, w: usize, _ell: &str) -> Vec<String> {
     text::wrap(&text.replace('\n', " "), w.max(1))
@@ -6119,12 +6223,16 @@ fn value_row(text: &str, clipped: bool, room: usize, ell: &str) -> String {
 fn approval_parts(app: &App, id: &str) -> ApprovalParts {
     use crate::diff::Diff;
     let Some(p) = app.state.model.approvals.get(id) else {
-        return (String::new(), Vec::new(), None);
+        return ApprovalParts { table: Vec::new(), diff: None, summary: None, body: None };
     };
     let args = match &p.args {
         Value::String(s) => serde_json::from_str(s).unwrap_or(Value::Null),
         other => other.clone(),
     };
+    if p.tool == "automation" {
+        let (summary, table, body) = automation_approval(&args);
+        return ApprovalParts { table, diff: None, summary: Some(summary), body };
+    }
     let str_of = |keys: &[&str]| {
         keys.iter()
             .find_map(|k| args[*k].as_str())
@@ -6176,7 +6284,7 @@ fn approval_parts(app: &App, id: &str) -> ApprovalParts {
         Value::Null => {}
         other => table.push(("args".into(), json_str(other))),
     }
-    (p.tool.clone(), table, diff)
+    ApprovalParts { table, diff, summary: None, body: None }
 }
 
 /// The card's heading: Core's `title` when it supplied one, else `Allow {tool}?`.
@@ -6219,12 +6327,16 @@ fn wait_rows(app: &App, w: u16, limit: usize, ell: &str) -> Vec<WRow> {
     let mut rows = vec![WRow::Pad, WRow::Head, WRow::Sub, WRow::Blank];
     match item.kind {
         WaitKind::Approval => {
-            let (_, table, diff) = approval_parts(app, &item.id);
+            let ApprovalParts { table, diff, summary, body } = approval_parts(app, &item.id);
             if let Some(reason) = approval_reason(app, &item.id) {
                 for line in text::wrap(&reason.replace('\n', " "), inner) {
                     rows.push(WRow::Reason(line));
                 }
                 rows.push(WRow::Blank);
+            }
+            let has_summary = summary.is_some();
+            if let Some(summary) = summary {
+                rows.push(WRow::Summary(summary));
             }
             // The value's column: `draw_waiting` puts it after the label column
             // and a two-cell gap, and caps the label column at 14 cells.
@@ -6235,6 +6347,7 @@ fn wait_rows(app: &App, w: u16, limit: usize, ell: &str) -> Vec<WRow> {
                 .unwrap_or(0)
                 .min(14);
             let room = inner.saturating_sub(table_w + 2);
+            let has_table = !table.is_empty();
             for (k, v) in table.into_iter().take(WAIT_TABLE_ROWS) {
                 let mut lines = wrap_value(&v, room, ell).into_iter();
                 let first = lines.next().unwrap_or_default();
@@ -6254,6 +6367,24 @@ fn wait_rows(app: &App, w: u16, limit: usize, ell: &str) -> Vec<WRow> {
                 rows.extend(all.into_iter().take(cap).map(WRow::Diff));
                 if more > 0 {
                     rows.push(WRow::DiffNote(format!("{more} more rows")));
+                }
+            }
+            if let Some(body) = body {
+                if has_table || has_summary {
+                    rows.push(WRow::Blank);
+                }
+                let lines: Vec<&str> = body.lines().collect();
+                let shown = lines.len().min(WAIT_BODY_LINES);
+                for line in &lines[..shown] {
+                    for wrapped in text::wrap_line(line, inner.max(1)) {
+                        rows.push(WRow::Body(wrapped));
+                    }
+                }
+                if lines.len() > shown {
+                    rows.push(WRow::BodyNote(format!(
+                        "{} more lines",
+                        lines.len() - shown
+                    )));
                 }
             }
             rows.push(WRow::Blank);
@@ -6409,7 +6540,7 @@ fn wait_rows(app: &App, w: u16, limit: usize, ell: &str) -> Vec<WRow> {
     while rows.len() > limit {
         let done = drop_last(
             &mut rows,
-            |r| matches!(r, WRow::Diff(_) | WRow::DiffNote(_)),
+            |r| matches!(r, WRow::Diff(_) | WRow::DiffNote(_) | WRow::Body(_) | WRow::BodyNote(_)),
             0,
         ) || drop_last(&mut rows, |r| matches!(r, WRow::Blank), 0)
             || drop_last(&mut rows, |r| matches!(r, WRow::Pad), 0)
@@ -6611,6 +6742,16 @@ fn draw_waiting(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
             WRow::Reason(reason) => {
                 put(buf, x, y, reason, cx.st(PRIMARY, PANEL), inner_w);
             }
+            WRow::Summary(summary) => {
+                put(
+                    buf,
+                    x,
+                    y,
+                    &truncate(summary, inner_w as usize, cx.ell()),
+                    cx.st(PRIMARY, PANEL),
+                    inner_w,
+                );
+            }
             WRow::Table(k, v, clipped) => {
                 put(
                     buf,
@@ -6647,6 +6788,12 @@ fn draw_waiting(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
                 buf.set_line(x, y, &Line::from(spans.clone()), inner_w);
             }
             WRow::DiffNote(note) => {
+                put(buf, x, y, note, cx.st(MUTED, PANEL), inner_w);
+            }
+            WRow::Body(line) => {
+                put(buf, x, y, line, cx.st(PRIMARY, PANEL), inner_w);
+            }
+            WRow::BodyNote(note) => {
                 put(buf, x, y, note, cx.st(MUTED, PANEL), inner_w);
             }
             WRow::Ask(q) => {

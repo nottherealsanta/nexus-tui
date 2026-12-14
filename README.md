@@ -515,7 +515,7 @@ lists sessions whose user messages match (Core's `/api/search`) after the title 
 the snippet in the hint column. `/search` opens the same switcher with the search field focused and
 empty, or prefilled by `/search <text>`; typing filters immediately. A
 session opens with its newest 200 messages; Enter on `older messages are not loaded` (or the
-palette's Load older turns) reads the page before the oldest, with the turns covering it. A running session loads every older page on its own, and pages already read stay cached across snapshot resyncs. An approval that carries a Core `title` (the Chrome call's `Use your Chrome`) uses it as the card heading instead of `Allow <tool>?`, and its `reason` is the summary line above the arguments (left out of the parameter table). The approval card offers `y` allow
+palette's Load older turns) reads the page before the oldest, with the turns covering it. A running session loads every older page on its own, and pages already read stay cached across snapshot resyncs. An `automation` approval shows the action and name as its summary line, the schedule, agent and notify frontmatter as short rows, and the prompt body as plain text; other actions show just the action and name. An approval that carries a Core `title` (the Chrome call's `Use your Chrome`) uses it as the card heading instead of `Allow <tool>?`, and its `reason` is the summary line above the arguments (left out of the parameter table). The approval card offers `y` allow
 once, `a` allow for the session, `n` deny, `d` deny with the composer's text as the note. A newly shown approval
 gets keyboard focus (unless a dialog or editor is open), as does an already-waiting card when its session opens;
 arrows and Enter choose a row. The composer draft is retained.
@@ -980,7 +980,8 @@ with Settings fixed at the bottom; right sidebar Context and Subagents
 opened from the same toggles. The waiting card sits directly above the composer
 (DESIGN_PLAN D14): a heavy accent rail, `Allow bash?`, `waiting on you · 0:42`, the
 parameters (each value wraps to at most three rows, then ends in `…`; for edit,
-write and patch, the diff capped at 12 rows), and a choice list with key chips
+write and patch, the diff capped at 12 rows; for automation, the action summary,
+schedule/agent/notify rows and the prompt body as plain text), and a choice list with key chips
 (`y` allow once, `n` deny; Up/Down and Enter also choose; choices
 Core does not offer show their reason). Toasts (D15) are top-right under the header, three
 at a time with `+N more`; a click, or Enter on the focused toast (`F6` to it), opens
