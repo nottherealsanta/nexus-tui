@@ -10882,9 +10882,14 @@ impl App {
                     self.root_session(id).filter(|root| {
                         root == id
                             && kind == "session.status"
-                            && event.data["turn_id"].as_str().is_some()
-                            && (event.data["status"].as_str() == Some("idle")
-                                || event.data["turn_finished"].as_bool() == Some(true))
+                            && event.data["status"].as_str() == Some("idle")
+                            && (event.data["turn_id"].as_str().is_some()
+                                || self
+                                    .state
+                                    .model
+                                    .sessions
+                                    .get(id)
+                                    .is_some_and(|s| s.status.as_deref() == Some("busy")))
                     })
                 });
                 (

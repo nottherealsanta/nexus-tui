@@ -3411,6 +3411,12 @@ fn completion_sound_follows_root_turn_not_subagent_or_tree_idle() {
         "root_sound",
         r#"{"status":"busy","turn_id":"root_turn","turn_finished":true}"#,
     );
+    // The root's own turn ended but a subagent still runs: no cue yet.
+    assert!(!a
+        .effects
+        .iter()
+        .any(|e| matches!(e, Effect::Sound(Sound::Finished))));
+    feed(&mut a, 25, "session.status", "root_sound", r#"{"status":"idle"}"#);
     assert!(a
         .effects
         .iter()
@@ -4791,7 +4797,7 @@ fn only_the_root_turn_end_and_every_wait_play_their_cue() {
     a.state.model.sessions.insert(child.id.clone(), child);
     a.effects.clear();
 
-    // The root's own turn ending sounds the cue, even while a subagent keeps running.
+    // The root's own turn ending is silent while a subagent keeps running.
     a.apply_sync(event(
         100,
         "session.status",
@@ -4807,7 +4813,7 @@ fn only_the_root_turn_end_and_every_wait_play_their_cue() {
         serde_json::json!(
         {"status": "busy", "turn_id": "trn_root", "turn_finished": true}),
     ));
-    assert_eq!(cues(&a), vec![nexus_tui::app::Sound::Finished]);
+    assert!(cues(&a).is_empty());
 
     // A subagent finishing while the root is busy must be silent.
     a.apply_sync(event(
@@ -4827,7 +4833,7 @@ fn only_the_root_turn_end_and_every_wait_play_their_cue() {
     ));
     assert!(cues(&a).is_empty());
 
-    // A synthetic idle with no turn (the tree settling) stays silent.
+    // The tree settling (an idle with no turn after the busy root) sounds the cue once.
     a.effects.clear();
     a.apply_sync(event(
         104,
@@ -4835,7 +4841,7 @@ fn only_the_root_turn_end_and_every_wait_play_their_cue() {
         SESSION,
         serde_json::json!({"status": "idle"}),
     ));
-    assert!(cues(&a).is_empty());
+    assert_eq!(cues(&a), vec![nexus_tui::app::Sound::Finished]);
 
     // Descendants finishing never sound the cue.
     let mut grandchild = a.state.model.sessions["ses_child"].clone();
