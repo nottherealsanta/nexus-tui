@@ -3,7 +3,7 @@
 //! panic and suspend (Ctrl+Z).
 
 use std::io::{self, Stdout, Write};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 use crossterm::event::{
     DisableBracketedPaste, DisableFocusChange, DisableMouseCapture, EnableBracketedPaste,
@@ -24,6 +24,11 @@ static ACTIVE: AtomicBool = AtomicBool::new(false);
 static ENHANCED: AtomicBool = AtomicBool::new(false);
 /// The dictation gesture's setting as last applied to the terminal.
 static OPTION_KEY: AtomicBool = AtomicBool::new(true);
+/// Whether the terminal answered the kitty keyboard protocol query (0 unknown,
+/// 1 unsupported, 2 supported). Filled in by the probe after the splash paints.
+static KEYBOARD_SUPPORT: AtomicU8 = AtomicU8::new(0);
+/// Serializes terminal output between the render loop and the startup probes.
+static OUTPUT: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 fn setup() -> io::Result<()> {
     enable_raw_mode()?;
@@ -38,11 +43,12 @@ fn setup() -> io::Result<()> {
     // Lets shift+enter and ctrl+enter be told apart where the terminal can.
     // The event-type and all-keys flags also report bare Option presses and
     // releases (the dictation gesture), but they change how every key is
-    // reported, so only ask for them where the terminal speaks the protocol
-    // and the gesture is on. Turning the setting off restores exactly the
-    // old disambiguation-only mode, so Option composition still works.
+    // reported, so they are pushed only once the async probe hears that the
+    // terminal speaks the protocol and the gesture is on. Push the disambiguation
+    // flags immediately: a terminal without the protocol ignores the sequence,
+    // and asking first blocks the first frame for up to two seconds.
     let option_key = OPTION_KEY.load(Ordering::SeqCst);
-    let supported = option_key && keyboard_enhancement_supported();
+    let supported = keyboard_supported();
     let flags = enhancement_flags(supported, option_key);
     if execute!(out, PushKeyboardEnhancementFlags(flags)).is_ok() {
         ENHANCED.store(true, Ordering::SeqCst);
@@ -64,6 +70,45 @@ fn enhancement_flags(supported: bool, option_key: bool) -> KeyboardEnhancementFl
     flags
 }
 
+fn keyboard_supported() -> bool {
+    KEYBOARD_SUPPORT.load(Ordering::SeqCst) == 2
+}
+
+fn apply_enhancement_flags(flags: KeyboardEnhancementFlags) {
+    let _guard = output_lock();
+    let mut out = io::stdout();
+    if ENHANCED.swap(false, Ordering::SeqCst) {
+        let _ = execute!(out, PopKeyboardEnhancementFlags);
+    }
+    if execute!(out, PushKeyboardEnhancementFlags(flags)).is_ok() {
+        ENHANCED.store(true, Ordering::SeqCst);
+    }
+}
+
+/// Serialize a whole frame or a probe query against other writes to the terminal.
+pub fn output_lock() -> std::sync::MutexGuard<'static, ()> {
+    OUTPUT.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Write a terminal capability query between frames.
+pub fn write_query(bytes: &[u8]) -> io::Result<()> {
+    let _guard = output_lock();
+    let mut out = io::stdout();
+    out.write_all(bytes)?;
+    out.flush()
+}
+
+/// Record whether the terminal supports the kitty keyboard protocol and, when
+/// it does, ask for the report flags the Option gesture needs.
+pub fn set_keyboard_enhancement_supported(supported: bool) {
+    let previous = KEYBOARD_SUPPORT.swap(if supported { 2 } else { 1 }, Ordering::SeqCst);
+    if !supported || previous == 2 || !ACTIVE.load(Ordering::SeqCst) {
+        return;
+    }
+    let flags = enhancement_flags(true, OPTION_KEY.load(Ordering::SeqCst));
+    apply_enhancement_flags(flags);
+}
+
 /// Change the dictation gesture setting live: pop the current flags and push
 /// the new set on the same terminal-mode stack `leave` pops on exit.
 pub fn set_option_key(option_key: bool) {
@@ -71,27 +116,9 @@ pub fn set_option_key(option_key: bool) {
     if !ACTIVE.load(Ordering::SeqCst) {
         return;
     }
-    let mut out = io::stdout();
-    if ENHANCED.swap(false, Ordering::SeqCst) {
-        let _ = execute!(out, PopKeyboardEnhancementFlags);
-    }
-    let supported = option_key && keyboard_enhancement_supported();
+    let supported = keyboard_supported();
     let flags = enhancement_flags(supported, option_key);
-    if execute!(out, PushKeyboardEnhancementFlags(flags)).is_ok() {
-        ENHANCED.store(true, Ordering::SeqCst);
-    }
-}
-
-/// Ask the terminal whether it supports progressive keyboard enhancement.
-/// Terminals known not to are skipped: asking costs up to two seconds while
-/// the query goes unanswered. Everything else is probed as kitty recommends.
-fn keyboard_enhancement_supported() -> bool {
-    let program = std::env::var("TERM_PROGRAM").unwrap_or_default();
-    let term = std::env::var("TERM").unwrap_or_default();
-    if matches!(term.as_str(), "dumb" | "linux" | "vt100" | "ansi") || program == "Apple_Terminal" {
-        return false;
-    }
-    crossterm::terminal::supports_keyboard_enhancement().unwrap_or(false)
+    apply_enhancement_flags(flags);
 }
 
 /// Enter the TUI screen with the dictation gesture's setting already applied,
@@ -179,6 +206,7 @@ pub fn run_external(term: &mut Term, editor: &str, path: &str) -> io::Result<()>
 pub fn notify(text: &str) {
     let program = std::env::var("TERM_PROGRAM").unwrap_or_default();
     let term = std::env::var("TERM").unwrap_or_default();
+    let _guard = output_lock();
     let mut out = io::stdout();
     let _ = out.write_all(notify_sequence(text, &program, &term).as_bytes());
     let _ = out.flush();

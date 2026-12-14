@@ -256,6 +256,7 @@ fn presence_for_input(
 
 /// Draw one frame; shared by the first splash paint and the main loop.
 fn draw_terminal(terminal: &mut term::Term, app: &mut App) -> std::io::Result<()> {
+    let _output = term::output_lock();
     term::synchronized_update(&mut std::io::stdout(), || {
         terminal.draw(|f| render::render(f, app)).map(|_| ())?;
         let graphics = app.annotate_live.borrow_mut().take();
@@ -279,6 +280,18 @@ impl Interactive {
                 let _ = actions::run(api, call).await;
             });
         }
+    }
+
+    fn apply_probe(&mut self, probe: ProbeResult) {
+        term::set_keyboard_enhancement_supported(probe.keyboard_supported);
+        self.app.annotate_live.borrow_mut().configure(
+            nexus_tui::annotate::ghostty_env(
+                std::env::var("TERM_PROGRAM").ok().as_deref(),
+                std::env::var("TMUX").ok().as_deref(),
+            ) && probe.picker.protocol_type() == ratatui_image::picker::ProtocolType::Kitty,
+            probe.picker.font_size(),
+        );
+        self.app.image_viewer.borrow_mut().set_picker(probe.picker);
     }
 
     fn draw(&mut self) -> std::io::Result<()> {
@@ -603,6 +616,7 @@ enum Wake {
     Image(Option<(String, Result<nexus_tui::images::Clip, String>)>),
     Done(Option<Box<ActionDone>>),
     Capture(Option<nexus_tui::dictation::CaptureEvent>),
+    Probe(Option<ProbeResult>),
     Splash,
     /// A frame of the Manager's indicator; the clock runs only while something of it moves.
     Indicator,
@@ -624,23 +638,232 @@ fn splash_lets_through(ev: &Event) -> bool {
     }
 }
 
-/// `Picker::from_query_stdio` gives up after a second but leaves its thread blocked
-/// reading stdin until a Device Status reply arrives. Left there it takes every
-/// other key from the input thread (a detached tmux pane never forwards the
-/// wrapped query). A plain DSR is answered by the terminal or tmux itself, which
-/// lets that thread finish before the input thread starts.
-const IMAGE_QUERY_GAVE_UP: Duration = Duration::from_millis(950);
-
-fn release_stalled_image_query() {
-    use std::io::Write;
-    let mut out = std::io::stdout();
-    let _ = out.write_all(b"\x1b[5n");
-    let _ = out.flush();
-    std::thread::sleep(Duration::from_millis(150));
-}
-
 fn should_probe_images(term: Option<&str>) -> bool {
     !matches!(term, Some("dumb" | "linux" | "vt100" | "ansi"))
+}
+
+fn should_probe_keyboard() -> bool {
+    let program = std::env::var("TERM_PROGRAM").unwrap_or_default();
+    let term = std::env::var("TERM").unwrap_or_default();
+    !(matches!(term.as_str(), "dumb" | "linux" | "vt100" | "ansi") || program == "Apple_Terminal")
+}
+
+struct ProbeResult {
+    keyboard_supported: bool,
+    picker: ratatui_image::picker::Picker,
+}
+
+/// The terminal input stream, owned by the startup probe worker until the
+/// replies are consumed. Reading one byte at a time leaves any later keypress
+/// in the tty for the event reader.
+struct ProbeInput {
+    fd: std::os::fd::RawFd,
+    _tty: Option<std::fs::File>,
+}
+
+impl ProbeInput {
+    fn open() -> Option<Self> {
+        use std::os::fd::AsRawFd;
+        if unsafe { libc::isatty(libc::STDIN_FILENO) } == 1 {
+            return Some(Self {
+                fd: libc::STDIN_FILENO,
+                _tty: None,
+            });
+        }
+        let tty = std::fs::File::open("/dev/tty").ok()?;
+        let fd = tty.as_raw_fd();
+        Some(Self {
+            fd,
+            _tty: Some(tty),
+        })
+    }
+
+    fn read_byte(&self, deadline: Instant) -> Option<u8> {
+        loop {
+            let now = Instant::now();
+            if now >= deadline {
+                return None;
+            }
+            let millis = deadline
+                .saturating_duration_since(now)
+                .as_millis()
+                .min(i32::MAX as u128) as i32;
+            let mut pfd = libc::pollfd {
+                fd: self.fd,
+                events: libc::POLLIN,
+                revents: 0,
+            };
+            let ready = unsafe { libc::poll(&mut pfd, 1, millis) };
+            if ready == 0 {
+                return None;
+            }
+            if ready < 0 {
+                let error = std::io::Error::last_os_error();
+                if error.kind() == std::io::ErrorKind::Interrupted {
+                    continue;
+                }
+                return None;
+            }
+            let mut byte = 0u8;
+            let read =
+                unsafe { libc::read(self.fd, (&mut byte as *mut u8).cast::<libc::c_void>(), 1) };
+            if read == 1 {
+                return Some(byte);
+            }
+            if read == 0 {
+                return None;
+            }
+            let error = std::io::Error::last_os_error();
+            if error.kind() == std::io::ErrorKind::Interrupted
+                || error.kind() == std::io::ErrorKind::WouldBlock
+            {
+                continue;
+            }
+            return None;
+        }
+    }
+}
+
+/// Ask the terminal for its kitty keyboard protocol flags and primary device
+/// attributes. A terminal without the protocol answers only the attributes;
+/// an unanswered query gives up after the same two seconds as crossterm.
+fn probe_keyboard_enhancement(input: &ProbeInput) -> bool {
+    if term::write_query(b"\x1b[?u\x1b[c").is_err() {
+        return false;
+    }
+    let deadline = Instant::now() + Duration::from_millis(2000);
+    let mut sequence = Vec::new();
+    let mut flags_at: Option<Instant> = None;
+    loop {
+        if flags_at.is_some_and(|at| at.elapsed() >= Duration::from_millis(40)) {
+            return true;
+        }
+        let wait_until = match flags_at {
+            Some(at) => (at + Duration::from_millis(40)).min(deadline),
+            None => deadline,
+        };
+        let Some(byte) = input.read_byte(wait_until) else {
+            return flags_at.is_some();
+        };
+        if sequence.is_empty() {
+            if byte == 0x1b {
+                sequence.push(byte);
+            }
+            continue;
+        }
+        if sequence.len() == 1 {
+            match byte {
+                b'[' => sequence.push(byte),
+                0x1b => {}
+                _ => sequence.clear(),
+            }
+            continue;
+        }
+        sequence.push(byte);
+        if !(0x40..=0x7e).contains(&byte) {
+            continue;
+        }
+        let body = &sequence[2..sequence.len() - 1];
+        let reply = body.first() == Some(&b'?');
+        if reply && byte == b'u' {
+            flags_at.get_or_insert_with(Instant::now);
+        } else if reply && byte == b'c' {
+            return flags_at.is_some();
+        }
+        sequence.clear();
+    }
+}
+
+fn in_tmux() -> bool {
+    std::env::var("TERM").is_ok_and(|term| term.starts_with("tmux"))
+        || std::env::var("TERM_PROGRAM").is_ok_and(|program| program == "tmux")
+}
+
+fn font_size_fallback() -> Option<(u16, u16)> {
+    let mut winsize: libc::winsize = unsafe { std::mem::zeroed() };
+    let ok = unsafe { libc::ioctl(libc::STDOUT_FILENO, libc::TIOCGWINSZ, &mut winsize) } == 0;
+    if !ok
+        || winsize.ws_xpixel == 0
+        || winsize.ws_ypixel == 0
+        || winsize.ws_col == 0
+        || winsize.ws_row == 0
+    {
+        return None;
+    }
+    Some((
+        winsize.ws_xpixel / winsize.ws_col,
+        winsize.ws_ypixel / winsize.ws_row,
+    ))
+}
+
+fn default_picker() -> ratatui_image::picker::Picker {
+    let mut picker = ratatui_image::picker::Picker::from_fontsize((10, 20));
+    picker.set_protocol_type(ratatui_image::picker::ProtocolType::Halfblocks);
+    picker
+}
+
+/// Query terminal graphics capabilities and cell size without a detached
+/// reader: the query is written between frames, and this worker consumes the
+/// replies before the crossterm event reader starts.
+fn probe_image_picker(input: &ProbeInput) -> ratatui_image::picker::Picker {
+    use ratatui_image::picker::cap_parser::{Parser, QueryStdioOptions, Response};
+    use ratatui_image::picker::ProtocolType;
+
+    let query = Parser::query(
+        in_tmux(),
+        QueryStdioOptions {
+            text_sizing_protocol: false,
+        },
+    );
+    if term::write_query(query.as_bytes()).is_err() {
+        return default_picker();
+    }
+    let deadline = Instant::now() + Duration::from_secs(1);
+    let mut parser = Parser::new();
+    let mut responses = Vec::new();
+    let mut status = false;
+    while !status {
+        let Some(byte) = input.read_byte(deadline) else {
+            break;
+        };
+        for response in parser.push(char::from(byte)) {
+            if matches!(response, Response::Status) {
+                status = true;
+                break;
+            }
+            responses.push(response);
+        }
+    }
+    if !status {
+        return default_picker();
+    }
+    if responses.is_empty() {
+        return default_picker();
+    }
+    let mut capability = None;
+    let mut cell_size = None;
+    for response in responses {
+        match response {
+            Response::Kitty => capability = Some(ProtocolType::Kitty),
+            Response::Sixel => {
+                if capability.is_none() {
+                    capability = Some(ProtocolType::Sixel);
+                }
+            }
+            Response::CellSize(Some(size)) => cell_size = Some(size),
+            _ => {}
+        }
+    }
+    let Some(font_size) = cell_size.or_else(font_size_fallback) else {
+        return default_picker();
+    };
+    let mut picker = ratatui_image::picker::Picker::from_fontsize(font_size);
+    if picker.protocol_type() == ProtocolType::Halfblocks {
+        if let Some(protocol) = capability {
+            picker.set_protocol_type(protocol);
+        }
+    }
+    picker
 }
 
 async fn run(
@@ -656,32 +879,11 @@ async fn run(
     let size = terminal.size()?;
     let mut app = App::new(AppState::new(), Theme::new(opts), (size.width, size.height));
     app.apply_prefs(&home, prefs, over);
-    // Paint the splash before the terminal capability queries: those wait for
-    // an answer, and the launch must not look blank while they do. The query
-    // still runs before the input thread starts, so its replies are not eaten.
+    // Paint the splash before the terminal capability probes: they may wait for
+    // an answer, and the launch must start animating immediately. Connect to
+    // (or start) Core while the probes run in the background.
     draw_terminal(&mut terminal, &mut app)?;
-    // Connect to (or start) Core while the probe waits; sync never reads stdin.
     let mut handle = sync::spawn(cfg);
-    let picker = if should_probe_images(std::env::var("TERM").ok().as_deref()) {
-        let started = Instant::now();
-        let probed = ratatui_image::picker::Picker::from_query_stdio();
-        // It answers with its default picker after its one-second timeout, so only the
-        // elapsed time tells that its reader thread was left behind.
-        if started.elapsed() >= IMAGE_QUERY_GAVE_UP {
-            release_stalled_image_query();
-        }
-        probed.unwrap_or_else(|_| ratatui_image::picker::Picker::from_fontsize((10, 20)))
-    } else {
-        ratatui_image::picker::Picker::from_fontsize((10, 20))
-    };
-    app.annotate_live.borrow_mut().configure(
-        nexus_tui::annotate::ghostty_env(
-            std::env::var("TERM_PROGRAM").ok().as_deref(),
-            std::env::var("TMUX").ok().as_deref(),
-        ) && picker.protocol_type() == ratatui_image::picker::ProtocolType::Kitty,
-        picker.font_size(),
-    );
-    app.image_viewer.borrow_mut().set_picker(picker);
     // The launcher runs cargo from the repo, so it passes the directory you started in.
     app.ui.launch_dir = std::env::var("NEXUS_TUI_LAUNCH_DIR")
         .ok()
@@ -693,7 +895,32 @@ async fn run(
         });
 
     let (ev_tx, mut ev_rx) = mpsc::unbounded_channel::<Event>();
+    let (probe_tx, mut probe_rx) = mpsc::unbounded_channel::<ProbeResult>();
+    let probe_images = should_probe_images(std::env::var("TERM").ok().as_deref());
+    let probe_keyboard = should_probe_keyboard();
     std::thread::spawn(move || {
+        let (keyboard_supported, picker) = {
+            let input = ProbeInput::open();
+            let keyboard_supported = if probe_keyboard {
+                input.as_ref().is_some_and(probe_keyboard_enhancement)
+            } else {
+                false
+            };
+            let picker = if probe_images {
+                input
+                    .as_ref()
+                    .map(probe_image_picker)
+                    .unwrap_or_else(default_picker)
+            } else {
+                ratatui_image::picker::Picker::from_fontsize((10, 20))
+            };
+            (keyboard_supported, picker)
+        };
+        let _ = probe_tx.send(ProbeResult {
+            keyboard_supported,
+            picker,
+        });
+        drop(probe_tx);
         while let Ok(ev) = crossterm::event::read() {
             if ev_tx.send(ev).is_err() {
                 break;
@@ -764,6 +991,7 @@ async fn run(
     let mut image_open = true;
     let mut done_open = true;
     let mut capture_open = true;
+    let mut probe_open = true;
 
     let mut dirty = true;
     'main: loop {
@@ -790,6 +1018,7 @@ async fn run(
             res = capture_rx.recv(), if capture_open => Wake::Capture(res),
             res = terminal_rx.recv() => Wake::Terminal(res),
             mode = theme_rx.recv(), if theme_open => Wake::SystemTheme(mode),
+            res = probe_rx.recv(), if probe_open => Wake::Probe(res),
             _ = splash_tick.tick(), if splash_animating => Wake::Splash,
             _ = indicator_tick.tick(), if indicator_animating => Wake::Indicator,
             _ = recorder_tick.tick(), if recorder_animating => Wake::Recorder,
@@ -798,6 +1027,12 @@ async fn run(
         match wake {
             Wake::SystemTheme(Some(mode)) => dirty |= inter.app.update_system_theme(mode),
             Wake::SystemTheme(None) => theme_open = false,
+            Wake::Probe(Some(probe)) => {
+                inter.apply_probe(probe);
+                probe_open = false;
+                dirty = true;
+            }
+            Wake::Probe(None) => probe_open = false,
             Wake::Terminal(Some(event)) => {
                 inter.app.terminal_event(event);
                 let applied = inter.settle()?;

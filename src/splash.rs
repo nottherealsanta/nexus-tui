@@ -8,9 +8,11 @@
 //! event stream is open, and the first live frame is ready. After 5 s of
 //! waiting one quiet "Starting Nexus Core…" line shows under the logo.
 //!
-//! Once `ready` is reached the logo flashes and a `▓▒░` curtain wipes into the
-//! first chat frame. With animations off the logo is static and the chat
-//! follows the first live frame with a straight cut.
+//! Once `ready` is reached and the minimum hold has passed, the logo flashes
+//! and a `▓▒░` curtain wipes into the first chat frame. This plays on every
+//! animated launch, including when Core is already running. With animations off
+//! the logo is static and the chat follows the first live frame with a straight
+//! cut.
 //!
 //! The palette comes from the theme: ink is `text.primary` (white in the dark
 //! theme) and the ambient field is `text.faint`. The accent is deliberately not
@@ -34,9 +36,10 @@ const BLOCK_WIDTH: i32 = 48;
 pub const SLOW_FRAMES: u32 = 625;
 /// Frames per column step of the light sweep across the logo while waiting.
 const SWEEP_FRAMES: u32 = 4;
-/// Frames the intro particles take to settle on the clock alone (480 ms); also
-/// the least time before the flash.
-const MIN_FRAMES: u32 = 60;
+/// Frames the intro particles take to settle on the clock alone (480 ms).
+const INTRO_FRAMES: u32 = 60;
+/// Least time before the flash (1000 ms from launch), even when Core is ready.
+const MIN_FRAMES: u32 = 125;
 const FLASH_FRAMES: u32 = 20;
 const CURTAIN_STEP: u32 = 4;
 const CURTAIN_WIDTH: u32 = 3;
@@ -73,8 +76,11 @@ pub struct Splash {
     marks: [Option<u32>; 5],
     animate: bool,
     dismissed: bool,
-    /// This launch had to start Core, so the splash plays through its flash and
-    /// curtain rather than giving way to the first Core reply.
+    /// The splash has been observed once; a live state before this cuts straight
+    /// to the shell (headless/test apps), while a launch paints the splash first.
+    seen: bool,
+    /// This launch had to start Core. The splash now plays its flash and curtain
+    /// on every animated launch; the flag is kept for callers that ask.
     starting: bool,
 }
 
@@ -112,6 +118,7 @@ impl Splash {
             marks: [None; 5],
             animate,
             dismissed: false,
+            seen: false,
             starting: false,
         }
     }
@@ -128,6 +135,14 @@ impl Splash {
 
     pub fn set_animate(&mut self, animate: bool) {
         self.animate = animate;
+    }
+
+    pub fn seen(&self) -> bool {
+        self.seen
+    }
+
+    pub fn mark_seen(&mut self) {
+        self.seen = true;
     }
 
     pub fn frame(&self, now: Instant) -> u32 {
@@ -157,7 +172,7 @@ impl Splash {
         if !self.animate {
             return 1.0;
         }
-        (frame as f32 / MIN_FRAMES as f32).min(1.0)
+        (frame as f32 / INTRO_FRAMES as f32).min(1.0)
     }
 
     /// First frame at which the intro is complete, once `ready` was reached.
@@ -467,6 +482,18 @@ mod tests {
         assert_eq!(s.phase(0, 80), Phase::Loading);
         s.reach(5, t0);
         assert_eq!(s.phase(0, 80), Phase::Done);
+    }
+
+    #[test]
+    fn intro_settles_at_480ms_but_the_flash_waits_for_the_one_second_hold() {
+        let t0 = Instant::now();
+        let mut s = Splash::new(t0, true);
+        s.reach(5, t0);
+        assert_eq!(s.progress(INTRO_FRAMES), 1.0);
+        assert_eq!(s.complete_frame(), Some(MIN_FRAMES));
+        assert_eq!(s.phase(MIN_FRAMES - 1, 80), Phase::Loading);
+        assert_eq!(s.phase(MIN_FRAMES, 80), Phase::Flash);
+        assert_eq!(s.phase(MIN_FRAMES + FLASH_FRAMES, 80), Phase::Curtain);
     }
 
     #[test]

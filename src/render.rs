@@ -680,18 +680,20 @@ fn observe_splash(app: &mut App, now: std::time::Instant) {
         app.ui.splash.dismiss();
         return;
     }
-    // A running Core answers within a frame or two (or a headless test already
-    // has its data): nothing was waited for, so no flash over it. A launch that
-    // had to start Core plays the flash and curtain once it is live.
-    if app.ui.splash.reached() == 0
-        && !app.ui.splash.waited_for_core()
-        && (app.state.connection.is_live()
+    // A headless or test app already holds its live data before the first
+    // frame, so there was no launch to show: cut straight to the shell. A real
+    // launch paints the splash before sync runs, even when Core is already up,
+    // and then plays through its flash and curtain.
+    if !app.ui.splash.seen() {
+        let already_live = app.state.connection.is_live()
             || app.state.snapshots_applied > 0
             || app.state.config.is_some()
-            || app.state.core.is_some())
-    {
-        app.ui.splash.dismiss();
-        return;
+            || app.state.core.is_some();
+        if already_live {
+            app.ui.splash.dismiss();
+            return;
+        }
+        app.ui.splash.mark_seen();
     }
     let stage = if app.state.connection.is_live() && app.state.snapshots_applied > 0 {
         5
@@ -15219,16 +15221,25 @@ mod tests {
     }
 
     #[test]
-    fn a_running_core_skips_the_splash() {
+    fn a_running_core_plays_the_splash() {
         let mut app = splash_app();
         let t0 = std::time::Instant::now();
         observe_splash(&mut app, t0);
         go_live(&mut app);
         observe_splash(&mut app, t0);
+        let phase = |ms| {
+            let at = t0 + std::time::Duration::from_millis(ms);
+            app.ui.splash.phase(app.ui.splash.frame(at), 80)
+        };
+        assert_eq!(phase(0), crate::splash::Phase::Loading);
         assert_eq!(
-            app.ui.splash.phase(app.ui.splash.frame(t0), 80),
-            crate::splash::Phase::Done
+            phase(560),
+            crate::splash::Phase::Loading,
+            "the intro settles at 480 ms, but the 1 s hold remains"
         );
+        assert_eq!(phase(1000), crate::splash::Phase::Flash);
+        assert_eq!(phase(1200), crate::splash::Phase::Curtain);
+        assert_eq!(phase(1400), crate::splash::Phase::Done);
     }
 
     #[test]
@@ -15249,8 +15260,13 @@ mod tests {
             crate::splash::Phase::Loading,
             "the intro finishes first"
         );
-        assert_eq!(phase(560), crate::splash::Phase::Flash);
-        assert_eq!(phase(700), crate::splash::Phase::Curtain);
+        assert_eq!(
+            phase(560),
+            crate::splash::Phase::Loading,
+            "the 1 s hold remains"
+        );
+        assert_eq!(phase(1060), crate::splash::Phase::Flash);
+        assert_eq!(phase(1200), crate::splash::Phase::Curtain);
         assert_eq!(phase(2000), crate::splash::Phase::Done);
     }
 
