@@ -6120,9 +6120,9 @@ fn automation_approval(args: &Value) -> (String, Vec<(String, String)>, Option<S
         None => String::new(),
     };
     let summary = match (verb.is_empty(), name.is_empty()) {
-        (false, false) => format!("{verb} automation `{name}`"),
+        (false, false) => format!("{verb} automation {name}"),
         (false, true) => format!("{verb} automation"),
-        (true, false) => format!("Automation `{name}`"),
+        (true, false) => format!("Automation {name}"),
         (true, true) => "Automation".to_owned(),
     };
     let mut rows = Vec::new();

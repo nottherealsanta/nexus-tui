@@ -166,7 +166,8 @@ fn an_automation_approval_shows_action_schedule_agent_notify_and_prompt() {
     let (_, rows) = draw(&mut app, 120, 36);
     let all = joined(&rows);
     assert!(all.contains("Allow automation?"), "{all}");
-    assert!(all.contains("Create automation `morning-tests`"), "{all}");
+    assert!(all.contains("Create automation morning-tests"), "{all}");
+    assert!(!all.contains("`morning-tests`"), "{all}");
     let line = |text: &str| rows.iter().find(|r| r.contains(text)).unwrap_or_else(|| panic!("missing {text:?} in:\n{all}")).clone();
     let schedule = line("Schedule");
     assert!(schedule.contains("cron 0 9 * * 1-5"), "{schedule}");
@@ -186,7 +187,7 @@ fn an_automation_approval_shows_action_schedule_agent_notify_and_prompt() {
     );
     let all = joined(&draw(&mut app, 120, 36).1);
     assert!(all.contains("Allow automation?"), "{all}");
-    assert!(all.contains("Delete automation `morning-tests`"), "{all}");
+    assert!(all.contains("Delete automation morning-tests"), "{all}");
     assert!(!all.contains("Schedule"), "{all}");
     assert!(!all.contains("content"), "{all}");
 }
