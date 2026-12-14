@@ -24,13 +24,19 @@ fn archived_send_confirms_and_cancel_keeps_the_draft() {
         std::fs::write(path, nexus_tui::svg::to_svg(&buffer, fg, bg)).unwrap();
     }
     assert!(!a.effects.iter().any(|e| matches!(e, Effect::Api(_))));
-    press(&mut a, &["esc"]);
-    assert!(a.ui.dialog.is_none());
-    assert_eq!(
-        a.composer_ref().text(),
-        scenario["prompt"].as_str().unwrap()
-    );
-    press(&mut a, &["enter", "right", "enter"]);
+    // Enter on the default button and Escape both leave the draft and archive untouched.
+    for key in ["enter", "esc"] {
+        press(&mut a, &[key]);
+        assert!(a.ui.dialog.is_none());
+        assert_eq!(
+            a.composer_ref().text(),
+            scenario["prompt"].as_str().unwrap()
+        );
+        assert!(!a.effects.iter().any(|e| matches!(e, Effect::Api(_))));
+        press(&mut a, &["enter"]);
+        assert!(a.ui.dialog.is_some());
+    }
+    press(&mut a, &["right", "enter"]);
     assert!(a.effects.iter().any(|e| matches!(e, Effect::Api(ApiCall::Prompt { unarchive: Some(root), text, .. }) if root == SESSION && text == scenario["prompt"].as_str().unwrap())));
 }
 
