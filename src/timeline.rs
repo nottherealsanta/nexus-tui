@@ -4245,6 +4245,7 @@ impl Builder<'_> {
                 "fork" => "Fork",
                 "browser_exec" => "Browser",
                 "browser_screenshot" => "Screenshot",
+                "mcp_call" => "MCP call",
                 _ => &name,
             };
             // The status glyph replaces the verb glyph for running, error,
