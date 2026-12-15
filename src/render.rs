@@ -3089,20 +3089,25 @@ fn draw_file_image(
             }
         }
         Err(error) => {
+            let message = if crate::file_info::message_is_not_found(error) {
+                format!("File not found: {base}")
+            } else {
+                error.clone()
+            };
             let x = r.x + (r.width.saturating_sub(width(base) as u16)) / 2;
             put(buf, x, r.y, base, cx.st(PRIMARY, CANVAS), r.width);
             let x = r.x
                 + 1
                 + r.width
                     .saturating_sub(2)
-                    .saturating_sub(width(error) as u16)
+                    .saturating_sub(width(&message) as u16)
                     / 2;
             let y = body.y + body.height / 2;
             put(
                 buf,
                 x,
                 y,
-                error,
+                &message,
                 cx.st("status.error", CANVAS),
                 r.width.saturating_sub(2),
             );
@@ -3605,11 +3610,16 @@ fn draw_file_view(cx: &Cx, buf: &mut Buffer, r: Rect, back: bool, hits: &mut Hit
             }
         }
         Err(error) => {
+            let text = if error.is_not_found() {
+                format!("File not found: {display}")
+            } else {
+                error.to_string()
+            };
             put(
                 buf,
                 r.x + 1,
                 r.y + 2.min(r.height.saturating_sub(1)),
-                &error.to_string(),
+                &text,
                 cx.st("status.error", CANVAS),
                 r.width.saturating_sub(1),
             );

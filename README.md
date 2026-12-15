@@ -429,17 +429,17 @@ as a code block until its closing line lands. These streaming frames are not
 cached (every delta is a new body); the durable message is. Headings are bold: H1 and H2 in
 `text.primary` (H1 with a muted `─` underline as wide as its text), H3 and
 below in `text.secondary`. Tables have a bold header and ruled rows and columns. Inline code is `text.primary` on `surface.panel`,
-padded by one space, never accent. A fence has no background, framed as in old Nexus: a `╭─ language` header and a `╰─`
+padded by one space, never accent, unless the code span is a path or URL: then it keeps the panel background and is styled as a
+link (`status.info`, underlined). A fence has no background, framed as in old Nexus: a `╭─ language` header and a `╰─`
 footer in `text.muted`, each code line behind a muted `│ ` and drawn in
 `status.warning` (ASCII: `+-` and `| `). A focused or hovered fence or table shows `copy` at the right end of its header
 (a click copies the source or, for a table, plain tab-separated cells); a table too wide for it beside its top edge keeps
 a row above itself for `copy`. Lists use `•` and `◦`; block quotes sit behind a
 `│` in `border.strong` with `text.secondary` text; links are `status.info` and
 underlined, followed by `(url)` unless the target is a file path; task items
-show `[✓]` (success) or `[ ]`. Mermaid renders pie/Gantt/timeline as shared `nexus-mermaid` text rows, simple flowcharts (`graph`/`flowchart` with `TD`/`TB`/`LR` or omitted direction, plain nodes, and directed arrows, without subgraphs/styles/directives, fitting the available width) as Unicode box-drawing art via `mermaid.rs`, other diagrams as the shared `nexus-mermaid` PNG (with monochrome emoji in labels), and the source as the fallback. The TUI uses half blocks for images clipped by the viewport or when a terminal image protocol is unavailable. The box-art renderer also handles monochrome mode. In assistant timeline Markdown, clicking a link opens an HTTP(S)
-target in the browser or a workspace file target in a file tab. Line fragments
-and `:line` suffixes are removed when opening a file; they do not navigate to
-that line. Links in other Markdown surfaces are not yet clickable.
+show `[✓]` (success) or `[ ]`. Mermaid renders pie/Gantt/timeline as shared `nexus-mermaid` text rows, simple flowcharts (`graph`/`flowchart` with `TD`/`TB`/`LR` or omitted direction, plain nodes, and directed arrows, without subgraphs/styles/directives, fitting the available width) as Unicode box-drawing art via `mermaid.rs`, other diagrams as the shared `nexus-mermaid` PNG (with monochrome emoji in labels), and the source as the fallback. The TUI uses half blocks for images clipped by the viewport or when a terminal image protocol is unavailable. The box-art renderer also handles monochrome mode. In assistant timeline Markdown, a plain click on a link opens an HTTP(S)
+target in the browser chosen by `links.open_in` (default the Nexus browser), and a Ctrl-click opens it in the other browser (Nexus ↔ system). A plain click on a workspace file
+target opens it in the TUI file view at its `:line` or `:line:col` line; a Ctrl-click opens it in the system default app through Core, falling back to the file view when Core refuses. A missing file says "File not found". Inline-code paths and exact `http(s)://` URLs are links with the same behavior; links in other Markdown surfaces and table cells are not clickable.
 
 An expanded Code tool shows its cell source and marks its output hidden; raw view reveals the result.
 

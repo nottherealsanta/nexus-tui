@@ -137,6 +137,92 @@ fn terminal_safe(text: &str) -> String {
         .collect()
 }
 
+/// The link destination for an inline code span, or `None` when it is code
+/// rather than a path or URL.
+pub fn code_span_link(text: &str) -> Option<String> {
+    let text = text.trim();
+    if text.is_empty() || text.starts_with('-') {
+        return None;
+    }
+    if text.chars().any(|ch| {
+        ch.is_whitespace()
+            || matches!(
+                ch,
+                '(' | ')'
+                    | '['
+                    | ']'
+                    | '{'
+                    | '}'
+                    | '<'
+                    | '>'
+                    | '"'
+                    | '\''
+                    | '='
+                    | '*'
+                    | '|'
+                    | ';'
+                    | ','
+                    | '`'
+                    | '$'
+            )
+    }) {
+        return None;
+    }
+    if text.starts_with("http://") || text.starts_with("https://") {
+        return Some(text.to_owned());
+    }
+    let (path, _) = split_line_column(text);
+    if path.contains('/') || has_path_extension(path) {
+        Some(text.to_owned())
+    } else {
+        None
+    }
+}
+
+/// Split a trailing `:line` or `:line:col` suffix from a target string.
+pub fn split_line_column(text: &str) -> (&str, Option<usize>) {
+    let Some((before_last, last)) = text.rsplit_once(':') else {
+        return (text, None);
+    };
+    if last.is_empty() || !last.bytes().all(|byte| byte.is_ascii_digit()) {
+        return (text, None);
+    }
+    let last = match last.parse::<usize>() {
+        Ok(line) => line,
+        Err(_) => return (text, None),
+    };
+    if let Some((before_col, line)) = before_last.rsplit_once(':') {
+        if !line.is_empty() && line.bytes().all(|byte| byte.is_ascii_digit()) {
+            if let Ok(line) = line.parse::<usize>() {
+                return (before_col, Some(line));
+            }
+        }
+    }
+    (before_last, Some(last))
+}
+
+const KNOWN_EXTENSIONS: &[&str] = &[
+    "rs", "py", "ts", "tsx", "js", "jsx", "mjs", "cjs", "json", "jsonl", "toml", "yaml", "yml",
+    "md", "mdx", "txt", "html", "htm", "css", "scss", "svg", "png", "jpg", "jpeg", "gif", "webp",
+    "mp4", "mov", "webm", "mp3", "wav", "pdf", "sh", "bash", "zsh", "lock", "swift", "kt", "java",
+    "go", "c", "h", "cc", "cpp", "hpp", "m", "mm", "rb", "sql", "csv", "xml", "ini", "cfg", "env",
+    "log", "ipynb", "vue", "svelte",
+];
+
+fn has_path_extension(path: &str) -> bool {
+    if let Some(rest) = path.strip_prefix('.') {
+        if rest.chars().next().is_some_and(|ch| ch.is_alphabetic()) {
+            return true;
+        }
+    }
+    let Some((_, ext)) = path.rsplit_once('.') else {
+        return false;
+    };
+    KNOWN_EXTENSIONS
+        .iter()
+        .any(|known| ext.eq_ignore_ascii_case(known))
+}
+
 /// Word-wrap styled graphemes, adapted from old Nexus `transcript::wrap`.
 ///
 /// Wrapping tracks borrowed grapheme slices and only allocates when a row is
@@ -1150,6 +1236,15 @@ pub fn lines(text: &str, p: &Palette, width: usize) -> Vec<Row> {
                     if w.bold > 0 {
                         style = style.add_modifier(Modifier::BOLD);
                     }
+                    let link = if w.links.is_empty() {
+                        code_span_link(&value)
+                    } else {
+                        None
+                    };
+                    if let Some(destination) = link {
+                        style = style.fg(p.blue).add_modifier(Modifier::UNDERLINED);
+                        w.cur_links.push((w.cur.len(), destination));
+                    }
                     w.text(&format!(" {value} "), style);
                 }
             }
@@ -1384,6 +1479,90 @@ mod tests {
         assert_eq!(code.style.fg, theme.color("text.primary"));
         assert_eq!(code.style.bg, theme.color("surface.panel"));
         assert_ne!(code.style.fg, theme.color("interactive.accent"));
+    }
+
+    #[test]
+    fn code_span_links_follow_the_path_rule() {
+        for linked in [
+            "homepage/video/logo_crt/",
+            "reports/nexus-retro-crt.svg",
+            "nexus-rune/src/rows.rs",
+            "src/ui.rs:1820",
+            "Cargo.toml",
+            "README.md",
+            ".gitignore",
+            "main.py:12",
+            "CARGO.TOML",
+            "https://example.com/x",
+            "origin/main",
+            "src/ui.rs:1820:4",
+        ] {
+            assert_eq!(
+                code_span_link(linked).as_deref(),
+                Some(linked),
+                "expected {linked:?} to link"
+            );
+        }
+        for plain in [
+            "",
+            "cargo check",
+            "7c0e0c4",
+            "verb()",
+            "\"mcp_call\" => \"MCP call\"",
+            "900×1200",
+            "v0.7.2",
+            "0.10",
+            "Tx::mods()",
+            "--flag",
+            "src/a.rs?x=1",
+            "a,b",
+            "Loader.load",
+            "self.cache",
+            "os.path",
+            "example.com",
+        ] {
+            assert_eq!(
+                code_span_link(plain),
+                None,
+                "expected {plain:?} not to link"
+            );
+        }
+    }
+
+    #[test]
+    fn code_span_links_are_recorded_and_styled() {
+        let theme = Theme::new(Options::default());
+        let palette = Palette::from_theme(&theme);
+        let rows = lines(
+            "See `src/ui.rs:1820` and `Cargo.toml`, not `cargo check`.",
+            &palette,
+            80,
+        );
+        let row = rows.first().unwrap();
+        let destinations: Vec<&str> = row
+            .links
+            .iter()
+            .map(|(_, destination)| destination.as_str())
+            .collect();
+        assert_eq!(
+            destinations,
+            ["src/ui.rs:1820", "Cargo.toml"],
+            "only code-span paths become links"
+        );
+        let link = row
+            .spans
+            .iter()
+            .find(|span| span.content.contains("src/ui.rs:1820"))
+            .unwrap();
+        assert_eq!(link.style.fg, theme.color("status.info"));
+        assert_eq!(link.style.bg, theme.color("surface.panel"));
+        assert!(link.style.add_modifier.contains(Modifier::UNDERLINED));
+        let plain = row
+            .spans
+            .iter()
+            .find(|span| span.content.contains("cargo check"))
+            .unwrap();
+        assert_eq!(plain.style.fg, theme.color("text.primary"));
     }
 
     #[test]

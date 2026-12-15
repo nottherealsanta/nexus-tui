@@ -1434,6 +1434,10 @@ pub struct App {
     file_watch: Option<(String, Option<String>, Instant)>,
     file_watch_client: String,
     pub file_watch_status: String,
+    /// A line (zero-based) to scroll to once the requested file arrives.
+    pending_file_line: Option<(String, usize)>,
+    /// A timeline file link handed to the system app, kept for a fallback to the file view.
+    pending_system_open: Option<(String, Option<usize>)>,
     pub manifest: Arc<Manifest>,
     pub theme: Theme,
     pub theme_system: bool,
@@ -1907,6 +1911,8 @@ impl App {
             file_watch: None,
             file_watch_client: format!("tui-{}", uuid::Uuid::new_v4()),
             file_watch_status: String::new(),
+            pending_file_line: None,
+            pending_system_open: None,
             manifest,
             theme,
             theme_system: true,
@@ -5476,17 +5482,59 @@ impl App {
 
     /// Show a file of the explorer's root (`path` relative to it) in the editor.
     pub(crate) fn open_project_file(&mut self, path: String) {
+        self.open_project_file_at(path, None);
+    }
+
+    /// Show a file at a zero-based line, scrolling it into view once loaded.
+    pub(crate) fn open_project_file_at(&mut self, path: String, line: Option<usize>) {
         self.stash_edit();
         self.terminal_focused = false;
         self.ui.diff_open = None;
         self.ui.file_open = true;
-        self.ui.file_scroll = 0;
+        self.ui.file_scroll = line.unwrap_or(0);
+        self.pending_file_line = line.map(|line| (path.clone(), line));
         self.ui.file_source = false;
         self.ui.file_search = None;
         self.ui.file_select = None;
         self.groups_note_open(crate::groups::Tab::file(path.clone()));
         self.request_files(path, true);
         self.ui.focus = Focus::Timeline;
+    }
+
+    /// Hand a workspace file to the system app; a refusal falls back to the file view.
+    fn open_project_file_with_system(&mut self, path: String, line: Option<usize>) {
+        let Some(project) = self.current_project() else {
+            self.open_project_file_at(path, line);
+            return;
+        };
+        let session = self.files_session();
+        self.pending_system_open = Some((path.clone(), line));
+        self.api(ApiCall::FileOpenSystem {
+            project,
+            session,
+            path,
+            reveal: false,
+        });
+    }
+
+    /// Resolve a timeline link target to a workspace-relative path and line.
+    fn markdown_file_target(&self, target: &str) -> Option<(String, Option<usize>)> {
+        let target = target.strip_prefix("file://").unwrap_or(target);
+        let target = target.split('#').next().unwrap_or(target);
+        let (path, line) = crate::markdown::split_line_column(target);
+        let path = std::path::Path::new(path);
+        let relative = if path.is_absolute() {
+            self.files_root().and_then(|root| {
+                path.strip_prefix(root)
+                    .ok()
+                    .map(|p| p.to_string_lossy().into_owned())
+            })
+        } else {
+            Some(path.to_string_lossy().into_owned())
+        };
+        relative
+            .filter(|p| !p.is_empty())
+            .map(|p| (p, line.map(|line| line.saturating_sub(1))))
     }
 
     fn request_files(&mut self, path: String, file: bool) {
@@ -5532,6 +5580,7 @@ impl App {
         self.ui.file_open = false;
         self.ui.file_edit = None;
         self.ui.file_scroll = 0;
+        self.pending_file_line = None;
         self.ui.file_select = None;
         self.ui.diff_open = None;
         self.ui.cursor.insert(Tab::Files, 0);
@@ -10875,6 +10924,16 @@ impl App {
             _ => None,
         };
         let file_read = matches!(&msg, SyncMsg::Files { file: true, .. });
+        let file_read_path = match &msg {
+            SyncMsg::Files {
+                file: true, path, ..
+            } => Some(path.clone()),
+            _ => None,
+        };
+        let file_raw_path = match &msg {
+            SyncMsg::FileRaw { path, .. } => Some(path.clone()),
+            _ => None,
+        };
         let (finished_root, input_cue) = match &msg {
             SyncMsg::Event(event) if self.ui.sound => {
                 let kind = event.kind.as_str();
@@ -11019,6 +11078,59 @@ impl App {
         }
         if file_read {
             self.file_read();
+            if let Some(path) = file_read_path {
+                if self
+                    .pending_file_line
+                    .as_ref()
+                    .is_some_and(|(pending, _)| pending == &path)
+                {
+                    if let Some((_, line)) = self.pending_file_line.take() {
+                        let lines = self.file_line_count();
+                        let line = if lines == 0 {
+                            0
+                        } else {
+                            line.min(lines.saturating_sub(1))
+                        };
+                        self.ui.file_scroll = line;
+                        if let Some(edit) = &self.ui.file_edit {
+                            edit.buf.goto_line(line);
+                        }
+                    }
+                }
+                let missing = self.state.file.as_ref().is_some_and(|(_, _, p, result)| {
+                    p == &path
+                        && result
+                            .as_ref()
+                            .err()
+                            .is_some_and(|error| error.is_not_found())
+                });
+                if missing {
+                    self.toast(Level::Error, format!("File not found: {path}"));
+                }
+            }
+        }
+        if let Some(path) = file_raw_path {
+            if self
+                .pending_file_line
+                .as_ref()
+                .is_some_and(|(pending, _)| pending == &path)
+            {
+                self.pending_file_line = None;
+            }
+            let missing = self
+                .state
+                .file_image
+                .as_ref()
+                .is_some_and(|(_, _, p, data)| {
+                    p == &path
+                        && data
+                            .as_ref()
+                            .err()
+                            .is_some_and(|error| crate::file_info::message_is_not_found(error))
+                });
+            if missing {
+                self.toast(Level::Error, format!("File not found: {path}"));
+            }
         }
         if turn_closed || snapshot {
             self.refresh_history();
@@ -11452,6 +11564,16 @@ impl App {
                 return;
             }
             ApiCall::FileOpenSystem { path, reveal, .. } => {
+                let from_link = !reveal
+                    && self
+                        .pending_system_open
+                        .as_ref()
+                        .is_some_and(|(pending, _)| pending == &path);
+                let fallback = if from_link {
+                    self.pending_system_open.take()
+                } else {
+                    None
+                };
                 match done.result {
                     Ok(_) if reveal => {
                         let name = path.rsplit('/').next().unwrap_or(&path).to_owned();
@@ -11475,10 +11597,22 @@ impl App {
                         Level::Error,
                         format!("Could not open the file manager: {error}"),
                     ),
-                    Err(error) => self.toast(
-                        Level::Error,
-                        format!("Could not open with the system app: {error}"),
-                    ),
+                    Err(error) => {
+                        if let Some((path, line)) = fallback {
+                            self.open_project_file_at(path, line);
+                            self.toast(
+                                Level::Warning,
+                                format!(
+                                    "Could not open with the system app: {error} — opened in the file view"
+                                ),
+                            );
+                        } else {
+                            self.toast(
+                                Level::Error,
+                                format!("Could not open with the system app: {error}"),
+                            );
+                        }
+                    }
                 }
                 return;
             }
@@ -19852,7 +19986,7 @@ impl App {
                     let side = ev.modifiers.contains(KeyModifiers::CONTROL)
                         && matches!(t, Target::SideRow(_));
                     self.ui.groups.side_open = side;
-                    self.click(t);
+                    self.click_with_ctrl(t, ev.modifiers.contains(KeyModifiers::CONTROL));
                     self.ui.groups.side_open = false;
                     if details {
                         return;
@@ -20037,7 +20171,7 @@ impl App {
                             }
                         }
                     } else if let Some(target) = target {
-                        self.click(target);
+                        self.click_with_ctrl(target, ev.modifiers.contains(KeyModifiers::CONTROL));
                         if self.ui.overlay.is_none()
                             && self.ui.dialog.is_none()
                             && self.blocking().is_none()
@@ -20330,11 +20464,15 @@ impl App {
     }
 
     pub fn click(&mut self, t: Target) {
-        self.click_inner(t);
+        self.click_with_ctrl(t, false);
+    }
+
+    pub fn click_with_ctrl(&mut self, t: Target, ctrl: bool) {
+        self.click_inner(t, ctrl);
         self.completion_sync();
     }
 
-    fn click_inner(&mut self, t: Target) {
+    fn click_inner(&mut self, t: Target, ctrl: bool) {
         if !matches!(t, Target::SidebarFilter) {
             self.ui.sidebar_filter_focused = false;
         }
@@ -20673,8 +20811,9 @@ impl App {
                         .as_ref()
                         .and_then(|c| c["values"]["links"]["open_in"].as_str())
                         .unwrap_or("nexus");
+                    let system = (open_in == "system") ^ ctrl;
                     let session = self.viewed_id().map(str::to_owned);
-                    if open_in != "system" {
+                    if !system {
                         if let Some(session) = session {
                             self.api(ApiCall::OpenBrowserTab {
                                 session,
@@ -20687,24 +20826,12 @@ impl App {
                 } else if (!target.contains("://") || target.starts_with("file://"))
                     && !target.starts_with('#')
                 {
-                    let target = target.strip_prefix("file://").unwrap_or(&target);
-                    let path = target.split('#').next().unwrap_or(target);
-                    let path = path
-                        .rsplit_once(':')
-                        .filter(|(_, line)| line.parse::<usize>().is_ok())
-                        .map_or(path, |(path, _)| path);
-                    let path = std::path::Path::new(path);
-                    let relative = if path.is_absolute() {
-                        self.files_root().and_then(|root| {
-                            path.strip_prefix(root)
-                                .ok()
-                                .map(|p| p.to_string_lossy().into_owned())
-                        })
-                    } else {
-                        Some(path.to_string_lossy().into_owned())
-                    };
-                    if let Some(path) = relative.filter(|p| !p.is_empty()) {
-                        self.open_project_file(path);
+                    if let Some((path, line)) = self.markdown_file_target(&target) {
+                        if ctrl {
+                            self.open_project_file_with_system(path, line);
+                        } else {
+                            self.open_project_file_at(path, line);
+                        }
                     }
                 }
             }

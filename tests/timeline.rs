@@ -52,6 +52,211 @@ fn markdown_links_open_web_and_file_targets() {
     assert!(a.ui.file_open);
 }
 
+fn message_app(text: &str, config: Option<serde_json::Value>) -> nexus_tui::app::App {
+    let mut a = app();
+    a.state.config = config;
+    let v = serde_json::json!({"id": 61, "type": "message.added", "session_id": SESSION,
+        "cursor": "log_c915bfc9b6d826c4:61",
+        "data": {"id": "msg_code_links", "session_id": SESSION, "seq": 61, "created": 1793113400.0,
+                 "role": "assistant", "parts": [{"type": "text", "text": text}]}});
+    if let Ok(nexus_tui::api::Frame::Event(e)) =
+        nexus_tui::api::Frame::from_value("message.added", None, &v)
+    {
+        a.apply_sync(nexus_tui::sync::SyncMsg::Event(e));
+    }
+    a.effects.clear();
+    a
+}
+
+fn link_rect(a: &mut nexus_tui::app::App, target: &str) -> ratatui::layout::Rect {
+    draw(a, 120, 36);
+    a.hits
+        .rect_of(&nexus_tui::ui::Target::MarkdownLink(target.into()))
+        .unwrap_or_else(|| panic!("no MarkdownLink hit for {target}"))
+}
+
+fn mouse_click(a: &mut nexus_tui::app::App, x: u16, y: u16, ctrl: bool) {
+    use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+    for kind in [
+        MouseEventKind::Down(MouseButton::Left),
+        MouseEventKind::Up(MouseButton::Left),
+    ] {
+        a.handle_mouse(MouseEvent {
+            kind,
+            column: x,
+            row: y,
+            modifiers: if ctrl {
+                KeyModifiers::CONTROL
+            } else {
+                KeyModifiers::NONE
+            },
+        });
+    }
+}
+
+#[test]
+fn code_span_files_open_at_the_line_and_missing_files_say_not_found() {
+    use nexus_tui::app::Effect;
+    use nexus_tui::file_info::FileError;
+    use nexus_tui::sync::{Command, SyncMsg};
+    let mut a = message_app("See `src/ui.rs:1820` and `missing/none.rs`.", None);
+    let rect = link_rect(&mut a, "src/ui.rs:1820");
+    mouse_click(&mut a, rect.x, rect.y, false);
+    assert!(a.ui.file_open);
+    assert!(a.ui.file_scroll == 1819);
+    assert!(a.effects.iter().any(|effect| matches!(
+        effect,
+        Effect::Sync(Command::Files { path, file: true, .. }) if path == "src/ui.rs"
+    )));
+    let project = a.current_project().unwrap();
+    let content: String = (1..=2000).map(|n| format!("line-{n}\n")).collect();
+    a.apply_sync(SyncMsg::Files {
+        project: project.clone(),
+        session: None,
+        path: "src/ui.rs".into(),
+        file: true,
+        data: Ok(serde_json::json!({"content": content, "revision": "rev1"})),
+    });
+    let drawn = rows(&mut a);
+    assert!(
+        drawn.iter().any(|row| row.contains("line-1820")),
+        "the clicked line is visible: {}",
+        drawn.join("\n")
+    );
+
+    let mut b = message_app("Open `missing/none.rs`.", None);
+    let rect = link_rect(&mut b, "missing/none.rs");
+    mouse_click(&mut b, rect.x, rect.y, false);
+    b.apply_sync(SyncMsg::Files {
+        project,
+        session: None,
+        path: "missing/none.rs".into(),
+        file: true,
+        data: Err(FileError {
+            message: "HTTP 404: [Errno 2] No such file or directory".into(),
+            info: None,
+        }),
+    });
+    let drawn = rows(&mut b);
+    assert!(
+        drawn
+            .iter()
+            .any(|row| row.to_lowercase().contains("file not found")),
+        "the file view shows the missing file: {}",
+        drawn.join("\n")
+    );
+    assert!(
+        b.ui.alerts
+            .toasts
+            .last()
+            .is_some_and(|toast| { toast.text.to_lowercase().contains("file not found") }),
+        "{:?}",
+        b.ui.alerts.toasts
+    );
+}
+
+#[test]
+fn ctrl_click_on_a_file_uses_the_system_app_and_falls_back_to_the_file_view() {
+    use nexus_tui::actions::{ActionDone, ApiCall};
+    use nexus_tui::app::Effect;
+    let mut a = message_app("Open `src/rows.rs:12`.", None);
+    let rect = link_rect(&mut a, "src/rows.rs:12");
+    mouse_click(&mut a, rect.x, rect.y, true);
+    let call = a
+        .effects
+        .iter()
+        .find_map(|effect| match effect {
+            Effect::Api(call @ ApiCall::FileOpenSystem { path, .. }) if path == "src/rows.rs" => {
+                Some(call.clone())
+            }
+            _ => None,
+        })
+        .expect("ctrl-click asks Core to open the file with the system app");
+    assert!(!a.ui.file_open);
+    a.effects.clear();
+    a.apply_done(ActionDone {
+        call,
+        result: Err("Open with system only works from the machine Core runs on".into()),
+    });
+    assert!(a.ui.file_open, "a refusal falls back to the file view");
+    assert!(a.ui.file_scroll == 11);
+    assert!(a
+        .ui
+        .alerts
+        .toasts
+        .last()
+        .is_some_and(|toast| { toast.text.contains("opened in the file view") }));
+}
+
+#[test]
+fn markdown_file_links_jump_to_their_line() {
+    use nexus_tui::sync::{Command, SyncMsg};
+    let mut a = message_app("Open [file](src/main.rs:3).", None);
+    let rect = link_rect(&mut a, "src/main.rs:3");
+    mouse_click(&mut a, rect.x, rect.y, false);
+    assert!(a.ui.file_open);
+    assert_eq!(a.ui.file_scroll, 2);
+    assert!(a.effects.iter().any(|effect| matches!(
+        effect,
+        nexus_tui::app::Effect::Sync(Command::Files { path, file: true, .. })
+            if path == "src/main.rs"
+    )));
+    a.apply_sync(SyncMsg::Files {
+        project: a.current_project().unwrap(),
+        session: None,
+        path: "src/main.rs".into(),
+        file: true,
+        data: Ok(serde_json::json!({"content": "one\ntwo\nthree\n", "revision": "rev1"})),
+    });
+    let drawn = rows(&mut a);
+    assert!(
+        drawn.iter().any(|row| row.contains("three")),
+        "the line is visible: {}",
+        drawn.join("\n")
+    );
+}
+
+#[test]
+fn code_span_urls_and_ctrl_click_choose_both_browser_destinations() {
+    use nexus_tui::actions::ApiCall;
+    use nexus_tui::app::Effect;
+    for (configured, plain_system, ctrl_system) in [("nexus", false, true), ("system", true, false)]
+    {
+        let mut a = message_app(
+            "Visit `https://example.com/x`.",
+            Some(serde_json::json!({
+                "revision": "cfg-1",
+                "values": {"links": {"open_in": configured}}
+            })),
+        );
+        let rect = link_rect(&mut a, "https://example.com/x");
+        for (ctrl, system) in [(false, plain_system), (true, ctrl_system)] {
+            a.effects.clear();
+            mouse_click(&mut a, rect.x, rect.y, ctrl);
+            let opened_tab = a.effects.iter().any(|effect| {
+                matches!(
+                    effect,
+                    Effect::Api(ApiCall::OpenBrowserTab { session, url })
+                        if session == SESSION && url == "https://example.com/x"
+                )
+            });
+            let opened_system = a
+                .effects
+                .contains(&Effect::OpenUrl("https://example.com/x".into()));
+            assert_eq!(
+                opened_system, system,
+                "configured={configured} ctrl={ctrl} effects={:?}",
+                a.effects
+            );
+            assert_eq!(
+                opened_tab, !system,
+                "configured={configured} ctrl={ctrl} effects={:?}",
+                a.effects
+            );
+        }
+    }
+}
+
 fn linked_app(config: Option<serde_json::Value>) -> nexus_tui::app::App {
     let mut a = app();
     a.state.config = config;

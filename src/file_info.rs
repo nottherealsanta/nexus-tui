@@ -91,6 +91,18 @@ impl FileError {
             info: None,
         }
     }
+
+    pub fn is_not_found(&self) -> bool {
+        message_is_not_found(&self.message)
+    }
+}
+
+pub fn message_is_not_found(message: &str) -> bool {
+    let message = message.to_ascii_lowercase();
+    message.starts_with("http 404")
+        || message.contains("not found")
+        || message.contains("no such file")
+        || message.contains("does not exist")
 }
 
 impl From<String> for FileError {

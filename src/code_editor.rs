@@ -178,6 +178,16 @@ impl CodeEditor {
         self.follow = true;
     }
 
+    /// Put the cursor at the start of a zero-based line and scroll it into view.
+    pub fn goto_line(&mut self, line: usize) {
+        let code = self.editor.code_ref();
+        let line = line.min(code.len_lines().saturating_sub(1));
+        let at = code.line_to_char(line);
+        self.editor.clear_selection();
+        self.editor.set_cursor(at);
+        self.follow = true;
+    }
+
     /// Draw the editor and place the terminal cursor.
     pub fn render(&mut self, frame: &mut Frame, area: Rect) {
         self.editor.focus(&area);
@@ -414,6 +424,9 @@ impl CodeBuffer {
     }
     pub fn set_text(&self, text: &str) {
         self.0.borrow_mut().set_text(text);
+    }
+    pub fn goto_line(&self, line: usize) {
+        self.0.borrow_mut().goto_line(line);
     }
     pub fn insert_str(&self, text: &str) {
         let mut editor = self.0.borrow_mut();
