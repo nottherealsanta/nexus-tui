@@ -4102,15 +4102,12 @@ fn draw_sessions(cx: &Cx, buf: &mut Buffer, r: Rect, focused: bool, hits: &mut H
                     let close = (!s.archived && cx.hovered(Rect::new(rr.x, y, rr.width, 2)))
                         .then(|| Rect::new(inner_right.saturating_sub(2), y, 3, 1));
                     let inner = rr.width.saturating_sub(4);
-                    // The title has the whole line; the time lives on the meta line.
-                    let room = if close.is_some() {
-                        inner.saturating_sub(3)
-                    } else {
-                        inner
-                    };
-                    draw_session_title(cx, buf, (rr.x + 3, y), room, s, style, bg);
+                    // The title has the whole line; the time lives on the meta line. The archive
+                    // control is drawn over the end of it while hovered.
+                    draw_session_title(cx, buf, (rr.x + 3, y), inner, s, style, bg);
                     if let Some(x) = close {
                         let hot = cx.hovered(x);
+                        clear(buf, x, cx.st(MUTED, SIDEBAR).patch(bg));
                         put(
                             buf,
                             x.x,
