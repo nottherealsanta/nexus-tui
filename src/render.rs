@@ -5094,6 +5094,12 @@ fn draw_new_session_context(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMa
     total_rows
 }
 
+/// The height a running timeline keeps: its peak, but never more blank room below the content than half the
+/// viewport. Without the cap a thought or tool group that collapses by a screenful leaves the viewport blank.
+fn peak_with_room(peak: usize, total: usize, viewport: usize) -> usize {
+    peak.max(total).min(total + viewport / 2)
+}
+
 fn draw_timeline(
     cx: &Cx,
     buf: &mut Buffer,
@@ -5311,7 +5317,7 @@ fn draw_timeline(
         let running = id.is_some_and(|id| a.is_busy(id)) && a.ui.scroll.follow;
         let (peak_sid, peak) = a.ui.timeline_peak.get();
         let peak = if running && peak_sid == sid {
-            peak.max(total)
+            peak_with_room(peak, total, h)
         } else {
             total
         };
@@ -15010,6 +15016,13 @@ fn draw_dialog(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_collapsing_timeline_keeps_at_most_half_a_viewport_of_blank_room() {
+        assert_eq!(peak_with_room(100, 120, 40), 120, "growth raises the peak");
+        assert_eq!(peak_with_room(100, 95, 40), 100, "a small collapse keeps the room");
+        assert_eq!(peak_with_room(200, 50, 40), 70, "a big collapse cannot blank the viewport");
+    }
+
     use super::*;
 
     #[test]
