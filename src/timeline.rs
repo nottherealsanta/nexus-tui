@@ -4246,7 +4246,7 @@ impl Builder<'_> {
                 "browser_exec" => "Browser",
                 "browser_screenshot" => "Screenshot",
                 "mcp_call" => "MCP call",
-                "mcp_tool_search" => "MCP search",
+                "mcp_tool_search" => "MCP Tool Search",
                 _ => &name,
             };
             // The status glyph replaces the verb glyph for running, error,
