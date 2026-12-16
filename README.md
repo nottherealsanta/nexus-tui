@@ -128,7 +128,7 @@ icon is a button: hovering it says `Worktree session`, and clicking it opens the
 compact **Worktree** modal with the full wrapped worktree path, branch and main
 checkout path. Each value is copyable (OSC 52) with a `Copied` toast; Enter copies
 the path, Esc closes. The composer is a soft card
-(half-row `▄`/`▀` edges in the panel colour; `─` rules in mono and ASCII) whose
+(half-row `▄`/`▀` edges in the card's fill, focused or not, so an unfocused card has no dark line; `─` rules in mono and ASCII) whose
 control row starts at the same left edge as the draft and the folder line. It shows the agent in its colour,
 the catalog model name with its provider as one `Model · provider` control (or a pending model change), effort, and on the right the `╱` meter with
 the muted `82.0K · 41%` readout, explained on hover. Clicking it opens a scrollable Context panel with

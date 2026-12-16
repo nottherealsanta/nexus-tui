@@ -7284,18 +7284,16 @@ fn composer_usage(cx: &Cx, session: &crate::api::Session) -> Option<ComposerUsag
 
 /// The card's half-row edge (`▄` above, `▀` below, in the panel colour over
 /// the canvas); mono and ASCII draw a `─` rule instead (DESIGN_PLAN.md D11).
-/// Without composer focus the edge is a `text.muted` rule over `bg`.
+/// The edge takes the card's fill `bg`, focused or not, so an unfocused card has no dark line; only
+/// where colour is unavailable does an unfocused edge fall back to a `text.muted` rule.
 fn card_edge(cx: &Cx, buf: &mut Buffer, panel: Rect, y: u16, glyph: &str, focused: bool, bg: &str) {
-    let plain = cx.t.opts.ascii || !focused || cx.t.mono();
-    let style = if !focused {
-        cx.st(MUTED, bg)
-    } else {
-        match (cx.t.color(PANEL), cx.t.color(CANVAS)) {
-            (Some(fg), Some(bg)) if !plain => Style::default().fg(fg).bg(bg),
-            _ => cx.st("border.default", CANVAS),
-        }
+    let plain = cx.t.opts.ascii || cx.t.mono();
+    let (style, half) = match (cx.t.color(bg), cx.t.color(CANVAS)) {
+        (Some(fg), Some(canvas)) if !plain => (Style::default().fg(fg).bg(canvas), true),
+        _ if focused => (cx.st("border.default", CANVAS), !plain),
+        _ => (cx.st(MUTED, bg), false),
     };
-    let glyph = if style.bg.is_some() && !plain {
+    let glyph = if style.bg.is_some() && half {
         glyph
     } else {
         cx.t.structure("rule")
