@@ -206,3 +206,56 @@ fn start_recording_without_a_call_just_starts_the_recorder() {
     global(&mut a, 301, "start_recording", json!({}));
     assert!(a.recorder_active());
 }
+
+#[test]
+fn a_leading_bang_is_plain_text_for_the_manager_not_a_shell_command() {
+    let mut a = app_with_manager(None, None, false);
+    a.composer().set_text("!ls -la");
+    let rows = draw(&mut a, 120, 36).1.join("\n");
+    assert!(
+        rows.contains("Manager") && !rows.contains("Shell"),
+        "{rows}"
+    );
+    a.run_command("session.send");
+    assert!(
+        !a.effects
+            .iter()
+            .any(|e| matches!(e, Effect::Api(ApiCall::Shell { .. }))),
+        "no shell command runs"
+    );
+    assert_eq!(
+        prompts(&a),
+        vec![("mgr_1".to_owned(), "!ls -la".to_owned(), "send".to_owned())]
+    );
+}
+
+#[test]
+fn agent_model_and_effort_keys_do_nothing_on_a_manager_session() {
+    let mut a = app_with_manager(None, None, false);
+    for id in [
+        "agent.change",
+        "agent.cycle",
+        "model.change",
+        "model.effort",
+        "model.effort_cycle",
+    ] {
+        a.run_command(id);
+        a.execute(id);
+        assert!(a.ui.inline_own.is_none(), "{id} opened a picker");
+        assert!(a.effects.is_empty(), "{id} sent something");
+    }
+    press(&mut a, &["ctrl+t"]);
+    assert!(a.effects.is_empty() && a.ui.inline_own.is_none());
+}
+
+#[test]
+fn the_directory_line_is_hidden_for_a_manager_session_only() {
+    let mut a = app_with_manager(None, None, false);
+    let rows = draw(&mut a, 120, 36).1.join("\n");
+    assert!(!rows.contains("/work/nexus-home/ws"), "{rows}");
+    assert!(!rows.contains("No project selected"));
+    // An ordinary session keeps it.
+    a.open_session(SESSION);
+    let rows = draw(&mut a, 120, 36).1.join("\n");
+    assert!(rows.contains("/work/nexus-home/ws"), "{rows}");
+}

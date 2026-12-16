@@ -8221,8 +8221,9 @@ fn draw_composer(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
     // A new session starts with the build agent until one is chosen.
     let agent_owned = a.current_agent();
     let agent_name = agent_owned.as_str();
-    let shell_mode = comp.text().starts_with('!');
     let manager_session = a.viewing_manager_session();
+    // `!` is plain text for the Manager, never a shell command.
+    let shell_mode = comp.text().starts_with('!') && !manager_session;
     let mut agent_label = if shell_mode {
         "Shell".to_owned()
     } else if manager_session {
@@ -8677,6 +8678,10 @@ const METER_CELLS: u16 = 10;
 /// for a linked worktree (DESIGN_PLAN.md screenshot refinements).
 fn draw_strip(cx: &Cx, buf: &mut Buffer, r: Rect, start: u16, hits: &mut HitMap) {
     let a = cx.app;
+    if a.viewing_manager_session() {
+        // General has no directory.
+        return;
+    }
     let project = a.current_project();
     let directory = a.viewed().map(|s| s.directory.clone()).or_else(|| {
         project

@@ -8850,6 +8850,19 @@ impl App {
     }
 
     pub fn execute(&mut self, id: &str) {
+        if self.viewing_manager_session()
+            && matches!(
+                id,
+                "agent.change"
+                    | "agent.cycle"
+                    | "model.change"
+                    | "model.effort"
+                    | "model.effort_cycle"
+            )
+        {
+            // A Manager session's agent, model and effort are Core's: the keys do what the clicks do.
+            return;
+        }
         match id {
             "terminal.open" => self.terminal_open_command(),
             "terminal.new" => self.terminal_new_command(),
@@ -10452,7 +10465,10 @@ impl App {
             }
             return;
         }
-        if let Some(command) = text.strip_prefix('!') {
+        if let Some(command) = text
+            .strip_prefix('!')
+            .filter(|_| !self.viewing_manager_session())
+        {
             if !self.writable() {
                 self.toast(Level::Warning, READ_ONLY);
                 return;
@@ -15599,6 +15615,9 @@ impl App {
     }
 
     fn cycle_effort(&mut self) {
+        if self.viewing_manager_session() {
+            return;
+        }
         if !self.term("has_project").unwrap_or(false) {
             return;
         }
