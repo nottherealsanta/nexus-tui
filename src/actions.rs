@@ -332,6 +332,8 @@ pub enum ApiCall {
     ManagerLive {
         stream_id: String,
     },
+    /// LFM voice: wait for Core's LFM server, then start the voice session.
+    ManagerLfm,
     /// The Manager: speak one sentence, reporting what is really playing.
     ManagerSpeak {
         text: String,
@@ -581,6 +583,7 @@ impl ApiCall {
             | ApiCall::ManagerTranscribe { .. }
             | ApiCall::ManagerSpeak { .. }
             | ApiCall::ManagerLive { .. }
+            | ApiCall::ManagerLfm
             | ApiCall::ManagerSpeakStop
             | ApiCall::Seen { .. }
             | ApiCall::Presence => "",
@@ -1813,6 +1816,11 @@ async fn execute(api: &CoreApi, call: &ApiCall) -> Result<Done, String> {
         }
         ApiCall::ManagerLive { stream_id } => {
             crate::live::open(&api.http, stream_id).await?;
+        }
+        ApiCall::ManagerLfm => {
+            let stream_id = crate::sync::current_stream()
+                .ok_or("Core is not connected, so the voice call could not start.")?;
+            crate::lfm::open(&api.http, &stream_id).await?;
         }
         ApiCall::ManagerVoice { .. } => {
             done.voice = Some(api.http.get("/api/voice", &[]).await.map_err(e)?);

@@ -32,6 +32,7 @@ pub mod indicator;
 pub mod inspector;
 pub mod keys;
 pub mod layout;
+pub mod lfm;
 pub mod live;
 pub mod manager;
 pub mod manifest;

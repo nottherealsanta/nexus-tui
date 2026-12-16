@@ -2371,7 +2371,7 @@ impl App {
     pub fn wake_update(&mut self, update: crate::wake::WakeUpdate) {
         match update {
             crate::wake::WakeUpdate::Status(status) => self.ui.wake_status = status,
-            crate::wake::WakeUpdate::Detected { .. } => self.begin_dictation(),
+            crate::wake::WakeUpdate::Detected { .. } => self.wake_start_manager(),
             crate::wake::WakeUpdate::Error(message) => {
                 let text = self.mic_busy_text(&message).unwrap_or(message);
                 self.toast(Level::Error, text);
@@ -2384,6 +2384,7 @@ impl App {
             || self.recorder_owner_active()
             || self.ui.manager.listening()
             || self.ui.manager.live_call
+            || self.ui.manager.lfm.active
     }
 
     /// Session switches in their visible order: ordinary tools, then skills,
@@ -12146,6 +12147,7 @@ impl App {
             ApiCall::ManagerVoice { .. }
             | ApiCall::ManagerTranscribe { .. }
             | ApiCall::ManagerLive { .. }
+            | ApiCall::ManagerLfm
             | ApiCall::ManagerSpeak { .. } => {
                 self.manager_done(done);
                 return;
@@ -22065,6 +22067,7 @@ impl ActionDone {
             | ApiCall::ManagerTranscribe { .. }
             | ApiCall::ManagerSpeak { .. }
             | ApiCall::ManagerLive { .. }
+            | ApiCall::ManagerLfm
             | ApiCall::ManagerSpeakStop => "Manager voice failed",
             ApiCall::Interrupt { .. } => "Interrupt failed",
             ApiCall::Seen { .. } | ApiCall::Presence => "",

@@ -982,3 +982,173 @@ fn scripted_day_applies_shared_cards_and_navigation() {
     send(&mut a, 104, "manager.card", json!({"card": null}));
     assert!(a.ui.manager.card.is_none());
 }
+
+fn lfm_start(a: &mut App) {
+    a.manager_execute("manager.talk");
+    a.effects.clear();
+    a.manager_reply(
+        "start",
+        Ok(json!({"call_id": "call_1", "holder": "TUI", "mode": "lfm"})),
+    );
+}
+
+#[test]
+fn lfm_mode_dispatches_to_the_lfm_voice_and_not_to_the_pipeline_mic() {
+    use nexus_tui::actions::ApiCall;
+    let mut a = app();
+    a.ui.manager.silent = false;
+    lfm_start(&mut a);
+    #[cfg(target_os = "macos")]
+    {
+        assert!(a.ui.manager.call.as_ref().unwrap().lfm);
+        assert!(a.ui.manager.lfm.active && a.ui.manager.lfm.loading);
+        assert!(a
+            .effects
+            .iter()
+            .any(|e| matches!(e, Effect::Api(ApiCall::ManagerLfm))));
+        // Loading shows in the existing status line, and the indicator thinks.
+        assert!(a.manager_dropdown_text().contains("Loading voice model…"));
+        assert!(a.manager_connecting());
+        assert_eq!(
+            a.indicator_target(Instant::now()),
+            Some(nexus_tui::indicator::IndicatorState::Thinking)
+        );
+        // Ready: the loading line goes.
+        a.apply_done(nexus_tui::actions::ActionDone {
+            call: ApiCall::ManagerLfm,
+            result: Ok(Default::default()),
+        });
+        assert!(!a.ui.manager.lfm.loading);
+        assert!(!a.manager_dropdown_text().contains("Loading"));
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        assert_eq!(
+            a.ui.manager.error.as_ref().unwrap().message,
+            "LFM voice needs macOS"
+        );
+        assert!(!a.ui.manager.lfm.active);
+    }
+    assert!(!a.ui.manager.listening());
+    assert!(!a.effects.iter().any(|e| matches!(
+        e,
+        Effect::Api(ApiCall::ManagerVoice { .. }) | Effect::Dictation(_)
+    )));
+    // The other modes are untouched.
+    let mut b = app();
+    b.ui.manager.silent = false;
+    b.manager_execute("manager.talk");
+    b.effects.clear();
+    b.manager_reply(
+        "start",
+        Ok(json!({"call_id": "call_1", "holder": "TUI", "mode": "pipeline"})),
+    );
+    assert!(!b.ui.manager.lfm.active);
+    assert!(b
+        .effects
+        .iter()
+        .any(|e| matches!(e, Effect::Api(ApiCall::ManagerVoice { .. }))));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn lfm_events_drive_the_status_the_caption_and_the_stop() {
+    use nexus_tui::indicator::IndicatorState as S;
+    use nexus_tui::lfm::LfmEvent as E;
+    let mut a = app();
+    lfm_start(&mut a); // silent: no audio, no effect
+    assert!(a.ui.manager.lfm.active);
+    a.ui.manager.lfm.loading = false;
+    let now = Instant::now();
+    let cases = [
+        (E::Listening, S::Listening),
+        (E::Thinking, S::Thinking),
+        (E::Speaking, S::Speaking),
+        (
+            E::Tool {
+                name: "delegate".into(),
+                text: String::new(),
+            },
+            S::Thinking,
+        ),
+        (E::Interrupted, S::Listening),
+        (E::Done, S::Listening),
+    ];
+    for (event, state) in cases {
+        a.lfm_event(event.clone());
+        assert_eq!(a.indicator_target(now), Some(state), "{event:?}");
+    }
+    a.lfm_event(E::Speaking);
+    assert!(a.manager_dropdown_text().contains("Speaking"));
+    // Assistant text is the Manager's caption, as in the other modes.
+    a.lfm_event(E::Text("Two sessions are running.".into()));
+    assert!(a
+        .manager_dropdown_text()
+        .contains("Two sessions are running."));
+    // An error is shown on the Manager's error line.
+    a.lfm_event(E::Error("socket reset".into()));
+    assert_eq!(a.ui.manager.error.as_ref().unwrap().message, "socket reset");
+    // Mute keeps the session and shows the muted mark.
+    a.lfm_event(E::Listening);
+    a.manager_execute("manager.mute_toggle");
+    assert!(a.ui.manager.mic_muted);
+    assert_eq!(a.indicator_target(now), Some(S::Muted));
+    a.manager_execute("manager.mute_toggle");
+    // Ending the call waits for the goodbye, then Core's stop.
+    a.effects.clear();
+    a.execute("manager.stop");
+    assert!(!a.ui.manager.lfm.active);
+    assert!(
+        manager_calls(&a)
+            .iter()
+            .all(|(p, _)| p != "/api/manager/stop"),
+        "Core's stop waits for the voice session"
+    );
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while manager_calls(&a)
+        .iter()
+        .all(|(p, _)| p != "/api/manager/stop")
+    {
+        assert!(Instant::now() < deadline, "Core's stop was never sent");
+        a.manager_tick(Instant::now());
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn the_wake_word_starts_the_manager_through_core_instead_of_dictation() {
+    use nexus_tui::wake::WakeUpdate;
+    let mut a = app();
+    a.state.connection = nexus_tui::state::ConnectionState::Live;
+    a.effects.clear();
+    a.wake_update(WakeUpdate::Detected {
+        phrase: "nexus".into(),
+        score: 0.9,
+    });
+    let calls = manager_calls(&a);
+    assert_eq!(calls.len(), 1, "{calls:?}");
+    assert_eq!(calls[0].0, "/api/manager/wake");
+    assert_eq!(calls[0].1.as_ref().unwrap()["client_id"], "TUI");
+    assert_eq!(calls[0].1.as_ref().unwrap()["audio"], true);
+    assert!(a.ui.manager.starting && a.ui.manager.audio_requested);
+    assert!(!a.effects.iter().any(|e| matches!(
+        e,
+        Effect::Api(nexus_tui::actions::ApiCall::VoiceStatus { .. })
+    )));
+    // The reply is a start response plus `enabled_now`: the call opens in its mode.
+    a.manager_reply(
+        "start:1",
+        Ok(json!({"call_id": "call_1", "holder": "TUI", "mode": "lfm", "enabled_now": true})),
+    );
+    assert!(a.ui.manager.call.as_ref().unwrap().lfm);
+}
+
+#[test]
+fn the_voice_session_holds_the_microphone_against_the_wake_listener() {
+    let mut a = app();
+    assert!(!a.wake_local_busy());
+    a.ui.manager.lfm.active = true;
+    assert!(a.wake_local_busy(), "the wake listener is told to stand by");
+    a.ui.manager.lfm.active = false;
+    assert!(!a.wake_local_busy());
+}

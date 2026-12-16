@@ -233,6 +233,28 @@ impl Http {
         format!("{base}{path}?{}", query.join("&"))
     }
 
+    /// An HTTP address on Core for `path` with `query` (no token in it).
+    pub fn http_url(&self, path: &str, query: &[(&str, &str)]) -> String {
+        let query: Vec<String> = query
+            .iter()
+            .map(|(k, v)| format!("{k}={}", encode(v)))
+            .collect();
+        if query.is_empty() {
+            format!("{}{path}", self.base)
+        } else {
+            format!("{}{path}?{}", self.base, query.join("&"))
+        }
+    }
+
+    /// The `Authorization` header pair for a client with its own HTTP stack; empty when Core takes no token.
+    pub fn auth_headers(&self) -> Vec<(String, String)> {
+        if self.token.is_empty() {
+            Vec::new()
+        } else {
+            vec![("Authorization".to_owned(), format!("Bearer {}", self.token))]
+        }
+    }
+
     /// Bearer auth, unless Core serves the network without a token (`NEXUS_HOST`).
     fn authorized(&self, req: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
         if self.token.is_empty() {

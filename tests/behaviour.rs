@@ -5864,37 +5864,36 @@ fn wake_settings_rows_change_and_push_the_listener_settings() {
 }
 
 #[test]
-fn wake_detection_starts_dictation_exactly_once() {
+fn wake_detection_starts_the_manager_exactly_once() {
     let mut a = app();
     a.effects.clear();
+    let wakes = |a: &App| {
+        a.effects
+            .iter()
+            .filter(|effect| {
+                matches!(effect, Effect::Sync(nexus_tui::sync::Command::Manager(c))
+                    if c.path == "/api/manager/wake")
+            })
+            .count()
+    };
     a.apply_sync(SyncMsg::Wake(nexus_tui::wake::WakeUpdate::Detected {
         phrase: "nexus".into(),
         score: 0.91,
     }));
-    assert_eq!(a.ui.dictation.phase, Phase::Checking);
-    assert_eq!(a.ui.focus, Focus::Composer);
-    let starts = a
-        .effects
-        .iter()
-        .filter(|effect| matches!(effect, Effect::Api(ApiCall::VoiceStatus { .. })))
-        .count();
-    assert_eq!(starts, 1);
+    // The wake word always starts the Manager; it never starts dictation.
+    assert_eq!(a.ui.dictation.phase, Phase::Idle);
+    assert_eq!(wakes(&a), 1);
     a.apply_sync(SyncMsg::Wake(nexus_tui::wake::WakeUpdate::Detected {
         phrase: "nexus".into(),
         score: 0.95,
     }));
-    let starts_after = a
-        .effects
-        .iter()
-        .filter(|effect| matches!(effect, Effect::Api(ApiCall::VoiceStatus { .. })))
-        .count();
-    assert_eq!(
-        starts_after, 1,
-        "dictation already running is not restarted"
-    );
+    assert_eq!(wakes(&a), 1, "a call already starting is not restarted");
 }
 
-fn wake_icon_buffer(a: &mut App, status: nexus_tui::wake::WakeHeader) -> (ratatui::buffer::Buffer, (u16, u16)) {
+fn wake_icon_buffer(
+    a: &mut App,
+    status: nexus_tui::wake::WakeHeader,
+) -> (ratatui::buffer::Buffer, (u16, u16)) {
     a.ui.wake_status = status;
     let icon = a.theme.control("wave").to_owned();
     let buf = nexus_tui::render::render_buffer(a, 170, 50);
@@ -5935,7 +5934,11 @@ fn wake_header_icon_colour_and_glyph_for_each_state() {
         }
     }
     assert_eq!(icon, "\u{223f}");
-    assert_eq!(a.theme.control("mic"), "\u{266a}", "the microphone glyph is unchanged");
+    assert_eq!(
+        a.theme.control("mic"),
+        "\u{266a}",
+        "the microphone glyph is unchanged"
+    );
     let mut ascii = a.theme.opts;
     ascii.ascii = true;
     assert_eq!(a.theme.with(ascii).control("wave"), "~");
@@ -5964,10 +5967,7 @@ fn wake_header_tooltips_use_the_manifest_labels() {
 #[test]
 fn wake_icon_click_toggles_setting_acquire_and_release_and_persists() {
     use nexus_tui::wake::{WakeAction, WakeHeader};
-    let home = std::env::temp_dir().join(format!(
-        "nexus-tui-wake-click-{}",
-        std::process::id()
-    ));
+    let home = std::env::temp_dir().join(format!("nexus-tui-wake-click-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&home);
     std::fs::create_dir_all(&home).unwrap();
     let mut a = app();
@@ -6017,9 +6017,6 @@ fn wake_icon_click_toggles_setting_acquire_and_release_and_persists() {
         .expect("the click sends the release settings to the wake listener");
     assert!(!settings.enabled);
     a.persist_prefs();
-    assert_eq!(
-        nexus_tui::prefs::load(&home).dictation.wake,
-        Some(false)
-    );
+    assert_eq!(nexus_tui::prefs::load(&home).dictation.wake, Some(false));
     let _ = std::fs::remove_dir_all(home);
 }
