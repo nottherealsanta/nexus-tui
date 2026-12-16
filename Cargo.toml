@@ -16,7 +16,7 @@ path = "src/main.rs"
 nexus-annotate = { git = "https://github.com/nottherealsanta/nexus-annotate", rev = "3a0d727f50d8a264504dcc72aa597647786297f5" }
 nexus-mermaid = { git = "https://github.com/nottherealsanta/nexus-mermaid", rev = "8ef5d2d975777af3e3001c66cf7a19a2d6f73587", default-features = false, features = ["raster"] }
 nexus-vt = { git = "https://github.com/nottherealsanta/nexus-vt", rev = "86e71f403a0f2433e54d2983e93a847a372eb78a" }
-nexus-interface = { git = "https://github.com/nottherealsanta/nexus-interface", rev = "0ca67dd3db522f7625b32223f153a0334ab1f7b8" }
+nexus-interface = { git = "https://github.com/nottherealsanta/nexus-interface", rev = "bf29a4e6fcef033ec24fff7c94bdb443d8278fce" }
 nexus-recorder-spool = { git = "https://github.com/nottherealsanta/nexus-recorder-spool", rev = "17c5dd6d90dd60fadf310e288049ea895b4172db" }
 ratatui = "=0.29.0"
 crossterm = "=0.28.1"
@@ -55,3 +55,6 @@ ratatui-code-editor = { path = "vendor/ratatui-code-editor", default-features = 
     "lang-yaml",
 ] }
 tokio-tungstenite = { version = "=0.28.0", default-features = false, features = ["connect", "rustls-tls-webpki-roots"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+nexus-wake = { git = "https://github.com/nottherealsanta/nexus-wake", rev = "b3eb5439b9c6eb0d04b90dddb1cd6cc6cf7c9d97", default-features = false }

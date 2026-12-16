@@ -221,6 +221,7 @@ struct Interactive {
     /// The dictation gesture setting last pushed to the terminal.
     option_key: bool,
     presence_last_sent: Option<Instant>,
+    window_focused: bool,
 }
 
 fn presence_due(last_sent: Option<Instant>, now: Instant) -> bool {
@@ -501,6 +502,7 @@ impl Interactive {
     /// before another input is handled, so hit maps and scrolls are current.
     fn apply_input(&mut self, ev: Event) -> std::io::Result<Applied> {
         self.report_presence(&ev);
+        self.note_focus(&ev);
         if self
             .app
             .ui
@@ -522,6 +524,54 @@ impl Interactive {
         let mut applied = self.settle()?;
         applied.dirty = true;
         Ok(applied)
+    }
+
+    /// Report terminal focus to the wake listener. The TUI enables focus
+    /// reporting; the first key or mouse input also recovers focus when a
+    /// terminal does not send focus-in.
+    fn note_focus(&mut self, event: &Event) {
+        use crossterm::event::MouseEventKind;
+        match event {
+            Event::FocusLost => {
+                if self.window_focused {
+                    self.window_focused = false;
+                    let _ = self.commands.send(sync::Command::Wake(
+                        nexus_tui::wake::WakeAction::Focus(false),
+                    ));
+                }
+            }
+            Event::FocusGained => {
+                if !self.window_focused {
+                    self.window_focused = true;
+                }
+                let _ =
+                    self.commands
+                        .send(sync::Command::Wake(nexus_tui::wake::WakeAction::Focus(
+                            true,
+                        )));
+            }
+            Event::Paste(_)
+            | Event::Key(_)
+            | Event::Mouse(crossterm::event::MouseEvent {
+                kind:
+                    MouseEventKind::Down(_)
+                    | MouseEventKind::ScrollDown
+                    | MouseEventKind::ScrollUp
+                    | MouseEventKind::ScrollLeft
+                    | MouseEventKind::ScrollRight,
+                ..
+            }) if !self.window_focused
+                || self.app.ui.wake_status == nexus_tui::wake::WakeHeader::Elsewhere =>
+            {
+                self.window_focused = true;
+                let _ =
+                    self.commands
+                        .send(sync::Command::Wake(nexus_tui::wake::WakeAction::Focus(
+                            true,
+                        )));
+            }
+            _ => {}
+        }
     }
 
     fn apply_tick(&mut self, now: Instant) -> std::io::Result<Applied> {
@@ -884,6 +934,16 @@ async fn run(
     // (or start) Core while the probes run in the background.
     draw_terminal(&mut terminal, &mut app)?;
     let mut handle = sync::spawn(cfg);
+    let _ = handle
+        .commands
+        .send(sync::Command::Wake(nexus_tui::wake::WakeAction::Settings(
+            app.wake_settings(),
+        )));
+    let _ = handle
+        .commands
+        .send(sync::Command::Wake(nexus_tui::wake::WakeAction::Focus(
+            true,
+        )));
     // The launcher runs cargo from the repo, so it passes the directory you started in.
     app.ui.launch_dir = std::env::var("NEXUS_TUI_LAUNCH_DIR")
         .ok()
@@ -966,6 +1026,7 @@ async fn run(
         terminal_tx,
         terminal_tasks: std::collections::HashMap::new(),
         presence_last_sent: None,
+        window_focused: true,
     };
     inter.report_presence(&Event::FocusGained);
 
@@ -1127,6 +1188,9 @@ async fn run(
         }
     }
     inter.shutdown();
+    // Let the supervisor drop the wake task's channel and the task release
+    // any held wake listener lease before the process exits.
+    tokio::time::sleep(Duration::from_millis(150)).await;
     Ok(())
 }
 
@@ -1407,6 +1471,13 @@ async fn dump(cfg: SyncConfig, args: &Args) -> i32 {
         }
     }
     // A frame-only dictation fixture, like the Manager pin above: no microphone is opened.
+    if let Ok(pin) = std::env::var("NEXUS_TUI_WAKE_PIN") {
+        app.ui.wake_status = match pin.as_str() {
+            "listening" => nexus_tui::wake::WakeHeader::Listening,
+            "elsewhere" => nexus_tui::wake::WakeHeader::Elsewhere,
+            _ => nexus_tui::wake::WakeHeader::Off,
+        };
+    }
     if let (Ok(kind), Some(id)) = (
         std::env::var("NEXUS_TUI_DICTATION_PIN"),
         app.viewed_id().map(str::to_owned),

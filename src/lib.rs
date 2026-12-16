@@ -73,3 +73,4 @@ pub mod timeline;
 pub mod transport;
 pub mod ui;
 pub mod usage;
+pub mod wake;

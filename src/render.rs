@@ -195,6 +195,17 @@ fn render_frame(frame: &mut Frame, app: &mut App) {
     let (recorder_wide, recorder_compact, recorder_active) = app.recorder_header_labels();
     let recorder_width = width(&recorder_wide) as u16 + 2;
     let recorder_compact_width = width(&recorder_compact) as u16 + 2;
+    let (wake_wide, wake_compact, _) = app.wake_header_labels();
+    let wake_width = if wake_wide.is_empty() {
+        0
+    } else {
+        width(&wake_wide) as u16 + 2
+    };
+    let wake_compact_width = if wake_compact.is_empty() {
+        0
+    } else {
+        width(&wake_compact) as u16 + 2
+    };
     let flags = Flags {
         left_open: app.ui.left_open,
         right_open: app.ui.right_open,
@@ -205,6 +216,8 @@ fn render_frame(frame: &mut Frame, app: &mut App) {
         recorder_width,
         recorder_compact_width,
         recorder_active,
+        wake_width,
+        wake_compact_width,
     };
     let mut regions = {
         let a: &App = app;
@@ -1327,6 +1340,26 @@ fn draw_header(cx: &Cx, buf: &mut Buffer, g: &Regions, hits: &mut HitMap) {
         let room = g.recorder.width.saturating_sub(1);
         put(buf, x, g.recorder.y, &label, style, room);
         hits.add(g.recorder, Target::Recorder);
+    }
+
+    // The wake-word status, left of the recorder pill, in the informational tone.
+    if g.wake.width > 0 {
+        let (wide, compact, _) = cx.app.wake_header_labels();
+        let label = if width(&wide) as u16 + 2 == g.wake.width {
+            wide
+        } else {
+            compact
+        };
+        let x = g.wake.x + 1;
+        let room = g.wake.width.saturating_sub(1);
+        put(
+            buf,
+            x,
+            g.wake.y,
+            &label,
+            cx.st("status.info", SIDEBAR),
+            room,
+        );
     }
 
     // bell: only with unread notices
@@ -9150,6 +9183,10 @@ fn settings_value(cx: &Cx, row: &crate::manifest::Row) -> (String, bool) {
         }
         "manager.privacy" => Some("enter".into()),
         "dictation.option_key" => Some(on_off(a.ui.option_key)),
+        "dictation.wake" => Some(on_off(a.ui.wake)),
+        "dictation.wake_nexus" => Some(on_off(a.ui.wake_nexus)),
+        "dictation.wake_hey_nexus" => Some(on_off(a.ui.wake_hey_nexus)),
+        "dictation.wake_sensitivity" => Some(a.ui.wake_sensitivity.as_str().to_owned()),
         "about.inspector" | "about.onboarding" => Some("enter".into()),
         "appearance.theme" if a.theme_system => Some("system".into()),
         "appearance.theme" => Some(match a.theme.opts.mode {

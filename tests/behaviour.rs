@@ -142,9 +142,14 @@ fn ctrl_t_cycles_effort_instead_of_opening_the_picker() {
     a.effects.clear();
     press(&mut a, &["ctrl+t"]);
     assert!(a.ui.overlay.is_none());
-    assert!(a.inline_list().is_none(), "ctrl+t cycles; it does not open the effort selector");
     assert!(
-        a.effects.iter().any(|e| matches!(e, Effect::Sync(nexus_tui::sync::Command::Catalog(_)))),
+        a.inline_list().is_none(),
+        "ctrl+t cycles; it does not open the effort selector"
+    );
+    assert!(
+        a.effects
+            .iter()
+            .any(|e| matches!(e, Effect::Sync(nexus_tui::sync::Command::Catalog(_)))),
         "cycle_effort ran"
     );
 }
@@ -3416,7 +3421,13 @@ fn completion_sound_follows_root_turn_not_subagent_or_tree_idle() {
         .effects
         .iter()
         .any(|e| matches!(e, Effect::Sound(Sound::Finished))));
-    feed(&mut a, 25, "session.status", "root_sound", r#"{"status":"idle"}"#);
+    feed(
+        &mut a,
+        25,
+        "session.status",
+        "root_sound",
+        r#"{"status":"idle"}"#,
+    );
     assert!(a
         .effects
         .iter()
@@ -5733,4 +5744,172 @@ fn browser_open_links_setting_defaults_to_nexus_and_patches_core() {
         Some(Effect::Sync(nexus_tui::sync::Command::PatchConfig { revision, path, value }))
             if revision == "cfg-1" && path == "links.open_in" && value == &serde_json::json!("system")
     ));
+}
+
+#[test]
+fn wake_settings_default_hide_off_macos_and_persist() {
+    let home = std::env::temp_dir().join(format!("nexus-tui-wake-prefs-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    std::fs::create_dir_all(&home).unwrap();
+    let mut a = App::new(
+        nexus_tui::state::AppState::new(),
+        nexus_tui::theme::Theme::new(opts(Mode::Dark, Tier::TrueColor)),
+        (120, 36),
+    );
+    let prefs = nexus_tui::prefs::Prefs::default();
+    a.apply_prefs(&home, prefs.clone(), nexus_tui::prefs::Overrides::default());
+    assert!(!a.ui.wake, "wake listening is off by default");
+    assert!(a.ui.wake_nexus);
+    assert!(a.ui.wake_hey_nexus);
+    assert_eq!(a.ui.wake_sensitivity.as_str(), "normal");
+
+    a.ui.settings_section = "dictation".into();
+    let rows = a.settings_items();
+    let wake_rows: Vec<&str> = rows
+        .iter()
+        .filter_map(|item| match item {
+            SettingsItem::Row { row, .. } if row.id.starts_with("dictation.wake") => {
+                Some(row.id.as_str())
+            }
+            _ => None,
+        })
+        .collect();
+    if cfg!(target_os = "macos") {
+        assert_eq!(
+            wake_rows,
+            vec![
+                "dictation.wake",
+                "dictation.wake_nexus",
+                "dictation.wake_hey_nexus",
+                "dictation.wake_sensitivity"
+            ]
+        );
+    } else {
+        assert!(wake_rows.is_empty());
+    }
+
+    a.ui.wake = true;
+    a.ui.wake_nexus = false;
+    a.ui.wake_hey_nexus = false;
+    a.ui.wake_sensitivity = nexus_tui::wake::WakeSensitivity::High;
+    a.ui.wake_status = nexus_tui::wake::WakeHeader::Listening;
+    a.persist_prefs();
+    let saved = nexus_tui::prefs::load(&home);
+    assert_eq!(saved.dictation.wake, Some(true));
+    assert_eq!(saved.dictation.wake_nexus, Some(false));
+    assert_eq!(saved.dictation.wake_hey_nexus, Some(false));
+    assert_eq!(saved.dictation.wake_sensitivity.as_deref(), Some("high"));
+
+    let mut restored = App::new(
+        nexus_tui::state::AppState::new(),
+        nexus_tui::theme::Theme::new(opts(Mode::Dark, Tier::TrueColor)),
+        (120, 36),
+    );
+    restored.apply_prefs(&home, saved, nexus_tui::prefs::Overrides::default());
+    assert!(restored.ui.wake);
+    assert!(!restored.ui.wake_nexus);
+    assert!(!restored.ui.wake_hey_nexus);
+    assert_eq!(restored.ui.wake_sensitivity.as_str(), "high");
+    let _ = std::fs::remove_dir_all(home);
+}
+
+#[test]
+fn wake_settings_rows_change_and_push_the_listener_settings() {
+    if !cfg!(target_os = "macos") {
+        return;
+    }
+    let mut a = app();
+    a.execute("app.settings");
+    a.ui.settings_section = "dictation".into();
+    a.ui.settings_nav_focus = false;
+    let position = |a: &App, id: &str| {
+        let rows = a.settings_rows();
+        let items = a.settings_items();
+        rows.iter()
+            .position(|at| matches!(&items[*at], SettingsItem::Row { row, .. } if row.id == id))
+            .unwrap_or_else(|| panic!("missing Settings row {id}"))
+    };
+    a.ui.settings_row = position(&a, "dictation.wake");
+    a.effects.clear();
+    press(&mut a, &["enter"]);
+    assert!(a.ui.wake);
+    assert!(matches!(
+        a.effects.last(),
+        Some(Effect::Sync(nexus_tui::sync::Command::Wake(
+            nexus_tui::wake::WakeAction::Settings(settings)
+        ))) if settings.enabled
+    ));
+
+    a.ui.settings_row = position(&a, "dictation.wake_nexus");
+    a.effects.clear();
+    press(&mut a, &["enter"]);
+    assert!(!a.ui.wake_nexus);
+    assert!(matches!(
+        a.effects.last(),
+        Some(Effect::Sync(nexus_tui::sync::Command::Wake(
+            nexus_tui::wake::WakeAction::Settings(settings)
+        ))) if !settings.nexus
+    ));
+
+    a.ui.settings_row = position(&a, "dictation.wake_sensitivity");
+    a.effects.clear();
+    press(&mut a, &["enter", "right", "enter"]);
+    assert_eq!(a.ui.wake_sensitivity.as_str(), "high");
+    assert!(matches!(
+        a.effects.last(),
+        Some(Effect::Sync(nexus_tui::sync::Command::Wake(
+            nexus_tui::wake::WakeAction::Settings(settings)
+        ))) if settings.sensitivity == nexus_tui::wake::WakeSensitivity::High
+    ));
+}
+
+#[test]
+fn wake_detection_starts_dictation_exactly_once() {
+    let mut a = app();
+    a.effects.clear();
+    a.apply_sync(SyncMsg::Wake(nexus_tui::wake::WakeUpdate::Detected {
+        phrase: "nexus".into(),
+        score: 0.91,
+    }));
+    assert_eq!(a.ui.dictation.phase, Phase::Checking);
+    assert_eq!(a.ui.focus, Focus::Composer);
+    let starts = a
+        .effects
+        .iter()
+        .filter(|effect| matches!(effect, Effect::Api(ApiCall::VoiceStatus { .. })))
+        .count();
+    assert_eq!(starts, 1);
+    a.apply_sync(SyncMsg::Wake(nexus_tui::wake::WakeUpdate::Detected {
+        phrase: "nexus".into(),
+        score: 0.95,
+    }));
+    let starts_after = a
+        .effects
+        .iter()
+        .filter(|effect| matches!(effect, Effect::Api(ApiCall::VoiceStatus { .. })))
+        .count();
+    assert_eq!(
+        starts_after, 1,
+        "dictation already running is not restarted"
+    );
+}
+
+#[test]
+fn wake_header_status_renders_listening_and_elsewhere() {
+    let mut a = app();
+    a.ui.wake_status = nexus_tui::wake::WakeHeader::Off;
+    let (_, rows) = draw(&mut a, 170, 50);
+    let frame = rows.join("\n");
+    assert!(!frame.contains("Listening"));
+
+    a.ui.wake_status = nexus_tui::wake::WakeHeader::Listening;
+    let (_, rows) = draw(&mut a, 170, 50);
+    let frame = rows.join("\n");
+    assert!(frame.contains("Listening"), "{frame}");
+    assert!(!frame.contains("Listening elsewhere"), "{frame}");
+
+    a.ui.wake_status = nexus_tui::wake::WakeHeader::Elsewhere;
+    let (_, rows) = draw(&mut a, 170, 50);
+    let frame = rows.join("\n");
+    assert!(frame.contains("Listening elsewhere"), "{frame}");
 }

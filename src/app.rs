@@ -1268,6 +1268,13 @@ pub struct Ui {
     /// Holding either Option key is push-to-talk and double-tapping toggles
     /// (`dictation.option_key` in `tui.json`).
     pub option_key: bool,
+    /// Offline wake-word listener settings (`dictation.wake*` in `tui.json`).
+    pub wake: bool,
+    pub wake_nexus: bool,
+    pub wake_hey_nexus: bool,
+    pub wake_sensitivity: crate::wake::WakeSensitivity,
+    /// The header's wake status, as reported by the local listener task.
+    pub wake_status: crate::wake::WakeHeader,
     pub view: View,
     /// The first-run tour's position, and whether Core's `ui.onboarded` has been seen false this run.
     pub onboarding: crate::onboarding::Onboarding,
@@ -1457,6 +1464,8 @@ pub struct App {
     pub mouse: Option<(u16, u16)>,
     /// The view last handed to the supervisor; `sync_view` reports a change.
     view_sent: Option<ClientView>,
+    /// The last local-busy state sent to the wake listener.
+    wake_local_busy: bool,
     /// The session `ui.scroll` belongs to, so another session's offset is never reused.
     scroll_session: Option<String>,
     pub timeline_screen: Option<ratatui::buffer::Buffer>,
@@ -1990,6 +1999,11 @@ impl App {
                 notify: Notify::default(),
                 sound: true,
                 option_key: true,
+                wake: false,
+                wake_nexus: true,
+                wake_hey_nexus: true,
+                wake_sensitivity: crate::wake::WakeSensitivity::Normal,
+                wake_status: crate::wake::WakeHeader::Off,
                 view: View::Session,
                 onboarding: crate::onboarding::Onboarding::default(),
                 onboarding_offered: false,
@@ -2098,6 +2112,7 @@ impl App {
             frame: 0,
             mouse: None,
             view_sent: None,
+            wake_local_busy: false,
             scroll_session: None,
             timeline_screen: None,
             timeline_drag: None,
@@ -2243,6 +2258,55 @@ impl App {
         }
         self.view_sent = Some(view.clone());
         self.effects.push(Effect::Sync(SyncCommand::View(view)));
+    }
+
+    pub fn wake_settings(&self) -> crate::wake::WakeSettings {
+        crate::wake::WakeSettings {
+            enabled: self.ui.wake,
+            nexus: self.ui.wake_nexus,
+            hey_nexus: self.ui.wake_hey_nexus,
+            sensitivity: self.ui.wake_sensitivity,
+        }
+    }
+
+    fn sync_wake_settings(&mut self) {
+        let settings = self.wake_settings();
+        self.effects.push(Effect::Sync(SyncCommand::Wake(
+            crate::wake::WakeAction::Settings(settings),
+        )));
+    }
+
+    /// The header wake indicator's wide and compact labels, and whether it shows.
+    pub fn wake_header_labels(&self) -> (String, String, bool) {
+        let label = match self.ui.wake_status {
+            crate::wake::WakeHeader::Off => return (String::new(), String::new(), false),
+            crate::wake::WakeHeader::Listening => {
+                self.manifest.ui_text("wake.header.listening", &[])
+            }
+            crate::wake::WakeHeader::Elsewhere => {
+                self.manifest.ui_text("wake.header.elsewhere", &[])
+            }
+        };
+        let compact = label.clone();
+        (label, compact, true)
+    }
+
+    pub fn wake_update(&mut self, update: crate::wake::WakeUpdate) {
+        match update {
+            crate::wake::WakeUpdate::Status(status) => self.ui.wake_status = status,
+            crate::wake::WakeUpdate::Detected { .. } => self.begin_dictation(),
+            crate::wake::WakeUpdate::Error(message) => {
+                let text = self.mic_busy_text(&message).unwrap_or(message);
+                self.toast(Level::Error, text);
+            }
+        }
+    }
+
+    pub fn wake_local_busy(&self) -> bool {
+        self.ui.dictation.phase != crate::dictation::Phase::Idle
+            || self.recorder_owner_active()
+            || self.ui.manager.listening()
+            || self.ui.manager.live_call
     }
 
     /// Session switches in their visible order: ordinary tools, then skills,
@@ -10644,6 +10708,10 @@ impl App {
             self.recorder_update(update);
             return;
         }
+        if let SyncMsg::Wake(update) = msg {
+            self.wake_update(update);
+            return;
+        }
         if let SyncMsg::SkillMcp {
             project,
             skills,
@@ -13311,6 +13379,13 @@ impl App {
         if self.ui.focus == Focus::Alert && !self.has_alerts() {
             self.ui.focus = Focus::Composer;
             changed = true;
+        }
+        let local_busy = self.wake_local_busy();
+        if local_busy != self.wake_local_busy {
+            self.wake_local_busy = local_busy;
+            self.effects.push(Effect::Sync(SyncCommand::Wake(
+                crate::wake::WakeAction::LocalBusy(local_busy),
+            )));
         }
         // A tick follows every interaction closely enough, and the supervisor
         // keeps the latest view for the next `server.connected`.
@@ -16962,6 +17037,9 @@ impl App {
         let mut results = Vec::new();
         for section in self.settings_sections() {
             for row in &section.row {
+                if !self.settings_row_visible(row) {
+                    continue;
+                }
                 let rank = if matches(&row.label) {
                     0
                 } else if row.options.iter().any(|option| matches(option)) {
@@ -17083,6 +17161,9 @@ impl App {
         if let Some(section) = self.settings_section().filter(|s| !s.page) {
             out.push(SettingsItem::Heading(section.label));
             for row in section.row {
+                if !self.settings_row_visible(&row) {
+                    continue;
+                }
                 out.push(SettingsItem::Row {
                     row: Box::new(row),
                     section_reason: section.unavailable_reason.clone(),
@@ -17361,7 +17442,19 @@ impl App {
             .settings_for_tui()
             .into_iter()
             .flat_map(|s| s.row)
-            .find(|r| r.id == id)
+            .find(|r| r.id == id && self.settings_row_visible(r))
+    }
+
+    /// Wake-word rows exist only in the native macOS build.
+    pub fn settings_row_visible(&self, row: &crate::manifest::Row) -> bool {
+        cfg!(target_os = "macos")
+            || !matches!(
+                row.id.as_str(),
+                "dictation.wake"
+                    | "dictation.wake_nexus"
+                    | "dictation.wake_hey_nexus"
+                    | "dictation.wake_sensitivity"
+            )
     }
 
     pub fn settings_wired(id: &str) -> bool {
@@ -17416,6 +17509,10 @@ impl App {
                 | "manager.proactive"
                 | "manager.privacy"
                 | "dictation.option_key"
+                | "dictation.wake"
+                | "dictation.wake_nexus"
+                | "dictation.wake_hey_nexus"
+                | "dictation.wake_sensitivity"
                 | "dictation.stt_model"
                 | "dictation.stt_download"
                 | "dictation.stt_remove"
@@ -17507,6 +17604,13 @@ impl App {
             "appearance.turn_rail" => pair(&["off", "on"], on_off(self.ui.turn_rail)),
             "notifications.sound" => pair(&["off", "on"], on_off(self.ui.sound)),
             "dictation.option_key" => pair(&["off", "on"], on_off(self.ui.option_key)),
+            "dictation.wake" => pair(&["off", "on"], on_off(self.ui.wake)),
+            "dictation.wake_nexus" => pair(&["off", "on"], on_off(self.ui.wake_nexus)),
+            "dictation.wake_hey_nexus" => pair(&["off", "on"], on_off(self.ui.wake_hey_nexus)),
+            "dictation.wake_sensitivity" => pair(
+                &["low", "normal", "high"],
+                self.ui.wake_sensitivity.as_str().to_owned(),
+            ),
             "notifications.terminal" => pair(
                 &["off", "waiting", "all"],
                 match self.ui.notify {
@@ -17693,6 +17797,24 @@ impl App {
             "appearance.turn_rail" => self.ui.turn_rail = chosen == "on",
             "notifications.sound" => self.ui.sound = chosen == "on",
             "dictation.option_key" => self.ui.option_key = chosen == "on",
+            "dictation.wake" => {
+                self.ui.wake = chosen == "on";
+                self.sync_wake_settings();
+            }
+            "dictation.wake_nexus" => {
+                self.ui.wake_nexus = chosen == "on";
+                self.sync_wake_settings();
+            }
+            "dictation.wake_hey_nexus" => {
+                self.ui.wake_hey_nexus = chosen == "on";
+                self.sync_wake_settings();
+            }
+            "dictation.wake_sensitivity" => {
+                if let Some(sensitivity) = crate::wake::WakeSensitivity::parse(chosen) {
+                    self.ui.wake_sensitivity = sensitivity;
+                    self.sync_wake_settings();
+                }
+            }
             "notifications.terminal" => {
                 self.ui.notify = match chosen {
                     "off" => Notify::Off,
@@ -18155,6 +18277,10 @@ impl App {
             | "appearance.time_format"
             | "appearance.scrollbar"
             | "appearance.turn_rail" => self.settings_change_row(row, 1),
+            "dictation.wake"
+            | "dictation.wake_nexus"
+            | "dictation.wake_hey_nexus"
+            | "dictation.wake_sensitivity" => self.settings_change_row(row, 1),
             "tools.pwa"
             | "mcp.full_definitions"
             | "browser.always_allow_user"
@@ -19459,6 +19585,10 @@ impl App {
             },
             dictation: DictationPrefs {
                 option_key: Some(self.ui.option_key),
+                wake: Some(self.ui.wake),
+                wake_nexus: Some(self.ui.wake_nexus),
+                wake_hey_nexus: Some(self.ui.wake_hey_nexus),
+                wake_sensitivity: Some(self.ui.wake_sensitivity.as_str().to_owned()),
             },
             layouts: self.layouts_to_save(),
         }
@@ -19506,6 +19636,23 @@ impl App {
         }
         if let Some(option_key) = prefs.dictation.option_key {
             self.ui.option_key = option_key;
+        }
+        if let Some(wake) = prefs.dictation.wake {
+            self.ui.wake = wake;
+        }
+        if let Some(wake_nexus) = prefs.dictation.wake_nexus {
+            self.ui.wake_nexus = wake_nexus;
+        }
+        if let Some(wake_hey_nexus) = prefs.dictation.wake_hey_nexus {
+            self.ui.wake_hey_nexus = wake_hey_nexus;
+        }
+        if let Some(sensitivity) = prefs
+            .dictation
+            .wake_sensitivity
+            .as_deref()
+            .and_then(crate::wake::WakeSensitivity::parse)
+        {
+            self.ui.wake_sensitivity = sensitivity;
         }
         self.load_layouts(prefs.layouts.clone());
         let mut options = self.theme.opts;

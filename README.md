@@ -822,6 +822,21 @@ submits it; **Stop** finishes it without sending. When dictation finishes normal
 the final transcript replaces the preview at the position where recording
 began. Capture is capped at 60 minutes; Core transcribes recordings longer than a minute in windows.
 
+## Wake word
+
+On native macOS, Settings → **Voice and speech** offers **Listen for wake word**
+(off by default), the **Nexus** and **Hey Nexus** phrases and `low`/`normal`/`high`
+sensitivity. When enabled, focus makes this client acquire Core's single wake
+listener lease and the header shows `Listening` in the informational tone;
+another client holding it shows `Listening elsewhere`. The listener pauses while
+Core reports Nexus speech playback or this client dictates, records or has a
+Manager call, and yields the shared microphone owner to those features,
+resuming afterwards. A detection reports `{phrase, score, at}` to Core and starts
+dictation through the normal path without transcribing the wake phrase. Audio
+stays in memory; model load, microphone and Core failures stop listening and
+show an error toast while the setting remains on. The Core ML detector and
+capture run on dedicated threads; audio only feeds a bounded in-memory queue.
+
 ## Standalone recorder
 
 The TUI's recorder (plan 54) is separate from dictation and the Manager. A
@@ -894,7 +909,8 @@ Lower layers know nothing of higher ones.
 | `manifest`, `theme` | `manifest.toml` (nexus-interface) and `interface/theme.toml` embedded with `include_str!` and parsed into typed structs: commands, keys, Esc chain, navigation, settings; colour tokens per mode and tier (truecolor, 256, ANSI-16, monochrome), glyph tables (Unicode/ASCII). No command list, key, reason, colour or glyph is copied by hand. |
 | `completion` | Ranking (`rank_menu`, typo distance), acceptance text and the per-token reply cache for the composer's completion popup, copied from old Nexus. |
 | `dictation` | Local `cpal` capture on its own thread, mono conversion, streaming resampling, PCM16 WAV encoding, cue tones, waveform levels and preview pacing. No device handle crosses threads. |
-| `audio_capture` | Shared continuous `cpal` capture primitives and the process-wide microphone owner used by dictation, the Manager's live call and the recorder. |
+| `audio_capture` | Shared continuous `cpal` capture primitives and the process-wide microphone owner used by dictation, the Manager's live call, the recorder and the preemptable wake listener. |
+| `wake` | Offline wake-word listener (native macOS Core ML): Core listener lease/status machine, playback pause, microphone preemption/resume, bounded audio queue, detection reporting and start-dictation signal. |
 | `recorder` | The standalone recorder's I/O-free capture controller: one-second chunks with integer sample offsets, bounded spool hand-off, heartbeat/stop/retry commands, explicit loss reporting and lease-loss interruption. |
 | `recorder_driver` | Executes the recorder controller's commands over Core's HTTP API, persists recovery material and drives recovery uploads to Core. |
 | `recorder_spool` | Durable 30-second client spool under `<Nexus home>/recorder-spool/`, private files, crash reconciliation and recovery planning. |

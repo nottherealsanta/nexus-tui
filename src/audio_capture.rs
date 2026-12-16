@@ -7,7 +7,7 @@
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc as std_mpsc;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
 use cpal::traits::{DeviceTrait, HostTrait};
@@ -20,15 +20,18 @@ pub(crate) const RECORDER_INPUT_QUEUE_BLOCKS: usize = 64;
 /// worker to drop its guard. This runs on the capture thread, never the UI.
 pub const DICTATION_RELEASE_TIMEOUT: Duration = Duration::from_millis(500);
 pub const DICTATION_RELEASE_STEP: Duration = Duration::from_millis(10);
+/// How long another owner waits for a preempted wake listener to release the microphone.
+pub const WAKE_RELEASE_TIMEOUT: Duration = Duration::from_millis(500);
 
-/// The three TUI features that can hold the microphone. Dictation, the
-/// Manager's GPT-Live call and the standalone recorder share one process-wide
-/// owner so two features can never open the device at the same time.
+/// The TUI features that can hold the microphone. Dictation, the Manager's
+/// GPT-Live call and the standalone recorder are exclusive with each other;
+/// `Wake` is lowest priority and can be preempted by any of them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MicOwner {
     Dictation,
     Manager,
     Recorder,
+    Wake,
 }
 
 impl MicOwner {
@@ -37,19 +40,43 @@ impl MicOwner {
             Self::Dictation => "dictation",
             Self::Manager => "the Manager call",
             Self::Recorder => "the recorder",
+            Self::Wake => "the wake-word listener",
         }
     }
 }
 
-struct MicState {
+struct Held {
     owner: MicOwner,
     generation: u64,
+    stop: Option<Box<dyn FnOnce() + Send>>,
+    stop_requested: bool,
 }
 
-static MIC_STATE: Mutex<Option<MicState>> = Mutex::new(None);
+struct MicState {
+    held: Option<Held>,
+    released: u64,
+}
+
+impl MicState {
+    const fn new() -> Self {
+        Self {
+            held: None,
+            released: 0,
+        }
+    }
+}
+
+static MIC_STATE: Mutex<MicState> = Mutex::new(MicState::new());
 static MIC_GENERATION: AtomicU64 = AtomicU64::new(1);
+static MIC_FREED: Condvar = Condvar::new();
 #[cfg(test)]
 pub(crate) static MIC_TEST_LOCK: Mutex<()> = Mutex::new(());
+
+fn lock_mic() -> MutexGuard<'static, MicState> {
+    MIC_STATE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
 
 /// Serialize tests that touch the process-wide microphone owner. This also
 /// clears a state left by an earlier panicking test.
@@ -58,10 +85,10 @@ pub(crate) fn mic_test_guard() -> std::sync::MutexGuard<'static, ()> {
     let guard = MIC_TEST_LOCK
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    MIC_STATE
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .take();
+    let mut state = lock_mic();
+    state.held = None;
+    state.released = 0;
+    MIC_FREED.notify_all();
     guard
 }
 
@@ -77,19 +104,60 @@ impl MicGuard {
     pub fn owner(&self) -> MicOwner {
         self.owner
     }
+
+    /// Register the stop callback on a `Wake` guard. Acquiring any other owner
+    /// invokes it to ask the wake listener to stop; the wake listener must drop
+    /// its guard in response (within [`WAKE_RELEASE_TIMEOUT`]). Returns false if
+    /// this guard is not the current wake owner. If preemption was already
+    /// requested before the callback was registered, the callback runs now.
+    pub fn set_stop_callback<F>(&self, stop: F) -> bool
+    where
+        F: FnOnce() + Send + 'static,
+    {
+        if self.owner != MicOwner::Wake {
+            return false;
+        }
+        let mut callback: Option<Box<dyn FnOnce() + Send>> = Some(Box::new(stop));
+        let invoke_now = {
+            let mut state = lock_mic();
+            let Some(held) = state.held.as_mut() else {
+                return false;
+            };
+            if held.generation != self.generation || held.owner != MicOwner::Wake {
+                return false;
+            }
+            if held.stop_requested {
+                true
+            } else {
+                held.stop = callback.take();
+                false
+            }
+        };
+        if invoke_now {
+            if let Some(stop) = callback {
+                stop();
+            }
+        }
+        true
+    }
 }
 
 impl Drop for MicGuard {
     fn drop(&mut self) {
-        let mut state = MIC_STATE
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if state
+        let mut state = lock_mic();
+        let released = state
+            .held
             .as_ref()
-            .is_some_and(|current| current.generation == self.generation)
-        {
-            *state = None;
-        }
+            .is_some_and(|current| current.generation == self.generation);
+        let old = if released {
+            state.released = state.released.wrapping_add(1);
+            MIC_FREED.notify_all();
+            state.held.take()
+        } else {
+            None
+        };
+        drop(state);
+        drop(old);
     }
 }
 
@@ -101,21 +169,112 @@ impl std::fmt::Debug for MicGuard {
     }
 }
 
-/// Acquire exclusive microphone ownership. The device must not be opened unless
-/// this returns a guard; hold it for the whole capture lifetime.
-pub fn acquire_mic(owner: MicOwner) -> Result<MicGuard, String> {
-    let mut state = MIC_STATE
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if let Some(current) = state.as_ref() {
-        return Err(format!(
-            "The microphone is already in use by {}.",
-            current.owner.label()
-        ));
-    }
+fn install(state: &mut MicState, owner: MicOwner) -> MicGuard {
     let generation = MIC_GENERATION.fetch_add(1, Ordering::SeqCst);
-    *state = Some(MicState { owner, generation });
-    Ok(MicGuard { owner, generation })
+    state.held = Some(Held {
+        owner,
+        generation,
+        stop: None,
+        stop_requested: false,
+    });
+    MicGuard { owner, generation }
+}
+
+fn in_use(owner: MicOwner) -> String {
+    format!("The microphone is already in use by {}.", owner.label())
+}
+
+/// Acquire microphone ownership. The device must not be opened unless this
+/// returns a guard; hold it for the whole capture lifetime.
+///
+/// Dictation, the recorder and the Manager call fail immediately while another
+/// exclusive owner holds the mic. Acquiring one of them while `Wake` holds it
+/// asks the wake listener to stop and waits up to [`WAKE_RELEASE_TIMEOUT`] for
+/// its guard to drop. `Wake` fails whenever any owner holds the mic.
+pub fn acquire_mic(owner: MicOwner) -> Result<MicGuard, String> {
+    if owner == MicOwner::Wake {
+        let mut state = lock_mic();
+        if let Some(held) = &state.held {
+            return Err(in_use(held.owner));
+        }
+        return Ok(install(&mut state, MicOwner::Wake));
+    }
+    let stop = {
+        let mut state = lock_mic();
+        match state.held.as_ref().map(|held| held.owner) {
+            None => return Ok(install(&mut state, owner)),
+            Some(MicOwner::Wake) => {
+                let held = state.held.as_mut().expect("checked above");
+                held.stop_requested = true;
+                held.stop.take()
+            }
+            Some(held_owner) => return Err(in_use(held_owner)),
+        }
+    };
+    if let Some(stop) = stop {
+        stop();
+    }
+    let deadline = Instant::now() + WAKE_RELEASE_TIMEOUT;
+    let mut state = lock_mic();
+    loop {
+        match state.held.as_ref().map(|held| held.owner) {
+            None => return Ok(install(&mut state, owner)),
+            Some(MicOwner::Wake) => {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                if remaining.is_zero() {
+                    return Err(in_use(MicOwner::Wake));
+                }
+                let (guard, _) = MIC_FREED
+                    .wait_timeout(state, remaining)
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                state = guard;
+            }
+            Some(held_owner) => return Err(in_use(held_owner)),
+        }
+    }
+}
+
+/// A notification token for a wake listener waiting for the microphone to be
+/// free again.
+#[derive(Debug)]
+pub struct FreeWatch {
+    released: u64,
+}
+
+/// Create a watch for the microphone becoming free.
+pub fn watch_free() -> FreeWatch {
+    FreeWatch {
+        released: lock_mic().released,
+    }
+}
+
+impl FreeWatch {
+    /// Wait up to `timeout` until the microphone is free. Returns true if it is
+    /// free (so a wake acquire can be attempted). Returns false on timeout or
+    /// if the holder released the mic and a new owner took it before this
+    /// waiter ran; on false the watch is re-armed for the new owner.
+    pub fn wait(&mut self, timeout: Duration) -> bool {
+        let deadline = Instant::now() + timeout;
+        let mut state = lock_mic();
+        loop {
+            if state.held.is_none() {
+                self.released = state.released;
+                return true;
+            }
+            if state.released != self.released {
+                self.released = state.released;
+                return false;
+            }
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return false;
+            }
+            let (guard, _) = MIC_FREED
+                .wait_timeout(state, remaining)
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            state = guard;
+        }
+    }
 }
 
 /// Current owner, for status/errors. Never opens the device.
@@ -148,11 +307,7 @@ pub fn acquire_mic_after_dictation(
 }
 
 pub fn current_mic_owner() -> Option<MicOwner> {
-    MIC_STATE
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .as_ref()
-        .map(|state| state.owner)
+    lock_mic().held.as_ref().map(|held| held.owner)
 }
 
 /// Smoothed RMS 0..1 for the UI level meters. Call once per delivered frame
@@ -523,16 +678,154 @@ mod tests {
         let _test = mic_test_guard();
         let stale = acquire_mic(MicOwner::Recorder).unwrap();
         {
-            let mut state = MIC_STATE.lock().unwrap();
+            let mut state = lock_mic();
             let generation = MIC_GENERATION.fetch_add(1, Ordering::SeqCst);
-            *state = Some(MicState {
+            state.held = Some(Held {
                 owner: MicOwner::Manager,
                 generation,
+                stop: None,
+                stop_requested: false,
             });
         }
         drop(stale);
         assert_eq!(current_mic_owner(), Some(MicOwner::Manager));
-        MIC_STATE.lock().unwrap().take();
+        lock_mic().held = None;
+    }
+
+    #[test]
+    fn wake_is_refused_while_another_owner_holds_the_microphone() {
+        let _test = mic_test_guard();
+        for owner in [MicOwner::Dictation, MicOwner::Recorder, MicOwner::Manager] {
+            let guard = acquire_mic(owner).unwrap();
+            assert_eq!(
+                acquire_mic(MicOwner::Wake).unwrap_err(),
+                format!("The microphone is already in use by {}.", owner.label())
+            );
+            drop(guard);
+            let wake = acquire_mic(MicOwner::Wake).unwrap();
+            assert_eq!(
+                acquire_mic(MicOwner::Wake).unwrap_err(),
+                "The microphone is already in use by the wake-word listener."
+            );
+            drop(wake);
+        }
+    }
+
+    fn fake_wake() -> (
+        Arc<AtomicBool>,
+        Arc<AtomicBool>,
+        Arc<Mutex<Option<MicGuard>>>,
+    ) {
+        let guard = Arc::new(Mutex::new(Some(acquire_mic(MicOwner::Wake).unwrap())));
+        let stop = Arc::new(AtomicBool::new(false));
+        let released = Arc::new(AtomicBool::new(false));
+        let stop_cb = stop.clone();
+        let released_cb = released.clone();
+        let guard_cb = guard.clone();
+        let registered = guard
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .set_stop_callback(move || {
+                stop_cb.store(true, Ordering::SeqCst);
+                let held = guard_cb.lock().unwrap().take();
+                drop(held);
+                released_cb.store(true, Ordering::SeqCst);
+            });
+        assert!(registered, "the wake guard accepts a stop callback");
+        (stop, released, guard)
+    }
+
+    #[test]
+    fn each_owner_preempts_wake() {
+        let _test = mic_test_guard();
+        for owner in [MicOwner::Dictation, MicOwner::Recorder, MicOwner::Manager] {
+            let (stop, released, guard) = fake_wake();
+            let preempt = acquire_mic(owner).unwrap();
+            assert_eq!(preempt.owner(), owner);
+            assert!(
+                stop.load(Ordering::SeqCst),
+                "{owner:?} must ask wake to stop"
+            );
+            assert!(
+                released.load(Ordering::SeqCst),
+                "wake must release before {owner:?} acquires"
+            );
+            assert!(guard.lock().unwrap().is_none());
+            assert_eq!(current_mic_owner(), Some(owner));
+            drop(preempt);
+        }
+    }
+
+    #[test]
+    fn preemption_waits_for_wake_to_release() {
+        let _test = mic_test_guard();
+        let wake = acquire_mic(MicOwner::Wake).unwrap();
+        let holder = Arc::new(Mutex::new(Some(wake)));
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_cb = stop.clone();
+        let holder_cb = holder.clone();
+        let worker: Arc<Mutex<Option<std::thread::JoinHandle<()>>>> = Arc::new(Mutex::new(None));
+        let worker_cb = worker.clone();
+        let registered = holder
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .set_stop_callback(move || {
+                stop_cb.store(true, Ordering::SeqCst);
+                let holder_thread = holder_cb.clone();
+                let handle = std::thread::spawn(move || {
+                    std::thread::sleep(Duration::from_millis(40));
+                    let held = holder_thread.lock().unwrap().take();
+                    drop(held);
+                });
+                *worker_cb.lock().unwrap() = Some(handle);
+            });
+        assert!(registered);
+        let guard = acquire_mic(MicOwner::Recorder).unwrap();
+        assert!(stop.load(Ordering::SeqCst));
+        assert_eq!(current_mic_owner(), Some(MicOwner::Recorder));
+        if let Some(handle) = worker.lock().unwrap().take() {
+            handle.join().unwrap();
+        }
+        drop(guard);
+    }
+
+    #[test]
+    fn preemption_is_bounded_when_wake_never_releases() {
+        let _test = mic_test_guard();
+        let wake = acquire_mic(MicOwner::Wake).unwrap();
+        assert!(wake.set_stop_callback(|| {}));
+        let started = Instant::now();
+        let err = acquire_mic(MicOwner::Dictation).unwrap_err();
+        assert!(started.elapsed() >= WAKE_RELEASE_TIMEOUT - Duration::from_millis(50));
+        assert_eq!(
+            err,
+            "The microphone is already in use by the wake-word listener."
+        );
+        assert_eq!(current_mic_owner(), Some(MicOwner::Wake));
+        drop(wake);
+        let guard = acquire_mic(MicOwner::Dictation).unwrap();
+        drop(guard);
+    }
+
+    #[test]
+    fn a_watch_is_notified_when_the_microphone_is_released() {
+        let _test = mic_test_guard();
+        let guard = acquire_mic(MicOwner::Dictation).unwrap();
+        let mut watch = watch_free();
+        assert!(!watch.wait(Duration::from_millis(20)));
+        let (tx, rx) = std::sync::mpsc::channel();
+        let waiter = std::thread::spawn(move || {
+            let free = watch.wait(Duration::from_secs(2));
+            let _ = tx.send(free);
+        });
+        std::thread::sleep(Duration::from_millis(20));
+        drop(guard);
+        assert!(rx.recv_timeout(Duration::from_secs(2)).unwrap());
+        waiter.join().unwrap();
     }
 
     #[test]

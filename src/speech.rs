@@ -227,6 +227,7 @@ async fn run(
     let mut pcm = Pcm::default();
     let mut player: Option<Player> = None;
     let mut failure = None;
+    let mut playback_reported = false;
     loop {
         if stop.load(Ordering::SeqCst) {
             break;
@@ -255,6 +256,8 @@ async fn run(
                 failure = Some("Core sent audio that is not a WAV".into());
                 break;
             };
+            crate::wake::report_playback(http, true).await;
+            playback_reported = true;
             player = Some(start_player(rate, stop.clone(), playback.cloned()));
         }
         if let Some((tx, _)) = &player {
@@ -279,14 +282,20 @@ async fn run(
     let played = match player {
         Some((tx, handle)) => {
             drop(tx);
-            tokio::task::spawn_blocking(move || {
+            match tokio::task::spawn_blocking(move || {
                 handle.join().unwrap_or(Err("audio thread failed".into()))
             })
             .await
-            .map_err(|e| e.to_string())?
+            {
+                Ok(result) => result,
+                Err(error) => Err(error.to_string()),
+            }
         }
         None => Ok(()),
     };
+    if playback_reported {
+        crate::wake::report_playback(http, false).await;
+    }
     match failure {
         Some(f) => Err(f),
         None => played,

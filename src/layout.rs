@@ -47,6 +47,10 @@ pub struct Flags {
     pub recorder_compact_width: u16,
     /// A capture is active somewhere: the pill shows even below 60 columns.
     pub recorder_active: bool,
+    /// Cells the wide wake-status label needs.
+    pub wake_width: u16,
+    /// Cells the compact wake-status label needs.
+    pub wake_compact_width: u16,
 }
 
 /// Width of the docked left sidebar, bounded so the centre keeps `MIN_CENTRE`.
@@ -112,6 +116,8 @@ pub struct Regions {
     pub manager: Rect,
     /// The recorder entry, against the right toggle (right of the Manager button). Zero width when hidden.
     pub recorder: Rect,
+    /// The wake-word status, left of the recorder pill. Zero width when off.
+    pub wake: Rect,
     pub title: Rect,
 }
 
@@ -256,10 +262,10 @@ impl Regions {
             4.min(header.width),
             header.height,
         );
-        // [ title ] [ bell ] [ Manager ] [ recorder ] [ toggle ]: the recorder sits against the toggle,
-        // the Manager button left of it and the bell (only with unread notices) left of that. Too narrow
-        // to fit beside a title: no Manager button. The recorder keeps a compact pill below 60 columns
-        // while capturing.
+        // [ title ] [ bell ] [ Manager ] [ wake ] [ recorder ] [ toggle ]: the recorder sits
+        // against the toggle, the wake status left of it, the Manager button left of that and the
+        // bell (only with unread notices) left of that. Too narrow to fit beside a title: no
+        // Manager button. The recorder keeps a compact pill below 60 columns while capturing.
         let wide = header.width >= 60;
         let recorder_width = if wide {
             flags.recorder_width
@@ -280,13 +286,29 @@ impl Regions {
         } else {
             toggle_right.x
         };
+        let wake_width = if wide {
+            flags.wake_width
+        } else {
+            flags.wake_compact_width
+        };
+        let wake = r(
+            recorder_edge.saturating_sub(wake_width),
+            header.y,
+            wake_width.min(recorder_edge.saturating_sub(recorder_left)),
+            header.height,
+        );
+        let wake_edge = if wake.width > 0 {
+            wake.x
+        } else {
+            recorder_edge
+        };
         let manager = r(
-            recorder_edge.saturating_sub(MANAGER_BUTTON),
+            wake_edge.saturating_sub(MANAGER_BUTTON),
             header.y,
             if wide { MANAGER_BUTTON } else { 0 },
             header.height,
         );
-        let bell_right = if wide { manager.x } else { recorder_edge };
+        let bell_right = if wide { manager.x } else { wake_edge };
         let bell = r(
             bell_right.saturating_sub(6),
             header.y,
@@ -323,6 +345,7 @@ impl Regions {
             bell,
             manager,
             recorder,
+            wake,
             title,
         }
     }
