@@ -8585,3 +8585,54 @@ fn reload_window_drops_core_state_and_asks_for_a_fresh_resync() {
         .any(|e| matches!(e, Effect::Sync(Command::Select(Some(id))) if id == SESSION)));
     assert!(app.effects.iter().any(|e| matches!(e, Effect::Redraw)));
 }
+
+#[test]
+fn settings_manager_voice_rows_show_and_patch_live() {
+    let mut app = with_turn(opts(Mode::Dark, Tier::TrueColor), (120, 50));
+    app.state.config = Some(serde_json::json!({"revision": "r1", "values": {
+        "manager": {"enabled": true, "mode": "lfm", "lfm_warm": false, "live_warm": false,
+                    "effort": "medium", "model": "copilot/gpt-6-luna", "proactive": "attention"}}}));
+    app.state.connection = nexus_tui::state::ConnectionState::Live;
+    app.execute("app.settings");
+    app.ui.settings_section = "manager".into();
+    app.ui.settings_nav_focus = false;
+    app.ui.settings_page = None;
+    let all = joined(&draw(&mut app, 120, 50).1);
+    for want in [
+        "lfm  live  pipeline",
+        "Keep LFM warm",
+        "Keep Codex voice warm",
+        "low  medium  high  xhigh",
+    ] {
+        assert!(all.contains(want), "missing {want:?}\n{all}");
+    }
+    assert!(!all.contains("unavailable"), "{all}");
+    // Rows: Manager on, Mode, Keep LFM warm, Keep Codex voice warm, Model, Effort.
+    let patched = |app: &mut nexus_tui::app::App, downs: usize, enum_row: bool| {
+        app.effects.clear();
+        press(app, &vec!["down"; downs]);
+        press(app, &["enter"]);
+        if enum_row {
+            press(app, &["right", "enter"]);
+        }
+        let got = config_patch(app);
+        press(app, &vec!["up"; downs]);
+        got
+    };
+    assert_eq!(
+        patched(&mut app, 1, true),
+        Some(("manager.mode".into(), serde_json::json!("live")))
+    );
+    assert_eq!(
+        patched(&mut app, 2, false),
+        Some(("manager.lfm_warm".into(), serde_json::json!(true)))
+    );
+    assert_eq!(
+        patched(&mut app, 3, false),
+        Some(("manager.live_warm".into(), serde_json::json!(true)))
+    );
+    assert_eq!(
+        patched(&mut app, 5, true),
+        Some(("manager.effort".into(), serde_json::json!("high")))
+    );
+}

@@ -17725,6 +17725,9 @@ impl App {
                 | "context.title_models"
                 | "manager.enabled"
                 | "manager.mode"
+                | "manager.lfm_warm"
+                | "manager.live_warm"
+                | "manager.effort"
                 | "manager.model"
                 | "manager.proactive"
                 | "manager.privacy"
@@ -17914,8 +17917,16 @@ impl App {
                 self.manager_setting_value("manager.enabled")?.to_owned(),
             ),
             "manager.mode" => pair(
-                &["pipeline", "live"],
+                &["lfm", "live", "pipeline"],
                 self.manager_setting_value("manager.mode")?.to_owned(),
+            ),
+            "manager.lfm_warm" | "manager.live_warm" => pair(
+                &["off", "on"],
+                self.manager_setting_value(&row.id)?.to_owned(),
+            ),
+            "manager.effort" => pair(
+                &["low", "medium", "high", "xhigh"],
+                self.manager_setting_value("manager.effort")?.to_owned(),
             ),
             "manager.proactive" => pair(
                 &["off", "attention", "all"],
@@ -18066,6 +18077,10 @@ impl App {
             }
             "manager.enabled" => self.patch_manager_value("manager.enabled", json!(chosen == "on")),
             "manager.mode" => self.patch_manager_value("manager.mode", json!(chosen)),
+            "manager.lfm_warm" | "manager.live_warm" => {
+                self.patch_manager_value(&row.id, json!(chosen == "on"))
+            }
+            "manager.effort" => self.patch_manager_value("manager.effort", json!(chosen)),
             "manager.proactive" => self.patch_manager_value("manager.proactive", json!(chosen)),
             _ => {}
         }
@@ -18259,9 +18274,8 @@ impl App {
                 }
             }
             "appearance.turn_rail" => self.ui.turn_rail = !self.ui.turn_rail,
-            "manager.enabled" | "manager.mode" | "manager.proactive" => {
-                self.manager_setting_change(&row.id, step)
-            }
+            "manager.enabled" | "manager.mode" | "manager.lfm_warm" | "manager.live_warm"
+            | "manager.effort" | "manager.proactive" => self.manager_setting_change(&row.id, step),
             "manager.model" => self.manager_edit_model(),
             "manager.privacy" => {}
             "browser.user_browser" => {
@@ -18524,9 +18538,8 @@ impl App {
                     }
                 }
             }
-            "manager.enabled" | "manager.mode" | "manager.proactive" => {
-                self.settings_change_row(row, 1)
-            }
+            "manager.enabled" | "manager.mode" | "manager.lfm_warm" | "manager.live_warm"
+            | "manager.effort" | "manager.proactive" => self.settings_change_row(row, 1),
             "manager.model" => self.manager_edit_model(),
             "tools.search_start" => self.run_command("search.start"),
             "tools.pwa_status" => {

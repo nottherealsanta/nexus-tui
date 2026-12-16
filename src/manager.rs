@@ -2689,7 +2689,16 @@ impl App {
                 }
                 .into(),
             ),
-            "manager.mode" => Some(values["mode"].as_str().unwrap_or("pipeline").into()),
+            "manager.mode" => Some(values["mode"].as_str().unwrap_or("lfm").into()),
+            "manager.lfm_warm" | "manager.live_warm" => Some(
+                if values[&id["manager.".len()..]].as_bool().unwrap_or(false) {
+                    "on"
+                } else {
+                    "off"
+                }
+                .into(),
+            ),
+            "manager.effort" => Some(values["effort"].as_str().unwrap_or("medium").into()),
             "manager.model" => Some(
                 values["model"]
                     .as_str()
@@ -2736,12 +2745,21 @@ impl App {
                 let next = choices[(at + step.signum()).rem_euclid(3) as usize];
                 self.manager_set_config(revision, "manager.proactive", json!(next));
             }
-            "manager.mode" => {
-                let choices = ["pipeline", "live"];
+            "manager.lfm_warm" | "manager.live_warm" => {
+                let on = self.manager_setting_value(id).as_deref() == Some("on");
+                self.manager_set_config(revision, id, json!(!on));
+            }
+            "manager.mode" | "manager.effort" => {
+                let choices: &[&str] = if id == "manager.mode" {
+                    &["lfm", "live", "pipeline"]
+                } else {
+                    &["low", "medium", "high", "xhigh"]
+                };
                 let now = self.manager_setting_value(id).unwrap_or_default();
                 let at = choices.iter().position(|c| *c == now).unwrap_or(0) as isize;
-                let next = choices[(at + step.signum()).rem_euclid(2) as usize];
-                self.manager_set_config(revision, "manager.mode", json!(next));
+                let next =
+                    choices[(at + step.signum()).rem_euclid(choices.len() as isize) as usize];
+                self.manager_set_config(revision, id, json!(next));
             }
             _ => {}
         }
