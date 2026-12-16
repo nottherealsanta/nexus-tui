@@ -816,7 +816,6 @@ impl App {
                         .into(),
                 });
             }
-            LfmEvent::Metrics(line) => self.toast(Level::Info, line),
             _ => {}
         }
     }
@@ -846,12 +845,9 @@ impl App {
     /// The voice session's events, and Core's stop once its goodbye is done. Runs even with nothing on screen.
     fn lfm_tick(&mut self) -> bool {
         let mut changed = false;
-        if let Some(summary) = crate::lfm::take_stopped() {
+        if crate::lfm::take_stopped().is_some() {
             if std::mem::take(&mut self.ui.manager.lfm.record_after) {
                 self.recorder_start();
-            }
-            if let Some(line) = summary {
-                self.toast(Level::Info, line);
             }
             if let Some((tag, path)) = self.ui.manager.lfm.then.take() {
                 self.call_core(tag, path, json!({}));
