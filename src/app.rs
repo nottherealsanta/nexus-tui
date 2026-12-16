@@ -8974,7 +8974,12 @@ impl App {
                 }
             }
             "app.help_keys" => self.open_overlay(OverlayKind::Help { top: 0 }),
-            "editor.edit" => self.start_edit(),
+            "editor.edit" => {
+                self.start_edit();
+                if self.file_is_markdown() {
+                    self.ui.file_source = true;
+                }
+            }
             "editor.save" => self.save_file(),
             "editor.close" => self.close_panel(),
             "editor.preview" => self.toggle_file_preview(),
@@ -11354,6 +11359,10 @@ impl App {
                             line.min(lines.saturating_sub(1))
                         };
                         self.ui.file_scroll = line;
+                        // A line is in the source, not the rendered prose.
+                        if self.file_is_markdown() {
+                            self.ui.file_source = true;
+                        }
                         if let Some(edit) = &self.ui.file_edit {
                             edit.buf.goto_line(line);
                         }
@@ -13851,7 +13860,6 @@ impl App {
             stale: false,
             dragging: false,
         });
-        self.ui.file_source = true;
     }
 
     fn save_file(&mut self) {
@@ -14666,6 +14674,10 @@ impl App {
             }
             if name == "ctrl+f" {
                 return self.open_file_find();
+            }
+            // The rendered prose has no editor to take the key.
+            if name == "ctrl+shift+p" && self.file_is_markdown() {
+                return self.toggle_file_preview();
             }
             let page = crate::paint::file_page(self.view_rect().height);
             let max = self.file_scroll_limit();

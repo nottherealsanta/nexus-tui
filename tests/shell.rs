@@ -6765,11 +6765,13 @@ fn long_file_lines_keep_the_last_line_reachable() {
     let long = "abcdefghij".repeat(30);
     let body: String = (0..40).map(|n| format!("{n} {long}\n")).collect();
     let mut app = open_file_view(&body);
-    for _ in 0..40 {
+    // Each line wraps to several rows (the text column is narrow) and Down moves one row.
+    for _ in 0..400 {
         press(&mut app, &["down"]);
     }
     let (_, rows) = draw(&mut app, 120, 36);
-    assert!(joined(&rows).contains("39 abcdefghij"), "{rows:?}");
+    // The last numbered row (the empty line after the final newline) is on screen.
+    assert!(rows.iter().any(|r| r.contains(" 41")), "{rows:?}");
     assert_eq!(app.ui.file_edit.as_ref().unwrap().buf.text(), body);
 }
 
@@ -6969,25 +6971,57 @@ fn the_editor_has_a_header_a_gutter_and_a_find_replace_row() {
 }
 
 #[test]
-fn markdown_files_open_as_editable_source_with_an_explicit_preview() {
+fn markdown_files_open_in_preview_with_an_explicit_source() {
     let content = "# Title\n\nSome **bold** text.\n";
     let mut app = open_named_file_view("hello.md", content);
-    let all = joined(&draw(&mut app, 120, 36).1);
-    assert!(all.contains("# Title") && all.contains("**bold**"), "{all}");
-    assert!(all.contains("ctrl+shift+p preview"), "{all}");
-    press(&mut app, &["ctrl+shift+p"]);
-    assert!(app.file_preview());
+    assert!(app.file_preview(), "a Markdown file opens as prose");
     let all = joined(&draw(&mut app, 120, 36).1);
     assert!(
         all.contains("Some bold text.") && !all.contains("# Title"),
         "{all}"
     );
+    assert!(all.contains("ctrl+shift+p source"), "{all}");
+    press(&mut app, &["ctrl+shift+p"]);
+    assert!(!app.file_preview());
+    let all = joined(&draw(&mut app, 120, 36).1);
+    assert!(all.contains("# Title") && all.contains("**bold**"), "{all}");
+    assert!(all.contains("ctrl+shift+p preview"), "{all}");
+    press(&mut app, &["ctrl+shift+p"]);
+    assert!(app.file_preview());
     press(&mut app, &["ctrl+f"]);
     assert!(app.ui.file_source && app.ui.file_search.is_some());
     press(&mut app, &["esc"]);
     assert_eq!(app.ui.file_edit.as_ref().unwrap().buf.text(), content);
     typing(&mut app, "x");
     assert!(app.ui.file_edit.as_ref().unwrap().dirty());
+}
+
+#[test]
+fn the_markdown_source_wraps_long_lines_and_keeps_editing_in_place() {
+    let long = "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau upsilon";
+    let content = format!("# Title\n\n{long}\n\nlast line\n");
+    let mut app = open_named_file_view("wrap.md", &content);
+    assert!(app.file_preview());
+    press(&mut app, &["ctrl+shift+p"]);
+    let (_, rows) = draw(&mut app, 50, 30);
+    let all = joined(&rows);
+    for word in ["alpha", "kappa", "omicron", "upsilon"] {
+        assert!(all.contains(word), "{word} is on screen: {all}");
+    }
+    let first = rows.iter().position(|r| r.contains("alpha")).unwrap();
+    let last = rows.iter().position(|r| r.contains("upsilon")).unwrap();
+    assert!(last > first, "the line continues on later rows: {all}");
+    // The number marks the line's first row only; the rest keep the gutter.
+    assert!(rows[first].trim_start().starts_with('3'), "{all}");
+    assert!(!rows[first + 1].trim_start().starts_with('3'), "{all}");
+    assert!(rows.iter().any(|r| r.contains("last line")), "{all}");
+    // Typing lands at the cursor and the edit stays visible without sideways scroll.
+    press(&mut app, &["down", "down", "end"]);
+    typing(&mut app, "!");
+    let text = app.ui.file_edit.as_ref().unwrap().buf.text();
+    assert!(text.contains("upsilon!"), "{text}");
+    let all = joined(&draw(&mut app, 50, 30).1);
+    assert!(all.contains("upsilon!") && all.contains("alpha"), "{all}");
 }
 
 /// `NEXUS_EDITOR_SHOTS=<dir> cargo test --test shell editor_parity_shots -- --ignored`.
@@ -7011,6 +7045,7 @@ fn editor_parity_shots() {
         .unwrap();
         std::fs::write(format!("{dir}/{name}.txt"), joined(&rows)).unwrap();
     };
+    press(&mut app, &["ctrl+shift+p"]);
     write(&mut app, "tui-editor-source");
     press(&mut app, &["ctrl+f"]);
     typing(&mut app, "needle");
@@ -7091,7 +7126,6 @@ fn a_file_fills_its_group_below_the_strip() {
 fn the_markdown_preview_draws_mermaid_diagrams() {
     let content = "# Plan\n\n```mermaid\ngraph LR\n  subgraph Org\n    A[Lead] --> B[Team]\n  end\n```\n\nAfter.\n";
     let mut app = open_named_file_view("plan.md", content);
-    press(&mut app, &["ctrl+shift+p"]);
     assert!(app.file_preview());
     let document = app.file_preview_rows(100);
     assert_eq!(document.images.len(), 1, "the diagram is an image");

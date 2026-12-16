@@ -9,10 +9,11 @@ use crate::types::{
 };
 use crate::utils;
 use crate::view::{View, ViewMode};
+use crate::wrap;
 use anyhow::{anyhow, Result};
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Style};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::time::Duration;
@@ -83,6 +84,15 @@ pub struct Editor {
 
     /// Derived view rows and line mappings used for scrolling, rendering, and navigation.
     pub(crate) view: View,
+
+    /// Nexus: soft-wrap long lines at the editor's width instead of scrolling sideways.
+    pub(crate) wrap: bool,
+
+    /// Nexus: the first visible display row within the line at `offset_y` (wrapping only).
+    pub(crate) offset_sub: usize,
+
+    /// Nexus: columns a wrapped row may fill, set from the area each frame (0: not yet known).
+    pub(crate) wrap_width: Cell<usize>,
 }
 
 impl Editor {
@@ -138,6 +148,9 @@ impl Editor {
             original_code: None,
             diff_options: DiffOptions::default(),
             view,
+            wrap: false,
+            offset_sub: 0,
+            wrap_width: Cell::new(0),
         })
     }
 
@@ -153,12 +166,180 @@ impl Editor {
         }
     }
 
+    /// Wrap long lines at the width of the area instead of scrolling sideways.
+    pub fn set_wrap(&mut self, wrap: bool) {
+        self.wrap = wrap;
+        self.offset_sub = 0;
+        if wrap {
+            self.offset_x = 0;
+        } else {
+            self.wrap_width.set(0);
+        }
+    }
+
+    pub fn wrap_enabled(&self) -> bool {
+        self.wrap
+    }
+
+    /// Wrapping applies to plain text; diffs keep their rows.
+    pub(crate) fn wrap_active(&self) -> bool {
+        self.wrap && self.wrap_width.get() > 0 && !self.has_diff()
+    }
+
+    /// Learn the room for text from the area about to be drawn or hit. One
+    /// column stays free so the cursor can rest after the last character.
+    pub(crate) fn note_area(&self, area: &Rect) {
+        let room = (area.width as usize).saturating_sub(self.get_line_number_width());
+        self.wrap_width.set(if self.wrap && room > 0 {
+            room.saturating_sub(1).max(1)
+        } else {
+            0
+        });
+    }
+
+    /// The display segments of a line: one when not wrapping.
+    pub(crate) fn line_segments(&self, line: usize) -> Vec<(usize, usize)> {
+        if self.wrap_active() {
+            wrap::segments(&self.code, line, self.wrap_width.get())
+        } else {
+            vec![(0, self.code.line_len(line))]
+        }
+    }
+
+    /// The first display row shown of the line at visual row `vr`.
+    fn first_sub(&self, vr: usize, rows: usize) -> usize {
+        if vr == self.offset_y {
+            self.offset_sub.min(rows.saturating_sub(1))
+        } else {
+            0
+        }
+    }
+
+    /// Display rows from the first visible one to the row `(vr, seg)`, or
+    /// `None` when it is above the view or at least `limit` rows below it.
+    pub(crate) fn display_distance(&self, vr: usize, seg: usize, limit: usize) -> Option<usize> {
+        if vr < self.offset_y {
+            return None;
+        }
+        let total = self.visual_len_lines();
+        let mut dist = 0;
+        let mut at = self.offset_y;
+        while at < total && dist < limit {
+            let line = self.line_for_visual_row(at)?;
+            let rows = self.line_segments(line).len();
+            let first = self.first_sub(at, rows);
+            if at == vr {
+                return seg
+                    .checked_sub(first)
+                    .map(|d| dist + d)
+                    .filter(|d| *d < limit);
+            }
+            dist += rows - first;
+            at += 1;
+        }
+        None
+    }
+
+    /// The visual row and segment `n` display rows above `(vr, seg)`.
+    fn step_back(&self, mut vr: usize, mut seg: usize, mut n: usize) -> (usize, usize) {
+        while n > 0 {
+            if seg > 0 {
+                seg -= 1;
+            } else if vr > 0 {
+                vr -= 1;
+                let Some(line) = self.line_for_visual_row(vr) else {
+                    break;
+                };
+                seg = self.line_segments(line).len() - 1;
+            } else {
+                break;
+            }
+            n -= 1;
+        }
+        (vr, seg)
+    }
+
+    /// The visual row and segment shown `rel` display rows below the top of the view.
+    pub(crate) fn screen_row(&self, rel: usize) -> Option<(usize, usize)> {
+        if !self.wrap_active() {
+            return Some((self.offset_y + rel, 0));
+        }
+        let total = self.visual_len_lines();
+        let mut left = rel;
+        let mut at = self.offset_y;
+        while at < total {
+            let line = self.line_for_visual_row(at)?;
+            let rows = self.line_segments(line).len();
+            let first = self.first_sub(at, rows);
+            if left < rows - first {
+                return Some((at, first + left));
+            }
+            left -= rows - first;
+            at += 1;
+        }
+        None
+    }
+
+    /// The cursor one display row up or down while wrapping, `None` at either end.
+    pub(crate) fn wrapped_vertical(&self, down: bool) -> Option<usize> {
+        let (row, col) = self.code.point(self.cursor);
+        let segs = self.line_segments(row);
+        let si = wrap::segment_of(&segs, col);
+        let x = wrap::width_between(&self.code, row, segs[si].0, col);
+        let (line, target) = if down {
+            if si + 1 < segs.len() {
+                (row, si + 1)
+            } else {
+                let next = self.next_line(row)?;
+                (next, 0)
+            }
+        } else if si > 0 {
+            (row, si - 1)
+        } else {
+            let prev = self.prev_line(row)?;
+            (prev, self.line_segments(prev).len() - 1)
+        };
+        let segs = self.line_segments(line);
+        let seg = segs[target];
+        let col = wrap::col_at(&self.code, line, seg, target + 1 == segs.len(), x);
+        Some(self.code.line_to_char(line) + col)
+    }
+
+    fn focus_wrapped(&mut self, area: &Rect) {
+        self.offset_x = 0;
+        let height = area.height as usize;
+        let (line, col) = self.code.point(self.cursor);
+        let vr = self.visual_line_idx(line);
+        if vr == usize::MAX || height == 0 {
+            return;
+        }
+        if let Some(top) = self.line_for_visual_row(self.offset_y) {
+            self.offset_sub = self.offset_sub.min(self.line_segments(top).len() - 1);
+        }
+        let segs = self.line_segments(line);
+        let seg = wrap::segment_of(&segs, col);
+        if (vr, seg) < (self.offset_y, self.offset_sub) {
+            self.offset_y = vr;
+            self.offset_sub = seg;
+        } else if self.display_distance(vr, seg, height).is_none() {
+            let (y, sub) = self.step_back(vr, seg, height - 1);
+            self.offset_y = y;
+            self.offset_sub = sub;
+        }
+    }
+
     pub fn focus(&mut self, area: &Rect) {
         self.fit_cursor();
         if self.is_diff_focus_active() {
             self.clamp_cursor_to_focus_rows();
         }
         self.clamp_offset_y();
+        self.note_area(area);
+        if self.wrap_active() {
+            self.focus_wrapped(area);
+            return;
+        }
+        self.offset_sub = 0;
 
         let width = area.width as usize;
         let height = area.height as usize;
@@ -257,13 +438,30 @@ impl Editor {
             return None;
         }
 
-        let clicked_visual_row = (mouse_y - area.top()) as usize + self.offset_y;
+        self.note_area(area);
+        let (clicked_visual_row, clicked_seg) = self.screen_row((mouse_y - area.top()) as usize)?;
         let clicked_row = self.line_for_visual_row(clicked_visual_row)?;
         if clicked_row >= self.code.len_lines() {
             return None;
         }
 
         let clicked_col = (mouse_x - area.left() - line_number_width) as usize;
+
+        if self.wrap_active() {
+            if clicked_visual_row >= self.visual_len_lines() {
+                return None;
+            }
+            let segs = self.line_segments(clicked_row);
+            let seg = *segs.get(clicked_seg)?;
+            let col = wrap::col_at(
+                &self.code,
+                clicked_row,
+                seg,
+                clicked_seg + 1 == segs.len(),
+                clicked_col,
+            );
+            return Some(self.code.line_to_char(clicked_row) + col);
+        }
 
         let line_start_char = self.code.line_to_char(clicked_row);
         let line_len = self.code.line_len(clicked_row);
@@ -325,7 +523,13 @@ impl Editor {
             return false;
         }
 
-        let visual_row = self.offset_y + (mouse_y - area.top()) as usize;
+        self.note_area(area);
+        let Some((visual_row, seg)) = self.screen_row((mouse_y - area.top()) as usize) else {
+            return false;
+        };
+        if seg > 0 {
+            return false;
+        }
         let Some(line) = self.line_for_visual_row(visual_row) else {
             return false;
         };
@@ -613,12 +817,48 @@ impl Editor {
     }
 
     pub fn scroll_up(&mut self) {
-        if self.offset_y > 0 {
+        if self.wrap_active() {
+            if self.offset_sub > 0 {
+                self.offset_sub -= 1;
+            } else if self.offset_y > 0 {
+                let (y, sub) = self.step_back(self.offset_y, 0, 1);
+                self.offset_y = y;
+                self.offset_sub = sub;
+            }
+        } else if self.offset_y > 0 {
             self.offset_y -= 1;
         }
     }
 
     pub fn scroll_down(&mut self, area_height: usize) {
+        if self.wrap_active() {
+            // Stop when the rest of the text just fills the view.
+            let total = self.visual_len_lines();
+            let mut rows = 0;
+            let mut at = self.offset_y;
+            while at < total && rows <= area_height {
+                let Some(line) = self.line_for_visual_row(at) else {
+                    break;
+                };
+                let n = self.line_segments(line).len();
+                rows += n - self.first_sub(at, n);
+                at += 1;
+            }
+            if rows > area_height {
+                let Some(line) = self.line_for_visual_row(self.offset_y) else {
+                    return;
+                };
+                let n = self.line_segments(line).len();
+                let sub = self.first_sub(self.offset_y, n);
+                if sub + 1 < n {
+                    self.offset_sub = sub + 1;
+                } else {
+                    self.offset_y += 1;
+                    self.offset_sub = 0;
+                }
+            }
+            return;
+        }
         let len_lines = self.visual_len_lines();
         if self.offset_y < len_lines.saturating_sub(area_height) {
             self.offset_y += 1;
@@ -720,6 +960,7 @@ impl Editor {
 
     pub fn set_offset_y(&mut self, offset_y: usize) {
         self.offset_y = offset_y.min(self.visual_len_lines().saturating_sub(1));
+        self.offset_sub = 0;
     }
 
     pub fn set_offset_x(&mut self, offset_x: usize) {
@@ -981,6 +1222,21 @@ impl Editor {
         let line_number_width = self.get_line_number_width();
 
         let (cursor_line, cursor_char_col) = self.code.point(self.cursor);
+        self.note_area(area);
+        if self.wrap_active() {
+            let vr = self.visual_line_idx(cursor_line);
+            if vr == usize::MAX {
+                return None;
+            }
+            let segs = self.line_segments(cursor_line);
+            let seg = wrap::segment_of(&segs, cursor_char_col);
+            let row = self.display_distance(vr, seg, area.height as usize)?;
+            let x = wrap::width_between(&self.code, cursor_line, segs[seg].0, cursor_char_col);
+            let cursor_x = area.left() + (line_number_width + x) as u16;
+            let cursor_y = area.top() + row as u16;
+            return (cursor_x < area.right() && cursor_y < area.bottom())
+                .then_some((cursor_x, cursor_y));
+        }
         let cursor_visual_line = self.visual_line_idx(cursor_line);
 
         if cursor_visual_line >= self.offset_y

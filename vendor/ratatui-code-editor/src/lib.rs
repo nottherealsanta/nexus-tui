@@ -12,3 +12,4 @@ pub mod theme;
 pub mod types;
 pub mod utils;
 mod view;
+pub(crate) mod wrap;

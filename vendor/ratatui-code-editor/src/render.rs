@@ -68,8 +68,34 @@ impl Widget for &Editor {
         let fold_separator_style =
             self.themed("fold_separator", Style::default().fg(Color::DarkGray));
 
+        // Nexus: one entry per screen row. A wrapped line has several, each a
+        // segment of character columns; otherwise a row is a whole line.
+        self.note_area(&area);
+        let mut screen_rows: Vec<(usize, usize, Option<(usize, usize)>)> = Vec::new();
+        if self.wrap_active() {
+            let mut at = self.offset_y;
+            while at < total_visual_lines && screen_rows.len() < area.height as usize {
+                let Some(line) = self.line_for_visual_row(at) else {
+                    break;
+                };
+                let segs = self.line_segments(line);
+                let first = if at == self.offset_y {
+                    self.offset_sub.min(segs.len() - 1)
+                } else {
+                    0
+                };
+                for (i, seg) in segs.iter().enumerate().skip(first) {
+                    screen_rows.push((at, i, Some(*seg)));
+                }
+                at += 1;
+            }
+        } else {
+            let end = total_visual_lines.min(self.offset_y.saturating_add(area.height as usize));
+            screen_rows.extend((self.offset_y..end).map(|at| (at, 0, None)));
+        }
+
         // draw lines, syntax highlighting, selection and marks in a single unified loop
-        for visual_row_idx in self.offset_y..total_visual_lines {
+        for (visual_row_idx, seg_idx, segment) in screen_rows {
             if draw_y >= area.bottom() {
                 break;
             }
@@ -117,7 +143,7 @@ impl Widget for &Editor {
                 };
 
                 // 1. Draw line numbers
-                if self.show_line_numbers {
+                if self.show_line_numbers && seg_idx == 0 {
                     let line_number = if is_ghost {
                         format!("{:>width$}", " ", width = line_number_digits)
                     } else {
@@ -130,7 +156,7 @@ impl Widget for &Editor {
                     };
                     buf.set_string(area.left(), draw_y, &line_number, style);
                 }
-                if !is_ghost {
+                if !is_ghost && seg_idx == 0 {
                     if let Some(collapsed) = self.code_fold_indicator(line_idx) {
                         let indicator = if collapsed {
                             &self.code_folding_options.indicators.collapsed
@@ -151,8 +177,10 @@ impl Widget for &Editor {
                 let width = (area.width as usize).saturating_sub(line_number_width);
 
                 let line_len = source_code.line_len(line_idx);
-                let start_col = self.offset_x.min(line_len);
-                let end_col = (start_col + width).min(line_len);
+                let (start_col, end_col) = segment.unwrap_or_else(|| {
+                    let start_col = self.offset_x.min(line_len);
+                    (start_col, (start_col + width).min(line_len))
+                });
 
                 let line_start_char = source_code.line_to_char(line_idx);
                 let char_slice_start = line_start_char + start_col;

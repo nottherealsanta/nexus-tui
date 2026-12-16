@@ -548,7 +548,6 @@ impl App {
         if self.ui.file_open && self.ui.file_edit.is_none() {
             if let Some(edit) = self.ui.groups.buffers.remove(&path) {
                 self.ui.file_edit = Some(edit);
-                self.ui.file_source = true;
             }
         }
     }
@@ -577,7 +576,6 @@ impl App {
             edit.stale = true;
         }
         self.ui.file_edit = Some(edit);
-        self.ui.file_source = true;
         true
     }
 
