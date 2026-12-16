@@ -1914,16 +1914,17 @@ impl Builder<'_> {
         if let Some(at) = floor_at(view) {
             items.push((key_of(at), 2 * at, 0, Item::Floor));
         }
-        // Stored turns the user interrupted: a row after the turn's last
-        // message, as the live `session.error` was. The running turn's own
-        // live event stands in for the newest one.
+        // The newest stored turn the user interrupted: a row after its last
+        // message, as the live `session.error` was. It goes once the model
+        // continues (a newer turn exists); the live event stands in for it.
         let live_interrupt = view.scratch.iter().any(is_interrupt);
         let stored_interrupts: Vec<(usize, crate::api::Event)> = view
             .turns
             .iter()
             .enumerate()
             .filter(|(n, t)| {
-                !(live_interrupt && n + 1 == view.turns.len())
+                n + 1 == view.turns.len()
+                    && !live_interrupt
                     && matches!(t.status.as_str(), "failed" | "interrupted")
                     && t.error
                         .as_ref()

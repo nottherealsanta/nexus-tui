@@ -115,6 +115,12 @@ pub fn accepted_completion(token: &str, value: &str) -> String {
     )
 }
 
+/// Slash commands that cannot do anything without an argument: Enter in the popup completes them
+/// to `/name ` instead of running them.
+pub fn slash_needs_input(id: &str) -> bool {
+    matches!(id, "skills.learn" | "session.btw")
+}
+
 /// Candidates for `prefix` from replies cached by prefix. Only ancestor requests
 /// in the same token context are reused, so rows stay visible while typing and
 /// backspacing. `None` when no cached reply applies yet.

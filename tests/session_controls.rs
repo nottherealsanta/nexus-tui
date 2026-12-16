@@ -318,7 +318,6 @@ fn search_opens_the_sessions_switcher_with_a_focused_query() {
     let mut app = app();
     app.composer().set_text("/search");
     press(&mut app, &["enter"]);
-    press(&mut app, &["enter"]);
     let Some(nexus_tui::ui::Overlay {
         kind: OverlayKind::Palette(p),
         ..

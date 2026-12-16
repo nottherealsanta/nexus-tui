@@ -7535,6 +7535,19 @@ impl App {
             self.ui.dictation.option.reset();
             return true;
         }
+        // Option together with another modifier (the Hyper key reports Alt
+        // with Ctrl, Shift and Cmd) is a chord, never the dictation gesture.
+        let chord = ev.modifiers.intersects(
+            KeyModifiers::CONTROL | KeyModifiers::SHIFT | KeyModifiers::SUPER,
+        );
+        if chord {
+            if ev.kind != crossterm::event::KeyEventKind::Release {
+                self.option_other_key();
+            } else {
+                self.ui.dictation.option.reset();
+            }
+            return true;
+        }
         let now = Instant::now();
         match ev.kind {
             crossterm::event::KeyEventKind::Press => {
@@ -13981,7 +13994,14 @@ impl App {
         }
         // Other modifier keys are reported bare under the kitty protocol and
         // are not keys of their own; releases never type or act.
-        if keys::modifier(&ev).is_some() || ev.kind == crossterm::event::KeyEventKind::Release {
+        if keys::modifier(&ev).is_some() {
+            // Another modifier (Hyper arrives as several) ends an Option tap.
+            if ev.kind == crossterm::event::KeyEventKind::Press {
+                self.option_other_key();
+            }
+            return;
+        }
+        if ev.kind == crossterm::event::KeyEventKind::Release {
             return;
         }
         self.option_other_key();
@@ -21551,7 +21571,17 @@ impl App {
             "tab" => self.completion_accept(),
             // The popup owns Shift+Tab too: it must not cycle the agent behind the list.
             "shift+tab" => {}
-            "enter" => self.completion_accept(),
+            "enter" => {
+                // A slash command that needs no input runs at once; `/learn` and friends get a space and
+                // wait for their argument. A file row only goes into the composer.
+                let token = self.completion_token().unwrap_or_default();
+                let value = rows[index].value.clone();
+                self.completion_accept();
+                let command = token.starts_with('/').then(|| self.manifest.slash(value.trim_start_matches('/')).cloned()).flatten();
+                if command.is_some_and(|c| !crate::completion::slash_needs_input(&c.id)) {
+                    self.send();
+                }
+            }
             _ => return false,
         }
         true

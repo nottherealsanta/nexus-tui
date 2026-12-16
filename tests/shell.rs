@@ -3663,12 +3663,11 @@ fn slash_completion_shows_the_full_command_name() {
 }
 
 #[test]
-fn enter_on_a_standalone_command_completes_it_without_running_it() {
+fn enter_on_a_standalone_command_runs_it() {
     let mut app = with_turn(opts(Mode::Dark, Tier::TrueColor), (120, 36));
     typing(&mut app, "/mod");
     draw(&mut app, 120, 36);
     press(&mut app, &["enter"]);
-    assert_eq!(app.composer_ref().text(), "/model ");
     assert!(app.ui.overlay.is_none(), "/model opens no palette");
     assert!(app.inline_list().is_some(), "/model opened its inline list");
 }
@@ -7599,7 +7598,6 @@ fn clicking_blank_main_area_focuses_the_composer_but_text_does_not() {
 fn slash_sessions_opens_the_session_switcher() {
     let mut app = with_turn(opts(Mode::Dark, Tier::TrueColor), (120, 36));
     app.composer().set_text("/sessions");
-    press(&mut app, &["enter"]);
     press(&mut app, &["enter"]);
     assert!(app.ui.overlay.is_some(), "the switcher is open");
     assert!(app.composer_ref().text().is_empty());
