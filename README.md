@@ -1236,7 +1236,7 @@ The session context meter reads Core's context budget; `~` marks estimates.
 ## The Manager
 
 The header's **Manager** label toggles a borderless, fully opaque notification dropdown: caption, recent model-context lines,
-current tool/status, the Manager's card, **Tell the Manager…** input and **Open Manager session**. While it or a
+current tool/status, the Manager's card, **Tell the Manager…** input, **Open Manager session** and, right below it, **View all sessions** (closes the dropdown and lists the Manager sessions in the sessions sidebar under General; the project rail has no General entry). While it or a
 call is open, a one-row field of braille cells replaces the label: three slow sine waves travel across ten cells,
 lighting only a few dots. Waves travel only while the voice is connected (disconnected: a frozen quiet wave; muted microphone: a frozen flat line; no animation frames). Idle, thinking, listening and speaking change the speed and brightness; idle and thinking are gray, listening is
 drawn in `manager.listening` and speaking in `manager.speaking`, and their height follows the measured voice level.

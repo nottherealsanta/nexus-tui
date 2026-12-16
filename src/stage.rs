@@ -183,7 +183,7 @@ fn draw_dropdown(
     let m = &app.ui.manager;
     let w = 68.min(area.width.saturating_sub(2));
     let max_h = 24.min(area.height.saturating_sub(2));
-    if w < 12 || max_h < 10 {
+    if w < 12 || max_h < 11 {
         return;
     }
     let mut lines = wrapped(
@@ -207,7 +207,7 @@ fn draw_dropdown(
             row.line += offset;
         }
     }
-    let h = (lines.len() as u16 + 8).clamp(10, max_h);
+    let h = (lines.len() as u16 + 9).clamp(11, max_h);
     let r = Rect::new(
         header
             .right()
@@ -232,7 +232,7 @@ fn draw_dropdown(
     }
     hits.add(r, Target::Swallow);
     put(buf, r.x + 2, r.y + 1, "Manager", look.bold(PRIMARY), w - 4);
-    let inner = Rect::new(r.x + 2, r.y + 2, w - 4, h - 8);
+    let inner = Rect::new(r.x + 2, r.y + 2, w - 4, h - 9);
     let max = lines.len().saturating_sub(inner.height as usize);
     m.details_max.set(max);
     let scroll = m.details_scroll.min(max);
@@ -258,7 +258,7 @@ fn draw_dropdown(
             );
         }
     }
-    let input = Rect::new(inner.x, r.bottom() - 6, inner.width, 3);
+    let input = Rect::new(inner.x, r.bottom() - 7, inner.width, 3);
     let input_style = look.t.style(PRIMARY, PANEL);
     for y in input.y..input.bottom() {
         put(
@@ -287,7 +287,7 @@ fn draw_dropdown(
             input.y + 1,
         )));
     }
-    let footer = Rect::new(inner.x, r.bottom() - 2, inner.width, 1);
+    let footer = Rect::new(inner.x, r.bottom() - 3, inner.width, 1);
     // Two voice buttons, each named by its action: Connect / Disconnect and Mute / Unmute.
     let voice = Rect::new(footer.x, footer.y, 12.min(footer.width), 1);
     put(
@@ -339,6 +339,22 @@ fn draw_dropdown(
         button.width,
     );
     hits.add(button, Target::ManagerDebugSession);
+    // View all sessions sits right under Open Manager session.
+    let all = Rect::new(
+        footer.right().saturating_sub(17).max(footer.x),
+        footer.y + 1,
+        17.min(footer.width),
+        1,
+    );
+    put(
+        buf,
+        all.x,
+        all.y,
+        "View all sessions",
+        look.bold(PRIMARY),
+        all.width,
+    );
+    hits.add(all, Target::ManagerAllSessions);
 }
 
 fn fill(look: &Look, buf: &mut Buffer, r: Rect) -> Vec<Color> {

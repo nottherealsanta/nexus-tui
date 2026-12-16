@@ -217,6 +217,7 @@ pub const WIRED: &[&str] = &[
     "manager.mute_toggle",
     "manager.context",
     "manager.open_session",
+    "manager.all_sessions",
     "manager.stop",
     "manager.minimise",
     "manager.turn_cancel",
@@ -4541,16 +4542,13 @@ impl App {
             .collect()
     }
 
-    /// The rail's entries: the General entry first (never a project), then the
-    /// active projects in saved order.
+    /// The rail's entries: the active projects in saved order. General (the Manager's
+    /// sessions) is opened from the Manager dropdown, not the rail.
     pub fn rail_project_ids(&self) -> Vec<String> {
-        std::iter::once(crate::api::GENERAL_RAIL_ID.to_owned())
-            .chain(
-                self.ordered_projects()
-                    .into_iter()
-                    .filter(|p| self.project_status(&p.id) != crate::api::project_status::INACTIVE)
-                    .map(|p| p.id.clone()),
-            )
+        self.ordered_projects()
+            .into_iter()
+            .filter(|p| self.project_status(&p.id) != crate::api::project_status::INACTIVE)
+            .map(|p| p.id.clone())
             .collect()
     }
 
@@ -4600,11 +4598,7 @@ impl App {
     /// Each rail project's one-letter label and, when another project shares
     /// that letter, its collision colour slot in rail order.
     pub(crate) fn rail_marks(&self) -> HashMap<String, (String, Option<usize>)> {
-        let entries: Vec<String> = self
-            .rail_project_ids()
-            .into_iter()
-            .filter(|id| id != crate::api::GENERAL_RAIL_ID)
-            .collect();
+        let entries: Vec<String> = self.rail_project_ids();
         let names: Vec<String> = entries
             .iter()
             .filter_map(|id| self.state.model.projects.get(id))
@@ -8749,6 +8743,20 @@ impl App {
         true
     }
 
+    /// List the Manager's sessions (General) in the sessions sidebar. It is not a project, so
+    /// the rail has no entry for it; the Manager dropdown's View all sessions opens it.
+    pub(crate) fn show_general(&mut self) {
+        if self.edit_blocks() {
+            return;
+        }
+        self.ui.general = true;
+        self.ui.rail_top = None;
+        self.ui.drawer = None;
+        self.ui.scope_all = false;
+        self.ui.cursor.insert(Tab::Sessions, 0);
+        self.set_tab(Tab::Sessions);
+    }
+
     /// Switch to a rail project: its remembered session, or its newest root
     /// session the first time, or an empty new-session view.
     pub(crate) fn rail_activate(&mut self, index: usize) {
@@ -8758,15 +8766,6 @@ impl App {
         let Some(project) = self.rail_project_ids().get(index).cloned() else {
             return;
         };
-        if project == crate::api::GENERAL_RAIL_ID {
-            self.ui.general = true;
-            self.ui.rail_top = None;
-            self.ui.drawer = None;
-            self.ui.scope_all = false;
-            self.ui.cursor.insert(Tab::Sessions, 0);
-            self.set_tab(Tab::Sessions);
-            return;
-        }
         if !self.ui.general && self.current_project().as_deref() == Some(project.as_str()) {
             self.ui.scope_all = false;
             if self.narrow() {
@@ -9908,7 +9907,7 @@ impl App {
     fn menu_project(&self) -> Option<String> {
         if self.ui.focus == Focus::Rail {
             if let Some(id) = self.rail_project_ids().get(self.rail_cursor()) {
-                return (id != crate::api::GENERAL_RAIL_ID).then(|| id.clone());
+                return Some(id.clone());
             }
         }
         self.current_project()
@@ -16986,13 +16985,10 @@ impl App {
         if ids.is_empty() {
             return;
         }
-        self.ui.rail_cursor = if self.ui.general {
-            0
-        } else {
-            self.current_project()
-                .and_then(|id| ids.iter().position(|p| *p == id))
-                .unwrap_or(0)
-        };
+        self.ui.rail_cursor = self
+            .current_project()
+            .and_then(|id| ids.iter().position(|p| *p == id))
+            .unwrap_or(0);
         self.ui.focus = Focus::Rail;
     }
 
@@ -20318,11 +20314,6 @@ impl App {
                     && self.ui.view == View::Session
                 {
                     if let Some(Target::RailProject(i)) = self.hits.at(ev.column, ev.row).cloned() {
-                        if i == 0 {
-                            // General is pinned: a click opens it, it never drags.
-                            self.rail_activate(0);
-                            return;
-                        }
                         self.ui.rail_drag = Some(crate::ui::RailDrag {
                             from: i,
                             to: i,
@@ -20438,9 +20429,7 @@ impl App {
                                 crate::render::rail_layout(self, rail)
                                     .into_iter()
                                     .filter_map(|(item, band)| match item {
-                                        crate::render::RailItem::Project(i) if i > 0 => {
-                                            Some((i, band))
-                                        }
+                                        crate::render::RailItem::Project(i) => Some((i, band)),
                                         _ => None,
                                     })
                                     .collect();
@@ -20876,6 +20865,7 @@ impl App {
             | Target::ManagerVoice
             | Target::ManagerMute
             | Target::ManagerDebugSession
+            | Target::ManagerAllSessions
             | Target::ManagerDetails
             | Target::ManagerIndicator
             | Target::ManagerEnd

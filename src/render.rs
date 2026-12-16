@@ -2287,36 +2287,6 @@ fn draw_rail(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
                 put(buf, centre, band.y + 1, glyph, style, 1);
                 hits.add(band, Target::SettingsEntry);
             }
-            RailItem::Project(0) => {
-                let selected = a.ui.general;
-                let focused = a.ui.focus == Focus::Rail && a.rail_cursor() == 0;
-                let chosen = selected || focused;
-                let bg = if chosen {
-                    SELECTED
-                } else if hovered {
-                    ACTIVE
-                } else {
-                    SIDEBAR
-                };
-                let tile = Rect::new(band.x, band.y, inner, 3).intersection(r);
-                if chosen || hovered {
-                    clear(buf, tile, cx.st(PRIMARY, bg));
-                }
-                let glyph = if cx.t.opts.ascii { "*" } else { "◆" };
-                let mut style = cx.st(if selected { PRIMARY } else { SECONDARY }, bg);
-                if selected {
-                    style = style.add_modifier(Modifier::BOLD);
-                }
-                put(
-                    buf,
-                    tile.x + tile.width.saturating_sub(1) / 2,
-                    band.y + 1,
-                    glyph,
-                    style,
-                    1,
-                );
-                hits.add(band, Target::RailProject(0));
-            }
             RailItem::Project(i) => {
                 let Some(p) = entries.get(i).and_then(|id| a.state.model.projects.get(id)) else {
                     continue;
@@ -2483,31 +2453,6 @@ fn draw_rail_popup(cx: &Cx, buf: &mut Buffer, r: Rect, limit: Rect) {
     else {
         return;
     };
-    if i == 0 {
-        let max = limit.right().saturating_sub(r.right() + 1).min(60) as usize;
-        if max < 10 {
-            return;
-        }
-        let w = (width("General") + 4).min(max) as u16;
-        let height = 3u16.min(limit.height);
-        let pop = Rect::new(
-            r.right(),
-            band.y.min(limit.bottom().saturating_sub(height)),
-            w,
-            height,
-        )
-        .intersection(limit);
-        clear(buf, pop, cx.st(PRIMARY, RAISED));
-        put(
-            buf,
-            pop.x + 2,
-            pop.y + 1,
-            "General",
-            cx.st(PRIMARY, RAISED).add_modifier(Modifier::BOLD),
-            w - 3,
-        );
-        return;
-    }
     let Some(p) = entries.get(i).and_then(|id| a.state.model.projects.get(id)) else {
         return;
     };

@@ -1503,6 +1503,8 @@ pub enum Target {
     ManagerDetails,
     ManagerInput,
     ManagerDebugSession,
+    /// The Manager dropdown's View all sessions button.
+    ManagerAllSessions,
     /// Outside a focused Manager card: a click dismisses it.
     ManagerScrim,
     /// An unfocused Manager card: a click focuses it.

@@ -840,6 +840,25 @@ fn dropdown_input_and_debug_action_work_without_an_audio_call() {
 }
 
 #[test]
+fn view_all_sessions_sits_below_open_manager_session_and_lists_the_manager_sessions() {
+    let mut a = app();
+    a.manager_execute("manager.header");
+    let rows = {
+        draw(&mut a, 120, 40);
+        text(&mut a)
+    };
+    println!("{rows}");
+    let open = a.hits.rect_of(&Target::ManagerDebugSession).unwrap();
+    let all = a.hits.rect_of(&Target::ManagerAllSessions).unwrap();
+    assert_eq!(all.y, open.y + 1, "directly below");
+    assert_eq!(all.right(), open.right(), "right edges line up");
+    assert!(rows.contains("View all sessions"));
+    click(&mut a, all.x + 1, all.y);
+    assert!(a.general_selected());
+    assert!(!a.ui.manager.dropdown_open, "the dropdown closes");
+}
+
+#[test]
 fn shared_dropdown_contract_keeps_text_audio_and_debug_separate() {
     let f: Value =
         serde_json::from_str(nexus_interface::scenarios::get("manager-dropdown").unwrap()).unwrap();

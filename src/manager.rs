@@ -620,6 +620,7 @@ impl App {
                     | Target::ManagerVoice
                     | Target::ManagerMute
                     | Target::ManagerDebugSession
+                    | Target::ManagerAllSessions
                     | Target::ManagerInput
                     | Target::ManagerDetails
                     | Target::ManagerRow(_)
@@ -641,6 +642,7 @@ impl App {
             Target::ManagerVoice => self.run_command("manager.audio_toggle"),
             Target::ManagerMute => self.run_command("manager.mute_toggle"),
             Target::ManagerDebugSession => self.run_command("manager.open_session"),
+            Target::ManagerAllSessions => self.run_command("manager.all_sessions"),
             Target::ManagerInput => {
                 self.ui.manager.dropdown_interactive = true;
                 self.ui.manager.field.get_or_insert_with(Composer::new);
@@ -667,6 +669,7 @@ impl App {
             "manager.mute_toggle" => self.toggle_manager_mute(),
             "manager.context" => self.open_manager_context(),
             "manager.open_session" => self.open_manager_session(),
+            "manager.all_sessions" => self.show_all_manager_sessions(),
             "manager.stop" => self.stop_call(),
             "manager.minimise" => self.minimise(),
             "manager.send" => self.send_recording(),
@@ -890,6 +893,14 @@ impl App {
                 body: None,
                 with_stream: false,
             })));
+    }
+
+    /// The dropdown's View all sessions: close it and list every Manager session in the
+    /// sessions sidebar (the General list).
+    fn show_all_manager_sessions(&mut self) {
+        self.ui.manager.dropdown_open = false;
+        self.ui.manager.dropdown_interactive = false;
+        self.show_general();
     }
 
     /// The header's Manager button: a read-only, scrollable view of the hidden
