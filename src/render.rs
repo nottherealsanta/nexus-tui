@@ -189,6 +189,9 @@ fn render_frame(frame: &mut Frame, app: &mut App) {
         app.hits = hits;
         return;
     }
+    // `is_busy` is called from the session list and project rail once per
+    // entry; compute its answer for the whole model once per frame.
+    app.refresh_busy_cache();
     // The tree of groups follows the project, the sessions and the focused tab.
     app.groups_reconcile();
     let mut right_scroll_limit = 0;
@@ -677,6 +680,7 @@ fn render_frame(frame: &mut Frame, app: &mut App) {
             app.ui.scroll = Scroll::default();
         }
     }
+    app.clear_busy_cache();
 }
 
 /// Feed the splash the milestones the client can observe. Time never moves the
@@ -5360,7 +5364,7 @@ fn draw_timeline(
             id.hash(&mut hasher);
             hasher.finish()
         });
-        let running = id.is_some_and(|id| a.is_busy(id)) && a.ui.scroll.follow;
+        let running = a.ui.scroll.follow && id.is_some_and(|id| a.is_busy(id));
         let (peak_sid, peak) = a.ui.timeline_peak.get();
         let peak = if running && peak_sid == sid {
             peak_with_room(peak, total, h)

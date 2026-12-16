@@ -1149,3 +1149,49 @@ fn tool_completion_and_raw_view_are_never_stale() {
         "the raw view shows the arguments after completion"
     );
 }
+
+#[test]
+fn busy_answers_cover_descendants_and_leave_no_stale_cache() {
+    let mut app = fresh();
+    let template = app.state.model.sessions.values().next().unwrap().clone();
+    let make = |id: &str, parent: Option<&str>| {
+        let mut s = template.clone();
+        s.id = id.into();
+        s.title = id.into();
+        s.parent_id = parent.map(str::to_owned);
+        s.status = Some("idle".into());
+        s
+    };
+    let mut sessions = app.state.model.sessions.clone();
+    sessions.insert("ses_root".into(), make("ses_root", None));
+    sessions.insert("ses_child".into(), make("ses_child", Some("ses_root")));
+    sessions.insert("ses_other".into(), make("ses_other", None));
+    app.state.model.sessions = sessions;
+
+    app.refresh_busy_cache();
+    assert!(!app.is_busy("ses_root"));
+    app.clear_busy_cache();
+
+    app.state
+        .model
+        .sessions
+        .get_mut("ses_child")
+        .unwrap()
+        .status = Some("busy".into());
+    app.refresh_busy_cache();
+    assert!(app.is_busy("ses_root"));
+    assert!(app.is_busy("ses_child"));
+    assert!(!app.is_busy("ses_other"));
+    app.clear_busy_cache();
+
+    // Rendering caches the answers for its frame and must not leave them
+    // behind for later state changes.
+    let _ = render(&mut app, 120, 36);
+    app.state
+        .model
+        .sessions
+        .get_mut("ses_child")
+        .unwrap()
+        .status = Some("idle".into());
+    assert!(!app.is_busy("ses_root"));
+}

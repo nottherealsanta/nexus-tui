@@ -1477,6 +1477,8 @@ pub struct App {
     pub timeline_revision: std::cell::Cell<u64>,
     /// Last built timeline and the key it was built for.
     pub timeline_cache: std::cell::RefCell<Option<(u64, std::rc::Rc<crate::timeline::Timeline>)>>,
+    /// Busy sessions and their ancestors, computed once per frame for `is_busy`.
+    busy_cache: std::cell::RefCell<Option<std::collections::HashSet<String>>>,
     /// The new-session starting-context rows and the key they were built for:
     /// assembling them clones the draft plan, catalog and every inventory row.
     pub preview_cache: std::cell::RefCell<Option<(u64, std::rc::Rc<Vec<crate::paint::CtxRow>>)>>,
@@ -2120,6 +2122,7 @@ impl App {
             layout: std::cell::RefCell::new(crate::timeline::LayoutCache::default()),
             timeline_revision: std::cell::Cell::new(0),
             timeline_cache: std::cell::RefCell::new(None),
+            busy_cache: std::cell::RefCell::new(None),
             preview_cache: std::cell::RefCell::new(None),
             preview_builds: std::cell::Cell::new(0),
             timeline_builds: std::cell::Cell::new(0),
@@ -2173,6 +2176,9 @@ impl App {
     }
 
     pub fn is_busy(&self, id: &str) -> bool {
+        if let Some(busy) = self.busy_cache.borrow().as_ref() {
+            return busy.contains(id);
+        }
         self.ui.pending_turns.contains_key(id)
             || self.directly_busy(id)
             || self.state.model.sessions.values().any(|s| {
@@ -2180,6 +2186,51 @@ impl App {
                     || self.state.model.running.contains_key(&s.id))
                     && self.is_descendant(&s.id, id)
             })
+    }
+
+    /// Every session `is_busy` would answer true for, computed in one pass:
+    /// busy sessions plus their ancestors, and pending-turn sessions. Without
+    /// this, rendering calls `is_busy` per session row and rail entry, each call
+    /// scanning every session.
+    fn busy_set(&self) -> std::collections::HashSet<String> {
+        let m = &self.state.model;
+        let mut busy = std::collections::HashSet::new();
+        let mut mark = |id: &str| {
+            busy.insert(id.to_owned());
+            let mut current = m.sessions.get(id);
+            for _ in 0..16 {
+                let Some(parent) = current.and_then(|s| s.parent_id.as_deref()) else {
+                    break;
+                };
+                let Some(session) = m.sessions.get(parent) else {
+                    break;
+                };
+                if !busy.insert(session.id.clone()) {
+                    break;
+                }
+                current = Some(session);
+            }
+        };
+        for id in m.running.keys() {
+            mark(id);
+        }
+        for s in m.sessions.values() {
+            if s.status.as_deref() == Some("busy") {
+                mark(&s.id);
+            }
+        }
+        for id in self.ui.pending_turns.keys() {
+            busy.insert(id.clone());
+        }
+        busy
+    }
+
+    pub fn refresh_busy_cache(&self) {
+        self.busy_cache.replace(Some(self.busy_set()));
+    }
+
+    pub fn clear_busy_cache(&self) {
+        self.busy_cache.replace(None);
     }
 
     fn directly_busy(&self, id: &str) -> bool {
