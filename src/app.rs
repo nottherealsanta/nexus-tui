@@ -2276,19 +2276,39 @@ impl App {
         )));
     }
 
-    /// The header wake indicator's wide and compact labels, and whether it shows.
-    pub fn wake_header_labels(&self) -> (String, String, bool) {
-        let label = match self.ui.wake_status {
-            crate::wake::WakeHeader::Off => return (String::new(), String::new(), false),
+    /// The wake icon is always in the header on native macOS and nowhere else.
+    pub fn wake_header_visible(&self) -> bool {
+        cfg!(target_os = "macos")
+    }
+
+    /// The header wake icon's hover label.
+    pub fn wake_header_tooltip(&self) -> String {
+        match self.ui.wake_status {
             crate::wake::WakeHeader::Listening => {
                 self.manifest.ui_text("wake.header.listening", &[])
             }
             crate::wake::WakeHeader::Elsewhere => {
                 self.manifest.ui_text("wake.header.elsewhere", &[])
             }
-        };
-        let compact = label.clone();
-        (label, compact, true)
+            crate::wake::WakeHeader::Off | crate::wake::WakeHeader::Error => self
+                .manifest
+                .settings_for_tui()
+                .into_iter()
+                .flat_map(|section| section.row)
+                .find(|row| row.id == "dictation.wake")
+                .map(|row| row.label)
+                .unwrap_or_default(),
+        }
+    }
+
+    /// Set the wake setting exactly as the Settings switch does.
+    pub fn set_wake_enabled(&mut self, enabled: bool) {
+        self.ui.wake = enabled;
+        self.sync_wake_settings();
+    }
+
+    pub fn toggle_wake(&mut self) {
+        self.set_wake_enabled(!self.ui.wake);
     }
 
     pub fn wake_update(&mut self, update: crate::wake::WakeUpdate) {
@@ -17817,10 +17837,7 @@ impl App {
             "appearance.turn_rail" => self.ui.turn_rail = chosen == "on",
             "notifications.sound" => self.ui.sound = chosen == "on",
             "dictation.option_key" => self.ui.option_key = chosen == "on",
-            "dictation.wake" => {
-                self.ui.wake = chosen == "on";
-                self.sync_wake_settings();
-            }
+            "dictation.wake" => self.set_wake_enabled(chosen == "on"),
             "dictation.wake_nexus" => {
                 self.ui.wake_nexus = chosen == "on";
                 self.sync_wake_settings();
@@ -20729,6 +20746,7 @@ impl App {
             Target::Notifications => self.run_command("notifications.open"),
             Target::ManagerSession => self.run_command("manager.header"),
             Target::Recorder => self.run_command("recorder.open"),
+            Target::WakeToggle => self.toggle_wake(),
             Target::RecorderButton(id) => self.run_command(&id),
             Target::RecorderRecent(index) => {
                 self.recorder_row_click(index);

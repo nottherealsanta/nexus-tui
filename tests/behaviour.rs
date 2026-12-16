@@ -5894,22 +5894,131 @@ fn wake_detection_starts_dictation_exactly_once() {
     );
 }
 
+fn wake_icon_buffer(a: &mut App, status: nexus_tui::wake::WakeHeader) -> (ratatui::buffer::Buffer, (u16, u16)) {
+    a.ui.wake_status = status;
+    let icon = a.theme.control("mic").to_owned();
+    let buf = nexus_tui::render::render_buffer(a, 170, 50);
+    let mut found = None;
+    for y in 0..2 {
+        for x in 0..buf.area.width {
+            if buf[(x, y)].symbol() == icon {
+                found = Some((x, y));
+            }
+        }
+    }
+    (buf, found.expect("the wake icon is in the header"))
+}
+
 #[test]
-fn wake_header_status_renders_listening_and_elsewhere() {
+fn wake_header_icon_colour_and_glyph_for_each_state() {
+    use nexus_tui::wake::WakeHeader;
     let mut a = app();
-    a.ui.wake_status = nexus_tui::wake::WakeHeader::Off;
-    let (_, rows) = draw(&mut a, 170, 50);
-    let frame = rows.join("\n");
-    assert!(!frame.contains("Listening"));
+    let muted = a.theme.fg("text.muted").fg.unwrap();
+    let info = a.theme.fg("status.info").fg.unwrap();
+    let error = a.theme.fg("status.error").fg.unwrap();
+    let icon = a.theme.control("mic").to_owned();
+    let dot = a.theme.structure("separator").to_owned();
+    for (status, fg, dotted) in [
+        (WakeHeader::Off, muted, false),
+        (WakeHeader::Listening, info, false),
+        (WakeHeader::Elsewhere, muted, true),
+        (WakeHeader::Error, error, false),
+    ] {
+        let (buf, (x, y)) = wake_icon_buffer(&mut a, status);
+        assert_eq!(buf[(x, y)].symbol(), icon, "{status:?}");
+        assert_eq!(buf[(x, y)].fg, fg, "{status:?}");
+        if dotted {
+            assert_eq!(buf[(x + 1, y)].symbol(), dot, "{status:?}");
+            assert_eq!(buf[(x + 1, y)].fg, muted, "{status:?}");
+        } else {
+            assert_eq!(buf[(x + 1, y)].symbol(), " ", "{status:?}");
+        }
+    }
+    assert_eq!(icon, "\u{266a}");
+    assert_eq!(a.theme.control("mic"), "\u{266a}");
+    let mut ascii = a.theme.opts;
+    ascii.ascii = true;
+    assert_eq!(a.theme.with(ascii).control("mic"), "m");
+}
 
-    a.ui.wake_status = nexus_tui::wake::WakeHeader::Listening;
-    let (_, rows) = draw(&mut a, 170, 50);
-    let frame = rows.join("\n");
-    assert!(frame.contains("Listening"), "{frame}");
-    assert!(!frame.contains("Listening elsewhere"), "{frame}");
+#[test]
+fn wake_header_tooltips_use_the_manifest_labels() {
+    use nexus_tui::wake::WakeHeader;
+    let mut a = app();
+    for (status, label) in [
+        (WakeHeader::Off, "Listen for wake word"),
+        (WakeHeader::Listening, "Listening"),
+        (WakeHeader::Elsewhere, "Listening elsewhere"),
+    ] {
+        a.mouse = None;
+        let (_, (x, y)) = wake_icon_buffer(&mut a, status);
+        a.mouse = Some((x, y));
+        let (_, rows) = draw(&mut a, 170, 50);
+        let frame = rows.join("\n");
+        assert!(frame.contains(label), "{status:?}: {frame}");
+        a.mouse = None;
+    }
+}
 
-    a.ui.wake_status = nexus_tui::wake::WakeHeader::Elsewhere;
-    let (_, rows) = draw(&mut a, 170, 50);
-    let frame = rows.join("\n");
-    assert!(frame.contains("Listening elsewhere"), "{frame}");
+#[test]
+fn wake_icon_click_toggles_setting_acquire_and_release_and_persists() {
+    use nexus_tui::wake::{WakeAction, WakeHeader};
+    let home = std::env::temp_dir().join(format!(
+        "nexus-tui-wake-click-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&home);
+    std::fs::create_dir_all(&home).unwrap();
+    let mut a = app();
+    a.apply_prefs(
+        &home,
+        nexus_tui::prefs::Prefs::default(),
+        nexus_tui::prefs::Overrides::default(),
+    );
+    a.effects.clear();
+
+    let (_, (x, y)) = wake_icon_buffer(&mut a, WakeHeader::Off);
+    click(&mut a, x, y);
+    assert!(a.ui.wake, "the click turns listening on");
+    let settings = a
+        .effects
+        .iter()
+        .rev()
+        .find_map(|effect| match effect {
+            Effect::Sync(nexus_tui::sync::Command::Wake(WakeAction::Settings(settings))) => {
+                Some(settings.clone())
+            }
+            _ => None,
+        })
+        .expect("the click sends the Shell settings to the wake listener");
+    assert!(settings.enabled);
+    a.persist_prefs();
+    assert_eq!(
+        nexus_tui::prefs::load(&home).dictation.wake,
+        Some(true),
+        "the toggle is saved like the Settings switch"
+    );
+
+    a.effects.clear();
+    let (_, (x, y)) = wake_icon_buffer(&mut a, WakeHeader::Listening);
+    click(&mut a, x, y);
+    assert!(!a.ui.wake, "the click turns listening off");
+    let settings = a
+        .effects
+        .iter()
+        .rev()
+        .find_map(|effect| match effect {
+            Effect::Sync(nexus_tui::sync::Command::Wake(WakeAction::Settings(settings))) => {
+                Some(settings.clone())
+            }
+            _ => None,
+        })
+        .expect("the click sends the release settings to the wake listener");
+    assert!(!settings.enabled);
+    a.persist_prefs();
+    assert_eq!(
+        nexus_tui::prefs::load(&home).dictation.wake,
+        Some(false)
+    );
+    let _ = std::fs::remove_dir_all(home);
 }

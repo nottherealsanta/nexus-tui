@@ -1279,6 +1279,8 @@ pub enum Target {
     ManagerSession,
     /// The header's recorder entry.
     Recorder,
+    /// The header's wake-word toggle.
+    WakeToggle,
     /// A recorder action-row button, by command id.
     RecorderButton(String),
     /// One row of the Recent recordings page.

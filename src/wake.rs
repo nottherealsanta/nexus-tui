@@ -76,6 +76,7 @@ pub enum WakeHeader {
     Off,
     Listening,
     Elsewhere,
+    Error,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -462,6 +463,7 @@ struct WakeEngine {
     resume_at: Option<Instant>,
     last_paused: bool,
     last_status: WakeHeader,
+    error: bool,
 }
 
 impl WakeEngine {
@@ -490,12 +492,15 @@ impl WakeEngine {
             resume_at: None,
             last_paused: false,
             last_status: WakeHeader::Off,
+            error: false,
         }
     }
 
     fn status(&self) -> WakeHeader {
         if !self.settings.enabled {
             WakeHeader::Off
+        } else if self.error {
+            WakeHeader::Error
         } else if self.connected && self.lease.is_some() {
             WakeHeader::Listening
         } else if self
@@ -570,6 +575,7 @@ impl WakeEngine {
         self.acquire_seq = self.acquire_seq.wrapping_add(1);
         self.should_hold = false;
         self.reacquire_pending = false;
+        self.error = true;
         if self.holder.as_deref() == Some(self.client_id.as_str()) {
             self.holder = None;
         }
@@ -626,8 +632,10 @@ impl WakeEngine {
                         self.acquire_inflight = false;
                         self.should_hold = false;
                         self.reacquire_pending = false;
+                        self.error = false;
                     }
                 } else if !was_enabled {
+                    self.error = false;
                     if self.focused {
                         self.should_hold = true;
                     }
@@ -642,6 +650,7 @@ impl WakeEngine {
                 self.focused = focused;
                 if focused {
                     if self.settings.enabled {
+                        self.error = false;
                         self.should_hold = true;
                         self.maybe_acquire(out);
                     }
@@ -813,6 +822,7 @@ impl WakeEngine {
                         self.holder = Some(self.client_id.clone());
                         self.should_hold = true;
                         self.reacquire_pending = false;
+                        self.error = false;
                         self.next_heartbeat = Some(now + heartbeat);
                         self.start_listener(out);
                         self.update_status(out);
@@ -2070,6 +2080,7 @@ mod tests {
             update,
             WakeUpdate::Error(ref message) if message.contains("wake-word model")
         ));
+        wait_status(&mut h.updates, WakeHeader::Error).await;
         wait_until(|| !h.core.releases().is_empty()).await;
         wait_until(|| h.log.lock().unwrap().stopped == 1).await;
         assert!(h.core.acquire_calls().len() == 1);

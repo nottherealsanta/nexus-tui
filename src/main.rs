@@ -1475,6 +1475,7 @@ async fn dump(cfg: SyncConfig, args: &Args) -> i32 {
         app.ui.wake_status = match pin.as_str() {
             "listening" => nexus_tui::wake::WakeHeader::Listening,
             "elsewhere" => nexus_tui::wake::WakeHeader::Elsewhere,
+            "error" => nexus_tui::wake::WakeHeader::Error,
             _ => nexus_tui::wake::WakeHeader::Off,
         };
     }

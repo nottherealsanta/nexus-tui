@@ -826,9 +826,12 @@ began. Capture is capped at 60 minutes; Core transcribes recordings longer than 
 
 On native macOS, Settings → **Voice and speech** offers **Listen for wake word**
 (off by default), the **Nexus** and **Hey Nexus** phrases and `low`/`normal`/`high`
-sensitivity. When enabled, focus makes this client acquire Core's single wake
-listener lease and the header shows `Listening` in the informational tone;
-another client holding it shows `Listening elsewhere`. The listener pauses while
+sensitivity. The header always shows a clickable sound-wave icon on native
+macOS (`♪`, ASCII fallback `m`): muted when off or listening elsewhere (with a
+small dot), `status.info` while this client holds Core's single wake listener
+lease, and `status.error` after a listener failure. Hover shows `Listen for wake
+word`, `Listening` or `Listening elsewhere`; clicking toggles the setting and
+acquires or releases the listener. The listener pauses while
 Core reports Nexus speech playback or this client dictates, records or has a
 Manager call, and yields the shared microphone owner to those features,
 resuming afterwards. A detection reports `{phrase, score, at}` to Core and starts

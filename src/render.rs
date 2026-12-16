@@ -195,17 +195,18 @@ fn render_frame(frame: &mut Frame, app: &mut App) {
     let (recorder_wide, recorder_compact, recorder_active) = app.recorder_header_labels();
     let recorder_width = width(&recorder_wide) as u16 + 2;
     let recorder_compact_width = width(&recorder_compact) as u16 + 2;
-    let (wake_wide, wake_compact, _) = app.wake_header_labels();
-    let wake_width = if wake_wide.is_empty() {
-        0
+    let wake_width = if app.wake_header_visible() {
+        let icon = app.theme.control("mic");
+        let dot = if app.ui.wake_status == crate::wake::WakeHeader::Elsewhere {
+            width(app.theme.structure("separator"))
+        } else {
+            0
+        };
+        (width(icon) + dot) as u16 + 2
     } else {
-        width(&wake_wide) as u16 + 2
-    };
-    let wake_compact_width = if wake_compact.is_empty() {
         0
-    } else {
-        width(&wake_compact) as u16 + 2
     };
+    let wake_compact_width = wake_width;
     let flags = Flags {
         left_open: app.ui.left_open,
         right_open: app.ui.right_open,
@@ -623,6 +624,10 @@ fn render_frame(frame: &mut Frame, app: &mut App) {
         if a.ui.overlay.is_none() && a.ui.dialog.is_none() {
             for (anchor, label) in &tab_tips {
                 draw_tooltip(&cx, buf, *anchor, label, &mut hits);
+            }
+            if regions.wake.width > 0 && cx.hovered(regions.wake) && a.ui.edit.is_none() {
+                let label = a.wake_header_tooltip();
+                draw_tooltip(&cx, buf, regions.wake, &label, &mut hits);
             }
         }
     }
@@ -1342,24 +1347,32 @@ fn draw_header(cx: &Cx, buf: &mut Buffer, g: &Regions, hits: &mut HitMap) {
         hits.add(g.recorder, Target::Recorder);
     }
 
-    // The wake-word status, left of the recorder pill, in the informational tone.
+    // The wake-word toggle, left of the recorder pill: a sound-wave icon whose
+    // colour carries off/listening/error and whose dot marks listening elsewhere.
     if g.wake.width > 0 {
-        let (wide, compact, _) = cx.app.wake_header_labels();
-        let label = if width(&wide) as u16 + 2 == g.wake.width {
-            wide
-        } else {
-            compact
+        let status = cx.app.ui.wake_status;
+        let token = match status {
+            crate::wake::WakeHeader::Off | crate::wake::WakeHeader::Elsewhere => MUTED,
+            crate::wake::WakeHeader::Listening => "status.info",
+            crate::wake::WakeHeader::Error => "status.error",
         };
+        let style = cx.st(token, SIDEBAR);
+        let icon = cx.t.control("mic");
         let x = g.wake.x + 1;
         let room = g.wake.width.saturating_sub(1);
-        put(
-            buf,
-            x,
-            g.wake.y,
-            &label,
-            cx.st("status.info", SIDEBAR),
-            room,
-        );
+        let end = put(buf, x, g.wake.y, icon, style, room);
+        if status == crate::wake::WakeHeader::Elsewhere {
+            let dot = cx.t.structure("separator");
+            put(
+                buf,
+                end,
+                g.wake.y,
+                dot,
+                style,
+                g.wake.right().saturating_sub(end),
+            );
+        }
+        hits.add(g.wake, Target::WakeToggle);
     }
 
     // bell: only with unread notices

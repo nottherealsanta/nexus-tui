@@ -448,7 +448,9 @@ fn the_header_has_a_manager_button_left_of_the_right_toggle_that_opens_the_conte
     let (_, _) = draw(&mut a, 120, 40);
     let g = a.regions.clone();
     assert!(g.manager.width > 0, "a wide header has the button");
-    let right = if g.recorder.width > 0 {
+    let right = if g.wake.width > 0 {
+        g.wake.x
+    } else if g.recorder.width > 0 {
         g.recorder.x
     } else {
         g.toggle_right.x
@@ -456,7 +458,7 @@ fn the_header_has_a_manager_button_left_of_the_right_toggle_that_opens_the_conte
     assert_eq!(
         g.manager.x + g.manager.width,
         right,
-        "it sits directly against the recorder entry (or the right toggle)"
+        "it sits directly against the wake toggle, recorder entry, or the right toggle"
     );
     assert!(g.manager.x > g.title.x, "and to the right of the title");
     // Clicking it runs the command, which asks Core for the current context.
