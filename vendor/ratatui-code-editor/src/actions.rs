@@ -114,6 +114,17 @@ pub struct MoveUp {
 
 impl Action for MoveUp {
     fn apply(&mut self, editor: &mut Editor) {
+        if editor.wrap_active() {
+            if let Some(new_cursor) = editor.wrapped_vertical(false) {
+                if self.shift {
+                    editor.extend_selection(new_cursor);
+                } else {
+                    editor.clear_selection();
+                }
+                editor.set_cursor(new_cursor);
+            }
+            return;
+        }
         let cursor = editor.get_cursor();
         let code = editor.code_ref();
         let (row, col) = code.point(cursor);
@@ -155,6 +166,17 @@ pub struct MoveDown {
 
 impl Action for MoveDown {
     fn apply(&mut self, editor: &mut Editor) {
+        if editor.wrap_active() {
+            if let Some(new_cursor) = editor.wrapped_vertical(true) {
+                if self.shift {
+                    editor.extend_selection(new_cursor);
+                } else {
+                    editor.clear_selection();
+                }
+                editor.set_cursor(new_cursor);
+            }
+            return;
+        }
         let cursor = editor.get_cursor();
         let code = editor.code_ref();
         let (row, col) = code.point(cursor);

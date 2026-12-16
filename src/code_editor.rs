@@ -138,6 +138,7 @@ impl CodeEditor {
             None => Editor::new(language, text, editor_theme::vesper()),
         }
         .map_err(|error| error.to_string())?;
+        editor.set_wrap(true);
         editor.set_code_folding_options(CodeFoldingOptions {
             enabled: true,
             indicators: if ascii {

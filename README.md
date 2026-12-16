@@ -466,11 +466,12 @@ editable, syntax-highlighted source as a tab of the focused group (the group's b
 row has the path (basename bold), and `editing`, `● modified` or `changed on disk · reload`. Esc ends a search but does
 not close the file; close the tab with its `×`, `alt+x` or Ctrl+X W (Save, Discard or Cancel when it holds unsaved text).
 One buffer serves every tab of a file, and unsaved text survives switching to another tab.
-The vendored editor supplies line numbers (the cursor's line bright), quiet `▾`/`▸` fold marks and horizontal
-scrolling for long lines; the wheel scrolls the text without moving the cursor, and a click or drag places it or selects;
-NSH currently soft-wraps, so long-line wrapping parity remains an unresolved verification gate,
-not an approved client difference. End reaches the insertion point after the final character. Markdown files (`.md`, `.markdown`)
-open as source; `ctrl+shift+p` toggles rendered prose (Mermaid fences drawn as in the timeline) and Find returns to the source first.
+The vendored editor supplies line numbers (the cursor's line bright), quiet `▾`/`▸` fold marks and soft wrapping at the
+tab's width (words stay whole where they fit; only a line's first row is numbered; Up and Down move by displayed row, Home
+and End by line); the wheel scrolls the text without moving the cursor, and a click or drag places it or selects.
+End reaches the insertion point after the final character. Markdown files (`.md`, `.markdown`)
+open as rendered prose (Mermaid fences drawn as in the timeline), every time; `ctrl+shift+p` switches to the wrapped source and back,
+Find and a jump to a line show the source first.
 Image files (`.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.bmp`, `.ico`) open in an image viewer instead: Core's raw file bytes are
 decoded and drawn centered and fit to the tab, never upscaled past their natural size, with a line naming the file, its pixel
 size (`W×H`) and byte size; the graphics protocol is used where the terminal has one and half blocks otherwise.

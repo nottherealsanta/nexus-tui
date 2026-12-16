@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased (Nexus)
+
+### Added
+
+- Soft wrapping (`set_wrap`): long lines break at words, only a line's first row is numbered, and drawing, the cursor,
+  scrolling, mouse hits and Up/Down work in display rows.
+
 ## 0.0.6 - 2026-07-07
 
 ### Added
