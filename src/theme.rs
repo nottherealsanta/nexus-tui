@@ -212,8 +212,16 @@ pub struct Glyphs {
 
 impl ThemeData {
     pub fn load() -> Self {
-        toml::from_str(SOURCE)
-            .expect("interface/theme.toml is invalid; run interface/check_theme.py")
+        let mut data: Self = toml::from_str(SOURCE)
+            .expect("interface/theme.toml is invalid; run interface/check_theme.py");
+        data.glyphs
+            .control
+            .entry("wave".into())
+            .or_insert_with(|| Pair {
+                unicode: "\u{223f}".into(),
+                ascii: "~".into(),
+            });
+        data
     }
 }
 

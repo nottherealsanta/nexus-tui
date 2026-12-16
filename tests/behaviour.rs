@@ -5896,7 +5896,7 @@ fn wake_detection_starts_dictation_exactly_once() {
 
 fn wake_icon_buffer(a: &mut App, status: nexus_tui::wake::WakeHeader) -> (ratatui::buffer::Buffer, (u16, u16)) {
     a.ui.wake_status = status;
-    let icon = a.theme.control("mic").to_owned();
+    let icon = a.theme.control("wave").to_owned();
     let buf = nexus_tui::render::render_buffer(a, 170, 50);
     let mut found = None;
     for y in 0..2 {
@@ -5916,7 +5916,7 @@ fn wake_header_icon_colour_and_glyph_for_each_state() {
     let muted = a.theme.fg("text.muted").fg.unwrap();
     let info = a.theme.fg("status.info").fg.unwrap();
     let error = a.theme.fg("status.error").fg.unwrap();
-    let icon = a.theme.control("mic").to_owned();
+    let icon = a.theme.control("wave").to_owned();
     let dot = a.theme.structure("separator").to_owned();
     for (status, fg, dotted) in [
         (WakeHeader::Off, muted, false),
@@ -5934,10 +5934,11 @@ fn wake_header_icon_colour_and_glyph_for_each_state() {
             assert_eq!(buf[(x + 1, y)].symbol(), " ", "{status:?}");
         }
     }
-    assert_eq!(icon, "\u{266a}");
-    assert_eq!(a.theme.control("mic"), "\u{266a}");
+    assert_eq!(icon, "\u{223f}");
+    assert_eq!(a.theme.control("mic"), "\u{266a}", "the microphone glyph is unchanged");
     let mut ascii = a.theme.opts;
     ascii.ascii = true;
+    assert_eq!(a.theme.with(ascii).control("wave"), "~");
     assert_eq!(a.theme.with(ascii).control("mic"), "m");
 }
 

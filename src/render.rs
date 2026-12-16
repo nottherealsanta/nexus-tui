@@ -196,7 +196,7 @@ fn render_frame(frame: &mut Frame, app: &mut App) {
     let recorder_width = width(&recorder_wide) as u16 + 2;
     let recorder_compact_width = width(&recorder_compact) as u16 + 2;
     let wake_width = if app.wake_header_visible() {
-        let icon = app.theme.control("mic");
+        let icon = app.theme.control("wave");
         let dot = if app.ui.wake_status == crate::wake::WakeHeader::Elsewhere {
             width(app.theme.structure("separator"))
         } else {
@@ -1357,7 +1357,7 @@ fn draw_header(cx: &Cx, buf: &mut Buffer, g: &Regions, hits: &mut HitMap) {
             crate::wake::WakeHeader::Error => "status.error",
         };
         let style = cx.st(token, SIDEBAR);
-        let icon = cx.t.control("mic");
+        let icon = cx.t.control("wave");
         let x = g.wake.x + 1;
         let room = g.wake.width.saturating_sub(1);
         let end = put(buf, x, g.wake.y, icon, style, room);

@@ -827,7 +827,7 @@ began. Capture is capped at 60 minutes; Core transcribes recordings longer than 
 On native macOS, Settings → **Voice and speech** offers **Listen for wake word**
 (off by default), the **Nexus** and **Hey Nexus** phrases and `low`/`normal`/`high`
 sensitivity. The header always shows a clickable sound-wave icon on native
-macOS (`♪`, ASCII fallback `m`): muted when off or listening elsewhere (with a
+macOS (`∿`, ASCII fallback `~`): muted when off or listening elsewhere (with a
 small dot), `status.info` while this client holds Core's single wake listener
 lease, and `status.error` after a listener failure. Hover shows `Listen for wake
 word`, `Listening` or `Listening elsewhere`; clicking toggles the setting and
