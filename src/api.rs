@@ -226,7 +226,7 @@ pub mod project_status {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Session {
     pub id: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "string_or_null")]
     pub project_id: String,
     #[serde(default)]
     pub directory: String,
@@ -286,7 +286,15 @@ pub struct ForkInfo {
     pub inherited: usize,
 }
 
+/// The rail's General entry is not a project: this id stands for it in rail indexes.
+pub const GENERAL_RAIL_ID: &str = "@general";
+
 impl Session {
+    /// A Manager episode (`kind: "manager"`, no project).
+    pub fn is_manager(&self) -> bool {
+        self.extra.get("kind").and_then(Value::as_str) == Some("manager")
+    }
+
     /// The agent name the UI shows: `fork` for a fork (whose `agent` is the
     /// parent's), else the session's agent.
     pub fn agent_label(&self) -> &str {

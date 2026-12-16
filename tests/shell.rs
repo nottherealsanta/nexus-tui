@@ -5935,7 +5935,7 @@ fn the_rail_marks_the_open_project_with_the_selection_band() {
     let (buf, _) = draw(&mut app, 120, 36);
     let band = app
         .hits
-        .rect_of(&Target::RailProject(0))
+        .rect_of(&Target::RailProject(1))
         .expect("rail item for the open project");
     assert_eq!(
         Some(buf[(band.x + 1, band.y + 1)].bg),
@@ -7614,7 +7614,7 @@ fn pressing_the_open_project_in_the_rail_toggles_the_sidebar() {
     app.state.model.sessions.insert(other.id.clone(), other);
     app.ui.left_open = false;
     draw(&mut app, 120, 36);
-    let rail = app.hits.rect_of(&Target::RailProject(0)).unwrap();
+    let rail = app.hits.rect_of(&Target::RailProject(1)).unwrap();
     click(&mut app, rail.x + 2, rail.y + 1);
     assert!(app.ui.left_open);
     assert!(app.ui.overlay.is_none());
@@ -7638,9 +7638,9 @@ fn project_rail_labels_activity_and_session_restoration() {
     app.state.model.projects.insert(project.id.clone(), project);
     app.ui.left_open = false;
     let (buf, _) = draw(&mut app, 120, 36);
-    let first = app.hits.rect_of(&Target::RailProject(0)).unwrap();
-    let second = app.hits.rect_of(&Target::RailProject(1)).unwrap();
-    assert_eq!(first.y, 2, "one empty row follows the header");
+    let first = app.hits.rect_of(&Target::RailProject(1)).unwrap();
+    let second = app.hits.rect_of(&Target::RailProject(2)).unwrap();
+    assert_eq!(first.y, 6, "General is pinned above the first project");
     let label = |y: u16| -> String {
         (first.x + 1..first.right() - 1)
             .map(|x| buf[(x, y)].symbol().to_owned())
@@ -7764,7 +7764,7 @@ fn project_rail_counters_have_colors_overflow_and_hover_details() {
     }
     app.ui.left_open = false;
     let (buf, _) = draw(&mut app, 120, 50);
-    let band = app.hits.rect_of(&Target::RailProject(0)).unwrap();
+    let band = app.hits.rect_of(&Target::RailProject(1)).unwrap();
     // One counter per corner: attention and unread on top, running and idle below.
     let row = |y: u16| -> String {
         (band.x..band.right())
@@ -7869,7 +7869,7 @@ fn project_rail_counts_keep_their_corners_when_others_are_zero() {
     }
     app.ui.left_open = false;
     let (buf, _) = draw(&mut app, 120, 50);
-    let band = app.hits.rect_of(&Target::RailProject(0)).unwrap();
+    let band = app.hits.rect_of(&Target::RailProject(1)).unwrap();
     // Unread keeps the top right corner though attention is zero, and running
     // and idle keep theirs.
     let (left, right) = (band.x + 1, band.right() - 2);
@@ -7884,7 +7884,7 @@ fn the_rail_popup_sits_beside_the_rail_with_the_sidebar_open_or_closed() {
         let mut app = with_turn(opts(Mode::Dark, Tier::TrueColor), (120, 36));
         app.ui.left_open = open;
         draw(&mut app, 120, 36);
-        let band = app.hits.rect_of(&Target::RailProject(0)).unwrap();
+        let band = app.hits.rect_of(&Target::RailProject(1)).unwrap();
         app.mouse = Some((band.x + 2, band.y + 1));
         let (_, rows) = draw(&mut app, 120, 36);
         let row = rows
@@ -7915,7 +7915,7 @@ fn project_rail_draws_a_three_cell_rule_under_a_project_without_counts() {
     app.state.model.projects.insert(empty.id.clone(), empty);
     app.ui.left_open = false;
     let (buf, _) = draw(&mut app, 120, 36);
-    let band = app.hits.rect_of(&Target::RailProject(1)).unwrap();
+    let band = app.hits.rect_of(&Target::RailProject(2)).unwrap();
     let row: String = (band.x..band.right())
         .map(|x| buf[(x, band.y + 2)].symbol())
         .collect();

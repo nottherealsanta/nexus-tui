@@ -2287,6 +2287,36 @@ fn draw_rail(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
                 put(buf, centre, band.y + 1, glyph, style, 1);
                 hits.add(band, Target::SettingsEntry);
             }
+            RailItem::Project(0) => {
+                let selected = a.ui.general;
+                let focused = a.ui.focus == Focus::Rail && a.rail_cursor() == 0;
+                let chosen = selected || focused;
+                let bg = if chosen {
+                    SELECTED
+                } else if hovered {
+                    ACTIVE
+                } else {
+                    SIDEBAR
+                };
+                let tile = Rect::new(band.x, band.y, inner, 3).intersection(r);
+                if chosen || hovered {
+                    clear(buf, tile, cx.st(PRIMARY, bg));
+                }
+                let glyph = if cx.t.opts.ascii { "*" } else { "◆" };
+                let mut style = cx.st(if selected { PRIMARY } else { SECONDARY }, bg);
+                if selected {
+                    style = style.add_modifier(Modifier::BOLD);
+                }
+                put(
+                    buf,
+                    tile.x + tile.width.saturating_sub(1) / 2,
+                    band.y + 1,
+                    glyph,
+                    style,
+                    1,
+                );
+                hits.add(band, Target::RailProject(0));
+            }
             RailItem::Project(i) => {
                 let Some(p) = entries.get(i).and_then(|id| a.state.model.projects.get(id)) else {
                     continue;
@@ -2453,6 +2483,31 @@ fn draw_rail_popup(cx: &Cx, buf: &mut Buffer, r: Rect, limit: Rect) {
     else {
         return;
     };
+    if i == 0 {
+        let max = limit.right().saturating_sub(r.right() + 1).min(60) as usize;
+        if max < 10 {
+            return;
+        }
+        let w = (width("General") + 4).min(max) as u16;
+        let height = 3u16.min(limit.height);
+        let pop = Rect::new(
+            r.right(),
+            band.y.min(limit.bottom().saturating_sub(height)),
+            w,
+            height,
+        )
+        .intersection(limit);
+        clear(buf, pop, cx.st(PRIMARY, RAISED));
+        put(
+            buf,
+            pop.x + 2,
+            pop.y + 1,
+            "General",
+            cx.st(PRIMARY, RAISED).add_modifier(Modifier::BOLD),
+            w - 3,
+        );
+        return;
+    }
     let Some(p) = entries.get(i).and_then(|id| a.state.model.projects.get(id)) else {
         return;
     };
@@ -3902,21 +3957,35 @@ fn draw_sessions(cx: &Cx, buf: &mut Buffer, r: Rect, focused: bool, hits: &mut H
         r
     };
     let new_session = Rect::new(r.x, r.y, r.width, 1);
-    let mut new_style = cx.st(MUTED, SIDEBAR);
-    if cx.hovered(new_session) {
-        new_style = new_style.patch(cx.st(PRIMARY, SIDEBAR));
-        clear(buf, new_session, new_style);
+    if a.ui.general {
+        let diamond = if cx.t.opts.ascii { "*" } else { "◆" };
+        let style = cx.st(PRIMARY, SIDEBAR).add_modifier(Modifier::BOLD);
+        put(buf, r.x + 1, new_session.y, diamond, style, 1);
+        put(
+            buf,
+            r.x + 3,
+            new_session.y,
+            "General",
+            style,
+            r.width.saturating_sub(3),
+        );
+    } else {
+        let mut new_style = cx.st(MUTED, SIDEBAR);
+        if cx.hovered(new_session) {
+            new_style = new_style.patch(cx.st(PRIMARY, SIDEBAR));
+            clear(buf, new_session, new_style);
+        }
+        put(buf, r.x + 1, new_session.y, "+", new_style, 1);
+        put(
+            buf,
+            r.x + 3,
+            new_session.y,
+            "New session",
+            new_style,
+            r.width.saturating_sub(3),
+        );
+        hits.add(new_session, Target::NewSession);
     }
-    put(buf, r.x + 1, new_session.y, "+", new_style, 1);
-    put(
-        buf,
-        r.x + 3,
-        new_session.y,
-        "New session",
-        new_style,
-        r.width.saturating_sub(3),
-    );
-    hits.add(new_session, Target::NewSession);
     let search = Rect::new(r.x, r.y + 1, r.width, 1);
     let mut style = cx.st(MUTED, SIDEBAR);
     if cx.hovered(search) {
@@ -4001,7 +4070,9 @@ fn draw_sessions(cx: &Cx, buf: &mut Buffer, r: Rect, focused: bool, hits: &mut H
     list = draw_scheduled_group(cx, buf, list, hits);
     let entries = a.side_entries();
     if entries.is_empty() {
-        let msg = if a.state.model.projects.is_empty() {
+        let msg = if a.ui.general {
+            "No Manager sessions yet"
+        } else if a.state.model.projects.is_empty() {
             "No sessions yet."
         } else if a.ui.show_archived {
             "No sessions here. Type in the composer to start one."
@@ -6177,8 +6248,16 @@ fn automation_value(raw: &str) -> String {
 
 /// An `automation` approval's action line, short key/value rows and prompt body.
 fn automation_approval(args: &Value) -> (String, Vec<(String, String)>, Option<String>) {
-    let action = args.get("action").and_then(Value::as_str).unwrap_or("").trim();
-    let name = args.get("name").and_then(Value::as_str).unwrap_or("").trim();
+    let action = args
+        .get("action")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    let name = args
+        .get("name")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
     let mut chars = action.chars();
     let verb = match chars.next() {
         Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
@@ -6230,7 +6309,12 @@ fn automation_approval(args: &Value) -> (String, Vec<(String, String)>, Option<S
         } else {
             body = normalized.lines().collect();
         }
-        let field = |key: &str| fields.get(key).map(String::as_str).filter(|v| !v.is_empty());
+        let field = |key: &str| {
+            fields
+                .get(key)
+                .map(String::as_str)
+                .filter(|v| !v.is_empty())
+        };
         let mut schedule = Vec::new();
         if let Some(cron) = field("cron") {
             schedule.push(format!("cron {cron}"));
@@ -6288,7 +6372,12 @@ fn value_row(text: &str, clipped: bool, room: usize, ell: &str) -> String {
 fn approval_parts(app: &App, id: &str) -> ApprovalParts {
     use crate::diff::Diff;
     let Some(p) = app.state.model.approvals.get(id) else {
-        return ApprovalParts { table: Vec::new(), diff: None, summary: None, body: None };
+        return ApprovalParts {
+            table: Vec::new(),
+            diff: None,
+            summary: None,
+            body: None,
+        };
     };
     let args = match &p.args {
         Value::String(s) => serde_json::from_str(s).unwrap_or(Value::Null),
@@ -6296,7 +6385,12 @@ fn approval_parts(app: &App, id: &str) -> ApprovalParts {
     };
     if p.tool == "automation" {
         let (summary, table, body) = automation_approval(&args);
-        return ApprovalParts { table, diff: None, summary: Some(summary), body };
+        return ApprovalParts {
+            table,
+            diff: None,
+            summary: Some(summary),
+            body,
+        };
     }
     let str_of = |keys: &[&str]| {
         keys.iter()
@@ -6349,7 +6443,12 @@ fn approval_parts(app: &App, id: &str) -> ApprovalParts {
         Value::Null => {}
         other => table.push(("args".into(), json_str(other))),
     }
-    ApprovalParts { table, diff, summary: None, body: None }
+    ApprovalParts {
+        table,
+        diff,
+        summary: None,
+        body: None,
+    }
 }
 
 /// The card's heading: Core's `title` when it supplied one, else `Allow {tool}?`.
@@ -6392,7 +6491,12 @@ fn wait_rows(app: &App, w: u16, limit: usize, ell: &str) -> Vec<WRow> {
     let mut rows = vec![WRow::Pad, WRow::Head, WRow::Sub, WRow::Blank];
     match item.kind {
         WaitKind::Approval => {
-            let ApprovalParts { table, diff, summary, body } = approval_parts(app, &item.id);
+            let ApprovalParts {
+                table,
+                diff,
+                summary,
+                body,
+            } = approval_parts(app, &item.id);
             if let Some(reason) = approval_reason(app, &item.id) {
                 for line in text::wrap(&reason.replace('\n', " "), inner) {
                     rows.push(WRow::Reason(line));
@@ -6605,7 +6709,12 @@ fn wait_rows(app: &App, w: u16, limit: usize, ell: &str) -> Vec<WRow> {
     while rows.len() > limit {
         let done = drop_last(
             &mut rows,
-            |r| matches!(r, WRow::Diff(_) | WRow::DiffNote(_) | WRow::Body(_) | WRow::BodyNote(_)),
+            |r| {
+                matches!(
+                    r,
+                    WRow::Diff(_) | WRow::DiffNote(_) | WRow::Body(_) | WRow::BodyNote(_)
+                )
+            },
             0,
         ) || drop_last(&mut rows, |r| matches!(r, WRow::Blank), 0)
             || drop_last(&mut rows, |r| matches!(r, WRow::Pad), 0)
@@ -7598,7 +7707,21 @@ fn draw_composer_images(
     }
 }
 
+/// Shown in place of the composer for a Manager session (Core rejects direct prompts).
+pub(crate) const MANAGER_COMPOSER_NOTE: &str = "Talk to the Manager from the header";
+
 fn draw_composer(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
+    if cx.app.viewing_manager_session() {
+        put(
+            buf,
+            r.x + 2,
+            r.y + 1,
+            MANAGER_COMPOSER_NOTE,
+            cx.st(MUTED, PANEL),
+            r.width.saturating_sub(4),
+        );
+        return;
+    }
     if cx.app.manager_debug_view() {
         put(
             buf,
@@ -8168,8 +8291,8 @@ fn draw_composer(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
     let dictation_width =
         width(stop_label) + usize::from(!stop_label.is_empty()) + width(send_label);
     // In schedule mode (`/schedule`) the new-session composer says what enter does.
-    let schedule_hint = (a.viewed_id().is_none() && a.schedule_mode().is_some())
-        .then_some("enter schedule");
+    let schedule_hint =
+        (a.viewed_id().is_none() && a.schedule_mode().is_some()).then_some("enter schedule");
     let hint_extra = schedule_hint.map_or(0, |hint| width(hint) + 2);
     let mut meter_on = false;
     let base_right_width = |meter_on: bool| {
@@ -15071,8 +15194,16 @@ mod tests {
     #[test]
     fn a_collapsing_timeline_keeps_at_most_half_a_viewport_of_blank_room() {
         assert_eq!(peak_with_room(100, 120, 40), 120, "growth raises the peak");
-        assert_eq!(peak_with_room(100, 95, 40), 100, "a small collapse keeps the room");
-        assert_eq!(peak_with_room(200, 50, 40), 70, "a big collapse cannot blank the viewport");
+        assert_eq!(
+            peak_with_room(100, 95, 40),
+            100,
+            "a small collapse keeps the room"
+        );
+        assert_eq!(
+            peak_with_room(200, 50, 40),
+            70,
+            "a big collapse cannot blank the viewport"
+        );
     }
 
     use super::*;

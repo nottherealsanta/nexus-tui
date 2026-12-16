@@ -1190,6 +1190,8 @@ pub struct Ui {
     pub left_drag: bool,
     /// A project tile drag in progress.
     pub rail_drag: Option<crate::ui::RailDrag>,
+    /// The rail's General entry is selected (Manager sessions, no project).
+    pub general: bool,
     /// The project the keyboard has on the rail (index into `rail_project_ids`).
     pub rail_cursor: usize,
     /// The first project the wheel scrolled the rail to; `None` follows the current project.
@@ -1950,6 +1952,7 @@ impl App {
                 left_width: 0,
                 left_drag: false,
                 rail_drag: None,
+                general: false,
                 rail_cursor: 0,
                 rail_top: None,
                 right_open: false,
@@ -2246,6 +2249,9 @@ impl App {
 
     pub fn current_project(&self) -> Option<String> {
         let m = &self.state.model;
+        if self.ui.general {
+            return None;
+        }
         if let Some(p) = self
             .ui
             .project
@@ -4452,9 +4458,11 @@ impl App {
             .values()
             .filter(|s| s.parent_id.is_none())
             .filter(|s| self.ui.show_archived || !s.archived)
+            .filter(|s| self.ui.general == s.is_manager())
             .filter(|s| self.automation_run_listed(s))
             .filter(|s| {
-                (self.ui.scope_all && !q.is_empty())
+                self.ui.general
+                    || (self.ui.scope_all && !q.is_empty())
                     || cur.as_deref() == Some(s.project_id.as_str())
             })
             .filter(|s| {
@@ -4530,12 +4538,27 @@ impl App {
             .collect()
     }
 
+    /// The rail's entries: the General entry first (never a project), then the
+    /// active projects in saved order.
     pub fn rail_project_ids(&self) -> Vec<String> {
-        self.ordered_projects()
-            .into_iter()
-            .filter(|p| self.project_status(&p.id) != crate::api::project_status::INACTIVE)
-            .map(|p| p.id.clone())
+        std::iter::once(crate::api::GENERAL_RAIL_ID.to_owned())
+            .chain(
+                self.ordered_projects()
+                    .into_iter()
+                    .filter(|p| self.project_status(&p.id) != crate::api::project_status::INACTIVE)
+                    .map(|p| p.id.clone()),
+            )
             .collect()
+    }
+
+    /// The General entry is selected: the sessions list shows Manager sessions.
+    pub fn general_selected(&self) -> bool {
+        self.ui.general
+    }
+
+    /// The viewed session is a Manager episode: it takes no direct prompts.
+    pub fn viewing_manager_session(&self) -> bool {
+        self.viewed().is_some_and(|s| s.is_manager())
     }
 
     /// Every user project in Core's saved order (`position`, with creation
@@ -4569,7 +4592,11 @@ impl App {
     /// Each rail project's one-letter label and, when another project shares
     /// that letter, its collision colour slot in rail order.
     pub(crate) fn rail_marks(&self) -> HashMap<String, (String, Option<usize>)> {
-        let entries = self.rail_project_ids();
+        let entries: Vec<String> = self
+            .rail_project_ids()
+            .into_iter()
+            .filter(|id| id != crate::api::GENERAL_RAIL_ID)
+            .collect();
         let names: Vec<String> = entries
             .iter()
             .filter_map(|id| self.state.model.projects.get(id))
@@ -5810,9 +5837,14 @@ impl App {
                 }
             }
             PaletteMode::RowMenu if self.ui.files_blank_menu.is_some() => {
-                for (i, id) in ["files.open_location", "files.new_file", "files.new_folder", "files.refresh"]
-                    .iter()
-                    .enumerate()
+                for (i, id) in [
+                    "files.open_location",
+                    "files.new_file",
+                    "files.new_folder",
+                    "files.refresh",
+                ]
+                .iter()
+                .enumerate()
                 {
                     let Some(c) = self.manifest.command(id) else {
                         continue;
@@ -7608,9 +7640,9 @@ impl App {
         }
         // Option together with another modifier (the Hyper key reports Alt
         // with Ctrl, Shift and Cmd) is a chord, never the dictation gesture.
-        let chord = ev.modifiers.intersects(
-            KeyModifiers::CONTROL | KeyModifiers::SHIFT | KeyModifiers::SUPER,
-        );
+        let chord = ev
+            .modifiers
+            .intersects(KeyModifiers::CONTROL | KeyModifiers::SHIFT | KeyModifiers::SUPER);
         if chord {
             if ev.kind != crossterm::event::KeyEventKind::Release {
                 self.option_other_key();
@@ -8275,7 +8307,16 @@ impl App {
         self.ui.timeline_sel = None;
         self.ui.timeline_sel_key = None;
         self.ui.wait_idx = 0;
-        if let Some(s) = self.state.model.sessions.get(id) {
+        if self
+            .state
+            .model
+            .sessions
+            .get(id)
+            .is_some_and(|s| s.is_manager())
+        {
+            self.ui.general = true;
+        } else if let Some(s) = self.state.model.sessions.get(id) {
+            self.ui.general = false;
             let project = s.project_id.clone();
             self.ui
                 .last_project_session
@@ -8359,6 +8400,7 @@ impl App {
     }
 
     fn select_project_announcing(&mut self, id: &str, announce: bool) {
+        self.ui.general = false;
         self.ui.project = Some(id.to_owned());
         self.ui.rail_top = None;
         // This project's tabs are the layout from here on.
@@ -8689,7 +8731,16 @@ impl App {
         let Some(project) = self.rail_project_ids().get(index).cloned() else {
             return;
         };
-        if self.current_project().as_deref() == Some(project.as_str()) {
+        if project == crate::api::GENERAL_RAIL_ID {
+            self.ui.general = true;
+            self.ui.rail_top = None;
+            self.ui.drawer = None;
+            self.ui.scope_all = false;
+            self.ui.cursor.insert(Tab::Sessions, 0);
+            self.set_tab(Tab::Sessions);
+            return;
+        }
+        if !self.ui.general && self.current_project().as_deref() == Some(project.as_str()) {
             self.ui.scope_all = false;
             if self.narrow() {
                 if self.ui.drawer == Some(Side::Left) {
@@ -9812,7 +9863,7 @@ impl App {
     fn menu_project(&self) -> Option<String> {
         if self.ui.focus == Focus::Rail {
             if let Some(id) = self.rail_project_ids().get(self.rail_cursor()) {
-                return Some(id.clone());
+                return (id != crate::api::GENERAL_RAIL_ID).then(|| id.clone());
             }
         }
         self.current_project()
@@ -10341,6 +10392,10 @@ impl App {
     }
 
     fn send_mode_confirmed(&mut self, requested: Option<&str>, resume: bool) {
+        if self.viewing_manager_session() {
+            self.toast(Level::Info, crate::render::MANAGER_COMPOSER_NOTE);
+            return;
+        }
         if self.viewed_id().is_some_and(|id| self.handing_off(id)) {
             self.toast(Level::Info, COMPACTING_LOCK);
             return;
@@ -16860,10 +16915,13 @@ impl App {
         if ids.is_empty() {
             return;
         }
-        self.ui.rail_cursor = self
-            .current_project()
-            .and_then(|id| ids.iter().position(|p| *p == id))
-            .unwrap_or(0);
+        self.ui.rail_cursor = if self.ui.general {
+            0
+        } else {
+            self.current_project()
+                .and_then(|id| ids.iter().position(|p| *p == id))
+                .unwrap_or(0)
+        };
         self.ui.focus = Focus::Rail;
     }
 
@@ -20176,6 +20234,11 @@ impl App {
                     && self.ui.view == View::Session
                 {
                     if let Some(Target::RailProject(i)) = self.hits.at(ev.column, ev.row).cloned() {
+                        if i == 0 {
+                            // General is pinned: a click opens it, it never drags.
+                            self.rail_activate(0);
+                            return;
+                        }
                         self.ui.rail_drag = Some(crate::ui::RailDrag {
                             from: i,
                             to: i,
@@ -20291,7 +20354,9 @@ impl App {
                                 crate::render::rail_layout(self, rail)
                                     .into_iter()
                                     .filter_map(|(item, band)| match item {
-                                        crate::render::RailItem::Project(i) => Some((i, band)),
+                                        crate::render::RailItem::Project(i) if i > 0 => {
+                                            Some((i, band))
+                                        }
                                         _ => None,
                                     })
                                     .collect();
@@ -21646,7 +21711,10 @@ impl App {
                 let token = self.completion_token().unwrap_or_default();
                 let value = rows[index].value.clone();
                 self.completion_accept();
-                let command = token.starts_with('/').then(|| self.manifest.slash(value.trim_start_matches('/')).cloned()).flatten();
+                let command = token
+                    .starts_with('/')
+                    .then(|| self.manifest.slash(value.trim_start_matches('/')).cloned())
+                    .flatten();
                 if command.is_some_and(|c| !crate::completion::slash_needs_input(&c.id)) {
                     self.send();
                 }

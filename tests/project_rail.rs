@@ -53,22 +53,25 @@ fn the_rail_follows_the_saved_order_and_hides_inactive_projects() {
     app.state.model.projects.get_mut("bravo").unwrap().position = Some(5);
     app.state.model.projects.get_mut("charlie").unwrap().status = Some("inactive".into());
     let first = app.current_project().unwrap();
-    assert_eq!(app.rail_project_ids(), vec![first, "bravo".to_string()]);
+    assert_eq!(
+        app.rail_project_ids(),
+        vec!["@general".to_string(), first, "bravo".to_string()]
+    );
     // An older Core sends neither field: creation order, all current.
     for p in app.state.model.projects.values_mut() {
         p.position = None;
         p.status = None;
     }
-    assert_eq!(app.rail_project_ids().len(), 3);
-    assert_eq!(app.rail_project_ids()[2], "charlie");
+    assert_eq!(app.rail_project_ids().len(), 4);
+    assert_eq!(app.rail_project_ids()[3], "charlie");
 }
 
 #[test]
 fn dragging_a_tile_moves_it_and_a_click_still_selects() {
     let mut app = three_projects();
     draw(&mut app, 120, 36);
-    let third = app.hits.rect_of(&Target::RailProject(2)).unwrap();
-    let first = app.hits.rect_of(&Target::RailProject(0)).unwrap();
+    let third = app.hits.rect_of(&Target::RailProject(3)).unwrap();
+    let first = app.hits.rect_of(&Target::RailProject(1)).unwrap();
     mouse(
         &mut app,
         MouseEventKind::Down(MouseButton::Left),
@@ -83,7 +86,7 @@ fn dragging_a_tile_moves_it_and_a_click_still_selects() {
     );
     let (_, rows) = draw(&mut app, 120, 36);
     assert!(
-        app.ui.rail_drag.is_some_and(|d| d.active && d.to == 0),
+        app.ui.rail_drag.is_some_and(|d| d.active && d.to == 1),
         "{rows:?}"
     );
     mouse(
@@ -119,8 +122,8 @@ fn dragging_a_tile_moves_it_and_a_click_still_selects() {
 fn esc_or_dropping_outside_the_rail_cancels_a_drag() {
     let mut app = three_projects();
     draw(&mut app, 120, 36);
-    let third = app.hits.rect_of(&Target::RailProject(2)).unwrap();
-    let first = app.hits.rect_of(&Target::RailProject(0)).unwrap();
+    let third = app.hits.rect_of(&Target::RailProject(3)).unwrap();
+    let first = app.hits.rect_of(&Target::RailProject(1)).unwrap();
     mouse(
         &mut app,
         MouseEventKind::Down(MouseButton::Left),
@@ -161,7 +164,7 @@ fn esc_or_dropping_outside_the_rail_cancels_a_drag() {
 #[test]
 fn alt_up_and_down_step_the_project_through_the_order() {
     let mut app = three_projects();
-    let first = app.rail_project_ids()[0].clone();
+    let first = app.rail_project_ids()[1].clone();
     app.ui.project = Some("bravo".into());
     app.run_command("project.move_up");
     app.run_command("project.move_down");
@@ -192,9 +195,9 @@ fn status_commands_set_core_status_and_passive_dims_the_label() {
     );
     app.state.model.projects.get_mut("bravo").unwrap().status = Some("passive".into());
     assert_eq!(app.project_status("bravo"), "passive");
-    app.ui.project = Some(app.rail_project_ids()[0].clone()); // the open project's label is never dimmed
+    app.ui.project = Some(app.rail_project_ids()[1].clone()); // the open project's label is never dimmed
     let (buf, _) = draw(&mut app, 120, 36);
-    let tile = app.hits.rect_of(&Target::RailProject(1)).unwrap();
+    let tile = app.hits.rect_of(&Target::RailProject(2)).unwrap();
     let cell = (tile.x..tile.right())
         .map(|x| &buf[(x, tile.y + 1)])
         .find(|c| c.symbol() == "B")
@@ -305,6 +308,7 @@ fn save(name: &str, text: &str) {
 #[test]
 fn rail_chevrons_page_through_projects_when_they_overflow() {
     let mut app = many_projects(9);
+    app.ui.general = true; // the rail starts at its pinned General tile
     app.ui.rail_automations = 1;
     app.ui.rail_scheduled.insert("s1".into());
     let (_, rows) = draw(&mut app, 80, 24);
@@ -333,7 +337,7 @@ fn rail_chevrons_page_through_projects_when_they_overflow() {
     let band = app.hits.rect_of(&Target::RailProject(1)).unwrap();
     mouse(&mut app, MouseEventKind::Moved, band.x, band.y + 1);
     let (_, rows) = draw(&mut app, 80, 24);
-    assert!(rows[band.y as usize + 1].contains("Bravo") || rows.join("\n").contains("Bravo"));
+    assert!(rows[band.y as usize + 1].contains("Alpha") || rows.join("\n").contains("Alpha"));
     // To the end: ▲ only.
     for _ in 0..20 {
         if let Some(d) = app.hits.rect_of(&Target::RailPage(1)) {
@@ -343,12 +347,12 @@ fn rail_chevrons_page_through_projects_when_they_overflow() {
     }
     let (_, rows) = draw(&mut app, 80, 24);
     save("tui-rail-scroll-80x24-end.txt", &rows.join("\n"));
-    assert_eq!(*visible_projects(&app).last().unwrap(), 8);
+    assert_eq!(*visible_projects(&app).last().unwrap(), 9);
     assert!(app.hits.rect_of(&Target::RailPage(1)).is_none());
     let up = app.hits.rect_of(&Target::RailPage(-1)).expect("up chevron");
     click(&mut app, up.x, up.y);
     draw(&mut app, 80, 24);
-    assert!(visible_projects(&app)[0] < 8);
+    assert!(visible_projects(&app)[0] < 9);
     // The wheel scrolls too.
     let band = app
         .hits
@@ -400,7 +404,7 @@ fn rail_follows_the_active_project_and_clamps_on_resize() {
     let end = *visible_projects(&app).last().unwrap();
     let _ = end;
     let (_, _) = draw(&mut app, 80, 60);
-    assert_eq!(visible_projects(&app), (0..9).collect::<Vec<_>>());
+    assert_eq!(visible_projects(&app), (0..10).collect::<Vec<_>>());
     assert!(app.hits.rect_of(&Target::RailPage(-1)).is_none());
     // Removing projects while scrolled keeps the view valid.
     draw(&mut app, 80, 24);
@@ -419,7 +423,7 @@ fn clicking_a_project_without_sessions_opens_its_new_session_view() {
         "the fixture starts with a session open in the first project"
     );
     draw(&mut app, 120, 36);
-    let third = app.hits.rect_of(&Target::RailProject(2)).unwrap();
+    let third = app.hits.rect_of(&Target::RailProject(3)).unwrap();
     app.effects.clear();
     click(&mut app, third.x + 1, third.y + 1);
     assert_eq!(app.current_project().as_deref(), Some("charlie"));
@@ -428,4 +432,117 @@ fn clicking_a_project_without_sessions_opens_its_new_session_view() {
         api_calls(&app).is_empty(),
         "no session is created before a prompt"
     );
+}
+
+fn click_rail(app: &mut App, index: usize) {
+    draw(app, 120, 36);
+    let tile = app.hits.rect_of(&Target::RailProject(index)).unwrap();
+    click(app, tile.x + 1, tile.y + 1);
+}
+
+fn with_manager_sessions() -> App {
+    let mut app = three_projects();
+    let base = app.state.model.sessions.values().next().unwrap().clone();
+    for (id, title, created) in [
+        ("mgr_old", "Older episode", 10.0),
+        ("mgr_new", "Newer episode", 20.0),
+    ] {
+        let mut s = base.clone();
+        s.id = id.into();
+        s.title = title.into();
+        s.project_id = String::new();
+        s.created = created;
+        s.last_user_message_at = None;
+        s.extra.insert("kind".into(), "manager".into());
+        app.state.model.sessions.insert(id.into(), s);
+    }
+    app
+}
+
+#[test]
+fn general_is_the_first_rail_entry_and_never_a_project() {
+    let mut app = with_manager_sessions();
+    let ids = app.rail_project_ids();
+    assert_eq!(ids[0], "@general");
+    assert_eq!(ids.len(), 4);
+    assert!(!app.project_ids().contains(&"@general".to_string()));
+    let (_, rows) = draw(&mut app, 120, 36);
+    assert!(rows.iter().any(|r| r.contains('◆')), "{rows:?}");
+    // Not draggable: a press on it selects it and starts no drag.
+    let tile = app.hits.rect_of(&Target::RailProject(0)).unwrap();
+    mouse(
+        &mut app,
+        MouseEventKind::Down(MouseButton::Left),
+        tile.x + 1,
+        tile.y + 1,
+    );
+    assert!(app.ui.rail_drag.is_none());
+    assert!(app.general_selected());
+    assert_eq!(app.current_project(), None);
+    // Project actions ignore it.
+    app.run_command("project.status.passive");
+    app.run_command("project.move_up");
+    assert!(api_calls(&app).is_empty());
+}
+
+#[test]
+fn general_lists_manager_sessions_newest_first_and_projects_hide_them() {
+    let mut app = with_manager_sessions();
+    let project_rows: Vec<String> = app.side_entries().into_iter().map(|e| e.id).collect();
+    assert!(project_rows.iter().all(|id| !id.starts_with("mgr_")));
+    click_rail(&mut app, 0);
+    let ids: Vec<String> = app.side_entries().into_iter().map(|e| e.id).collect();
+    assert_eq!(ids, vec!["mgr_new".to_string(), "mgr_old".to_string()]);
+    let (_, rows) = draw(&mut app, 120, 36);
+    let text = rows.join("\n");
+    save("tui-rail-general-120x36.txt", &text);
+    assert!(
+        text.contains("General") && text.contains("Newer episode"),
+        "{text}"
+    );
+    // Selecting a project switches back.
+    click_rail(&mut app, 1);
+    assert!(!app.general_selected());
+    assert!(app.side_entries().iter().all(|e| !e.id.starts_with("mgr_")));
+}
+
+#[test]
+fn general_with_no_manager_sessions_says_so() {
+    let mut app = three_projects();
+    click_rail(&mut app, 0);
+    app.ui.left_open = true;
+    let (_, rows) = draw(&mut app, 120, 36);
+    let text = rows.join(" ");
+    assert!(text.contains("No Manager"), "{text}");
+}
+
+#[test]
+fn rail_keys_include_general_as_position_zero() {
+    let mut app = three_projects();
+    click_rail(&mut app, 2);
+    app.ui.focus = nexus_tui::ui::Focus::Rail;
+    app.ui.rail_cursor = 2;
+    press(&mut app, &["up"]);
+    press(&mut app, &["up"]);
+    assert_eq!(app.rail_cursor(), 0);
+    press(&mut app, &["enter"]);
+    assert!(app.general_selected());
+    // Real projects keep their stored order.
+    assert_eq!(app.project_ids()[0], app.rail_project_ids()[1]);
+}
+
+#[test]
+fn a_manager_session_shows_its_timeline_and_never_sends() {
+    let mut app = with_manager_sessions();
+    app.open_session("mgr_new");
+    assert!(app.general_selected());
+    assert_eq!(app.viewed_id(), Some("mgr_new"));
+    app.composer().set_text("hello");
+    app.effects.clear();
+    app.run_command("session.send");
+    assert!(api_calls(&app).is_empty(), "{:?}", api_calls(&app));
+    let (_, rows) = draw(&mut app, 120, 36);
+    assert!(rows
+        .join("\n")
+        .contains("Talk to the Manager from the header"));
 }
