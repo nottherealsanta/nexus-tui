@@ -7707,16 +7707,16 @@ fn draw_composer_images(
     }
 }
 
-/// Shown in place of the composer for a Manager session (Core rejects direct prompts).
-pub(crate) const MANAGER_COMPOSER_NOTE: &str = "Talk to the Manager from the header";
+/// Shown in place of the composer for an archived Manager session.
+pub(crate) const ARCHIVED_MANAGER_NOTE: &str = "Archived Manager session";
 
 fn draw_composer(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
-    if cx.app.viewing_manager_session() {
+    if cx.app.viewing_archived_manager() {
         put(
             buf,
             r.x + 2,
             r.y + 1,
-            MANAGER_COMPOSER_NOTE,
+            ARCHIVED_MANAGER_NOTE,
             cx.st(MUTED, PANEL),
             r.width.saturating_sub(4),
         );
@@ -8222,8 +8222,11 @@ fn draw_composer(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
     let agent_owned = a.current_agent();
     let agent_name = agent_owned.as_str();
     let shell_mode = comp.text().starts_with('!');
+    let manager_session = a.viewing_manager_session();
     let mut agent_label = if shell_mode {
         "Shell".to_owned()
+    } else if manager_session {
+        "Manager".to_owned()
     } else {
         text::capitalize(agent_name)
     };
@@ -8451,7 +8454,15 @@ fn draw_composer(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
         let show_provider =
             provider_on && pending.is_none() && !model_id.is_empty() && !provider.is_empty();
         let fields: Vec<(String, Target, &str)> = vec![
-            (agent_label, Target::ComposerAgent, PRIMARY),
+            (
+                agent_label,
+                Target::ComposerAgent,
+                if manager_session && !shell_mode {
+                    "agent.violet"
+                } else {
+                    PRIMARY
+                },
+            ),
             (
                 model_label,
                 Target::ComposerModel,
@@ -8501,6 +8512,8 @@ fn draw_composer(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
             let style = if shell_mode {
                 cx.st("status.warning", card_bg)
                     .add_modifier(Modifier::BOLD)
+            } else if target == Target::ComposerAgent && manager_session {
+                cx.st(token, card_bg)
             } else if target == Target::ComposerAgent {
                 cx.st(token, card_bg).patch(cx.t.agent_style(agent_name))
             } else {

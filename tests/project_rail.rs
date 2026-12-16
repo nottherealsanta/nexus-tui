@@ -530,19 +530,3 @@ fn rail_keys_include_general_as_position_zero() {
     // Real projects keep their stored order.
     assert_eq!(app.project_ids()[0], app.rail_project_ids()[1]);
 }
-
-#[test]
-fn a_manager_session_shows_its_timeline_and_never_sends() {
-    let mut app = with_manager_sessions();
-    app.open_session("mgr_new");
-    assert!(app.general_selected());
-    assert_eq!(app.viewed_id(), Some("mgr_new"));
-    app.composer().set_text("hello");
-    app.effects.clear();
-    app.run_command("session.send");
-    assert!(api_calls(&app).is_empty(), "{:?}", api_calls(&app));
-    let (_, rows) = draw(&mut app, 120, 36);
-    assert!(rows
-        .join("\n")
-        .contains("Talk to the Manager from the header"));
-}

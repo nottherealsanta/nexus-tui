@@ -287,6 +287,10 @@ pub struct ForkInfo {
 }
 
 /// The rail's General entry is not a project: this id stands for it in rail indexes.
+/// What a Manager session runs with when its JSON carries no `model` / `effort` (Core's defaults).
+pub const MANAGER_DEFAULT_MODEL: &str = "copilot/gpt-6-luna";
+pub const MANAGER_DEFAULT_EFFORT: &str = "medium";
+
 pub const GENERAL_RAIL_ID: &str = "@general";
 
 impl Session {

@@ -94,6 +94,21 @@ pub struct LfmUi {
     pub status: crate::lfm::LfmStatus,
     /// Core's call stop (tag, path) waits for the voice session's goodbye.
     pub then: Option<(&'static str, &'static str)>,
+    /// `start_recording` arrived during the call: the recorder starts once the goodbye is done.
+    pub record_after: bool,
+}
+
+/// Only public web pages open from a Manager event: `http` and `https`, one line, a host.
+pub fn open_url_allowed(url: &str) -> bool {
+    let lower = url.to_ascii_lowercase();
+    let rest = lower
+        .strip_prefix("https://")
+        .or_else(|| lower.strip_prefix("http://"));
+    rest.is_some_and(|rest| {
+        !rest.is_empty()
+            && !rest.starts_with('/')
+            && !url.chars().any(|c| c.is_control() || c.is_whitespace())
+    })
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -806,10 +821,35 @@ impl App {
         }
     }
 
+    /// The global `open_url` event: the system browser, for `http(s)` only.
+    pub fn open_url_event(&mut self, data: &Value) {
+        match data["url"].as_str().filter(|url| open_url_allowed(url)) {
+            Some(url) => self.effects.push(Effect::OpenUrl(url.to_owned())),
+            None => self.toast(Level::Warning, "Ignored a link that is not http or https"),
+        }
+    }
+
+    /// The global `start_recording` event: end any voice call first (the goodbye included), then start the recorder.
+    pub fn start_recording_event(&mut self) {
+        let m = &self.ui.manager;
+        let lfm = m.lfm.active;
+        if m.call.is_some() || m.starting || lfm || m.live_call {
+            self.stop_call();
+            if lfm {
+                self.ui.manager.lfm.record_after = true;
+                return;
+            }
+        }
+        self.recorder_start();
+    }
+
     /// The voice session's events, and Core's stop once its goodbye is done. Runs even with nothing on screen.
     fn lfm_tick(&mut self) -> bool {
         let mut changed = false;
         if let Some(summary) = crate::lfm::take_stopped() {
+            if std::mem::take(&mut self.ui.manager.lfm.record_after) {
+                self.recorder_start();
+            }
             if let Some(line) = summary {
                 self.toast(Level::Info, line);
             }

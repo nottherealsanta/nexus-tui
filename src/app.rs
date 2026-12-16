@@ -365,6 +365,8 @@ const MUTATING: &[&str] = &[
 ];
 
 const NOT_WIRED: &str = "Not available yet.";
+/// Manager sessions take plain prompts only.
+pub const MANAGER_NO_STEER: &str = "Steer and queue are not available for Manager sessions";
 pub(crate) const READ_ONLY: &str = "Read-only until Core is connected again.";
 /// Why the composer cannot take text while a question waits in this session.
 pub(crate) const QUESTION_LOCK: &str = "Answer the question above";
@@ -4557,9 +4559,14 @@ impl App {
         self.ui.general
     }
 
-    /// The viewed session is a Manager episode: it takes no direct prompts.
+    /// The viewed session is a Manager episode: plain prompts only (no steer, queue or interrupt).
     pub fn viewing_manager_session(&self) -> bool {
         self.viewed().is_some_and(|s| s.is_manager())
+    }
+
+    /// An archived Manager episode is read-only: the composer is a note.
+    pub fn viewing_archived_manager(&self) -> bool {
+        self.viewed().is_some_and(|s| s.is_manager() && s.archived)
     }
 
     /// Every user project in Core's saved order (`position`, with creation
@@ -6831,11 +6838,14 @@ impl App {
                     .unwrap_or_default()
             },
             |s| {
-                s.extra
-                    .get("effort")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_owned()
+                let effort = s.extra.get("effort").and_then(Value::as_str);
+                if s.is_manager() {
+                    return effort
+                        .filter(|e| !e.is_empty())
+                        .unwrap_or(crate::api::MANAGER_DEFAULT_EFFORT)
+                        .to_owned();
+                }
+                effort.unwrap_or_default().to_owned()
             },
         )
     }
@@ -6844,6 +6854,13 @@ impl App {
     /// file's. A draft with neither shows the last model selected anywhere.
     /// Empty when none was ever chosen: the interface asks for one.
     pub fn effective_model(&self, session: Option<&crate::api::Session>) -> String {
+        if let Some(s) = session.filter(|s| s.is_manager()) {
+            return s
+                .model
+                .clone()
+                .filter(|m| !m.is_empty())
+                .unwrap_or_else(|| crate::api::MANAGER_DEFAULT_MODEL.to_owned());
+        }
         if session.is_none() {
             if let Some(m) = self.ui.draft.model.as_deref().filter(|m| !m.is_empty()) {
                 return m.to_owned();
@@ -6919,6 +6936,15 @@ impl App {
         let Some(c) = self.manifest.command(id).cloned() else {
             return;
         };
+        if self.viewing_manager_session()
+            && matches!(
+                id,
+                "composer.steer" | "composer.queue" | "composer.interrupt_send"
+            )
+        {
+            self.toast(Level::Info, MANAGER_NO_STEER);
+            return;
+        }
         match self.availability(&c) {
             Ok(()) => self.execute(id),
             Err(reason) => self.toast(Level::Warning, format!("{}: {reason}", c.title)),
@@ -10393,9 +10419,15 @@ impl App {
     }
 
     fn send_mode_confirmed(&mut self, requested: Option<&str>, resume: bool) {
-        if self.viewing_manager_session() {
-            self.toast(Level::Info, crate::render::MANAGER_COMPOSER_NOTE);
+        if self.viewing_archived_manager() {
             return;
+        }
+        if self.viewing_manager_session() {
+            let busy = self.viewed_id().is_some_and(|id| self.is_busy(id));
+            if requested.is_some_and(|mode| mode != "send") || (requested.is_none() && busy) {
+                self.toast(Level::Info, MANAGER_NO_STEER);
+                return;
+            }
         }
         if self.viewed_id().is_some_and(|id| self.handing_off(id)) {
             self.toast(Level::Info, COMPACTING_LOCK);
@@ -10534,6 +10566,7 @@ impl App {
                 let mode = requested
                     .unwrap_or(if self.is_busy(&id) { "steer" } else { "send" })
                     .to_owned();
+                debug_assert!(!self.viewing_manager_session() || mode == "send");
                 let draft = Box::new(self.composer_ref().clone());
                 let pastes = draft
                     .pastes()
@@ -10987,6 +11020,11 @@ impl App {
         if let SyncMsg::Event(event) = &msg {
             if event.kind.starts_with("manager.") {
                 self.manager_event(event);
+            }
+            match event.kind.as_str() {
+                "open_url" => self.open_url_event(&event.data),
+                "start_recording" => self.start_recording_event(),
+                _ => {}
             }
         }
         if matches!(&msg, SyncMsg::Snapshot { .. }) {
@@ -21147,6 +21185,8 @@ impl App {
             }
             Target::DictationSend => self.send_dictation(),
             Target::Command(id) => self.run_command(&id),
+            Target::ComposerAgent | Target::ComposerModel | Target::ComposerEffort
+                if self.viewing_manager_session() => {}
             Target::ComposerAgent => self.run_command("agent.change"),
             Target::ComposerModel => self.run_command("model.change"),
             Target::ComposerEffort => self.run_command("model.effort"),
