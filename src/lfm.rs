@@ -215,8 +215,8 @@ pub async fn open(http: &crate::transport::Http, stream_id: &str) -> Result<(), 
         session_dir,
         server_pid: pid,
         wav_samples: None,
-        sounds: false,
-        volume: 0.5,
+        sounds: true,
+        volume: 1.0,
     };
     log_note(&format!(
         "lfm: ready (pid {pid:?}); opening the voice socket for stream {stream_id}"
