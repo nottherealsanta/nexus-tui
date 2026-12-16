@@ -22239,6 +22239,10 @@ fn voice_action_spec(id: &str) -> Option<(VoiceTarget, VoiceOperation)> {
 
 fn voice_defaults(target: VoiceTarget) -> (&'static str, u64) {
     match target {
+        // Core reports the chosen model; these mirror its per-platform default.
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        VoiceTarget::Stt => ("mlx-community/cohere-transcribe-2.0-nano-8bit", 568_348_043),
+        #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
         VoiceTarget::Stt => ("moondream/parakeet-redux", 179_005_408),
         VoiceTarget::Tts => ("gradium/phonon-31m-en", 65_000_000),
     }
