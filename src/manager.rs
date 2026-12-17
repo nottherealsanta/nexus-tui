@@ -143,8 +143,6 @@ struct Sentence {
     turn: String,
     seq: u64,
     text: String,
-    /// An unprompted line: caption and speech, never an indicator.
-    proactive: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -156,7 +154,6 @@ struct Playing {
     /// The caption for this sentence has been shown.
     shown: bool,
     until: Option<Instant>,
-    proactive: bool,
 }
 
 /// The privacy notice Core wants acknowledged (`409 consent_required`).
@@ -1498,7 +1495,6 @@ impl App {
                 audio: false,
                 shown: true,
                 until: Some(now + ManagerUi::reading_time(&sentence.text)),
-                proactive: sentence.proactive,
             });
             return;
         }
@@ -1508,7 +1504,6 @@ impl App {
             audio: true,
             shown: false,
             until: None,
-            proactive: sentence.proactive,
         });
         let playback = m.playback.clone();
         self.effects.push(Effect::Api(ApiCall::ManagerSpeak {
@@ -1810,15 +1805,7 @@ impl App {
                     .iter()
                     .position(|s| s.turn == turn && s.seq > seq)
                     .unwrap_or(m.queue.len());
-                m.queue.insert(
-                    at,
-                    Sentence {
-                        turn,
-                        seq,
-                        text,
-                        proactive: d["proactive"].as_bool() == Some(true),
-                    },
-                );
+                m.queue.insert(at, Sentence { turn, seq, text });
                 self.pump_speech(now);
             }
             "manager.card" => {
@@ -2183,8 +2170,8 @@ impl App {
             || m.mic == Mic::Stopping
             || m.awaiting
                 .is_some_and(|at| now.saturating_duration_since(at) < AWAITING)
-            || m.playing.as_ref().is_some_and(|p| !p.proactive)
-            || m.queue.iter().any(|s| !s.proactive)
+            || m.playing.is_some()
+            || !m.queue.is_empty()
         {
             return Some(IndicatorState::Thinking);
         }
@@ -2357,7 +2344,7 @@ impl App {
                 let text = p.text.clone();
                 let m = &mut self.ui.manager;
                 m.set_caption_manager(now, text);
-                m.speaking = !m.playing.as_ref().is_some_and(|p| p.proactive);
+                m.speaking = true;
                 if let Some(p) = m.playing.as_mut() {
                     p.shown = true;
                 }
@@ -2716,7 +2703,6 @@ impl App {
                     .unwrap_or("copilot/gpt-6-luna")
                     .into(),
             ),
-            "manager.proactive" => Some(values["proactive"].as_str().unwrap_or("attention").into()),
             _ => None,
         }
     }
@@ -2748,13 +2734,6 @@ impl App {
             "manager.enabled" => {
                 let on = self.manager_setting_value(id).as_deref() == Some("on");
                 self.manager_set_config(revision, "manager.enabled", json!(!on));
-            }
-            "manager.proactive" => {
-                let choices = ["off", "attention", "all"];
-                let now = self.manager_setting_value(id).unwrap_or_default();
-                let at = choices.iter().position(|c| *c == now).unwrap_or(1) as isize;
-                let next = choices[(at + step.signum()).rem_euclid(3) as usize];
-                self.manager_set_config(revision, "manager.proactive", json!(next));
             }
             "manager.lfm_warm" | "manager.live_warm" => {
                 let on = self.manager_setting_value(id).as_deref() == Some("on");

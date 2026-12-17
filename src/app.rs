@@ -17725,7 +17725,6 @@ impl App {
                 | "manager.live_warm"
                 | "manager.effort"
                 | "manager.model"
-                | "manager.proactive"
                 | "manager.privacy"
                 | "dictation.option_key"
                 | "dictation.wake"
@@ -17924,10 +17923,6 @@ impl App {
                 &["low", "medium", "high", "xhigh"],
                 self.manager_setting_value("manager.effort")?.to_owned(),
             ),
-            "manager.proactive" => pair(
-                &["off", "attention", "all"],
-                self.manager_setting_value("manager.proactive")?.to_owned(),
-            ),
             _ => None,
         }
     }
@@ -18077,7 +18072,6 @@ impl App {
                 self.patch_manager_value(&row.id, json!(chosen == "on"))
             }
             "manager.effort" => self.patch_manager_value("manager.effort", json!(chosen)),
-            "manager.proactive" => self.patch_manager_value("manager.proactive", json!(chosen)),
             _ => {}
         }
     }
@@ -18271,7 +18265,7 @@ impl App {
             }
             "appearance.turn_rail" => self.ui.turn_rail = !self.ui.turn_rail,
             "manager.enabled" | "manager.mode" | "manager.lfm_warm" | "manager.live_warm"
-            | "manager.effort" | "manager.proactive" => self.manager_setting_change(&row.id, step),
+            | "manager.effort" => self.manager_setting_change(&row.id, step),
             "manager.model" => self.manager_edit_model(),
             "manager.privacy" => {}
             "browser.user_browser" => {
@@ -18535,7 +18529,7 @@ impl App {
                 }
             }
             "manager.enabled" | "manager.mode" | "manager.lfm_warm" | "manager.live_warm"
-            | "manager.effort" | "manager.proactive" => self.settings_change_row(row, 1),
+            | "manager.effort" => self.settings_change_row(row, 1),
             "manager.model" => self.manager_edit_model(),
             "tools.search_start" => self.run_command("search.start"),
             "tools.pwa_status" => {

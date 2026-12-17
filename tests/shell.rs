@@ -8591,7 +8591,7 @@ fn settings_manager_voice_rows_show_and_patch_live() {
     let mut app = with_turn(opts(Mode::Dark, Tier::TrueColor), (120, 50));
     app.state.config = Some(serde_json::json!({"revision": "r1", "values": {
         "manager": {"enabled": true, "mode": "lfm", "lfm_warm": false, "live_warm": false,
-                    "effort": "medium", "model": "copilot/gpt-6-luna", "proactive": "attention"}}}));
+                    "effort": "medium", "model": "copilot/gpt-6-luna"}}}));
     app.state.connection = nexus_tui::state::ConnectionState::Live;
     app.execute("app.settings");
     app.ui.settings_section = "manager".into();
