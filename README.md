@@ -1243,14 +1243,14 @@ drawn in `manager.listening` and speaking in `manager.speaking`, and their heigh
 Reduced motion freezes the field (still in the speaker colour) and ASCII terminals get one state glyph. Click the field to toggle the dropdown; an open
 dropdown dims everything outside it except the indicator. With the live voice connected, hovering the field shows **Stop** and clicking it stops the
 voice (`/api/manager/live/stop`) while the control call, backend session and typed field stay.
-The dropdown has two voice buttons: **Connect** / **Disconnect** (connected by default: opening Manager or Connect starts Live immediately; Disconnect stops only audio) and **Mute** / **Unmute** (live voice only; keeps the connection, sends no microphone audio, wave gray and still, caption "Muted"; Disconnect clears it). The input has a solid inset surface; debug navigation does not start audio. Enter sends text; with the voice disconnected, the first typed request starts a control
+The dropdown has two voice buttons: **Connect** / **Disconnect** (opening Manager or choosing Connect starts the selected voice; Disconnect stops only audio) and **Mute** / **Unmute** (live voice only; keeps the connection, sends no microphone audio, wave gray and still, caption "Muted"; Disconnect clears it). The input has a solid inset surface; debug navigation does not start audio. Enter sends text; with the voice disconnected, the first typed request starts a control
 call with audio disabled. Esc/outside click closes the dropdown while audio continues. Automatic cards do not steal
 keyboard focus. With the dropdown closed, session keys work normally. The explicit stop shortcut or `/manager stop`
 ends the control call. The debug button reuses the current persistent Manager session and follows episode rollover;
 it shows canonical context inside Nexus with its composer disabled. The palette's Manager context view and the raw
 inspector remain available. See [Manager](https://github.com/nottherealsanta/nexus/blob/main/docs/manager.md).
 
-Live uses its own audio connection and does not require Dictation setup. The header indicator appears immediately with
+Choose `duplex` (Nexus Full Duplex, the default) or `live` (GPT-Live) in Settings → Manager. Set **Nexus Full Duplex URL** to the independent service's WebSocket endpoint; the default is `ws://127.0.0.1:8765/voice`. A connection failure does not switch providers. Neither backend requires Dictation setup. The header indicator appears immediately with
 **Connecting…** in the dropdown. Playback uses an adaptive jitter buffer (120 ms, growing by 60 ms per mid-speech underrun up to 300 ms for that call) and the speaking state holds through
 350 ms pauses. Both clients draw the same braille field; real audio quality and talk-over interruption still need listening checks.
 
