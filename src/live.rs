@@ -242,6 +242,39 @@ impl AudioBuffer {
     }
 }
 
+/// Messages on the speech path. A `Clear` marker sits in the same ordered queue as
+/// binary speech, so model interruption flushes audio that arrived before it without
+/// dropping the next speech frame.
+enum Speech {
+    Samples(Vec<f32>),
+    Clear,
+}
+
+fn speech_frame(message: Message) -> Option<Speech> {
+    match message {
+        Message::Binary(data) => Some(Speech::Samples(from_pcm16(&data))),
+        Message::Text(text) if text.trim() == "clear" => Some(Speech::Clear),
+        _ => None,
+    }
+}
+
+fn apply_speech(
+    message: Speech,
+    output: &Arc<std::sync::Mutex<AudioBuffer>>,
+    levels: &Levels,
+    gate: &EchoGuard,
+) {
+    match message {
+        Speech::Samples(samples) => output.lock().unwrap().push(samples),
+        Speech::Clear => {
+            output.lock().unwrap().clear();
+            levels.speech.store(0f32.to_bits(), Ordering::Relaxed);
+            gate.until_ms.store(0, Ordering::Relaxed);
+            *levels.speaking_until.lock().unwrap() = None;
+        }
+    }
+}
+
 struct LiveSource(Arc<std::sync::Mutex<AudioBuffer>>);
 impl Iterator for LiveSource {
     type Item = f32;
@@ -353,9 +386,9 @@ pub fn interrupt() {
     if let Some(audio) = CALL
         .lock()
         .ok()
-        .and_then(|c| c.as_ref().map(|a| a.flush.clone()))
+        .and_then(|c| c.as_ref().map(|a| a.speech.clone()))
     {
-        audio.store(true, Ordering::SeqCst);
+        let _ = audio.send(Speech::Clear);
     }
 }
 
@@ -368,7 +401,7 @@ pub fn take_lost() -> Option<String> {
 pub struct LiveAudio {
     stop: Arc<AtomicBool>,
     muted: Arc<AtomicBool>,
-    flush: Arc<AtomicBool>,
+    speech: std_mpsc::Sender<Speech>,
     pub levels: Levels,
     task: tokio::task::JoinHandle<()>,
     devices: Option<std::thread::JoinHandle<()>>,
@@ -400,20 +433,16 @@ impl LiveAudio {
         .map_err(|e| format!("Could not open the call's audio connection to Core: {e}"))?;
         let stop = Arc::new(AtomicBool::new(false));
         let muted = Arc::new(AtomicBool::new(false));
-        let flush = Arc::new(AtomicBool::new(false));
         let levels = Levels::default();
         let (mic_tx, mic_rx) = mpsc::unbounded_channel::<Vec<u8>>();
-        let (speech_tx, speech_rx) = std_mpsc::channel::<Vec<f32>>();
+        let (speech_tx, speech_rx) = std_mpsc::channel::<Speech>();
         let (ready_tx, ready_rx) = std_mpsc::channel::<Result<(), String>>();
         let devices_thread = {
-            let (stop, muted, flush, levels) =
-                (stop.clone(), muted.clone(), flush.clone(), levels.clone());
+            let (stop, muted, levels) = (stop.clone(), muted.clone(), levels.clone());
             std::thread::Builder::new()
                 .name("nexus-live-devices".into())
                 .spawn(move || {
-                    devices(
-                        stop, muted, flush, levels, headphones, mic_tx, speech_rx, ready_tx,
-                    )
+                    devices(stop, muted, levels, headphones, mic_tx, speech_rx, ready_tx)
                 })
                 .map_err(|error| format!("Could not start the live audio thread: {error}"))?
         };
@@ -432,19 +461,20 @@ impl LiveAudio {
             return Err(error);
         }
         let (lost_tx, lost) = mpsc::unbounded_channel();
+        let socket_speech = speech_tx.clone();
         let task = tokio::spawn(socket(
             ws,
             stop.clone(),
             muted.clone(),
             mic_rx,
-            speech_tx,
+            socket_speech,
             lost_tx,
         ));
         Ok((
             Self {
                 stop,
                 muted,
-                flush,
+                speech: speech_tx,
                 levels,
                 task,
                 devices: Some(devices_thread),
@@ -459,7 +489,7 @@ impl LiveAudio {
 
     /// Drop speech that is queued on the speaker (barge-in).
     pub fn interrupt(&self) {
-        self.flush.store(true, Ordering::SeqCst);
+        let _ = self.speech.send(Speech::Clear);
     }
 
     pub fn stop(mut self) {
@@ -486,7 +516,7 @@ async fn socket(
     stop: Arc<AtomicBool>,
     muted: Arc<AtomicBool>,
     mut mic: mpsc::UnboundedReceiver<Vec<u8>>,
-    speech: std_mpsc::Sender<Vec<f32>>,
+    speech: std_mpsc::Sender<Speech>,
     lost: mpsc::UnboundedSender<String>,
 ) {
     let (mut tx, mut rx) = ws.split();
@@ -507,9 +537,15 @@ async fn socket(
                 }
             }
             message = rx.next() => match message {
-                Some(Ok(Message::Binary(data))) => { let _ = speech.send(from_pcm16(&data)); }
-                Some(Ok(Message::Close(_))) | None => break "The voice connection to Core closed.".to_owned(),
-                Some(Ok(_)) => {}
+                Some(Ok(frame)) => {
+                    if matches!(frame, Message::Close(_)) {
+                        break "The voice connection to Core closed.".to_owned();
+                    }
+                    if let Some(speech_msg) = speech_frame(frame) {
+                        let _ = speech.send(speech_msg);
+                    }
+                }
+                None => break "The voice connection to Core closed.".to_owned(),
                 Some(Err(e)) => break format!("The voice connection to Core failed: {e}"),
             },
             _ = tokio::time::sleep(Duration::from_millis(200)) => {
@@ -529,11 +565,10 @@ async fn socket(
 fn devices(
     stop: Arc<AtomicBool>,
     muted: Arc<AtomicBool>,
-    flush: Arc<AtomicBool>,
     levels: Levels,
     headphones: bool,
     mic_tx: mpsc::UnboundedSender<Vec<u8>>,
-    speech_rx: std_mpsc::Receiver<Vec<f32>>,
+    speech_rx: std_mpsc::Receiver<Speech>,
     ready: std_mpsc::Sender<Result<(), String>>,
 ) {
     let _guard = match acquire_mic_after_dictation(
@@ -584,15 +619,8 @@ fn devices(
         count: 0,
     });
     while !stop.load(Ordering::SeqCst) {
-        if flush.swap(false, Ordering::SeqCst) {
-            output.lock().unwrap().clear();
-            while speech_rx.try_recv().is_ok() {}
-            levels.speech.store(0f32.to_bits(), Ordering::Relaxed);
-            gate.until_ms.store(0, Ordering::Relaxed);
-            *levels.speaking_until.lock().unwrap() = None;
-        }
-        while let Ok(samples) = speech_rx.try_recv() {
-            output.lock().unwrap().push(samples);
+        while let Ok(message) = speech_rx.try_recv() {
+            apply_speech(message, &output, &levels, &gate);
         }
         match audio_rx.recv_timeout(Duration::from_millis(10)) {
             Ok(AudioMessage::Samples(raw)) => {
@@ -668,7 +696,6 @@ mod tests {
         let (_speech_tx, speech_rx) = std_mpsc::channel();
         let (ready_tx, ready_rx) = std_mpsc::channel();
         devices(
-            Arc::new(AtomicBool::new(false)),
             Arc::new(AtomicBool::new(false)),
             Arc::new(AtomicBool::new(false)),
             Levels::default(),
@@ -767,6 +794,33 @@ mod tests {
         drain(&mut buffer, n, t0 + Duration::from_millis(100));
         buffer.push_at(vec![0.5; 1], t0 + Duration::from_secs(4));
         assert_eq!(buffer.cushion, 2880 + 1440);
+    }
+
+    #[test]
+    fn text_clear_and_following_binary_keep_their_order() {
+        let now = Instant::now();
+        let output = Arc::new(std::sync::Mutex::new(AudioBuffer::default()));
+        output.lock().unwrap().push_at(vec![0.7; 2880], now);
+        assert!(!output.lock().unwrap().samples.is_empty());
+        let levels = Levels::default();
+        let gate = EchoGuard::new();
+        let messages: Vec<Speech> = [
+            speech_frame(Message::text("clear")).unwrap(),
+            speech_frame(Message::binary(to_pcm16(&[0.5; 480]))).unwrap(),
+        ]
+        .into_iter()
+        .collect();
+        for message in messages {
+            apply_speech(message, &output, &levels, &gate);
+        }
+        let buffer = output.lock().unwrap();
+        assert_eq!(
+            buffer.samples.len(),
+            480,
+            "only the next binary speech stays"
+        );
+        assert!(buffer.samples.iter().all(|s| (*s - 0.5).abs() < 0.001));
+        assert!(speech_frame(Message::text("other")).is_none());
     }
 
     #[test]

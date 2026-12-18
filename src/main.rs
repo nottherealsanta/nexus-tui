@@ -1508,36 +1508,12 @@ async fn dump(cfg: SyncConfig, args: &Args) -> i32 {
             }
         }
     }
-    // Frame-only LFM fixture: feed a simulated microphone level through the event path.
-    if let Ok(spec) = std::env::var("NEXUS_TUI_MANAGER_LFM_MIC") {
-        if let Ok(rms) = spec.trim().parse::<f32>() {
-            app.ui.manager.call = Some(nexus_tui::manager::Call {
-                id: "call_1".into(),
-                holder: "TUI".into(),
-                live: false,
-                lfm: true,
-            });
-            app.ui.manager.minimised = true;
-            app.ui.manager.lfm.active = true;
-            app.ui.manager.lfm.loading = false;
-            app.ui.manager.lfm.status = nexus_tui::lfm::LfmStatus::Listening;
-            app.ui.manager.header_pin = None;
-            app.ui.manager.header_time_pin = None;
-            app.lfm_event(nexus_tui::lfm::LfmEvent::MicLevel {
-                rms,
-                capturing: true,
-            });
-            app.ui.manager.wave_level = (rms * 5.0).clamp(0.0, 1.0);
-            app.ui.manager.wave_mix = 0.0;
-        }
-    }
     // A frame-only dictation fixture, like the Manager pin above: no microphone is opened.
     if std::env::var("NEXUS_TUI_MANAGER_CALL").is_ok() {
         app.ui.manager.call = Some(nexus_tui::manager::Call {
             id: "call_1".into(),
             holder: "TUI".into(),
-            live: false,
-            lfm: false,
+            live: true,
         });
         app.ui.manager.minimised = true;
     }

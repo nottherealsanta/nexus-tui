@@ -2385,9 +2385,7 @@ impl App {
     pub fn wake_local_busy(&self) -> bool {
         self.ui.dictation.phase != crate::dictation::Phase::Idle
             || self.recorder_owner_active()
-            || self.ui.manager.listening()
             || self.ui.manager.live_call
-            || self.ui.manager.lfm.active
     }
 
     /// Session switches in their visible order: ordinary tools, then skills,
@@ -8001,23 +7999,6 @@ impl App {
 
     pub fn apply_capture_event(&mut self, event: crate::dictation::CaptureEvent) {
         use crate::dictation::{CaptureEvent, Phase, Transition};
-        let manager_generation = match &event {
-            CaptureEvent::Started { generation }
-            | CaptureEvent::Cancelled { generation }
-            | CaptureEvent::Failed { generation, .. }
-            | CaptureEvent::CueWarning { generation, .. }
-            | CaptureEvent::Level { generation, .. }
-            | CaptureEvent::Preview { generation, .. }
-            | CaptureEvent::Stopped { generation, .. } => *generation,
-        };
-        if manager_generation >= crate::manager::CAPTURE_BASE {
-            if let CaptureEvent::Failed { message, .. } = &event {
-                if let Some(text) = self.mic_busy_text(message) {
-                    self.toast(Level::Warning, text);
-                }
-            }
-            return self.manager_capture(event);
-        }
         let generation = match &event {
             CaptureEvent::Started { generation }
             | CaptureEvent::Cancelled { generation }
@@ -12206,15 +12187,11 @@ impl App {
                 self.apply_transcription(generation, partial, done.result);
                 return;
             }
-            ApiCall::ManagerVoice { .. }
-            | ApiCall::ManagerTranscribe { .. }
-            | ApiCall::ManagerLive { .. }
-            | ApiCall::ManagerLfm { .. }
-            | ApiCall::ManagerSpeak { .. } => {
+            ApiCall::ManagerLive { .. } => {
                 self.manager_done(done);
                 return;
             }
-            ApiCall::ManagerSpeakStop | ApiCall::Seen { .. } | ApiCall::Presence => return,
+            ApiCall::Seen { .. } | ApiCall::Presence => return,
             _ => {}
         }
         if matches!(
@@ -14996,6 +14973,16 @@ impl App {
                     }
                     return;
                 }
+                if let EditTarget::ManagerDuplexUrl { revision } = &target {
+                    if !title.is_empty() {
+                        self.manager_set_config(
+                            revision.clone(),
+                            "manager.duplex_url",
+                            json!(title),
+                        );
+                    }
+                    return;
+                }
                 if let EditTarget::TitleModels { revision } = &target {
                     let refs: Vec<&str> = title
                         .split(',')
@@ -15084,6 +15071,7 @@ impl App {
                     EditTarget::TitleModels { .. }
                     | EditTarget::BrowserSetting { .. }
                     | EditTarget::ManagerModel { .. }
+                    | EditTarget::ManagerDuplexUrl { .. }
                     | EditTarget::McpAddress { .. }
                     | EditTarget::McpHeader { .. } => {}
                     EditTarget::AddProject => {
@@ -17721,7 +17709,7 @@ impl App {
                 | "context.title_models"
                 | "manager.enabled"
                 | "manager.mode"
-                | "manager.lfm_warm"
+                | "manager.duplex_url"
                 | "manager.live_warm"
                 | "manager.effort"
                 | "manager.model"
@@ -17912,10 +17900,10 @@ impl App {
                 self.manager_setting_value("manager.enabled")?.to_owned(),
             ),
             "manager.mode" => pair(
-                &["lfm", "live", "pipeline"],
+                &["duplex", "live"],
                 self.manager_setting_value("manager.mode")?.to_owned(),
             ),
-            "manager.lfm_warm" | "manager.live_warm" => pair(
+            "manager.live_warm" => pair(
                 &["off", "on"],
                 self.manager_setting_value(&row.id)?.to_owned(),
             ),
@@ -18068,9 +18056,7 @@ impl App {
             }
             "manager.enabled" => self.patch_manager_value("manager.enabled", json!(chosen == "on")),
             "manager.mode" => self.patch_manager_value("manager.mode", json!(chosen)),
-            "manager.lfm_warm" | "manager.live_warm" => {
-                self.patch_manager_value(&row.id, json!(chosen == "on"))
-            }
+            "manager.live_warm" => self.patch_manager_value(&row.id, json!(chosen == "on")),
             "manager.effort" => self.patch_manager_value("manager.effort", json!(chosen)),
             _ => {}
         }
@@ -18264,8 +18250,10 @@ impl App {
                 }
             }
             "appearance.turn_rail" => self.ui.turn_rail = !self.ui.turn_rail,
-            "manager.enabled" | "manager.mode" | "manager.lfm_warm" | "manager.live_warm"
-            | "manager.effort" => self.manager_setting_change(&row.id, step),
+            "manager.enabled" | "manager.mode" | "manager.live_warm" | "manager.effort" => {
+                self.manager_setting_change(&row.id, step)
+            }
+            "manager.duplex_url" => self.manager_edit_duplex_url(),
             "manager.model" => self.manager_edit_model(),
             "manager.privacy" => {}
             "browser.user_browser" => {
@@ -18528,8 +18516,10 @@ impl App {
                     }
                 }
             }
-            "manager.enabled" | "manager.mode" | "manager.lfm_warm" | "manager.live_warm"
-            | "manager.effort" => self.settings_change_row(row, 1),
+            "manager.enabled" | "manager.mode" | "manager.live_warm" | "manager.effort" => {
+                self.settings_change_row(row, 1)
+            }
+            "manager.duplex_url" => self.manager_edit_duplex_url(),
             "manager.model" => self.manager_edit_model(),
             "tools.search_start" => self.run_command("search.start"),
             "tools.pwa_status" => {
@@ -22130,12 +22120,7 @@ impl ActionDone {
                 VoiceOperation::Remove => "Voice model removal failed",
             },
             ApiCall::VoiceTranscribe { .. } => "Dictation failed",
-            ApiCall::ManagerVoice { .. }
-            | ApiCall::ManagerTranscribe { .. }
-            | ApiCall::ManagerSpeak { .. }
-            | ApiCall::ManagerLive { .. }
-            | ApiCall::ManagerLfm { .. }
-            | ApiCall::ManagerSpeakStop => "Manager voice failed",
+            ApiCall::ManagerLive { .. } => "Manager voice failed",
             ApiCall::Interrupt { .. } => "Interrupt failed",
             ApiCall::Seen { .. } | ApiCall::Presence => "",
             ApiCall::Archive { .. } => "Archive failed",

@@ -194,9 +194,6 @@ impl App {
             return None;
         }
         let owner = match crate::audio_capture::current_mic_owner() {
-            Some(crate::audio_capture::MicOwner::Dictation) if self.ui.manager.listening() => {
-                "the Manager call".to_owned()
-            }
             Some(owner) => owner.label().to_owned(),
             None => message
                 .split(" by ")

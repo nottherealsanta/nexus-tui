@@ -1053,7 +1053,8 @@ fn a_busy_microphone_refuses_start_with_the_shared_text() {
             .collect::<Vec<_>>(),
         ["recorder.start", "recorder.recent"]
     );
-    a.ui.manager.mic = nexus_tui::manager::Mic::Listening;
+    drop(guard);
+    let guard = acquire_mic(MicOwner::Manager).expect("microphone free");
     a.execute("recorder.start");
     let view = a.recorder_view(Width::Wide);
     assert_eq!(

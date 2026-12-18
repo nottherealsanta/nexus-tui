@@ -383,12 +383,29 @@ fn live_mode_opens_the_call_audio_and_the_talk_key_only_interrupts() {
     // for typing, the reason is shown, and the dictation mic is not taken instead.
     assert!(!a.ui.manager.live_call);
     assert_eq!(a.ui.manager.error.as_ref().unwrap().code, "live_failed");
-    assert!(!a.ui.manager.listening());
     assert!(a.ui.manager.call.is_some());
-    assert!(!a.effects.iter().any(|e| matches!(
-        e,
-        Effect::Api(nexus_tui::actions::ApiCall::ManagerVoice { .. }) | Effect::Dictation(_)
-    )));
+    assert!(!a.effects.iter().any(|e| matches!(e, Effect::Dictation(_))));
+}
+
+#[test]
+fn duplex_mode_uses_the_live_audio_route_without_codex_consent() {
+    use nexus_tui::actions::ApiCall;
+    let mut a = app();
+    a.manager_execute("manager.talk");
+    a.effects.clear();
+    a.manager_reply(
+        "start",
+        Ok(json!({"call_id": "call_1", "holder": "TUI", "mode": "duplex"})),
+    );
+    assert!(a.ui.manager.call.as_ref().unwrap().live);
+    assert!(a
+        .effects
+        .iter()
+        .any(|e| matches!(e, Effect::Api(ApiCall::ManagerLive { .. }))));
+    assert!(a.ui.manager.consent.is_none());
+    assert!(!manager_calls(&a)
+        .iter()
+        .any(|(path, _)| path == "/api/manager/consent"));
 }
 
 #[test]
@@ -418,11 +435,7 @@ fn live_mode_failure_keeps_the_call_open_and_says_why() {
     a.manager_execute("manager.field_open");
     assert!(a.ui.manager.field.is_some());
     assert_eq!(a.ui.manager.error.as_ref().unwrap(), &error);
-    assert!(!a.ui.manager.listening());
-    assert!(!a.effects.iter().any(|e| matches!(
-        e,
-        Effect::Api(nexus_tui::actions::ApiCall::ManagerVoice { .. }) | Effect::Dictation(_)
-    )));
+    assert!(!a.effects.iter().any(|e| matches!(e, Effect::Dictation(_))));
 }
 
 #[test]
@@ -493,8 +506,8 @@ fn manager_debug_session_opens_inside_nexus_without_audio() {
 
 fn focused_call(a: &mut App) {
     start(a);
+    a.ui.manager.live_call = true;
     a.manager_execute("manager.talk");
-    a.manager_execute("manager.listen_cancel");
     a.effects.clear();
 }
 
@@ -505,7 +518,6 @@ fn assert_ended(a: &mut App, what: &str) {
         manager_calls(a).iter().any(|c| c.0 == "/api/manager/stop"),
         "{what}: Esc asks Core to end the call"
     );
-    assert!(!a.ui.manager.listening(), "{what}: the microphone closed");
     assert!(a.ui.manager.field.is_none(), "{what}: the field went");
     assert!(a.ui.manager.card.is_none(), "{what}: the card went");
     assert!(!a.effects.iter().any(|e| matches!(
@@ -611,7 +623,10 @@ fn talking_from_the_minimised_indicator_brings_the_call_back() {
     );
     press(&mut a, &["alt+m"]);
     assert!(!a.ui.manager.minimised);
-    assert!(a.holds("manager.listening"));
+    assert!(a.ui.manager.starting);
+    assert!(manager_calls(&a).iter().any(
+        |(path, body)| path == "/api/manager/start" && body.as_ref().unwrap()["audio"] == true
+    ));
     assert_eq!(a.escape_rule().as_deref(), Some("manager_call"));
 }
 
@@ -681,17 +696,21 @@ fn space_talks_while_the_call_is_focused() {
     let mut a = app();
     focused_call(&mut a);
     press(&mut a, &["space"]);
-    assert!(a.holds("manager.listening"));
-    // And in a focused card state, space is the mic too.
-    a.manager_execute("manager.listen_cancel");
+    assert!(manager_calls(&a)
+        .iter()
+        .any(|(path, _)| path == "/api/manager/cancel"));
+    // And in a focused card state, space talks/interrupts without a pipeline mic.
     send(
         &mut a,
         98,
         "manager.card",
         json!({"card": {"id": "c", "type": "note", "focused": true, "markdown": "x"}}),
     );
+    a.effects.clear();
     press(&mut a, &["space"]);
-    assert!(a.holds("manager.listening"));
+    assert!(manager_calls(&a)
+        .iter()
+        .any(|(path, _)| path == "/api/manager/cancel"));
 }
 
 #[test]
@@ -1006,139 +1025,6 @@ fn scripted_day_applies_shared_cards_and_navigation() {
     assert!(a.ui.manager.card.is_none());
 }
 
-fn lfm_start(a: &mut App) {
-    a.manager_execute("manager.talk");
-    a.effects.clear();
-    a.manager_reply(
-        "start",
-        Ok(json!({"call_id": "call_1", "holder": "TUI", "mode": "lfm"})),
-    );
-}
-
-#[test]
-fn lfm_mode_dispatches_to_the_lfm_voice_and_not_to_the_pipeline_mic() {
-    use nexus_tui::actions::ApiCall;
-    let mut a = app();
-    a.ui.manager.silent = false;
-    lfm_start(&mut a);
-    #[cfg(target_os = "macos")]
-    {
-        assert!(a.ui.manager.call.as_ref().unwrap().lfm);
-        assert!(a.ui.manager.lfm.active && a.ui.manager.lfm.loading);
-        assert!(a
-            .effects
-            .iter()
-            .any(|e| matches!(e, Effect::Api(ApiCall::ManagerLfm { .. }))));
-        let generation = a.ui.manager.lfm.generation;
-        // Loading shows in the existing status line, and the indicator thinks.
-        assert!(a.manager_dropdown_text().contains("Loading voice model…"));
-        assert!(a.manager_connecting());
-        assert_eq!(
-            a.indicator_target(Instant::now()),
-            Some(nexus_tui::indicator::IndicatorState::Thinking)
-        );
-        // Ready: the loading line goes.
-        a.apply_done(nexus_tui::actions::ActionDone {
-            call: ApiCall::ManagerLfm { generation },
-            result: Ok(Default::default()),
-        });
-        assert!(!a.ui.manager.lfm.loading);
-        assert!(!a.manager_dropdown_text().contains("Loading"));
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        assert_eq!(
-            a.ui.manager.error.as_ref().unwrap().message,
-            "LFM voice needs macOS"
-        );
-        assert!(!a.ui.manager.lfm.active);
-    }
-    assert!(!a.ui.manager.listening());
-    assert!(!a.effects.iter().any(|e| matches!(
-        e,
-        Effect::Api(ApiCall::ManagerVoice { .. }) | Effect::Dictation(_)
-    )));
-    // The other modes are untouched.
-    let mut b = app();
-    b.ui.manager.silent = false;
-    b.manager_execute("manager.talk");
-    b.effects.clear();
-    b.manager_reply(
-        "start",
-        Ok(json!({"call_id": "call_1", "holder": "TUI", "mode": "pipeline"})),
-    );
-    assert!(!b.ui.manager.lfm.active);
-    assert!(b
-        .effects
-        .iter()
-        .any(|e| matches!(e, Effect::Api(ApiCall::ManagerVoice { .. }))));
-}
-
-#[cfg(target_os = "macos")]
-#[test]
-fn lfm_events_drive_the_status_the_caption_and_the_stop() {
-    use nexus_tui::indicator::IndicatorState as S;
-    use nexus_tui::lfm::LfmEvent as E;
-    let mut a = app();
-    lfm_start(&mut a); // silent: no audio, no effect
-    assert!(a.ui.manager.lfm.active);
-    a.ui.manager.lfm.loading = false;
-    let now = Instant::now();
-    let cases = [
-        (E::Listening, S::Listening),
-        (E::Thinking, S::Thinking),
-        (E::Speaking, S::Speaking),
-        (
-            E::Tool {
-                name: "delegate".into(),
-                text: String::new(),
-            },
-            S::Thinking,
-        ),
-        (E::Interrupted, S::Listening),
-        (E::Done, S::Listening),
-    ];
-    for (event, state) in cases {
-        a.lfm_event(event.clone());
-        assert_eq!(a.indicator_target(now), Some(state), "{event:?}");
-    }
-    a.lfm_event(E::Speaking);
-    assert!(a.manager_dropdown_text().contains("Speaking"));
-    // Assistant text is the Manager's caption, as in the other modes.
-    a.lfm_event(E::Text("Two sessions are running.".into()));
-    assert!(a
-        .manager_dropdown_text()
-        .contains("Two sessions are running."));
-    // An error is shown on the Manager's error line.
-    a.lfm_event(E::Error("socket reset".into()));
-    assert_eq!(a.ui.manager.error.as_ref().unwrap().message, "socket reset");
-    // Mute keeps the session and shows the muted mark.
-    a.lfm_event(E::Listening);
-    a.manager_execute("manager.mute_toggle");
-    assert!(a.ui.manager.mic_muted);
-    assert_eq!(a.indicator_target(now), Some(S::Muted));
-    a.manager_execute("manager.mute_toggle");
-    // Ending the call waits for the goodbye, then Core's stop.
-    a.effects.clear();
-    a.execute("manager.stop");
-    assert!(!a.ui.manager.lfm.active);
-    assert!(
-        manager_calls(&a)
-            .iter()
-            .all(|(p, _)| p != "/api/manager/stop"),
-        "Core's stop waits for the voice session"
-    );
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while manager_calls(&a)
-        .iter()
-        .all(|(p, _)| p != "/api/manager/stop")
-    {
-        assert!(Instant::now() < deadline, "Core's stop was never sent");
-        a.manager_tick(Instant::now());
-        std::thread::sleep(Duration::from_millis(10));
-    }
-}
-
 #[test]
 fn the_wake_word_starts_the_manager_through_core_instead_of_dictation() {
     use nexus_tui::wake::WakeUpdate;
@@ -1166,9 +1052,9 @@ fn the_wake_word_starts_the_manager_through_core_instead_of_dictation() {
     // The reply is a start response plus `enabled_now`: the call opens in its mode.
     a.manager_reply(
         "start:1",
-        Ok(json!({"call_id": "call_1", "holder": "TUI", "mode": "lfm", "enabled_now": true})),
+        Ok(json!({"call_id": "call_1", "holder": "TUI", "mode": "duplex", "enabled_now": true})),
     );
-    assert!(a.ui.manager.call.as_ref().unwrap().lfm);
+    assert!(a.ui.manager.call.as_ref().unwrap().live);
     assert!(
         !a.ui.manager.dropdown_open,
         "still closed when the call opens"
@@ -1179,9 +1065,9 @@ fn the_wake_word_starts_the_manager_through_core_instead_of_dictation() {
 fn the_voice_session_holds_the_microphone_against_the_wake_listener() {
     let mut a = app();
     assert!(!a.wake_local_busy());
-    a.ui.manager.lfm.active = true;
+    a.ui.manager.live_call = true;
     assert!(a.wake_local_busy(), "the wake listener is told to stand by");
-    a.ui.manager.lfm.active = false;
+    a.ui.manager.live_call = false;
     assert!(!a.wake_local_busy());
 }
 
@@ -1373,7 +1259,6 @@ fn saying_bye_in_live_mode_ends_the_call_and_blocks_further_voice_input() {
     );
     assert!(a.ui.manager.call.is_none(), "bye ends the live call");
     assert!(!a.ui.manager.live_call, "live audio is released");
-    assert!(!a.ui.manager.listening() && !a.ui.manager.lfm.active);
     let calls = manager_calls(&a);
     assert!(
         calls.iter().any(|(path, _)| path == "/api/manager/stop"),
@@ -1568,11 +1453,13 @@ fn manager_wave_level_smooths_fast_attack_and_slow_release_and_crossfades_colour
     a.state.config = Some(json!({"values": {"manager": {"enabled": true}}}));
     a.manager_reply(
         "start",
-        Ok(json!({"call_id": "call_1", "holder": "TUI", "mode": "pipeline"})),
+        Ok(json!({"call_id": "call_1", "holder": "TUI", "mode": "duplex"})),
     );
     a.ui.manager.minimised = true;
-    a.ui.manager.mic = nexus_tui::manager::Mic::Listening;
-    a.ui.manager.mic_level = 0.8;
+    a.ui.manager.speaking = true;
+    a.ui.manager
+        .indicator
+        .pin(nexus_tui::indicator::IndicatorState::Speaking, 0.8);
     let t0 = Instant::now();
     a.manager_frame(t0);
     a.manager_frame(t0 + Duration::from_millis(50));
@@ -1581,8 +1468,10 @@ fn manager_wave_level_smooths_fast_attack_and_slow_release_and_crossfades_colour
         attack > 0.2 && attack < 0.8,
         "fast attack eased in: {attack}"
     );
-    a.ui.manager.mic_level = 0.0;
-    a.ui.manager.mic = nexus_tui::manager::Mic::Off;
+    a.ui.manager.speaking = false;
+    a.ui.manager
+        .indicator
+        .pin(nexus_tui::indicator::IndicatorState::Idle, 0.0);
     let before = a.ui.manager.wave_level;
     a.manager_frame(t0 + Duration::from_millis(100));
     let released = a.ui.manager.wave_level;
@@ -1594,8 +1483,7 @@ fn manager_wave_level_smooths_fast_attack_and_slow_release_and_crossfades_colour
     a.ui.manager.call = Some(nexus_tui::manager::Call {
         id: "call_1".into(),
         holder: "TUI".into(),
-        live: false,
-        lfm: false,
+        live: true,
     });
     a.ui.manager.speaking = true;
     a.ui.manager.wave_mix = 0.0;
@@ -1637,9 +1525,8 @@ fn manager_header_modes_follow_starting_thinking_and_ending_and_only_animate_whi
     assert!(a.manager_animating(t0 + Duration::from_millis(32)));
     a.manager_reply(
         "start:1",
-        Ok(json!({"call_id": "call_1", "holder": "TUI", "mode": "pipeline"})),
+        Ok(json!({"call_id": "call_1", "holder": "TUI", "mode": "duplex"})),
     );
-    a.ui.manager.mic = nexus_tui::manager::Mic::Listening;
     let t1 = t0 + Duration::from_millis(100);
     a.manager_frame(t1);
     assert_eq!(a.ui.manager.header_mode, H::Listening);
@@ -1701,8 +1588,7 @@ fn reduced_motion_keeps_a_static_representative_frame_for_animated_header_modes(
     a.ui.manager.call = Some(nexus_tui::manager::Call {
         id: "call_1".into(),
         holder: "TUI".into(),
-        live: false,
-        lfm: false,
+        live: true,
     });
     a.ui.manager.starting = false;
     a.ui.manager.header_pin = Some(H::Thinking);
@@ -1740,69 +1626,13 @@ fn reduced_motion_keeps_a_static_representative_frame_for_animated_header_modes(
 }
 
 #[test]
-fn lfm_mic_level_events_drive_blue_user_speaking_and_clear_on_end() {
-    use nexus_tui::lfm::{LfmEvent as E, LfmStatus};
-    use nexus_tui::manager::{Call, HeaderMode as H};
-    let mut a = app();
-    a.ui.manager.call = Some(Call {
-        id: "call_1".into(),
-        holder: "TUI".into(),
-        live: false,
-        lfm: true,
-    });
-    a.ui.manager.minimised = true;
-    a.ui.manager.lfm.active = true;
-    a.ui.manager.lfm.loading = false;
-    a.ui.manager.lfm.status = LfmStatus::Listening;
-    let t0 = Instant::now();
-    a.clock = t0;
-    a.manager_frame(t0);
-    assert_eq!(a.ui.manager.header_mode, H::Listening, "quiet call listens");
-
-    a.lfm_event(E::MicLevel {
-        rms: 0.2,
-        capturing: true,
-    });
-    assert!((a.ui.manager.lfm.mic_level - 1.0).abs() < 0.001);
-    a.manager_frame(t0 + Duration::from_millis(50));
-    assert_eq!(a.ui.manager.header_mode, H::UserSpeaking);
-    let (_, _, cells) = header_grid(&mut a);
-    let blue = a.theme.color("agent.blue").unwrap();
-    let violet = a.theme.color("agent.violet").unwrap();
-    assert!(cells.iter().any(|(_, fg)| *fg == blue), "mic level is blue");
-    assert!(cells.iter().all(|(_, fg)| *fg != violet));
-
-    // The final zero level (capturing off) clears the waveform back to Listening.
-    a.clock = t0 + Duration::from_millis(60);
-    a.lfm_event(E::MicLevel {
-        rms: 0.0,
-        capturing: false,
-    });
-    assert_eq!(a.ui.manager.lfm.mic_level, 0.0);
-    a.manager_frame(t0 + Duration::from_millis(100));
-    assert_eq!(a.ui.manager.header_mode, H::Listening);
-
-    // Ending the call also clears the stored level.
-    a.lfm_event(E::MicLevel {
-        rms: 0.3,
-        capturing: true,
-    });
-    a.manager_frame(t0 + Duration::from_millis(150));
-    assert_eq!(a.ui.manager.header_mode, H::UserSpeaking);
-    a.lfm_event(E::Closed);
-    assert!(!a.ui.manager.lfm.active);
-    assert_eq!(a.ui.manager.lfm.mic_level, 0.0);
-}
-
-#[test]
 fn thinking_renders_a_contiguous_moving_segment_of_dots() {
     use nexus_tui::manager::HeaderMode as H;
     let mut a = app();
     a.ui.manager.call = Some(nexus_tui::manager::Call {
         id: "call_1".into(),
         holder: "TUI".into(),
-        live: false,
-        lfm: false,
+        live: true,
     });
     a.ui.manager.minimised = true;
     let measure = |a: &mut App, t: f32| -> (Vec<usize>, usize, usize) {
@@ -1843,339 +1673,4 @@ fn thinking_renders_a_contiguous_moving_segment_of_dots() {
     assert!(mid_solid >= 3, "solid violet segment across cells");
     assert!(mid[0] > left[0], "segment moves right");
     assert!(right[0] > mid[0], "segment reaches the right edge");
-}
-
-#[test]
-fn lfm_barge_triggers_interrupt_then_user_speaking() {
-    use nexus_tui::lfm::{LfmEvent as E, LfmStatus};
-    use nexus_tui::manager::{Call, HeaderMode as H};
-    let mut o = opts(Mode::Dark, Tier::TrueColor);
-    o.reduced_motion = false;
-    let mut a = with_turn(o, (120, 40));
-    a.ui.manager.silent = true;
-    a.state.config = Some(json!({"values": {"manager": {"enabled": true}}}));
-    a.ui.manager.call = Some(Call {
-        id: "call_1".into(),
-        holder: "TUI".into(),
-        live: false,
-        lfm: true,
-    });
-    a.ui.manager.minimised = true;
-    a.ui.manager.lfm.active = true;
-    a.ui.manager.lfm.loading = false;
-    let t0 = Instant::now();
-    a.clock = t0;
-    a.lfm_event(E::Speaking);
-    assert!(matches!(a.ui.manager.lfm.status, LfmStatus::Speaking));
-    a.manager_frame(t0);
-    assert_eq!(a.ui.manager.header_mode, H::ManagerSpeaking);
-    // Microphone picks up the barge-in speech.
-    a.lfm_event(E::MicLevel {
-        rms: 0.2,
-        capturing: true,
-    });
-    a.manager_frame(t0 + Duration::from_millis(10));
-    assert_eq!(
-        a.ui.manager.header_mode,
-        H::ManagerSpeaking,
-        "Manager speech keeps the header violet"
-    );
-    a.clock = t0 + Duration::from_millis(20);
-    a.lfm_event(E::Interrupted);
-    a.manager_frame(t0 + Duration::from_millis(30));
-    assert_eq!(a.ui.manager.header_mode, H::Interrupt);
-    let mid = t0 + Duration::from_millis(30) + Duration::from_millis(175);
-    a.manager_frame(mid);
-    assert_eq!(a.ui.manager.header_mode, H::Interrupt, "still mid-way");
-    a.manager_frame(t0 + Duration::from_millis(420));
-    assert_eq!(
-        a.ui.manager.header_mode,
-        H::UserSpeaking,
-        "after Interrupt the mic level drives the blue waveform"
-    );
-    for step in 0..6 {
-        a.manager_frame(t0 + Duration::from_millis(500 + step * 100));
-    }
-    assert!(a.ui.manager.wave_mix < 0.2, "colour hands over to blue");
-    let (_, _, cells) = header_grid(&mut a);
-    let blue = a.theme.color("agent.blue").unwrap();
-    assert!(cells.iter().any(|(_, fg)| *fg == blue));
-}
-
-#[test]
-fn lfm_cold_start_keeps_starting_and_server_error_returns_to_idle() {
-    use nexus_tui::actions::{ActionDone, ApiCall};
-    use nexus_tui::lfm::next_generation;
-    use nexus_tui::manager::{Call, HeaderMode as H, LfmUi};
-    let mut a = app();
-    a.ui.manager.call = Some(Call {
-        id: "call_1".into(),
-        holder: "TUI".into(),
-        live: false,
-        lfm: true,
-    });
-    a.ui.manager.minimised = true;
-    let generation = next_generation();
-    a.ui.manager.lfm = LfmUi {
-        active: true,
-        loading: true,
-        generation,
-        ..LfmUi::default()
-    };
-    let t0 = Instant::now();
-    a.manager_frame(t0);
-    assert_eq!(a.ui.manager.header_mode, H::Starting);
-    assert!(a.manager_connecting());
-
-    // A delayed result from an older open must not stop or clear the current session.
-    a.effects.clear();
-    a.apply_done(ActionDone {
-        call: ApiCall::ManagerLfm {
-            generation: generation.saturating_sub(1),
-        },
-        result: Err("old open failed".into()),
-    });
-    assert!(a.ui.manager.lfm.active && a.ui.manager.lfm.loading);
-    assert!(a.ui.manager.call.is_some());
-    assert!(!manager_calls(&a)
-        .iter()
-        .any(|(path, _)| path == "/api/manager/stop"));
-
-    // A server error for the current open returns to clickable idle and stops Core's call.
-    a.apply_done(ActionDone {
-        call: ApiCall::ManagerLfm { generation },
-        result: Err("voice model failed".into()),
-    });
-    assert!(!a.ui.manager.lfm.active && !a.ui.manager.lfm.loading);
-    assert!(a.ui.manager.call.is_none() && !a.ui.manager.starting);
-    assert_eq!(a.ui.manager.error.as_ref().unwrap().code, "lfm_failed");
-    assert_eq!(
-        a.ui.manager.error.as_ref().unwrap().message,
-        "voice model failed"
-    );
-    let stops: Vec<_> = manager_calls(&a)
-        .into_iter()
-        .filter(|(path, _)| path == "/api/manager/stop")
-        .collect();
-    assert_eq!(stops.len(), 1);
-    assert_eq!(
-        stops[0].1.as_ref().unwrap()["call_id"],
-        json!("call_1"),
-        "the stop names the call it ends"
-    );
-    a.manager_frame(t0 + Duration::from_millis(500));
-    a.manager_frame(t0 + Duration::from_secs(1));
-    assert_eq!(a.ui.manager.header_mode, H::IdleOff);
-    a.effects.clear();
-    a.manager_control_click();
-    assert!(a.ui.manager.starting, "the next click starts a call");
-    assert!(manager_calls(&a)
-        .iter()
-        .any(|(path, _)| path == "/api/manager/start"));
-}
-
-#[test]
-fn lfm_stale_events_are_ignored_and_unexpected_close_resets_to_idle() {
-    use nexus_tui::lfm::{next_generation, LfmEvent as E, LfmStatus};
-    use nexus_tui::manager::{Call, LfmUi};
-    let mut a = app();
-    let old = next_generation();
-    let current = next_generation();
-    a.ui.manager.call = Some(Call {
-        id: "call_2".into(),
-        holder: "TUI".into(),
-        live: false,
-        lfm: true,
-    });
-    a.ui.manager.minimised = true;
-    a.ui.manager.lfm = LfmUi {
-        active: true,
-        generation: current,
-        status: LfmStatus::Listening,
-        ..LfmUi::default()
-    };
-    a.effects.clear();
-    a.lfm_event_for(old, E::Closed);
-    assert!(a.ui.manager.lfm.active, "a stale close is ignored");
-    assert!(a.ui.manager.call.is_some());
-    assert!(a.ui.manager.error.is_none());
-    assert!(manager_calls(&a).is_empty());
-    a.lfm_event_for(old, E::Speaking);
-    assert!(matches!(a.ui.manager.lfm.status, LfmStatus::Listening));
-
-    a.lfm_event_for(current, E::Closed);
-    assert!(!a.ui.manager.lfm.active);
-    assert!(a.ui.manager.call.is_none() && !a.ui.manager.starting);
-    assert_eq!(a.ui.manager.error.as_ref().unwrap().code, "lfm_closed");
-    let calls = manager_calls(&a);
-    assert_eq!(
-        calls
-            .iter()
-            .filter(|(path, _)| path == "/api/manager/stop")
-            .count(),
-        1
-    );
-    assert!(calls.iter().any(|(path, body)| path == "/api/manager/stop"
-        && body.as_ref().unwrap()["call_id"] == json!("call_2")));
-    a.effects.clear();
-    a.manager_control_click();
-    assert!(
-        a.ui.manager.starting,
-        "after an unexpected end the next click starts rather than stops"
-    );
-    assert!(manager_calls(&a)
-        .iter()
-        .any(|(path, _)| path == "/api/manager/start"));
-}
-
-#[test]
-fn lfm_delayed_stop_for_older_call_does_not_hit_newer_call() {
-    use nexus_tui::lfm::{next_generation, stop, LfmStatus};
-    use nexus_tui::manager::{Call, LfmUi};
-    let old = next_generation();
-    let new = next_generation();
-    stop(old);
-    let mut a = app();
-    a.ui.manager.call = Some(Call {
-        id: "call_new".into(),
-        holder: "TUI".into(),
-        live: false,
-        lfm: true,
-    });
-    a.ui.manager.minimised = true;
-    a.ui.manager.lfm = LfmUi {
-        active: true,
-        generation: new,
-        status: LfmStatus::Listening,
-        then: Some(("stop", "/api/manager/stop", Some("call_new".into()))),
-        ..LfmUi::default()
-    };
-    a.effects.clear();
-    let t0 = Instant::now();
-    a.manager_tick(t0);
-    assert!(
-        manager_calls(&a).is_empty(),
-        "the delayed stop for the older call is dropped"
-    );
-    assert!(a.ui.manager.lfm.then.is_some());
-
-    stop(new);
-    a.manager_tick(t0 + Duration::from_millis(10));
-    assert!(manager_calls(&a)
-        .iter()
-        .any(|(path, body)| path == "/api/manager/stop"
-            && body.as_ref().unwrap()["call_id"] == json!("call_new")));
-}
-
-#[test]
-fn lfm_speech_level_drives_the_violet_waveform_height() {
-    use nexus_tui::lfm::{next_generation, LfmEvent as E, LfmStatus};
-    use nexus_tui::manager::{Call, LfmUi, WaveSpeaker};
-    let mut o = opts(Mode::Dark, Tier::TrueColor);
-    o.reduced_motion = false;
-    let mut a = with_turn(o, (120, 40));
-    a.ui.manager.silent = true;
-    a.state.config = Some(json!({"values": {"manager": {"enabled": true}}}));
-    let generation = next_generation();
-    a.ui.manager.call = Some(Call {
-        id: "call_1".into(),
-        holder: "TUI".into(),
-        live: false,
-        lfm: true,
-    });
-    a.ui.manager.minimised = true;
-    a.ui.manager.lfm = LfmUi {
-        active: true,
-        generation,
-        status: LfmStatus::Speaking,
-        ..LfmUi::default()
-    };
-    let t0 = Instant::now();
-    a.clock = t0;
-    a.lfm_event_for(generation, E::Speaking);
-    assert_eq!(a.manager_wave(t0), (Some(WaveSpeaker::Manager), 0.0));
-    a.lfm_event_for(generation, E::SpeechLevel { rms: 0.2 });
-    assert!((a.ui.manager.lfm.speech_level - 1.0).abs() < 0.001);
-    assert_eq!(a.manager_wave(t0), (Some(WaveSpeaker::Manager), 1.0));
-
-    a.ui.manager.wave_level = 0.0;
-    a.manager_frame(t0);
-    a.manager_frame(t0 + Duration::from_millis(50));
-    let attack = a.ui.manager.wave_level;
-    assert!(
-        attack > 0.2 && attack < 1.0,
-        "speech level eases in like the mic: {attack}"
-    );
-    a.clock = t0 + Duration::from_millis(60);
-    a.lfm_event_for(generation, E::SpeechLevel { rms: 0.0 });
-    assert_eq!(a.ui.manager.lfm.speech_level, 0.0);
-    assert_eq!(a.manager_wave(t0), (Some(WaveSpeaker::Manager), 0.0));
-    a.manager_frame(t0 + Duration::from_millis(100));
-    let released = a.ui.manager.wave_level;
-    assert!(
-        released < attack && released > 0.0,
-        "speech level releases slowly: {attack}->{released}"
-    );
-
-    // Higher SpeechLevel renders more violet dots than a quiet level.
-    let lit = |a: &mut App| -> usize {
-        let (_, _, cells) = header_grid(a);
-        cells.iter().filter(|(c, _)| *c != '\u{28ff}').count()
-    };
-    a.clock = t0 + Duration::from_millis(200);
-    a.lfm_event_for(generation, E::SpeechLevel { rms: 0.005 });
-    for step in 0..20 {
-        a.manager_frame(t0 + Duration::from_millis(220 + step * 100));
-    }
-    let quiet = lit(&mut a);
-    a.clock = t0 + Duration::from_secs(3);
-    a.lfm_event_for(generation, E::SpeechLevel { rms: 0.2 });
-    for step in 0..20 {
-        a.manager_frame(t0 + Duration::from_millis(3020 + step * 100));
-    }
-    let loud = lit(&mut a);
-    assert!(
-        loud > quiet,
-        "SpeechLevel drives the violet wave height: quiet {quiet}, loud {loud}"
-    );
-
-    a.lfm_event_for(generation, E::Closed);
-    assert_eq!(a.ui.manager.lfm.speech_level, 0.0);
-}
-
-#[test]
-fn lfm_server_error_then_closed_returns_to_idle_with_its_message() {
-    use nexus_tui::lfm::{next_generation, LfmEvent as E, LfmStatus};
-    use nexus_tui::manager::{Call, LfmUi};
-    let mut a = app();
-    let generation = next_generation();
-    a.ui.manager.call = Some(Call {
-        id: "call_3".into(),
-        holder: "TUI".into(),
-        live: false,
-        lfm: true,
-    });
-    a.ui.manager.minimised = true;
-    a.ui.manager.lfm = LfmUi {
-        active: true,
-        generation,
-        status: LfmStatus::Listening,
-        ..LfmUi::default()
-    };
-    a.effects.clear();
-    a.lfm_event_for(generation, E::Error("server boom".into()));
-    assert!(
-        a.ui.manager.lfm.active,
-        "an error event may precede the close"
-    );
-    assert_eq!(a.ui.manager.error.as_ref().unwrap().message, "server boom");
-    a.lfm_event_for(generation, E::Closed);
-    assert!(!a.ui.manager.lfm.active);
-    assert!(a.ui.manager.call.is_none() && !a.ui.manager.starting);
-    assert_eq!(a.ui.manager.error.as_ref().unwrap().code, "lfm_error");
-    assert_eq!(a.ui.manager.error.as_ref().unwrap().message, "server boom");
-    assert!(manager_calls(&a)
-        .iter()
-        .any(|(path, body)| path == "/api/manager/stop"
-            && body.as_ref().unwrap()["call_id"] == json!("call_3")));
 }

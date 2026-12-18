@@ -8590,7 +8590,7 @@ fn reload_window_drops_core_state_and_asks_for_a_fresh_resync() {
 fn settings_manager_voice_rows_show_and_patch_live() {
     let mut app = with_turn(opts(Mode::Dark, Tier::TrueColor), (120, 50));
     app.state.config = Some(serde_json::json!({"revision": "r1", "values": {
-        "manager": {"enabled": true, "mode": "lfm", "lfm_warm": false, "live_warm": false,
+        "manager": {"enabled": true, "mode": "lfm", "duplex_url": "ws://127.0.0.1:8765/voice", "live_warm": false,
                     "effort": "medium", "model": "copilot/gpt-6-luna"}}}));
     app.state.connection = nexus_tui::state::ConnectionState::Live;
     app.execute("app.settings");
@@ -8599,15 +8599,17 @@ fn settings_manager_voice_rows_show_and_patch_live() {
     app.ui.settings_page = None;
     let all = joined(&draw(&mut app, 120, 50).1);
     for want in [
-        "lfm  live  pipeline",
-        "Keep LFM warm",
+        "duplex  live",
+        "Nexus Full Duplex URL",
+        "ws://127.0.0.1:8765/voice",
         "Keep Codex voice warm",
         "low  medium  high  xhigh",
     ] {
         assert!(all.contains(want), "missing {want:?}\n{all}");
     }
+    assert!(!all.contains("LFM") && !all.contains("pipeline"), "{all}");
     assert!(!all.contains("unavailable"), "{all}");
-    // Rows: Manager on, Mode, Keep LFM warm, Keep Codex voice warm, Model, Effort.
+    // Rows: Manager on, Mode, Nexus Full Duplex URL, Keep Codex voice warm, Model, Effort.
     let patched = |app: &mut nexus_tui::app::App, downs: usize, enum_row: bool| {
         app.effects.clear();
         press(app, &vec!["down"; downs]);
@@ -8623,10 +8625,16 @@ fn settings_manager_voice_rows_show_and_patch_live() {
         patched(&mut app, 1, true),
         Some(("manager.mode".into(), serde_json::json!("live")))
     );
+    app.effects.clear();
+    press(&mut app, &["down", "down", "enter"]);
+    press(&mut app, &["backspace"; 25]);
+    typing(&mut app, "builder");
+    press(&mut app, &["enter"]);
     assert_eq!(
-        patched(&mut app, 2, false),
-        Some(("manager.lfm_warm".into(), serde_json::json!(true)))
+        config_patch(&app),
+        Some(("manager.duplex_url".into(), serde_json::json!("builder")))
     );
+    app.ui.settings_row = 0;
     assert_eq!(
         patched(&mut app, 3, false),
         Some(("manager.live_warm".into(), serde_json::json!(true)))

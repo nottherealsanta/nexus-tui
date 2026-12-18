@@ -9254,7 +9254,7 @@ fn settings_value(cx: &Cx, row: &crate::manifest::Row) -> (String, bool) {
         "browser.chromium" => Some(a.browser_chromium_line()),
         "browser.download" | "browser.clear" => Some("enter".into()),
         "tools.search_start" => Some("enter".into()),
-        "manager.enabled" | "manager.mode" | "manager.lfm_warm" | "manager.live_warm"
+        "manager.enabled" | "manager.mode" | "manager.duplex_url" | "manager.live_warm"
         | "manager.effort" | "manager.model" => a.manager_setting_value(&row.id),
         "manager.privacy" => Some("enter".into()),
         "dictation.option_key" => Some(on_off(a.ui.option_key)),

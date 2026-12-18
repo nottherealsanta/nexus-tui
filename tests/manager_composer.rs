@@ -176,17 +176,12 @@ fn start_recording_ends_the_call_first_and_then_starts_the_recorder() {
     a.manager_execute("manager.talk");
     a.manager_reply(
         "start",
-        Ok(json!({"call_id": "call_1", "holder": "TUI", "mode": "lfm"})),
+        Ok(json!({"call_id": "call_1", "holder": "TUI", "mode": "duplex"})),
     );
-    assert!(a.ui.manager.lfm.active);
-    a.ui.manager.lfm.loading = false;
+    assert!(a.ui.manager.call.as_ref().unwrap().live);
     a.effects.clear();
     global(&mut a, 300, "start_recording", json!({}));
-    assert!(!a.ui.manager.lfm.active, "the voice call ended");
-    assert!(
-        !a.recorder_active(),
-        "the recorder waits for the goodbye to finish"
-    );
+    assert!(a.ui.manager.call.is_none(), "the voice call ended");
     let deadline = Instant::now() + Duration::from_secs(5);
     while !a.recorder_active() {
         assert!(Instant::now() < deadline, "the recorder never started");

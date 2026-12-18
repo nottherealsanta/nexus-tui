@@ -1047,6 +1047,10 @@ pub enum EditTarget {
     ManagerModel {
         revision: String,
     },
+    /// `[manager] duplex_url`, the Nexus Full Duplex WebSocket URL.
+    ManagerDuplexUrl {
+        revision: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
