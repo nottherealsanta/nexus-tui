@@ -4233,6 +4233,7 @@ impl Builder<'_> {
             let strong = b.st("border.strong", CANVAS);
             let ascii = b.t.opts.ascii;
             let box_open = open && !rows.is_empty();
+            let title_cased: String;
             let verb = match name.as_str() {
                 "bash" => "Shell",
                 "read" => "Read",
@@ -4248,7 +4249,15 @@ impl Builder<'_> {
                 "browser_screenshot" => "Screenshot",
                 "mcp_call" => "MCP call",
                 "mcp_tool_search" => "MCP Tool Search",
-                _ => &name,
+                _ => {
+                    title_cased = name
+                        .split('_')
+                        .filter(|w| !w.is_empty())
+                        .map(crate::text::capitalize)
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    &title_cased
+                }
             };
             // The status glyph replaces the verb glyph for running, error,
             // denied and waiting.
