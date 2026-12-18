@@ -5891,45 +5891,48 @@ fn wake_detection_starts_the_manager_exactly_once() {
 }
 
 #[test]
-fn header_manager_control_shows_a_dim_static_wave_when_wake_listens() {
+fn header_manager_control_shows_a_dim_dot_grid_when_wake_listens() {
     use nexus_tui::wake::WakeHeader;
     let mut a = app();
     a.state.config = Some(serde_json::json!({"values": {"manager": {"enabled": true}}}));
     let blue = a.theme.color("agent.blue").unwrap();
     let violet = a.theme.color("agent.violet").unwrap();
-    a.ui.wake = true;
-    for status in [WakeHeader::Listening, WakeHeader::Elsewhere] {
-        a.ui.wake_status = status;
-        let (buf, _) = draw(&mut a, 120, 36);
+    let grid = |a: &mut App| {
+        let (buf, rows) = draw(a, 120, 36);
         let rect = a
             .hits
             .rect_of(&Target::ManagerSession)
             .expect("manager control");
-        let braille: Vec<char> = (rect.x..rect.right())
+        let symbols: Vec<char> = (rect.x..rect.right())
             .filter_map(|x| buf[(x, rect.y)].symbol().chars().next())
-            .filter(|c| ('\u{2800}'..='\u{28ff}').contains(c))
             .collect();
-        assert!(
-            !braille.is_empty(),
-            "{status:?}: the control shows the dot wave"
-        );
-        for x in rect.x..rect.right() {
-            let fg = buf[(x, rect.y)].fg;
-            assert_ne!(fg, blue, "{status:?}: the idle wave is faint, not blue");
-            assert_ne!(fg, violet, "{status:?}: the idle wave is faint, not violet");
-        }
-    }
-    a.ui.wake = false;
+        let fg = buf[(rect.x, rect.y)].fg;
+        (symbols, fg, rows)
+    };
     a.ui.wake_status = WakeHeader::Off;
-    let (_, rows) = draw(&mut a, 120, 36);
-    assert!(rows[0].contains("Manager"), "{}", rows[0]);
+    a.ui.wake = false;
+    let (off_symbols, off_fg, off_rows) = grid(&mut a);
     assert!(
-        !rows[0]
-            .chars()
-            .any(|c| ('\u{2800}'..='\u{28ff}').contains(&c)),
-        "{}",
-        rows[0]
+        off_symbols.iter().all(|c| *c == '\u{28ff}'),
+        "the idle control is only the dot grid"
     );
+    assert!(!off_rows[0].contains("Manager"), "{}", off_rows[0]);
+    assert_ne!(off_fg, blue);
+    assert_ne!(off_fg, violet);
+
+    a.ui.wake = true;
+    for status in [WakeHeader::Listening, WakeHeader::Elsewhere] {
+        a.ui.wake_status = status;
+        let (symbols, on_fg, rows) = grid(&mut a);
+        assert!(symbols.iter().all(|c| *c == '\u{28ff}'));
+        assert_ne!(
+            on_fg, off_fg,
+            "{status:?}: wake on is a little more visible"
+        );
+        assert_ne!(on_fg, blue);
+        assert_ne!(on_fg, violet);
+        assert!(!rows[0].contains("Manager"), "{}", rows[0]);
+    }
 }
 
 #[test]

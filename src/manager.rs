@@ -217,6 +217,11 @@ pub struct ManagerUi {
     capture_gen: u64,
     capture_seq: u64,
     pub mic_level: f32,
+    /// The header dot-grid waveform: eased level (fast attack, slow release) and
+    /// the cross-fade between the user's blue and the Manager's violet (0..1).
+    pub wave_level: f32,
+    pub wave_mix: f32,
+    wave_last: Option<Instant>,
     /// GPT-Live: Core holds the call and this client only carries its audio (`live.rs`).
     pub live_call: bool,
     pub lfm: LfmUi,
@@ -287,6 +292,9 @@ impl Default for ManagerUi {
             capture_gen: 0,
             capture_seq: 0,
             mic_level: 0.0,
+            wave_level: 0.0,
+            wave_mix: 0.0,
+            wave_last: None,
             live_call: false,
             lfm: LfmUi::default(),
             mic_muted: false,
@@ -1228,6 +1236,9 @@ impl App {
         m.awaiting = None;
         m.mic = Mic::Off;
         m.mic_level = 0.0;
+        m.wave_level = 0.0;
+        m.wave_mix = 0.0;
+        m.wave_last = None;
         m.speaking = false;
         m.queue.clear();
         m.playing = None;
@@ -2315,7 +2326,8 @@ impl App {
         Some(IndicatorState::Idle)
     }
 
-    /// Who the header dot-wave pill colours for right now and the measured level (0..1).
+    /// Who the header dot grid colours for right now and the measured level (0..1).
+    /// None means nobody is speaking (quiet call, silence, thinking): all dots grey.
     pub fn manager_wave(&self, now: Instant) -> (Option<WaveSpeaker>, f32) {
         let m = &self.ui.manager;
         if let Some(pin) = m.pin {
@@ -2338,12 +2350,7 @@ impl App {
         };
         let live_speaking = live.as_ref().is_some_and(|l| l.speaking(now));
         let lfm_speaking = m.lfm.active && matches!(m.lfm.status, crate::lfm::LfmStatus::Speaking);
-        if m.speaking
-            || m.playing.is_some()
-            || live_speaking
-            || lfm_speaking
-            || m.phase == CallPhase::Replying
-        {
+        if m.speaking || m.playing.is_some() || live_speaking || lfm_speaking {
             let level = live
                 .as_ref()
                 .map(|l| l.speech())
@@ -2362,26 +2369,17 @@ impl App {
                 m.lfm.status,
                 crate::lfm::LfmStatus::Listening | crate::lfm::LfmStatus::Interrupted
             );
-        let caption_user = m
-            .caption
-            .as_ref()
-            .is_some_and(|c| c.user.is_some() && c.manager.is_none());
         let live_listening = m.live_call && m.phase == CallPhase::Idle && !m.mic_muted;
-        if m.listening() || lfm_listening || live_listening || (m.call.is_some() && caption_user) {
+        if m.listening() || lfm_listening || live_listening {
             let mic = live.as_ref().map_or(m.mic_level, |l| l.mic());
             let level = mic.max(if m.listening() {
                 m.indicator.level
             } else {
                 0.0
             });
-            return (Some(WaveSpeaker::User), level.clamp(0.0, 1.0));
-        }
-        let caption_manager = m
-            .caption
-            .as_ref()
-            .is_some_and(|c| c.manager.is_some() && c.user.is_none());
-        if caption_manager || m.phase == CallPhase::Thinking {
-            return (Some(WaveSpeaker::Manager), 0.0);
+            if level > 0.01 {
+                return (Some(WaveSpeaker::User), level.clamp(0.0, 1.0));
+            }
         }
         (None, 0.0)
     }
@@ -2502,11 +2500,23 @@ impl App {
         }
         let target = self.indicator_target(now);
         let reduced = self.theme.opts.reduced_motion;
+        let wave = self.manager_wave(now);
         let m = &mut self.ui.manager;
         if let Some(pin) = m.pin {
             match pin {
-                Some((state, level)) => m.indicator.pin(state, level),
-                None => m.indicator = Indicator::default(),
+                Some((state, level)) => {
+                    m.indicator.pin(state, level);
+                    m.wave_level = level.clamp(0.0, 1.0);
+                    m.wave_mix = match state {
+                        IndicatorState::Listening => 0.0,
+                        IndicatorState::Speaking => 1.0,
+                        _ => m.wave_mix,
+                    };
+                }
+                None => {
+                    m.indicator = Indicator::default();
+                    m.wave_level = 0.0;
+                }
             }
             return;
         }
@@ -2523,6 +2533,30 @@ impl App {
             _ => 0.0,
         };
         m.indicator.advance(now, target, raw, reduced);
+        let (speaker, raw_wave) = wave;
+        let target_mix = match speaker {
+            Some(WaveSpeaker::User) => 0.0,
+            Some(WaveSpeaker::Manager) => 1.0,
+            None => m.wave_mix,
+        };
+        if reduced {
+            m.wave_level = raw_wave.clamp(0.0, 1.0);
+            m.wave_mix = target_mix;
+            m.wave_last = Some(now);
+        } else {
+            let dt = m
+                .wave_last
+                .map_or(0.0, |last| {
+                    now.saturating_duration_since(last).as_secs_f32()
+                })
+                .min(0.1);
+            m.wave_last = Some(now);
+            let tau = if raw_wave > m.wave_level { 0.05 } else { 0.20 };
+            let k = 1.0 - (-dt / tau).exp();
+            m.wave_level += (raw_wave.clamp(0.0, 1.0) - m.wave_level) * k;
+            let km = 1.0 - (-dt / 0.20).exp();
+            m.wave_mix += (target_mix - m.wave_mix) * km;
+        }
     }
 
     /// The slow clock (and the frame clock while animating). True when something changed.

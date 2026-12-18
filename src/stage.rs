@@ -142,7 +142,7 @@ pub fn draw(
     let enabled = app.manager_setting_value("manager.enabled").as_deref() == Some("on");
     if strip.width > 0 && enabled {
         if m.call.is_some() || m.starting {
-            draw_wave_pill(app, buf, strip);
+            draw_manager_dots(app, buf, strip);
             hits.add(strip, Target::ManagerIndicator);
         } else if m.dropdown_open || m.indicator.visible() {
             hits.add(strip, Target::ManagerIndicator);
@@ -1004,116 +1004,166 @@ fn draw_card(
 
 /// Braille dot bits, [row][column].
 const DOT_BITS: [[u8; 2]; 4] = [[0x01, 0x08], [0x02, 0x10], [0x04, 0x20], [0x40, 0x80]];
+const SIDEBAR_BG: &str = "surface.sidebar";
 
-/// The header control's dot-matrix pill while a call is active: blue while the user
-/// speaks, violet while the Manager speaks, a low dim breathing wave between turns.
-fn draw_wave_pill(app: &App, buf: &mut Buffer, strip: Rect) {
-    let now = Instant::now();
-    let (speaker, level) = app.manager_wave(now);
-    let t = if app.theme.opts.reduced_motion || app.ui.manager.pin.is_some() {
-        3.1
-    } else {
-        app.ui.manager.indicator.t
-    };
-    paint_dots(
-        buf,
-        strip,
-        &app.theme,
-        speaker,
-        level,
-        t,
-        !app.theme.opts.reduced_motion,
-    );
+fn rgb(theme: &Theme, token: &str) -> Option<[f32; 3]> {
+    match theme.color(token)? {
+        Color::Rgb(r, g, b) => Some([f32::from(r), f32::from(g), f32::from(b)]),
+        _ => None,
+    }
 }
 
-/// The idle control's faint static dot wave while the wake word is listening.
-pub fn draw_static_wave(buf: &mut Buffer, rect: Rect, theme: &Theme) {
-    paint_dots(buf, rect, theme, None, 0.16, 1.7, false);
+fn mix_rgb(a: [f32; 3], b: [f32; 3], k: f32) -> [f32; 3] {
+    let k = k.clamp(0.0, 1.0);
+    [
+        a[0] + (b[0] - a[0]) * k,
+        a[1] + (b[1] - a[1]) * k,
+        a[2] + (b[2] - a[2]) * k,
+    ]
 }
 
-/// One dot-matrix password cell: two dot columns and four dot rows, symmetric about
-/// the horizontal centre line. Unlit cells keep the faint grey grid.
-fn dot_cell(t: f32, level: f32, quiet: bool, index: usize, width: u16, animate: bool) -> char {
-    let cols = f32::from(width) * 2.0;
-    let mid = cols / 2.0;
-    let speed = if quiet { 0.9 } else { 2.8 };
-    let amp = if quiet {
-        0.30 + 0.16
-            * if animate {
-                (t * 0.8).sin() * 0.5 + 0.5
-            } else {
-                0.5
-            }
-    } else {
-        0.30 + 0.70 * level.clamp(0.0, 1.0)
-    };
-    let mut bits = 0u8;
-    for col in 0..2 {
-        let dx = (index * 2 + col) as f32 + 0.5;
-        let bias = (1.0 - 0.35 * ((dx - mid) / mid).abs().min(1.0)).max(0.0);
-        let ripple = 0.72 + 0.28 * (dx * 0.55 - t * speed).sin();
-        let reach = amp * bias * ripple * 2.0;
-        for (row, dots) in DOT_BITS.iter().enumerate() {
-            let d = (row as f32 - 1.5).abs();
-            if d <= reach {
-                bits |= dots[col];
-            }
+fn color_of(c: [f32; 3]) -> Color {
+    Color::Rgb(
+        c[0].round().clamp(0.0, 255.0) as u8,
+        c[1].round().clamp(0.0, 255.0) as u8,
+        c[2].round().clamp(0.0, 255.0) as u8,
+    )
+}
+
+/// A dot colour blended toward the header background by `alpha`; falls back to
+/// the role token's style on tiers without true colour.
+fn dot_style(theme: &Theme, token: &str, alpha: f32) -> Style {
+    let base = theme.style(token, SIDEBAR_BG);
+    if theme.opts.tier == Tier::TrueColor {
+        if let (Some(fg), Some(bg)) = (rgb(theme, token), rgb(theme, SIDEBAR_BG)) {
+            return base.fg(color_of(mix_rgb(bg, fg, alpha)));
         }
     }
-    if bits == 0 {
-        '\u{28ff}'
+    if alpha < 0.45 {
+        base.add_modifier(Modifier::DIM)
     } else {
-        char::from_u32(0x2800 + u32::from(bits)).unwrap_or(' ')
+        base
     }
 }
 
-fn paint_dots(
-    buf: &mut Buffer,
-    rect: Rect,
-    theme: &Theme,
-    speaker: Option<crate::manager::WaveSpeaker>,
-    level: f32,
-    t: f32,
-    animate: bool,
-) {
+/// A lit waveform dot: blue for the user, violet for the Manager, cross-faded by `mix`.
+fn wave_style(theme: &Theme, mix: f32, alpha: f32) -> Style {
+    if theme.opts.tier == Tier::TrueColor {
+        if let (Some(user), Some(manager), Some(bg)) = (
+            rgb(theme, "agent.blue"),
+            rgb(theme, "agent.violet"),
+            rgb(theme, SIDEBAR_BG),
+        ) {
+            let speaker = mix_rgb(user, manager, mix);
+            return theme
+                .style("agent.blue", SIDEBAR_BG)
+                .fg(color_of(mix_rgb(bg, speaker, alpha)));
+        }
+    }
+    let token = if mix < 0.5 {
+        "agent.blue"
+    } else {
+        "agent.violet"
+    };
+    let base = theme.style(token, SIDEBAR_BG);
+    if alpha < 0.8 {
+        base.add_modifier(Modifier::DIM)
+    } else {
+        base
+    }
+}
+
+fn fill_dot_grid(buf: &mut Buffer, rect: Rect, style: Style, ascii: bool) {
+    let symbol = if ascii { "." } else { "\u{28ff}" };
+    for y in rect.y..rect.bottom() {
+        for x in rect.x..rect.right() {
+            let cell = &mut buf[(x, y)];
+            cell.set_symbol(symbol);
+            cell.set_style(style);
+        }
+    }
+}
+
+/// The header Manager control: only dots, in a fixed footprint, in every state.
+pub(crate) fn draw_manager_dots(app: &App, buf: &mut Buffer, rect: Rect) {
     if rect.width == 0 || rect.height == 0 {
         return;
     }
-    let quiet = speaker.is_none();
-    let token = match speaker {
-        Some(crate::manager::WaveSpeaker::User) => "agent.blue",
-        Some(crate::manager::WaveSpeaker::Manager) => "agent.violet",
-        None => "text.muted",
-    };
-    let bg = "surface.sidebar";
-    let mut lit_style = theme.style(token, bg);
-    if !quiet && level < 0.04 {
-        lit_style = lit_style.add_modifier(Modifier::DIM);
+    let theme = &app.theme;
+    let call_active = app.ui.manager.call.is_some() || app.ui.manager.starting;
+    if !call_active {
+        let style = if app.ui.wake {
+            dot_style(theme, "text.muted", 0.42)
+        } else {
+            dot_style(theme, "text.muted", 0.20)
+        };
+        fill_dot_grid(buf, rect, style, theme.opts.ascii);
+        return;
     }
-    let dim_style = theme.style("text.faint", bg);
+    let (speaker, _) = app.manager_wave(Instant::now());
+    if speaker.is_none() {
+        let style = dot_style(theme, "border.strong", 1.0);
+        fill_dot_grid(buf, rect, style, theme.opts.ascii);
+        return;
+    }
+    let m = &app.ui.manager;
+    let level = m.wave_level.clamp(0.0, 1.0);
+    let mix = m.wave_mix.clamp(0.0, 1.0);
+    let t = if theme.opts.reduced_motion || m.pin.is_some() {
+        2.4
+    } else {
+        m.indicator.t
+    };
+    let unlit = dot_style(theme, "text.muted", 0.20);
     let y = rect.y;
     for x in rect.x..rect.right() {
         let index = usize::from(x - rect.x);
+        let (bits, outer) = waveform_bits(t, level, index, rect.width);
         let (symbol, style) = if theme.opts.ascii {
-            let lit = !quiet && level > 0.08;
-            if lit {
-                ("*".to_owned(), lit_style)
+            if bits != 0 {
+                ("*".to_owned(), wave_style(theme, mix, 1.0))
             } else {
-                (".".to_owned(), dim_style)
+                (".".to_owned(), unlit)
             }
+        } else if bits == 0 {
+            ("\u{28ff}".to_owned(), unlit)
         } else {
-            let symbol = dot_cell(t, level, quiet, index, rect.width, animate);
-            let style = if symbol == '\u{28ff}' {
-                dim_style
-            } else {
-                lit_style
-            };
-            (symbol.to_string(), style)
+            let symbol = char::from_u32(0x2800 + u32::from(bits)).unwrap_or(' ');
+            let alpha = if outer { 0.68 } else { 1.0 };
+            (symbol.to_string(), wave_style(theme, mix, alpha))
         };
         let cell = &mut buf[(x, y)];
         cell.set_symbol(&symbol);
         cell.set_style(style);
     }
+}
+
+/// One braille cell's two dot columns: a symmetric waveform about the horizontal
+/// centre line, from the eased live level and a travelling multi-sine envelope.
+fn waveform_bits(t: f32, level: f32, index: usize, width: u16) -> (u8, bool) {
+    let cols = f32::from(width) * 2.0;
+    let mid = cols / 2.0;
+    let level = level.clamp(0.0, 1.0);
+    let mut bits = 0u8;
+    let mut outer = false;
+    for col in 0..2 {
+        let dx = (index * 2 + col) as f32 + 0.5;
+        let centre = (1.0 - 0.30 * ((dx - mid) / mid).abs().min(1.0)).max(0.0);
+        let envelope =
+            0.55 + 0.27 * (dx * 0.42 - t * 3.1).sin() + 0.18 * (dx * 1.07 + t * 2.3 + 1.1).sin();
+        let amp = (0.10 + 0.90 * level) * envelope.clamp(0.12, 1.0) * centre;
+        let reach = amp * 1.65;
+        for (row, dots) in DOT_BITS.iter().enumerate() {
+            let d = (row as f32 - 1.5).abs();
+            if d <= reach {
+                bits |= dots[col];
+                if d > 1.0 {
+                    outer = true;
+                }
+            }
+        }
+    }
+    (bits, outer)
 }
 
 /// The Manager control's small right-click menu: Wake word on/off, Open Manager

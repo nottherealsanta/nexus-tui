@@ -20,10 +20,8 @@ pub const RIGHT_OPEN_FROM: u16 = 120;
 pub const WIDE_FROM: u16 = 160;
 pub const MIN_CENTRE: u16 = 40;
 /// The project rail, always left of the sidebar: initials per project.
-/// Cells of the header's Manager control at rest (a space each side of the word).
-pub const MANAGER_BUTTON: u16 = 10;
-/// Cells of the header's Manager control while a call is active: the dot-wave pill.
-pub const MANAGER_PILL: u16 = 14;
+/// Cells of the header's Manager control: one fixed dot-grid footprint in every state.
+pub const MANAGER_GRID: u16 = 18;
 
 pub const RAIL_WIDTH: u16 = 5;
 /// Below this many columns there is no room for the rail beside the page.

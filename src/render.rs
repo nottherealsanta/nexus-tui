@@ -195,11 +195,6 @@ fn render_frame(frame: &mut Frame, app: &mut App) {
     // The tree of groups follows the project, the sessions and the focused tab.
     app.groups_reconcile();
     let mut right_scroll_limit = 0;
-    let manager_width = if app.ui.manager.call.is_some() || app.ui.manager.starting {
-        crate::layout::MANAGER_PILL
-    } else {
-        crate::layout::MANAGER_BUTTON
-    };
     let flags = Flags {
         left_open: app.ui.left_open,
         right_open: app.ui.right_open,
@@ -207,7 +202,7 @@ fn render_frame(frame: &mut Frame, app: &mut App) {
         left_width: app.ui.left_width,
         session_child: app.viewed().is_some_and(|s| s.parent_id.is_some())
             && app.ui.view == View::Session,
-        manager_width,
+        manager_width: crate::layout::MANAGER_GRID,
     };
     let mut regions = {
         let a: &App = app;
@@ -1291,32 +1286,14 @@ fn draw_header(cx: &Cx, buf: &mut Buffer, g: &Regions, hits: &mut HitMap) {
         draw_tab_icons(cx, buf, l, hits);
     }
 
-    // The Manager control, against the right toggle: one control for the call and wake word.
+    // The Manager control, against the right toggle: one fixed dot grid in every state.
     if g.manager.width > 0
         && cx.app.manager_setting_value("manager.enabled").as_deref() == Some("on")
     {
         let m = &cx.app.ui.manager;
         let call_active = m.call.is_some() || m.starting;
-        if call_active {
-            // A call is open: the stage paints the wider animated dot-wave pill over this rect.
-        } else if cx.app.wake_header_visible()
-            && cx.app.ui.wake
-            && matches!(
-                cx.app.ui.wake_status,
-                crate::wake::WakeHeader::Listening | crate::wake::WakeHeader::Elsewhere
-            )
-        {
-            crate::stage::draw_static_wave(buf, g.manager, &cx.app.theme);
-            hits.add(g.manager, Target::ManagerSession);
-        } else {
-            put(
-                buf,
-                g.manager.x,
-                g.manager.y,
-                "Manager",
-                cx.st(MUTED, SIDEBAR),
-                g.manager.width,
-            );
+        if !call_active {
+            crate::stage::draw_manager_dots(cx.app, buf, g.manager);
             hits.add(g.manager, Target::ManagerSession);
         }
     }

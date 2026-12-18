@@ -70,9 +70,15 @@ fn text(a: &mut App) -> String {
 fn header_button_follows_manager_setting() {
     let mut a = app();
     a.state.config = Some(json!({"values": {"manager": {"enabled": false}}}));
-    assert!(!text(&mut a).lines().next().unwrap().contains("Manager"));
+    let (buf, _) = draw(&mut a, 120, 40);
+    let top: String = (0..120).map(|x| buf[(x, 0)].symbol()).collect();
+    assert!(!top.chars().any(|c| ('\u{2800}'..='\u{28ff}').contains(&c)));
+    assert!(a.hits.rect_of(&Target::ManagerSession).is_none());
     a.state.config = Some(json!({"values": {"manager": {"enabled": true}}}));
-    assert!(text(&mut a).lines().next().unwrap().contains("Manager"));
+    let (buf, _) = draw(&mut a, 120, 40);
+    let top: String = (0..120).map(|x| buf[(x, 0)].symbol()).collect();
+    assert!(top.chars().any(|c| ('\u{2800}'..='\u{28ff}').contains(&c)));
+    assert!(a.hits.rect_of(&Target::ManagerSession).is_some());
 }
 
 #[test]
@@ -711,7 +717,7 @@ fn braille(shown: &str) -> usize {
 }
 
 #[test]
-fn the_header_indicator_is_a_braille_wave_field_and_goes_on_end() {
+fn the_header_indicator_is_a_fixed_dot_grid_in_every_state() {
     let mut a = app();
     start(&mut a);
     a.ui.manager
@@ -727,7 +733,12 @@ fn the_header_indicator_is_a_braille_wave_field_and_goes_on_end() {
         a.manager_frame(later + Duration::from_millis(100 * step));
     }
     let shown = text(&mut a);
-    assert_eq!(braille(&shown), 0, "the field is gone: {shown}");
+    assert!(
+        braille(&shown) >= usize::from(nexus_tui::layout::MANAGER_GRID),
+        "the idle dot grid stays in place after the call: {shown}"
+    );
+    let idle = a.hits.rect_of(&Target::ManagerSession).unwrap();
+    assert_eq!((idle.x, idle.width), (strip.x, strip.width));
 }
 
 #[test]
@@ -1424,4 +1435,156 @@ fn manager_header_opens_the_menu_and_arrows_enter_and_esc_navigate_it() {
         e,
         Effect::Sync(Command::Wake(nexus_tui::wake::WakeAction::Settings(s))) if s.enabled
     )));
+}
+
+fn header_grid(
+    a: &mut App,
+) -> (
+    nexus_tui::ui::Target,
+    ratatui::layout::Rect,
+    Vec<(char, ratatui::style::Color)>,
+) {
+    let (buf, _) = draw(a, 120, 40);
+    let target = if a.ui.manager.call.is_some() || a.ui.manager.starting {
+        Target::ManagerIndicator
+    } else {
+        Target::ManagerSession
+    };
+    let rect = a.hits.rect_of(&target).expect("manager dot grid");
+    let cells = (rect.x..rect.right())
+        .map(|x| {
+            let cell = &buf[(x, rect.y)];
+            (cell.symbol().chars().next().unwrap(), cell.fg)
+        })
+        .collect();
+    (target, rect, cells)
+}
+
+fn symmetric_dots(c: char) -> bool {
+    let b = c as u32;
+    if !(0x2800..=0x28ff).contains(&b) {
+        return false;
+    }
+    let b = b - 0x2800;
+    ((b & 0x01) != 0) == ((b & 0x40) != 0)
+        && ((b & 0x02) != 0) == ((b & 0x04) != 0)
+        && ((b & 0x08) != 0) == ((b & 0x80) != 0)
+        && ((b & 0x10) != 0) == ((b & 0x20) != 0)
+}
+
+#[test]
+fn manager_dot_grid_states_map_to_visibility_and_colour() {
+    use nexus_tui::indicator::IndicatorState as S;
+    for mode in [Mode::Dark, Mode::Light] {
+        let mut a = app();
+        let theme = a.theme.clone();
+        let blue = theme.color("agent.blue").unwrap();
+        let violet = theme.color("agent.violet").unwrap();
+        let quiet = theme.color("border.strong").unwrap();
+        let footprint = |r: ratatui::layout::Rect| (r.x, r.width);
+
+        // 1. Idle, wake off: full dot grid, very low visibility, no text/glyphs.
+        let (_, off, off_cells) = header_grid(&mut a);
+        assert_eq!(off.height, 1);
+        assert_eq!(off.width, nexus_tui::layout::MANAGER_GRID);
+        assert!(off_cells.iter().all(|(c, _)| *c == '\u{28ff}'));
+        let off_fg = off_cells[0].1;
+        assert!(off_cells.iter().all(|(_, fg)| *fg == off_fg));
+        assert_ne!(off_fg, blue);
+        assert_ne!(off_fg, violet);
+
+        // 2. Idle, wake on: same grey grid, a little more visible.
+        a.ui.wake = true;
+        let (_, on, on_cells) = header_grid(&mut a);
+        let on_fg = on_cells[0].1;
+        assert!(on_cells.iter().all(|(c, _)| *c == '\u{28ff}'));
+        assert_ne!(on_fg, off_fg, "{mode:?}: wake on is more visible");
+        assert_ne!(on_fg, blue);
+        assert_ne!(on_fg, violet);
+        assert_eq!(footprint(on), footprint(off));
+
+        // 3. Call active, nobody speaking: all dots in the theme's grey token.
+        start(&mut a);
+        let (_, call_quiet, quiet_cells) = header_grid(&mut a);
+        assert!(quiet_cells.iter().all(|(c, _)| *c == '\u{28ff}'));
+        assert!(
+            quiet_cells.iter().all(|(_, fg)| *fg == quiet),
+            "{mode:?}: call quiet uses the mode's grey token"
+        );
+        assert_ne!(quiet, blue);
+        assert_ne!(quiet, violet);
+        assert_eq!(footprint(call_quiet), footprint(off));
+
+        // 4-user. User speaking: blue lit dots, symmetric waveform, faint unlit dots.
+        a.ui.manager.pin = Some(Some((S::Listening, 0.8)));
+        let (_, user, user_cells) = header_grid(&mut a);
+        assert_eq!(footprint(user), footprint(off));
+        assert!(user_cells.iter().any(|(_, fg)| *fg == blue));
+        assert!(user_cells.iter().all(|(_, fg)| *fg != violet));
+        assert!(user_cells
+            .iter()
+            .any(|(c, _)| *c != '\u{28ff}' && *c != ' '));
+        assert!(user_cells.iter().all(|(c, _)| symmetric_dots(*c)));
+
+        // 4-Manager. Manager speaking: violet lit dots, symmetric waveform.
+        a.ui.manager.pin = Some(Some((S::Speaking, 0.8)));
+        let (_, manager, manager_cells) = header_grid(&mut a);
+        assert_eq!(footprint(manager), footprint(off));
+        assert!(manager_cells.iter().any(|(_, fg)| *fg == violet));
+        assert!(manager_cells.iter().all(|(_, fg)| *fg != blue));
+        assert!(manager_cells
+            .iter()
+            .any(|(c, _)| *c != '\u{28ff}' && *c != ' '));
+        assert!(manager_cells.iter().all(|(c, _)| symmetric_dots(*c)));
+    }
+}
+
+#[test]
+fn manager_wave_level_smooths_fast_attack_and_slow_release_and_crossfades_colour() {
+    let mut o = opts(Mode::Dark, Tier::TrueColor);
+    o.reduced_motion = false;
+    let mut a = with_turn(o, (120, 40));
+    a.ui.manager.silent = true;
+    a.state.config = Some(json!({"values": {"manager": {"enabled": true}}}));
+    a.manager_reply(
+        "start",
+        Ok(json!({"call_id": "call_1", "holder": "TUI", "mode": "pipeline"})),
+    );
+    a.ui.manager.minimised = true;
+    a.ui.manager.mic = nexus_tui::manager::Mic::Listening;
+    a.ui.manager.mic_level = 0.8;
+    let t0 = Instant::now();
+    a.manager_frame(t0);
+    a.manager_frame(t0 + Duration::from_millis(50));
+    let attack = a.ui.manager.wave_level;
+    assert!(
+        attack > 0.2 && attack < 0.8,
+        "fast attack eased in: {attack}"
+    );
+    a.ui.manager.mic_level = 0.0;
+    a.ui.manager.mic = nexus_tui::manager::Mic::Off;
+    let before = a.ui.manager.wave_level;
+    a.manager_frame(t0 + Duration::from_millis(100));
+    let released = a.ui.manager.wave_level;
+    assert!(
+        released < before && before - released < attack,
+        "slow release: attack {attack}, release {before}->{released}"
+    );
+    // The speaker colour cross-fades from blue (0) to violet (1) over about 200 ms.
+    a.ui.manager.call = Some(nexus_tui::manager::Call {
+        id: "call_1".into(),
+        holder: "TUI".into(),
+        live: false,
+        lfm: false,
+    });
+    a.ui.manager.speaking = true;
+    a.ui.manager.wave_mix = 0.0;
+    let t1 = t0 + Duration::from_secs(1);
+    a.manager_frame(t1);
+    a.manager_frame(t1 + Duration::from_millis(100));
+    let mix = a.ui.manager.wave_mix;
+    assert!(
+        mix > 0.1 && mix < 0.9,
+        "colour cross-fade in progress: {mix}"
+    );
 }
