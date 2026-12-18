@@ -1085,20 +1085,12 @@ fn paint_dots(
         Some(crate::manager::WaveSpeaker::Manager) => "agent.violet",
         None => "text.muted",
     };
-    let bg = "surface.panel";
+    let bg = "surface.sidebar";
     let mut lit_style = theme.style(token, bg);
     if !quiet && level < 0.04 {
         lit_style = lit_style.add_modifier(Modifier::DIM);
     }
     let dim_style = theme.style("text.faint", bg);
-    let fill = theme.style(PRIMARY, bg);
-    for y in rect.y..rect.bottom() {
-        for x in rect.x..rect.right() {
-            let cell = &mut buf[(x, y)];
-            cell.reset();
-            cell.set_style(fill);
-        }
-    }
     let y = rect.y;
     for x in rect.x..rect.right() {
         let index = usize::from(x - rect.x);
@@ -1172,7 +1164,9 @@ fn draw_manager_menu(
         let hovered = app.mouse.is_some_and(|(mx, my)| {
             mx >= row.x && mx < row.right() && my >= row.y && my < row.bottom()
         });
-        let style = if hovered {
+        let selected = app.ui.manager.menu_index == i;
+        let active = hovered || selected;
+        let style = if active {
             look.t.style(PRIMARY, PANEL)
         } else {
             look.st(PRIMARY)

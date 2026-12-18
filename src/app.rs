@@ -20928,15 +20928,7 @@ impl App {
             Target::RemoveProject(id) => self.ask_remove_project_id(id),
             Target::Notifications => self.run_command("notifications.open"),
             Target::ManagerSession | Target::ManagerIndicator => self.manager_control_click(),
-            Target::ManagerMenuItem(item) => match item {
-                crate::ui::ManagerMenuItem::WakeWord => self.toggle_wake(),
-                crate::ui::ManagerMenuItem::OpenPanel => {
-                    self.manager_execute("manager.header");
-                }
-                crate::ui::ManagerMenuItem::AllSessions => {
-                    self.manager_execute("manager.all_sessions");
-                }
-            },
+            Target::ManagerMenuItem(item) => self.manager_menu_activate(item),
             Target::RecorderButton(id) => self.run_command(&id),
             Target::RecorderRecent(index) => {
                 self.recorder_row_click(index);

@@ -196,6 +196,8 @@ pub struct ManagerUi {
     pub dropdown_open: bool,
     /// The Manager control's right-click menu is open (Wake word, Open Manager panel, View all sessions).
     pub menu_open: bool,
+    /// The keyboard-selected item of that menu, 0..3.
+    pub menu_index: usize,
     pub dropdown_interactive: bool,
     pub audio_requested: bool,
     pub voice_enabled: bool,
@@ -265,6 +267,7 @@ impl Default for ManagerUi {
             starting: false,
             dropdown_open: false,
             menu_open: false,
+            menu_index: 0,
             dropdown_interactive: false,
             audio_requested: false,
             voice_enabled: true,
@@ -472,9 +475,31 @@ impl App {
         if self.blocking().is_some() {
             return false;
         }
-        if self.ui.manager.menu_open && name == "esc" {
-            self.ui.manager.menu_open = false;
-            return true;
+        if self.ui.manager.menu_open {
+            match name {
+                "esc" => {
+                    self.ui.manager.menu_open = false;
+                    self.ui.manager.menu_index = 0;
+                    return true;
+                }
+                "up" => {
+                    self.ui.manager.menu_index = (self.ui.manager.menu_index + 2) % 3;
+                    return true;
+                }
+                "down" => {
+                    self.ui.manager.menu_index = (self.ui.manager.menu_index + 1) % 3;
+                    return true;
+                }
+                "enter" => {
+                    let item = crate::ui::ManagerMenuItem::ALL[self.ui.manager.menu_index.min(2)];
+                    self.manager_menu_activate(item);
+                    return true;
+                }
+                _ => {
+                    self.ui.manager.menu_open = false;
+                    self.ui.manager.menu_index = 0;
+                }
+            }
         }
         let alt_shift = |letter: char| {
             ev.modifiers.contains(KeyModifiers::ALT)
@@ -625,10 +650,12 @@ impl App {
                 Some(Target::ManagerSession | Target::ManagerIndicator)
             ) {
                 self.ui.manager.menu_open = !self.ui.manager.menu_open;
+                self.ui.manager.menu_index = 0;
                 return true;
             }
             if self.ui.manager.menu_open {
                 self.ui.manager.menu_open = false;
+                self.ui.manager.menu_index = 0;
                 return true;
             }
             return false;
@@ -645,18 +672,10 @@ impl App {
         };
         if self.ui.manager.menu_open {
             if let Target::ManagerMenuItem(item) = target {
-                self.ui.manager.menu_open = false;
-                match item {
-                    crate::ui::ManagerMenuItem::WakeWord => self.toggle_wake(),
-                    crate::ui::ManagerMenuItem::OpenPanel => {
-                        self.manager_execute("manager.header");
-                    }
-                    crate::ui::ManagerMenuItem::AllSessions => {
-                        self.manager_execute("manager.all_sessions");
-                    }
-                }
+                self.manager_menu_activate(item);
             } else {
                 self.ui.manager.menu_open = false;
+                self.ui.manager.menu_index = 0;
             }
             return true;
         }
@@ -710,7 +729,7 @@ impl App {
             "manager.details_down" => self.manager_scroll_details(10),
             "manager.talk" => self.talk(),
             "manager.start" => self.start_call(false),
-            "manager.header" => self.toggle_manager_dropdown(),
+            "manager.header" => self.open_manager_menu(),
             "manager.audio_toggle" => self.toggle_manager_audio(),
             "manager.mute_toggle" => self.toggle_manager_mute(),
             "manager.context" => self.open_manager_context(),
@@ -1062,6 +1081,31 @@ impl App {
         self.start_call_via(talk, "/api/manager/start");
     }
 
+    /// `manager.header`: open the Manager control's small menu (the keyboard equivalent of right click).
+    pub fn open_manager_menu(&mut self) {
+        self.ui.manager.menu_open = true;
+        self.ui.manager.menu_index = 0;
+    }
+
+    /// Open or close the former Manager dropdown (the menu's Open Manager panel item).
+    pub fn open_manager_panel(&mut self) {
+        self.ui.manager.menu_open = false;
+        self.ui.manager.menu_index = 0;
+        self.toggle_manager_dropdown();
+    }
+
+    pub(crate) fn manager_menu_activate(&mut self, item: crate::ui::ManagerMenuItem) {
+        self.ui.manager.menu_open = false;
+        self.ui.manager.menu_index = 0;
+        match item {
+            crate::ui::ManagerMenuItem::WakeWord => self.toggle_wake(),
+            crate::ui::ManagerMenuItem::OpenPanel => self.open_manager_panel(),
+            crate::ui::ManagerMenuItem::AllSessions => {
+                self.manager_execute("manager.all_sessions");
+            }
+        }
+    }
+
     /// The header Manager control's left click: start a call with voice (no panel), or end one.
     pub fn manager_control_click(&mut self) {
         if self.ui.manager.call.is_some() || self.ui.manager.starting {
@@ -1076,6 +1120,7 @@ impl App {
         m.dropdown_open = false;
         m.dropdown_interactive = false;
         m.menu_open = false;
+        m.menu_index = 0;
         m.voice_enabled = true;
         m.audio_requested = true;
         self.start_call(true);
@@ -2657,6 +2702,8 @@ impl App {
 
     fn toggle_manager_dropdown(&mut self) {
         let m = &mut self.ui.manager;
+        m.menu_open = false;
+        m.menu_index = 0;
         m.dropdown_open = !m.dropdown_open;
         m.dropdown_interactive = m.dropdown_open;
         m.minimised = !m.dropdown_open;

@@ -135,7 +135,7 @@ fn the_shortcut_starts_a_call_and_keys_are_taken_only_while_engaged() {
 #[test]
 fn a_printable_key_opens_the_field_and_enter_sends_it() {
     let mut a = app();
-    a.manager_execute("manager.header");
+    a.open_manager_panel();
     typing(&mut a, "hi");
     press(&mut a, &["enter"]);
     assert_eq!(manager_calls(&a)[0].1.as_ref().unwrap()["audio"], false);
@@ -341,7 +341,7 @@ fn the_indicator_clock_runs_while_the_dropdown_or_a_state_is_moving() {
         "an open dropdown shows moving idle waves"
     );
     // A call left in the background keeps the header dot-wave breathing between turns.
-    a.manager_execute("manager.header");
+    a.open_manager_panel();
     let later = Instant::now() + Duration::from_secs(5);
     for step in 0..12 {
         a.manager_frame(later + Duration::from_millis(100 * step));
@@ -531,7 +531,7 @@ fn background_audio_leaves_session_escape_available() {
     busy(&mut a);
     start_quiet(&mut a);
     assert_eq!(a.escape_rule().as_deref(), Some("interrupt"));
-    a.manager_execute("manager.header");
+    a.open_manager_panel();
     assert_eq!(a.escape_rule().as_deref(), Some("manager_call"));
     press(&mut a, &["esc"]);
     assert!(a.ui.manager.call.is_some());
@@ -763,7 +763,7 @@ fn an_open_manager_panel_dims_the_rest_of_the_screen() {
     assert_eq!(f["panel_dim"], true);
     let mut a = app();
     let (before, _) = draw(&mut a, 120, 40);
-    a.manager_execute("manager.header");
+    a.open_manager_panel();
     let (after, _) = draw(&mut a, 120, 40);
     // The left column is nowhere near the dropdown: every cell there is dimmed.
     let mut changed = 0;
@@ -802,7 +802,7 @@ fn the_focused_call_shows_the_latest_model_excerpt_and_real_tool() {
 #[test]
 fn header_indicator_and_connecting_show_before_the_start_reply() {
     let mut a = app();
-    a.manager_execute("manager.header");
+    a.open_manager_panel();
     a.manager_execute("manager.audio_toggle");
     assert!(a.ui.manager.starting && a.ui.manager.indicator.visible());
     let shown = text(&mut a);
@@ -821,7 +821,7 @@ fn header_indicator_and_connecting_show_before_the_start_reply() {
 #[test]
 fn dropdown_input_and_debug_action_work_without_an_audio_call() {
     let mut a = app();
-    a.manager_execute("manager.header");
+    a.open_manager_panel();
     assert!(a.ui.manager.call.is_none());
     assert!(manager_calls(&a).is_empty());
     assert!(text(&mut a).contains("Tell the Manager"));
@@ -835,7 +835,7 @@ fn dropdown_input_and_debug_action_work_without_an_audio_call() {
 #[test]
 fn view_all_sessions_sits_below_open_manager_session_and_lists_the_manager_sessions() {
     let mut a = app();
-    a.manager_execute("manager.header");
+    a.open_manager_panel();
     let rows = {
         draw(&mut a, 120, 40);
         text(&mut a)
@@ -856,7 +856,7 @@ fn shared_dropdown_contract_keeps_text_audio_and_debug_separate() {
     let f: Value =
         serde_json::from_str(nexus_interface::scenarios::get("manager-dropdown").unwrap()).unwrap();
     let mut a = app();
-    a.manager_execute("manager.header");
+    a.open_manager_panel();
     let shown = text(&mut a);
     assert!(shown.contains(f["placeholder"].as_str().unwrap()));
     assert!(shown.contains(f["debug_action"].as_str().unwrap()));
@@ -886,7 +886,7 @@ fn default_voice_starts_on_open_and_can_be_disabled_while_connecting() {
     let mut a = with_turn(opts(Mode::Dark, Tier::TrueColor), (120, 40));
     a.ui.manager.silent = true;
     assert!(a.ui.manager.voice_enabled);
-    a.manager_execute("manager.header");
+    a.open_manager_panel();
     assert!(a.ui.manager.dropdown_open && a.ui.manager.starting);
     assert_eq!(manager_calls(&a)[0].1.as_ref().unwrap()["audio"], true);
     a.manager_execute("manager.audio_toggle");
@@ -912,7 +912,7 @@ fn default_voice_starts_on_open_and_can_be_disabled_while_connecting() {
 fn voice_has_connect_and_mute_buttons() {
     let mut a = with_turn(opts(Mode::Dark, Tier::TrueColor), (120, 40));
     a.ui.manager.silent = true;
-    a.manager_execute("manager.header");
+    a.open_manager_panel();
     let shown = text(&mut a);
     assert!(
         shown.contains("Disconnect") && shown.contains("Mute"),
@@ -943,7 +943,7 @@ fn voice_has_connect_and_mute_buttons() {
 fn indicator_is_still_unless_the_voice_is_connected() {
     use nexus_tui::indicator::IndicatorState as S;
     let mut a = with_turn(opts(Mode::Dark, Tier::TrueColor), (120, 40));
-    a.manager_execute("manager.header");
+    a.open_manager_panel();
     let now = std::time::Instant::now();
     // Connected (the default) and quiet: the quiet wave; disconnected: a still mark, no frames.
     assert!(a.ui.manager.voice_connected());
@@ -1380,4 +1380,48 @@ fn saying_bye_in_live_mode_ends_the_call_and_blocks_further_voice_input() {
         manager_calls(&a).is_empty(),
         "no voice input reaches the model after bye"
     );
+}
+
+#[test]
+fn manager_header_opens_the_menu_and_arrows_enter_and_esc_navigate_it() {
+    let mut a = app();
+    a.manager_execute("manager.header");
+    assert!(a.ui.manager.menu_open && !a.ui.manager.dropdown_open);
+    let (_, rows) = draw(&mut a, 120, 40);
+    let shown = rows.join("\n");
+    assert!(
+        shown.contains("Wake word") && shown.contains("Open Manager panel"),
+        "{shown}"
+    );
+    assert!(shown.contains("View all sessions"), "{shown}");
+    press(&mut a, &["esc"]);
+    assert!(!a.ui.manager.menu_open, "Esc closes the menu");
+
+    a.manager_execute("manager.header");
+    press(&mut a, &["down", "enter"]);
+    assert!(
+        a.ui.manager.dropdown_open,
+        "Open Manager panel opens the dropdown"
+    );
+    assert!(!a.ui.manager.menu_open);
+    a.open_manager_panel();
+    assert!(!a.ui.manager.dropdown_open);
+
+    a.effects.clear();
+    a.manager_execute("manager.header");
+    press(&mut a, &["down", "down", "enter"]);
+    assert!(
+        a.general_selected(),
+        "View all sessions lists the Manager sessions"
+    );
+    assert!(!a.ui.manager.menu_open);
+
+    a.manager_execute("manager.header");
+    press(&mut a, &["enter"]);
+    assert!(a.ui.wake, "Wake word toggles the setting");
+    assert!(!a.ui.manager.menu_open);
+    assert!(a.effects.iter().any(|e| matches!(
+        e,
+        Effect::Sync(Command::Wake(nexus_tui::wake::WakeAction::Settings(s))) if s.enabled
+    )));
 }

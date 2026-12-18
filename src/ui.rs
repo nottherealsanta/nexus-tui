@@ -1254,6 +1254,10 @@ pub enum ManagerMenuItem {
     AllSessions,
 }
 
+impl ManagerMenuItem {
+    pub const ALL: [Self; 3] = [Self::WakeWord, Self::OpenPanel, Self::AllSessions];
+}
+
 /// Everything the mouse can hit. Registered by the renderer as it draws.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Target {
