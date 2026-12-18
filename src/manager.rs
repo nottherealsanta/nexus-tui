@@ -69,6 +69,7 @@ pub enum HeaderMode {
     UserSpeaking,
     Thinking,
     ManagerSpeaking,
+    Interrupt,
     Ending,
 }
 
@@ -82,6 +83,7 @@ impl HeaderMode {
             "user" | "user-speaking" => Some(Self::UserSpeaking),
             "thinking" => Some(Self::Thinking),
             "manager" | "manager-speaking" => Some(Self::ManagerSpeaking),
+            "interrupt" => Some(Self::Interrupt),
             "ending" => Some(Self::Ending),
             _ => None,
         }
@@ -95,6 +97,7 @@ impl HeaderMode {
             Self::Listening => 0.98,
             Self::UserSpeaking | Self::ManagerSpeaking => 2.4,
             Self::Thinking => 0.55,
+            Self::Interrupt => 0.16,
             Self::Ending => 0.20,
         }
     }
@@ -102,6 +105,8 @@ impl HeaderMode {
 
 /// How long the closing dots take to collapse and fade back to idle.
 pub const HEADER_ENDING: Duration = Duration::from_millis(400);
+/// How long the barge-in interrupt transition takes before the header follows the user.
+pub const HEADER_INTERRUPT: Duration = Duration::from_millis(350);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum CallPhase {
@@ -148,6 +153,9 @@ pub struct LfmUi {
     pub then: Option<(&'static str, &'static str)>,
     /// `start_recording` arrived during the call: the recorder starts once the goodbye is done.
     pub record_after: bool,
+    /// Smoothed microphone level from `MicLevel` events (0..1) and whether capture is live.
+    pub mic_level: f32,
+    pub capturing: bool,
 }
 
 /// Only public web pages open from a Manager event: `http` and `https`, one line, a host.
@@ -276,6 +284,8 @@ pub struct ManagerUi {
     header_last: Option<Instant>,
     header_call_active: bool,
     header_end_pending: bool,
+    /// Start of the ~350 ms barge-in Interrupt transition, cleared when it expires.
+    pub header_interrupt_start: Option<Instant>,
     pub ending_from: HeaderMode,
     header_ending_start: Option<Instant>,
     /// Frame-only pins for screenshots and deterministic tests.
@@ -362,6 +372,7 @@ impl Default for ManagerUi {
             header_last: None,
             header_call_active: false,
             header_end_pending: false,
+            header_interrupt_start: None,
             ending_from: HeaderMode::Listening,
             header_ending_start: None,
             header_pin: None,
@@ -931,6 +942,9 @@ impl App {
         if !self.ui.manager.lfm.active {
             return;
         }
+        if matches!(event, LfmEvent::Interrupted) {
+            self.header_interrupt(now);
+        }
         if let Some(status) = LfmStatus::after(&event) {
             let m = &mut self.ui.manager;
             m.speaking = status == LfmStatus::Speaking;
@@ -953,6 +967,16 @@ impl App {
             LfmEvent::Text(text) => {
                 self.ui.manager.set_caption_manager(now, text);
                 self.ui.manager.touch(now);
+            }
+            LfmEvent::MicLevel { rms, capturing } => {
+                let m = &mut self.ui.manager;
+                m.lfm.capturing = capturing;
+                m.lfm.mic_level = if capturing {
+                    (rms * 5.0).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                m.touch(now);
             }
             LfmEvent::Closed => {
                 self.end_lfm(None);
@@ -1107,6 +1131,7 @@ impl App {
                 return;
             }
             // The call listens by itself: the key only interrupts what the voice is saying.
+            self.header_interrupt(now);
             crate::live::interrupt();
             self.call_core("cancel", "/api/manager/cancel", json!({}));
             return;
@@ -1303,6 +1328,7 @@ impl App {
             m.header_mix = 1.0;
             m.header_t = 0.0;
             m.header_last = None;
+            m.header_interrupt_start = None;
             m.header_end_pending = true;
         }
         m.call = None;
@@ -1650,8 +1676,12 @@ impl App {
 
     /// Stop what is being said here and forget what was queued.
     fn silence(&mut self, now: Instant) {
+        let audio =
+            self.ui.manager.speaking || self.ui.manager.playing.as_ref().is_some_and(|p| p.audio);
+        if audio {
+            self.header_interrupt(now);
+        }
         let m = &mut self.ui.manager;
-        let audio = m.speaking || m.playing.as_ref().is_some_and(|p| p.audio);
         m.queue.clear();
         m.playing = None;
         m.speaking = false;
@@ -1661,6 +1691,18 @@ impl App {
             self.effects.push(Effect::Api(ApiCall::ManagerSpeakStop));
         }
         self.sync_activity();
+    }
+
+    /// A barge-in while the Manager is speaking plays the short Interrupt transition.
+    fn header_interrupt(&mut self, now: Instant) {
+        let m = &self.ui.manager;
+        let speaking = m.speaking
+            || m.playing.as_ref().is_some_and(|p| p.audio)
+            || matches!(m.header_mode, HeaderMode::ManagerSpeaking)
+            || (m.lfm.active && matches!(m.lfm.status, crate::lfm::LfmStatus::Speaking));
+        if speaking {
+            self.ui.manager.header_interrupt_start = Some(now);
+        }
     }
 
     /// `manager.speech_stop`: the speech stops, the turn's work goes on, and the
@@ -1679,6 +1721,7 @@ impl App {
             return;
         }
         let now = self.clock;
+        self.header_interrupt(now);
         self.silence(now);
         if self.ui.manager.live_call {
             crate::live::interrupt();
@@ -2449,6 +2492,14 @@ impl App {
                 });
             return (Some(WaveSpeaker::Manager), level.clamp(0.0, 1.0));
         }
+        let lfm_mic = if m.lfm.active && !m.lfm.loading && !m.mic_muted {
+            m.lfm.mic_level.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        if lfm_mic > 0.03 {
+            return (Some(WaveSpeaker::User), lfm_mic);
+        }
         let lfm_listening = m.lfm.active
             && !m.lfm.loading
             && matches!(
@@ -2598,6 +2649,12 @@ impl App {
         if self.ui.manager.header_ending_start.is_some() && !ending_active {
             self.ui.manager.header_ending_start = None;
         }
+        if let Some(start) = self.ui.manager.header_interrupt_start {
+            if now.saturating_duration_since(start) >= HEADER_INTERRUPT {
+                self.ui.manager.header_interrupt_start = None;
+            }
+        }
+        let interrupting = self.ui.manager.header_interrupt_start.is_some();
         let call_active = self.ui.manager.call.is_some() || self.ui.manager.starting;
         if self.ui.manager.header_call_active
             && !call_active
@@ -2624,6 +2681,8 @@ impl App {
             pin
         } else if ending {
             HeaderMode::Ending
+        } else if interrupting {
+            HeaderMode::Interrupt
         } else if !call_active {
             if self.ui.wake {
                 HeaderMode::IdleOn

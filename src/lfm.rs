@@ -31,6 +31,11 @@ pub enum LfmEvent {
     Listening,
     Thinking,
     Speaking,
+    /// The microphone level for the header waveform (`rms` is raw 20 ms RMS).
+    MicLevel {
+        rms: f32,
+        capturing: bool,
+    },
     Tool {
         name: String,
         text: String,
@@ -67,7 +72,10 @@ impl LfmStatus {
             LfmEvent::Tool { name, .. } => LfmStatus::Tool(name.clone()),
             LfmEvent::Interrupted => LfmStatus::Interrupted,
             LfmEvent::Error(message) => LfmStatus::Error(message.clone()),
-            LfmEvent::Text(_) | LfmEvent::Closed | LfmEvent::Metrics(_) => return None,
+            LfmEvent::Text(_)
+            | LfmEvent::MicLevel { .. }
+            | LfmEvent::Closed
+            | LfmEvent::Metrics(_) => return None,
         })
     }
 }
@@ -257,6 +265,7 @@ fn convert(event: nexus_voice::session::VoiceEvent) -> Option<LfmEvent> {
         V::Listening => LfmEvent::Listening,
         V::Thinking | V::TurnSent { .. } => LfmEvent::Thinking,
         V::Speaking => LfmEvent::Speaking,
+        V::MicLevel { rms, capturing } => LfmEvent::MicLevel { rms, capturing },
         V::Tool { name, text } => LfmEvent::Tool { name, text },
         V::AssistantText { text } => LfmEvent::Text(text),
         V::Done => LfmEvent::Done,
@@ -384,6 +393,13 @@ mod tests {
             (E::Interrupted, Some(LfmStatus::Interrupted)),
             (E::Error("x".into()), Some(LfmStatus::Error("x".into()))),
             (E::Text("hi".into()), None),
+            (
+                E::MicLevel {
+                    rms: 0.2,
+                    capturing: true,
+                },
+                None,
+            ),
         ];
         for (event, status) in cases {
             assert_eq!(LfmStatus::after(&event), status, "{event:?}");
@@ -400,6 +416,16 @@ mod tests {
             Some(LfmEvent::Interrupted)
         );
         assert_eq!(convert(V::Cancelled), Some(LfmEvent::Interrupted));
+        assert_eq!(
+            convert(V::MicLevel {
+                rms: 0.2,
+                capturing: true,
+            }),
+            Some(LfmEvent::MicLevel {
+                rms: 0.2,
+                capturing: true,
+            })
+        );
         assert_eq!(
             convert(V::AssistantText { text: "hi".into() }),
             Some(LfmEvent::Text("hi".into()))

@@ -1162,24 +1162,24 @@ fn speaking_cells(
 fn thinking_cells(theme: &Theme, t: f32, width: u16, ascii: bool, fade: f32) -> Vec<DotCell> {
     let unlit = dot_style(theme, "text.muted", 0.20);
     let cols = f32::from(width) * 2.0;
+    let segment = 10.0_f32.min(cols * 0.75);
+    let half = segment / 2.0;
     let phase = (t / 1.4).rem_euclid(2.0);
     let p = if phase < 1.0 { phase } else { 2.0 - phase };
     let eased = p * p * (3.0 - 2.0 * p);
-    let head = eased * (cols - 1.0);
-    let moving_right = phase < 1.0;
-    let tail = 8.0_f32;
+    let centre = half + eased * (cols - segment).max(0.0);
+    let soft = 2.0_f32;
     let mut out = Vec::with_capacity(usize::from(width));
     for index in 0..usize::from(width) {
         let mut bits = 0u8;
         let mut brightness = 0.0_f32;
         for col in 0..2 {
             let dx = (index * 2 + col) as f32 + 0.5;
-            let behind = if moving_right { head - dx } else { dx - head };
-            let b = if (-0.6..=0.0).contains(&behind) {
+            let ad = (dx - centre).abs();
+            let b = if ad <= half {
                 1.0
-            } else if behind > 0.0 && behind < tail {
-                let k = 1.0 - behind / tail;
-                k * k
+            } else if ad <= half + soft {
+                0.55 * ((half + soft - ad) / soft)
             } else {
                 0.0
             };
@@ -1194,7 +1194,7 @@ fn thinking_cells(theme: &Theme, t: f32, width: u16, ascii: bool, fade: f32) -> 
                 style: unlit,
             }
         } else {
-            let alpha = (0.14 + 0.56 * brightness) * fade;
+            let alpha = (0.22 + 0.68 * brightness) * fade;
             DotCell {
                 symbol: if ascii {
                     '*'
@@ -1205,6 +1205,42 @@ fn thinking_cells(theme: &Theme, t: f32, width: u16, ascii: bool, fade: f32) -> 
             }
         };
         out.push(cell);
+    }
+    out
+}
+
+/// The barge-in Interrupt transition: the violet waveform collapses to the centre
+/// row while a blue burst ripples outward from the centre to both edges.
+fn interrupt_cells(
+    theme: &Theme,
+    level: f32,
+    wave_t: f32,
+    t: f32,
+    width: u16,
+    ascii: bool,
+) -> Vec<DotCell> {
+    let progress = (t / crate::manager::HEADER_INTERRUPT.as_secs_f32()).clamp(0.0, 1.0);
+    let collapse = (1.0 - progress * 1.25).clamp(0.0, 1.0);
+    let violet = speaking_cells(theme, level, 1.0, wave_t, width, ascii, collapse, 1.0);
+    let w = f32::from(width);
+    let mid = (w - 1.0) / 2.0;
+    let max_dist = mid + 0.5;
+    let radius = progress * max_dist;
+    let ring_fade = (1.0 - 0.65 * progress).clamp(0.0, 1.0);
+    let mut out = Vec::with_capacity(usize::from(width));
+    for (index, cell) in violet.into_iter().enumerate() {
+        let dist = (index as f32 - mid).abs();
+        let d = (dist - radius) / 1.15;
+        let ring = (-(d * d)).exp() * ring_fade;
+        if ring > 0.10 {
+            let alpha = (0.25 + 0.75 * ring).clamp(0.0, 1.0);
+            out.push(DotCell {
+                symbol: if ascii { '*' } else { '\u{28ff}' },
+                style: wave_style(theme, 0.0, alpha),
+            });
+        } else {
+            out.push(cell);
+        }
     }
     out
 }
@@ -1257,6 +1293,7 @@ fn mode_cells(
             speaking_cells(theme, level, mix, wave_t, width, ascii, 1.0, 1.0)
         }
         M::Thinking => thinking_cells(theme, t, width, ascii, 1.0),
+        M::Interrupt => interrupt_cells(theme, level, wave_t, t, width, ascii),
         M::Ending => full_cells(width, dot_style(theme, "text.muted", 0.20), ascii),
     }
 }

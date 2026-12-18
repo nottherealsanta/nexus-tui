@@ -1737,3 +1737,166 @@ fn reduced_motion_keeps_a_static_representative_frame_for_animated_header_modes(
     }));
     let _ = violet;
 }
+
+#[test]
+fn lfm_mic_level_events_drive_blue_user_speaking_and_clear_on_end() {
+    use nexus_tui::lfm::{LfmEvent as E, LfmStatus};
+    use nexus_tui::manager::{Call, HeaderMode as H};
+    let mut a = app();
+    a.ui.manager.call = Some(Call {
+        id: "call_1".into(),
+        holder: "TUI".into(),
+        live: false,
+        lfm: true,
+    });
+    a.ui.manager.minimised = true;
+    a.ui.manager.lfm.active = true;
+    a.ui.manager.lfm.loading = false;
+    a.ui.manager.lfm.status = LfmStatus::Listening;
+    let t0 = Instant::now();
+    a.clock = t0;
+    a.manager_frame(t0);
+    assert_eq!(a.ui.manager.header_mode, H::Listening, "quiet call listens");
+
+    a.lfm_event(E::MicLevel {
+        rms: 0.2,
+        capturing: true,
+    });
+    assert!((a.ui.manager.lfm.mic_level - 1.0).abs() < 0.001);
+    a.manager_frame(t0 + Duration::from_millis(50));
+    assert_eq!(a.ui.manager.header_mode, H::UserSpeaking);
+    let (_, _, cells) = header_grid(&mut a);
+    let blue = a.theme.color("agent.blue").unwrap();
+    let violet = a.theme.color("agent.violet").unwrap();
+    assert!(cells.iter().any(|(_, fg)| *fg == blue), "mic level is blue");
+    assert!(cells.iter().all(|(_, fg)| *fg != violet));
+
+    // The final zero level (capturing off) clears the waveform back to Listening.
+    a.clock = t0 + Duration::from_millis(60);
+    a.lfm_event(E::MicLevel {
+        rms: 0.0,
+        capturing: false,
+    });
+    assert_eq!(a.ui.manager.lfm.mic_level, 0.0);
+    a.manager_frame(t0 + Duration::from_millis(100));
+    assert_eq!(a.ui.manager.header_mode, H::Listening);
+
+    // Ending the call also clears the stored level.
+    a.lfm_event(E::MicLevel {
+        rms: 0.3,
+        capturing: true,
+    });
+    a.manager_frame(t0 + Duration::from_millis(150));
+    assert_eq!(a.ui.manager.header_mode, H::UserSpeaking);
+    a.lfm_event(E::Closed);
+    assert!(!a.ui.manager.lfm.active);
+    assert_eq!(a.ui.manager.lfm.mic_level, 0.0);
+}
+
+#[test]
+fn thinking_renders_a_contiguous_moving_segment_of_dots() {
+    use nexus_tui::manager::HeaderMode as H;
+    let mut a = app();
+    a.ui.manager.call = Some(nexus_tui::manager::Call {
+        id: "call_1".into(),
+        holder: "TUI".into(),
+        live: false,
+        lfm: false,
+    });
+    a.ui.manager.minimised = true;
+    let measure = |a: &mut App, t: f32| -> (Vec<usize>, usize, usize) {
+        a.ui.manager.header_pin = Some(H::Thinking);
+        a.ui.manager.header_time_pin = Some(t);
+        let (_, _, cells) = header_grid(a);
+        let lit: Vec<usize> = cells
+            .iter()
+            .enumerate()
+            .filter(|(_, (c, _))| *c != '\u{28ff}')
+            .map(|(i, _)| i)
+            .collect();
+        let dot_cols: usize = cells
+            .iter()
+            .map(|(c, _)| {
+                let b = *c as u32;
+                if (0x2800..=0x28ff).contains(&b) && *c != '\u{28ff}' {
+                    ((b - 0x2800) & 0x36).count_ones() as usize / 2
+                } else {
+                    0
+                }
+            })
+            .sum();
+        let solid_cells = cells.iter().filter(|(c, _)| *c == '\u{2836}').count();
+        (lit, dot_cols, solid_cells)
+    };
+    let (left, _, _) = measure(&mut a, 0.2);
+    let (mid, mid_cols, mid_solid) = measure(&mut a, 0.7);
+    let (right, _, _) = measure(&mut a, 1.4);
+    assert!(!left.is_empty() && !mid.is_empty() && !right.is_empty());
+    for lit in [&left, &mid, &right] {
+        assert!(
+            lit.windows(2).all(|w| w[1] == w[0] + 1),
+            "lit cells are contiguous: {lit:?}"
+        );
+    }
+    assert_eq!(mid_cols, 14, "10 solid + 2 softer dots at each end");
+    assert!(mid_solid >= 3, "solid violet segment across cells");
+    assert!(mid[0] > left[0], "segment moves right");
+    assert!(right[0] > mid[0], "segment reaches the right edge");
+}
+
+#[test]
+fn lfm_barge_triggers_interrupt_then_user_speaking() {
+    use nexus_tui::lfm::{LfmEvent as E, LfmStatus};
+    use nexus_tui::manager::{Call, HeaderMode as H};
+    let mut o = opts(Mode::Dark, Tier::TrueColor);
+    o.reduced_motion = false;
+    let mut a = with_turn(o, (120, 40));
+    a.ui.manager.silent = true;
+    a.state.config = Some(json!({"values": {"manager": {"enabled": true}}}));
+    a.ui.manager.call = Some(Call {
+        id: "call_1".into(),
+        holder: "TUI".into(),
+        live: false,
+        lfm: true,
+    });
+    a.ui.manager.minimised = true;
+    a.ui.manager.lfm.active = true;
+    a.ui.manager.lfm.loading = false;
+    let t0 = Instant::now();
+    a.clock = t0;
+    a.lfm_event(E::Speaking);
+    assert!(matches!(a.ui.manager.lfm.status, LfmStatus::Speaking));
+    a.manager_frame(t0);
+    assert_eq!(a.ui.manager.header_mode, H::ManagerSpeaking);
+    // Microphone picks up the barge-in speech.
+    a.lfm_event(E::MicLevel {
+        rms: 0.2,
+        capturing: true,
+    });
+    a.manager_frame(t0 + Duration::from_millis(10));
+    assert_eq!(
+        a.ui.manager.header_mode,
+        H::ManagerSpeaking,
+        "Manager speech keeps the header violet"
+    );
+    a.clock = t0 + Duration::from_millis(20);
+    a.lfm_event(E::Interrupted);
+    a.manager_frame(t0 + Duration::from_millis(30));
+    assert_eq!(a.ui.manager.header_mode, H::Interrupt);
+    let mid = t0 + Duration::from_millis(30) + Duration::from_millis(175);
+    a.manager_frame(mid);
+    assert_eq!(a.ui.manager.header_mode, H::Interrupt, "still mid-way");
+    a.manager_frame(t0 + Duration::from_millis(420));
+    assert_eq!(
+        a.ui.manager.header_mode,
+        H::UserSpeaking,
+        "after Interrupt the mic level drives the blue waveform"
+    );
+    for step in 0..6 {
+        a.manager_frame(t0 + Duration::from_millis(500 + step * 100));
+    }
+    assert!(a.ui.manager.wave_mix < 0.2, "colour hands over to blue");
+    let (_, _, cells) = header_grid(&mut a);
+    let blue = a.theme.color("agent.blue").unwrap();
+    assert!(cells.iter().any(|(_, fg)| *fg == blue));
+}
