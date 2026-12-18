@@ -1476,6 +1476,34 @@ async fn dump(cfg: SyncConfig, args: &Args) -> i32 {
             eprintln!("nexus-tui: the opened session did not finish loading");
         }
     }
+    if let Ok(spec) = std::env::var("NEXUS_TUI_MANAGER_HEADER") {
+        if let Some(mode) = nexus_tui::manager::HeaderMode::parse(&spec) {
+            app.ui.manager.header_pin = Some(mode);
+            if let Ok(t) = std::env::var("NEXUS_TUI_MANAGER_T") {
+                app.ui.manager.header_time_pin = t.parse().ok();
+            }
+            if let Some(from) = std::env::var("NEXUS_TUI_MANAGER_ENDING_FROM")
+                .ok()
+                .and_then(|v| nexus_tui::manager::HeaderMode::parse(&v))
+            {
+                app.ui.manager.ending_from = from;
+            } else if mode == nexus_tui::manager::HeaderMode::Ending {
+                app.ui.manager.ending_from = nexus_tui::manager::HeaderMode::ManagerSpeaking;
+            }
+            match mode {
+                nexus_tui::manager::HeaderMode::UserSpeaking => {
+                    app.ui.manager.wave_level = 0.8;
+                    app.ui.manager.wave_mix = 0.0;
+                }
+                nexus_tui::manager::HeaderMode::ManagerSpeaking
+                | nexus_tui::manager::HeaderMode::Ending => {
+                    app.ui.manager.wave_level = 0.8;
+                    app.ui.manager.wave_mix = 1.0;
+                }
+                _ => {}
+            }
+        }
+    }
     // A frame-only dictation fixture, like the Manager pin above: no microphone is opened.
     if std::env::var("NEXUS_TUI_MANAGER_CALL").is_ok() {
         app.ui.manager.call = Some(nexus_tui::manager::Call {

@@ -51,12 +51,57 @@ pub const MANAGER_OFF: &str = "Manager is off. Turn it on in Settings \u{203a} M
 pub const ROW_GONE: &str = "That session no longer exists.";
 pub const PLACEHOLDER: &str = "Tell the Manager\u{2026}";
 
-/// Whose voice the header dot-wave pill shows.
+/// Whose voice the header dot waveform shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaveSpeaker {
     User,
     Manager,
 }
+
+/// What the header dot grid is showing; the control keeps one footprint in every state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum HeaderMode {
+    #[default]
+    IdleOff,
+    IdleOn,
+    Starting,
+    Listening,
+    UserSpeaking,
+    Thinking,
+    ManagerSpeaking,
+    Ending,
+}
+
+impl HeaderMode {
+    pub fn parse(value: &str) -> Option<Self> {
+        match value.trim() {
+            "off" | "idle-off" => Some(Self::IdleOff),
+            "on" | "idle-on" => Some(Self::IdleOn),
+            "starting" => Some(Self::Starting),
+            "listening" => Some(Self::Listening),
+            "user" | "user-speaking" => Some(Self::UserSpeaking),
+            "thinking" => Some(Self::Thinking),
+            "manager" | "manager-speaking" => Some(Self::ManagerSpeaking),
+            "ending" => Some(Self::Ending),
+            _ => None,
+        }
+    }
+
+    /// The static representative frame a state shows under reduced motion or a pinned frame.
+    pub fn representative_t(self) -> f32 {
+        match self {
+            Self::IdleOff | Self::IdleOn => 0.0,
+            Self::Starting => 0.42,
+            Self::Listening => 0.98,
+            Self::UserSpeaking | Self::ManagerSpeaking => 2.4,
+            Self::Thinking => 0.55,
+            Self::Ending => 0.20,
+        }
+    }
+}
+
+/// How long the closing dots take to collapse and fade back to idle.
+pub const HEADER_ENDING: Duration = Duration::from_millis(400);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum CallPhase {
@@ -222,6 +267,20 @@ pub struct ManagerUi {
     pub wave_level: f32,
     pub wave_mix: f32,
     wave_last: Option<Instant>,
+    /// The header control's animation state, previous state and cross-fade progress.
+    pub header_mode: HeaderMode,
+    pub header_prev: HeaderMode,
+    pub header_mix: f32,
+    pub header_t: f32,
+    pub(crate) header_prev_t: f32,
+    header_last: Option<Instant>,
+    header_call_active: bool,
+    header_end_pending: bool,
+    pub ending_from: HeaderMode,
+    header_ending_start: Option<Instant>,
+    /// Frame-only pins for screenshots and deterministic tests.
+    pub header_pin: Option<HeaderMode>,
+    pub header_time_pin: Option<f32>,
     /// GPT-Live: Core holds the call and this client only carries its audio (`live.rs`).
     pub live_call: bool,
     pub lfm: LfmUi,
@@ -295,6 +354,18 @@ impl Default for ManagerUi {
             wave_level: 0.0,
             wave_mix: 0.0,
             wave_last: None,
+            header_mode: HeaderMode::IdleOff,
+            header_prev: HeaderMode::IdleOff,
+            header_mix: 1.0,
+            header_t: 0.0,
+            header_prev_t: 0.0,
+            header_last: None,
+            header_call_active: false,
+            header_end_pending: false,
+            ending_from: HeaderMode::Listening,
+            header_ending_start: None,
+            header_pin: None,
+            header_time_pin: None,
             live_call: false,
             lfm: LfmUi::default(),
             mic_muted: false,
@@ -1219,6 +1290,21 @@ impl App {
             self.effects.push(Effect::Api(ApiCall::ManagerSpeakStop));
         }
         let m = &mut self.ui.manager;
+        if m.call.is_some() || m.starting || m.header_call_active {
+            let from = if m.header_mode == HeaderMode::Ending {
+                m.ending_from
+            } else {
+                m.header_mode
+            };
+            m.ending_from = from;
+            m.header_mode = HeaderMode::Ending;
+            m.header_prev = HeaderMode::Ending;
+            m.header_prev_t = 0.0;
+            m.header_mix = 1.0;
+            m.header_t = 0.0;
+            m.header_last = None;
+            m.header_end_pending = true;
+        }
         m.call = None;
         m.dropdown_open = false;
         m.dropdown_interactive = false;
@@ -2372,13 +2458,8 @@ impl App {
         let live_listening = m.live_call && m.phase == CallPhase::Idle && !m.mic_muted;
         if m.listening() || lfm_listening || live_listening {
             let mic = live.as_ref().map_or(m.mic_level, |l| l.mic());
-            let level = mic.max(if m.listening() {
-                m.indicator.level
-            } else {
-                0.0
-            });
-            if level > 0.01 {
-                return (Some(WaveSpeaker::User), level.clamp(0.0, 1.0));
+            if mic > 0.01 {
+                return (Some(WaveSpeaker::User), mic.clamp(0.0, 1.0));
             }
         }
         (None, 0.0)
@@ -2468,10 +2549,20 @@ impl App {
     /// Do frames need to run? Only while something of the Manager is moving.
     pub fn manager_animating(&self, now: Instant) -> bool {
         let m = &self.ui.manager;
-        if self.theme.opts.reduced_motion || m.pin.is_some() || !m.live() {
+        if self.theme.opts.reduced_motion || m.pin.is_some() || m.header_pin.is_some() {
             return false;
         }
-        // The header dot-wave pill keeps breathing while a call is open.
+        // The collapse after a call stops runs even after the call/indicator are gone.
+        if m.header_end_pending
+            || m.header_ending_start
+                .is_some_and(|start| now.saturating_duration_since(start) < HEADER_ENDING)
+        {
+            return true;
+        }
+        if !m.live() {
+            return false;
+        }
+        // Every call state animates: starting ripple, listening breath, thinking sweep, speaking wave.
         if m.call.is_some() || m.starting {
             return true;
         }
@@ -2493,13 +2584,109 @@ impl App {
         })
     }
 
+    /// Advance the header control's mode, animations and cross-fade.
+    fn advance_header(&mut self, now: Instant, reduced: bool) {
+        if self.ui.manager.header_end_pending {
+            self.ui.manager.header_end_pending = false;
+            self.ui.manager.header_ending_start = Some(now);
+        }
+        let ending_active = self
+            .ui
+            .manager
+            .header_ending_start
+            .is_some_and(|start| now.saturating_duration_since(start) < HEADER_ENDING);
+        if self.ui.manager.header_ending_start.is_some() && !ending_active {
+            self.ui.manager.header_ending_start = None;
+        }
+        let call_active = self.ui.manager.call.is_some() || self.ui.manager.starting;
+        if self.ui.manager.header_call_active
+            && !call_active
+            && self.ui.manager.header_mode != HeaderMode::Ending
+        {
+            let from = self.ui.manager.header_mode;
+            let m = &mut self.ui.manager;
+            m.ending_from = from;
+            m.header_mode = HeaderMode::Ending;
+            m.header_prev = HeaderMode::Ending;
+            m.header_prev_t = 0.0;
+            m.header_mix = 1.0;
+            m.header_t = 0.0;
+            m.header_last = None;
+            m.header_ending_start = Some(now);
+        }
+        self.ui.manager.header_call_active = call_active;
+        let ending = self.ui.manager.header_ending_start.is_some();
+        let connecting = self.manager_connecting()
+            || matches!(self.ui.manager.mic, Mic::Checking | Mic::Opening);
+        let phase_thinking = self.ui.manager.phase == CallPhase::Thinking;
+        let (speaker, _) = self.manager_wave(now);
+        let mode = if let Some(pin) = self.ui.manager.header_pin {
+            pin
+        } else if ending {
+            HeaderMode::Ending
+        } else if !call_active {
+            if self.ui.wake {
+                HeaderMode::IdleOn
+            } else {
+                HeaderMode::IdleOff
+            }
+        } else if connecting {
+            HeaderMode::Starting
+        } else if matches!(speaker, Some(WaveSpeaker::User)) {
+            HeaderMode::UserSpeaking
+        } else if matches!(speaker, Some(WaveSpeaker::Manager)) {
+            HeaderMode::ManagerSpeaking
+        } else if phase_thinking {
+            HeaderMode::Thinking
+        } else {
+            HeaderMode::Listening
+        };
+        let dt = self
+            .ui
+            .manager
+            .header_last
+            .map_or(0.0, |last| {
+                now.saturating_duration_since(last).as_secs_f32()
+            })
+            .min(0.1);
+        let m = &mut self.ui.manager;
+        m.header_last = Some(now);
+        if m.header_pin.is_some() {
+            m.header_prev = mode;
+            m.header_mode = mode;
+            m.header_prev_t = m.header_t;
+            m.header_mix = 1.0;
+            m.header_t = m.header_time_pin.unwrap_or_else(|| mode.representative_t());
+            return;
+        }
+        if mode != m.header_mode {
+            m.header_prev = m.header_mode;
+            m.header_prev_t = m.header_t;
+            m.header_mode = mode;
+            m.header_mix = if reduced { 1.0 } else { 0.0 };
+            m.header_t = 0.0;
+        } else if !reduced {
+            m.header_t += dt;
+        }
+        if reduced {
+            m.header_mix = 1.0;
+            m.header_t = m.header_time_pin.unwrap_or_else(|| mode.representative_t());
+        } else if let Some(t) = m.header_time_pin {
+            m.header_t = t;
+            m.header_mix = 1.0;
+        } else if m.header_mix < 1.0 {
+            m.header_mix = (m.header_mix + dt / 0.2).min(1.0);
+        }
+    }
+
     /// Advance the indicator to `now`. Called by the renderer before it draws.
     pub fn manager_frame(&mut self, now: Instant) {
+        let reduced = self.theme.opts.reduced_motion;
+        self.advance_header(now, reduced);
         if !self.ui.manager.live() {
             return;
         }
         let target = self.indicator_target(now);
-        let reduced = self.theme.opts.reduced_motion;
         let wave = self.manager_wave(now);
         let m = &mut self.ui.manager;
         if let Some(pin) = m.pin {

@@ -1073,13 +1073,221 @@ fn wave_style(theme: &Theme, mix: f32, alpha: f32) -> Style {
     }
 }
 
-fn fill_dot_grid(buf: &mut Buffer, rect: Rect, style: Style, ascii: bool) {
-    let symbol = if ascii { "." } else { "\u{28ff}" };
-    for y in rect.y..rect.bottom() {
-        for x in rect.x..rect.right() {
-            let cell = &mut buf[(x, y)];
-            cell.set_symbol(symbol);
-            cell.set_style(style);
+#[derive(Clone, Copy)]
+struct DotCell {
+    symbol: char,
+    style: Style,
+}
+
+fn full_cells(width: u16, style: Style, ascii: bool) -> Vec<DotCell> {
+    let symbol = if ascii { '.' } else { '\u{28ff}' };
+    vec![DotCell { symbol, style }; usize::from(width)]
+}
+
+fn fade_style(theme: &Theme, style: Style, factor: f32) -> Style {
+    let factor = factor.clamp(0.0, 1.0);
+    if theme.opts.tier == Tier::TrueColor {
+        if let (Some(fg), Some(bg)) = (style.fg.and_then(color_rgb), rgb(theme, SIDEBAR_BG)) {
+            return style.fg(color_of(mix_rgb(bg, fg, factor)));
+        }
+    }
+    if factor < 0.5 {
+        style.add_modifier(Modifier::DIM)
+    } else {
+        style
+    }
+}
+
+fn color_rgb(c: Color) -> Option<[f32; 3]> {
+    match c {
+        Color::Rgb(r, g, b) => Some([f32::from(r), f32::from(g), f32::from(b)]),
+        _ => None,
+    }
+}
+
+fn blend_styles(theme: &Theme, a: Style, b: Style, mix: f32) -> Style {
+    let base = if mix < 0.5 { a } else { b };
+    if theme.opts.tier == Tier::TrueColor {
+        if let (Some(ca), Some(cb)) = (a.fg.and_then(color_rgb), b.fg.and_then(color_rgb)) {
+            return base.fg(color_of(mix_rgb(ca, cb, mix)));
+        }
+    }
+    base
+}
+
+fn speaking_cells(
+    theme: &Theme,
+    level: f32,
+    mix: f32,
+    t: f32,
+    width: u16,
+    ascii: bool,
+    collapse: f32,
+    fade: f32,
+) -> Vec<DotCell> {
+    let unlit = dot_style(theme, "text.muted", 0.20);
+    let mut out = Vec::with_capacity(usize::from(width));
+    for index in 0..usize::from(width) {
+        let (bits, outer) = waveform_bits_scaled(t, level, index, width, collapse);
+        let cell = if ascii {
+            if bits != 0 {
+                DotCell {
+                    symbol: '*',
+                    style: wave_style(theme, mix, 1.0 * fade),
+                }
+            } else {
+                DotCell {
+                    symbol: '.',
+                    style: unlit,
+                }
+            }
+        } else if bits == 0 {
+            DotCell {
+                symbol: '\u{28ff}',
+                style: unlit,
+            }
+        } else {
+            let symbol = char::from_u32(0x2800 + u32::from(bits)).unwrap_or(' ');
+            let alpha = if outer { 0.68 } else { 1.0 };
+            DotCell {
+                symbol,
+                style: wave_style(theme, mix, alpha * fade),
+            }
+        };
+        out.push(cell);
+    }
+    out
+}
+
+fn thinking_cells(theme: &Theme, t: f32, width: u16, ascii: bool, fade: f32) -> Vec<DotCell> {
+    let unlit = dot_style(theme, "text.muted", 0.20);
+    let cols = f32::from(width) * 2.0;
+    let phase = (t / 1.4).rem_euclid(2.0);
+    let p = if phase < 1.0 { phase } else { 2.0 - phase };
+    let eased = p * p * (3.0 - 2.0 * p);
+    let head = eased * (cols - 1.0);
+    let moving_right = phase < 1.0;
+    let tail = 8.0_f32;
+    let mut out = Vec::with_capacity(usize::from(width));
+    for index in 0..usize::from(width) {
+        let mut bits = 0u8;
+        let mut brightness = 0.0_f32;
+        for col in 0..2 {
+            let dx = (index * 2 + col) as f32 + 0.5;
+            let behind = if moving_right { head - dx } else { dx - head };
+            let b = if (-0.6..=0.0).contains(&behind) {
+                1.0
+            } else if behind > 0.0 && behind < tail {
+                let k = 1.0 - behind / tail;
+                k * k
+            } else {
+                0.0
+            };
+            if b > 0.04 {
+                brightness = brightness.max(b);
+                bits |= if col == 0 { 0x02 | 0x04 } else { 0x10 | 0x20 };
+            }
+        }
+        let cell = if bits == 0 {
+            DotCell {
+                symbol: if ascii { '.' } else { '\u{28ff}' },
+                style: unlit,
+            }
+        } else {
+            let alpha = (0.14 + 0.56 * brightness) * fade;
+            DotCell {
+                symbol: if ascii {
+                    '*'
+                } else {
+                    char::from_u32(0x2800 + u32::from(bits)).unwrap_or(' ')
+                },
+                style: wave_style(theme, 1.0, alpha),
+            }
+        };
+        out.push(cell);
+    }
+    out
+}
+
+fn starting_cells(theme: &Theme, t: f32, width: u16, ascii: bool) -> Vec<DotCell> {
+    let w = usize::from(width);
+    let mid = ((w - 1) as f32) / 2.0;
+    let max_dist = mid + 0.6;
+    let progress = ((t / 0.9).rem_euclid(1.0)).clamp(0.0, 1.0);
+    let radius = progress * max_dist;
+    let fade = 1.0 - 0.70 * progress;
+    let mut out = Vec::with_capacity(w);
+    for index in 0..w {
+        let dist = (index as f32 - mid).abs();
+        let ring = (-((dist - radius) / 1.0).powi(2)).exp();
+        let alpha = (0.20 + 0.80 * ring * fade).clamp(0.18, 1.0);
+        out.push(DotCell {
+            symbol: if ascii { '.' } else { '\u{28ff}' },
+            style: dot_style(theme, "border.strong", alpha),
+        });
+    }
+    out
+}
+
+fn quiet_alpha(t: f32) -> f32 {
+    0.78 + 0.14 * (t * 1.6).sin()
+}
+
+fn mode_cells(
+    theme: &Theme,
+    mode: crate::manager::HeaderMode,
+    t: f32,
+    width: u16,
+    ascii: bool,
+    level: f32,
+    mix: f32,
+    wave_t: f32,
+) -> Vec<DotCell> {
+    use crate::manager::HeaderMode as M;
+    match mode {
+        M::IdleOff => full_cells(width, dot_style(theme, "text.muted", 0.20), ascii),
+        M::IdleOn => full_cells(width, dot_style(theme, "text.muted", 0.42), ascii),
+        M::Starting => starting_cells(theme, t, width, ascii),
+        M::Listening => full_cells(
+            width,
+            dot_style(theme, "border.strong", quiet_alpha(t)),
+            ascii,
+        ),
+        M::UserSpeaking | M::ManagerSpeaking => {
+            speaking_cells(theme, level, mix, wave_t, width, ascii, 1.0, 1.0)
+        }
+        M::Thinking => thinking_cells(theme, t, width, ascii, 1.0),
+        M::Ending => full_cells(width, dot_style(theme, "text.muted", 0.20), ascii),
+    }
+}
+
+fn ending_cells(
+    theme: &Theme,
+    from: crate::manager::HeaderMode,
+    t: f32,
+    width: u16,
+    ascii: bool,
+    level: f32,
+    mix: f32,
+    wave_t: f32,
+) -> Vec<DotCell> {
+    use crate::manager::HeaderMode as M;
+    let progress = (t / 0.4).clamp(0.0, 1.0);
+    let fade = 1.0 - progress;
+    match from {
+        M::UserSpeaking | M::ManagerSpeaking => {
+            speaking_cells(theme, level, mix, wave_t, width, ascii, fade, fade)
+        }
+        M::Thinking => thinking_cells(theme, 0.55, width, ascii, fade),
+        _ => {
+            let cells = mode_cells(theme, from, 0.55, width, ascii, level, mix, wave_t);
+            cells
+                .into_iter()
+                .map(|cell| DotCell {
+                    style: fade_style(theme, cell.style, fade),
+                    ..cell
+                })
+                .collect()
         }
     }
 }
@@ -1090,51 +1298,86 @@ pub(crate) fn draw_manager_dots(app: &App, buf: &mut Buffer, rect: Rect) {
         return;
     }
     let theme = &app.theme;
-    let call_active = app.ui.manager.call.is_some() || app.ui.manager.starting;
-    if !call_active {
-        let style = if app.ui.wake {
-            dot_style(theme, "text.muted", 0.42)
-        } else {
-            dot_style(theme, "text.muted", 0.20)
-        };
-        fill_dot_grid(buf, rect, style, theme.opts.ascii);
-        return;
-    }
-    let (speaker, _) = app.manager_wave(Instant::now());
-    if speaker.is_none() {
-        let style = dot_style(theme, "border.strong", 1.0);
-        fill_dot_grid(buf, rect, style, theme.opts.ascii);
-        return;
-    }
     let m = &app.ui.manager;
+    let ascii = theme.opts.ascii;
     let level = m.wave_level.clamp(0.0, 1.0);
     let mix = m.wave_mix.clamp(0.0, 1.0);
-    let t = if theme.opts.reduced_motion || m.pin.is_some() {
+    let wave_t = if theme.opts.reduced_motion || m.pin.is_some() || m.header_pin.is_some() {
         2.4
     } else {
         m.indicator.t
     };
-    let unlit = dot_style(theme, "text.muted", 0.20);
-    let y = rect.y;
-    for x in rect.x..rect.right() {
-        let index = usize::from(x - rect.x);
-        let (bits, outer) = waveform_bits(t, level, index, rect.width);
-        let (symbol, style) = if theme.opts.ascii {
-            if bits != 0 {
-                ("*".to_owned(), wave_style(theme, mix, 1.0))
-            } else {
-                (".".to_owned(), unlit)
-            }
-        } else if bits == 0 {
-            ("\u{28ff}".to_owned(), unlit)
+    let current = if m.header_mode == crate::manager::HeaderMode::Ending {
+        ending_cells(
+            theme,
+            m.ending_from,
+            m.header_t,
+            rect.width,
+            ascii,
+            level,
+            mix,
+            wave_t,
+        )
+    } else {
+        mode_cells(
+            theme,
+            m.header_mode,
+            m.header_t,
+            rect.width,
+            ascii,
+            level,
+            mix,
+            wave_t,
+        )
+    };
+    let cells = if m.header_mix < 1.0 && m.header_prev != m.header_mode {
+        let prev = if m.header_prev == crate::manager::HeaderMode::Ending {
+            ending_cells(
+                theme,
+                m.ending_from,
+                m.header_prev_t,
+                rect.width,
+                ascii,
+                level,
+                mix,
+                wave_t,
+            )
         } else {
-            let symbol = char::from_u32(0x2800 + u32::from(bits)).unwrap_or(' ');
-            let alpha = if outer { 0.68 } else { 1.0 };
-            (symbol.to_string(), wave_style(theme, mix, alpha))
+            mode_cells(
+                theme,
+                m.header_prev,
+                m.header_prev_t,
+                rect.width,
+                ascii,
+                level,
+                mix,
+                wave_t,
+            )
         };
+        current
+            .into_iter()
+            .zip(prev)
+            .map(|(cur, old)| DotCell {
+                symbol: if m.header_mix >= 0.5 {
+                    cur.symbol
+                } else {
+                    old.symbol
+                },
+                style: blend_styles(theme, old.style, cur.style, m.header_mix),
+            })
+            .collect()
+    } else {
+        current
+    };
+    let y = rect.y;
+    for (index, cell_spec) in cells.into_iter().enumerate() {
+        let x = rect.x + index as u16;
+        if x >= rect.right() {
+            break;
+        }
         let cell = &mut buf[(x, y)];
-        cell.set_symbol(&symbol);
-        cell.set_style(style);
+        cell.set_symbol(&cell_spec.symbol.to_string());
+        cell.set_style(cell_spec.style);
     }
 }
 
@@ -1153,6 +1396,35 @@ fn waveform_bits(t: f32, level: f32, index: usize, width: u16) -> (u8, bool) {
             0.55 + 0.27 * (dx * 0.42 - t * 3.1).sin() + 0.18 * (dx * 1.07 + t * 2.3 + 1.1).sin();
         let amp = (0.10 + 0.90 * level) * envelope.clamp(0.12, 1.0) * centre;
         let reach = amp * 1.65;
+        for (row, dots) in DOT_BITS.iter().enumerate() {
+            let d = (row as f32 - 1.5).abs();
+            if d <= reach {
+                bits |= dots[col];
+                if d > 1.0 {
+                    outer = true;
+                }
+            }
+        }
+    }
+    (bits, outer)
+}
+
+fn waveform_bits_scaled(t: f32, level: f32, index: usize, width: u16, collapse: f32) -> (u8, bool) {
+    if collapse >= 1.0 {
+        return waveform_bits(t, level, index, width);
+    }
+    let cols = f32::from(width) * 2.0;
+    let mid = cols / 2.0;
+    let level = level.clamp(0.0, 1.0);
+    let mut bits = 0u8;
+    let mut outer = false;
+    for col in 0..2 {
+        let dx = (index * 2 + col) as f32 + 0.5;
+        let centre = (1.0 - 0.30 * ((dx - mid) / mid).abs().min(1.0)).max(0.0);
+        let envelope =
+            0.55 + 0.27 * (dx * 0.42 - t * 3.1).sin() + 0.18 * (dx * 1.07 + t * 2.3 + 1.1).sin();
+        let amp = (0.10 + 0.90 * level) * envelope.clamp(0.12, 1.0) * centre;
+        let reach = amp * 1.65 * collapse.clamp(0.0, 1.0);
         for (row, dots) in DOT_BITS.iter().enumerate() {
             let d = (row as f32 - 1.5).abs();
             if d <= reach {

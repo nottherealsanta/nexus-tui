@@ -1472,6 +1472,23 @@ fn symmetric_dots(c: char) -> bool {
         && ((b & 0x10) != 0) == ((b & 0x20) != 0)
 }
 
+fn blend_color(
+    a: ratatui::style::Color,
+    b: ratatui::style::Color,
+    k: f32,
+) -> ratatui::style::Color {
+    use ratatui::style::Color;
+    match (a, b) {
+        (Color::Rgb(ar, ag, ab), Color::Rgb(br, bg, bb)) => Color::Rgb(
+            (f32::from(ar) + (f32::from(br) - f32::from(ar)) * k).round() as u8,
+            (f32::from(ag) + (f32::from(bg) - f32::from(ag)) * k).round() as u8,
+            (f32::from(ab) + (f32::from(bb) - f32::from(ab)) * k).round() as u8,
+        ),
+        _ if k >= 0.5 => b,
+        _ => a,
+    }
+}
+
 #[test]
 fn manager_dot_grid_states_map_to_visibility_and_colour() {
     use nexus_tui::indicator::IndicatorState as S;
@@ -1480,7 +1497,9 @@ fn manager_dot_grid_states_map_to_visibility_and_colour() {
         let theme = a.theme.clone();
         let blue = theme.color("agent.blue").unwrap();
         let violet = theme.color("agent.violet").unwrap();
-        let quiet = theme.color("border.strong").unwrap();
+        let quiet_token = theme.color("border.strong").unwrap();
+        let bg = theme.color("surface.sidebar").unwrap();
+        let quiet = blend_color(bg, quiet_token, 0.78 + 0.14 * (0.98f32 * 1.6).sin());
         let footprint = |r: ratatui::layout::Rect| (r.x, r.width);
 
         // 1. Idle, wake off: full dot grid, very low visibility, no text/glyphs.
@@ -1587,4 +1606,134 @@ fn manager_wave_level_smooths_fast_attack_and_slow_release_and_crossfades_colour
         mix > 0.1 && mix < 0.9,
         "colour cross-fade in progress: {mix}"
     );
+}
+
+#[test]
+fn manager_header_modes_follow_starting_thinking_and_ending_and_only_animate_while_needed() {
+    use nexus_tui::manager::HeaderMode as H;
+    let mut o = opts(Mode::Dark, Tier::TrueColor);
+    o.reduced_motion = false;
+    let mut a = with_turn(o, (120, 40));
+    a.ui.manager.silent = true;
+    a.state.config = Some(json!({"values": {"manager": {"enabled": true}}}));
+    let t0 = Instant::now();
+    // Idle states never request animation frames, wake on or off.
+    a.manager_frame(t0);
+    assert_eq!(a.ui.manager.header_mode, H::IdleOff);
+    assert!(!a.manager_animating(t0));
+    a.ui.wake = true;
+    a.manager_frame(t0 + Duration::from_millis(16));
+    assert_eq!(a.ui.manager.header_mode, H::IdleOn);
+    assert!(!a.manager_animating(t0 + Duration::from_millis(16)));
+    a.ui.wake = false;
+
+    // Starting begins on the same frame as the click and runs until the call is ready.
+    a.ui.manager.voice_enabled = true;
+    a.manager_control_click();
+    assert!(a.ui.manager.starting);
+    a.manager_frame(t0 + Duration::from_millis(32));
+    assert_eq!(a.ui.manager.header_mode, H::Starting);
+    assert!(a.manager_animating(t0 + Duration::from_millis(32)));
+    a.manager_reply(
+        "start:1",
+        Ok(json!({"call_id": "call_1", "holder": "TUI", "mode": "pipeline"})),
+    );
+    a.ui.manager.mic = nexus_tui::manager::Mic::Listening;
+    let t1 = t0 + Duration::from_millis(100);
+    a.manager_frame(t1);
+    assert_eq!(a.ui.manager.header_mode, H::Listening);
+    assert!(a.manager_animating(t1));
+
+    // Thinking comes from the Manager's thinking phase.
+    let gen = a.state.model.generation.clone().unwrap();
+    let v = json!({"id": 201, "type": "manager.state", "session_id": null,
+        "cursor": format!("{gen}:201"), "time": 1793113317.0,
+        "data": {"call_id": "call_1", "active": true, "phase": "thinking", "holder": "TUI"}});
+    let Frame::Event(ev) = Frame::from_value("manager.state", None, &v).unwrap() else {
+        panic!("event");
+    };
+    a.manager_event(&ev);
+    let t2 = t1 + Duration::from_millis(50);
+    a.manager_frame(t2);
+    assert_eq!(a.ui.manager.header_mode, H::Thinking);
+    assert!(a.manager_animating(t2));
+
+    // Stopping the call runs the ~400 ms collapse/fade, then returns to idle.
+    a.manager_control_click();
+    assert!(a.ui.manager.call.is_none());
+    assert_eq!(a.ui.manager.header_mode, H::Ending);
+    let t3 = t2 + Duration::from_millis(50);
+    a.manager_frame(t3);
+    assert_eq!(a.ui.manager.header_mode, H::Ending);
+    assert!(a.manager_animating(t3));
+    let mid = t3 + Duration::from_millis(150);
+    a.manager_frame(mid);
+    assert_eq!(a.ui.manager.header_mode, H::Ending);
+    assert!(a.manager_animating(mid));
+    let done = t3 + Duration::from_millis(450);
+    a.manager_frame(done);
+    assert_eq!(a.ui.manager.header_mode, H::IdleOff);
+    // The legacy indicator fade settles, then the idle state asks for no frames.
+    for step in 0..10 {
+        a.manager_frame(done + Duration::from_millis(100 * step));
+    }
+    assert!(!a.manager_animating(done + Duration::from_secs(1)));
+}
+
+#[test]
+fn reduced_motion_keeps_a_static_representative_frame_for_animated_header_modes() {
+    use nexus_tui::manager::HeaderMode as H;
+    let mut a = app(); // reduced motion is on in the shared test options
+    for mode in [H::Starting, H::Listening, H::Thinking, H::Ending] {
+        a.ui.manager.header_pin = Some(mode);
+        let t0 = Instant::now();
+        a.manager_frame(t0);
+        let first = a.ui.manager.header_t;
+        a.manager_frame(t0 + Duration::from_secs(2));
+        assert_eq!(
+            a.ui.manager.header_t, first,
+            "{mode:?}: static under reduced motion"
+        );
+        assert!(!a.manager_animating(t0 + Duration::from_secs(2)));
+    }
+    // Thinking keeps its violet state colour at reduced opacity, without blue.
+    a.ui.manager.call = Some(nexus_tui::manager::Call {
+        id: "call_1".into(),
+        holder: "TUI".into(),
+        live: false,
+        lfm: false,
+    });
+    a.ui.manager.starting = false;
+    a.ui.manager.header_pin = Some(H::Thinking);
+    let (buf, _) = draw(&mut a, 120, 40);
+    let theme = a.theme.clone();
+    let violet = theme.color("agent.violet").unwrap();
+    let blue = theme.color("agent.blue").unwrap();
+    let rect = a
+        .hits
+        .rect_of(&Target::ManagerIndicator)
+        .expect("header dots");
+    let cells: Vec<_> = (rect.x..rect.right())
+        .map(|x| {
+            (
+                buf[(x, rect.y)].symbol().chars().next().unwrap(),
+                buf[(x, rect.y)].fg,
+            )
+        })
+        .collect();
+    let unlit = cells
+        .iter()
+        .find(|(c, _)| *c == '\u{28ff}')
+        .map(|(_, fg)| *fg)
+        .expect("unlit dots stay grey");
+    let lit: Vec<_> = cells.iter().filter(|(c, _)| *c != '\u{28ff}').collect();
+    assert!(!lit.is_empty(), "the thinking line is drawn");
+    assert!(lit
+        .iter()
+        .all(|(_, fg)| *fg != unlit && *fg != blue && *fg != violet));
+    assert!(lit.iter().any(|(_, fg)| match fg {
+        ratatui::style::Color::Rgb(r, g, b) => *b > *r && *b > *g,
+        _ => true,
+    }));
+    let _ = violet;
 }
