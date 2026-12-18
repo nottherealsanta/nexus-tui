@@ -99,7 +99,7 @@ fn the_rail_hides_automations_and_scheduled_while_there_are_none() {
 }
 
 #[test]
-fn the_project_rail_orders_automations_scheduled_usage_add_and_settings() {
+fn the_project_rail_orders_automations_scheduled_recorder_usage_add_and_settings() {
     let mut app = app();
     app.ui.rail_automations = 1;
     app.ui.rail_scheduled.insert("s1".into());
@@ -112,11 +112,13 @@ fn the_project_rail_orders_automations_scheduled_usage_add_and_settings() {
         .hits
         .rect_of(&Target::RailScheduled)
         .expect("scheduled button");
+    let recorder = app.hits.rect_of(&Target::RailRecorder).expect("recorder");
     let usage = app.hits.rect_of(&Target::RailUsage).expect("usage");
     let add = app.hits.rect_of(&Target::AddProject).expect("add");
     let settings = app.hits.rect_of(&Target::SettingsEntry).expect("settings");
     assert_eq!(automations.bottom(), scheduled.y);
-    assert_eq!(scheduled.bottom(), usage.y);
+    assert_eq!(scheduled.bottom(), recorder.y);
+    assert_eq!(recorder.bottom(), usage.y);
     assert_eq!(usage.bottom(), add.y);
     assert_eq!(add.bottom(), settings.y);
     let (_, rows) = draw(&mut app, 120, 40);
@@ -301,7 +303,10 @@ fn a_live_event_sends_a_record_away_and_keeps_a_failed_one() {
         }}),
     );
     app.apply_sync(SyncMsg::Event(event));
-    assert!(app.ui.scheduled_sends.as_deref().unwrap().is_empty(), "dismissed leaves");
+    assert!(
+        app.ui.scheduled_sends.as_deref().unwrap().is_empty(),
+        "dismissed leaves"
+    );
 }
 
 #[test]

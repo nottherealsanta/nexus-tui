@@ -195,21 +195,11 @@ fn render_frame(frame: &mut Frame, app: &mut App) {
     // The tree of groups follows the project, the sessions and the focused tab.
     app.groups_reconcile();
     let mut right_scroll_limit = 0;
-    let (recorder_wide, recorder_compact, recorder_active) = app.recorder_header_labels();
-    let recorder_width = width(&recorder_wide) as u16 + 2;
-    let recorder_compact_width = width(&recorder_compact) as u16 + 2;
-    let wake_width = if app.wake_header_visible() {
-        let icon = app.theme.control("wave");
-        let dot = if app.ui.wake_status == crate::wake::WakeHeader::Elsewhere {
-            width(app.theme.structure("separator"))
-        } else {
-            0
-        };
-        (width(icon) + dot) as u16 + 2
+    let manager_width = if app.ui.manager.call.is_some() || app.ui.manager.starting {
+        crate::layout::MANAGER_PILL
     } else {
-        0
+        crate::layout::MANAGER_BUTTON
     };
-    let wake_compact_width = wake_width;
     let flags = Flags {
         left_open: app.ui.left_open,
         right_open: app.ui.right_open,
@@ -217,11 +207,7 @@ fn render_frame(frame: &mut Frame, app: &mut App) {
         left_width: app.ui.left_width,
         session_child: app.viewed().is_some_and(|s| s.parent_id.is_some())
             && app.ui.view == View::Session,
-        recorder_width,
-        recorder_compact_width,
-        recorder_active,
-        wake_width,
-        wake_compact_width,
+        manager_width,
     };
     let mut regions = {
         let a: &App = app;
@@ -627,10 +613,6 @@ fn render_frame(frame: &mut Frame, app: &mut App) {
         if a.ui.overlay.is_none() && a.ui.dialog.is_none() {
             for (anchor, label) in &tab_tips {
                 draw_tooltip(&cx, buf, *anchor, label, &mut hits);
-            }
-            if regions.wake.width > 0 && cx.hovered(regions.wake) && a.ui.edit.is_none() {
-                let label = a.wake_header_tooltip();
-                draw_tooltip(&cx, buf, regions.wake, &label, &mut hits);
             }
         }
     }
@@ -1309,74 +1291,34 @@ fn draw_header(cx: &Cx, buf: &mut Buffer, g: &Regions, hits: &mut HitMap) {
         draw_tab_icons(cx, buf, l, hits);
     }
 
-    // The Manager button, left of the right toggle: the hidden context modal.
+    // The Manager control, against the right toggle: one control for the call and wake word.
     if g.manager.width > 0
         && cx.app.manager_setting_value("manager.enabled").as_deref() == Some("on")
     {
         let m = &cx.app.ui.manager;
-        let label = if m.dropdown_open || m.call.is_some() || m.starting || m.indicator.visible() {
-            ""
+        let call_active = m.call.is_some() || m.starting;
+        if call_active {
+            // A call is open: the stage paints the wider animated dot-wave pill over this rect.
+        } else if cx.app.wake_header_visible()
+            && cx.app.ui.wake
+            && matches!(
+                cx.app.ui.wake_status,
+                crate::wake::WakeHeader::Listening | crate::wake::WakeHeader::Elsewhere
+            )
+        {
+            crate::stage::draw_static_wave(buf, g.manager, &cx.app.theme);
+            hits.add(g.manager, Target::ManagerSession);
         } else {
-            "Manager"
-        };
-        let live = cx.app.ui.manager.call.is_some();
-        let style = if live {
-            cx.st("status.info", SIDEBAR)
-        } else {
-            cx.st(SECONDARY, SIDEBAR)
-        };
-        let x = g.manager.x;
-        put(buf, x, g.manager.y, label, style, g.manager.width);
-        hits.add(g.manager, Target::ManagerSession);
-    }
-
-    // The recorder entry, left of the toggle, right of the Manager button. It leads with the record
-    // glyph; the tone carries the state (error while recording) the manifest's `●` used to mark.
-    if g.recorder.width > 0 {
-        let (wide, compact, _) = cx.app.recorder_header_labels();
-        let label = if width(&wide) as u16 + 2 == g.recorder.width {
-            wide
-        } else {
-            compact
-        };
-        let tone = cx.app.recorder_header_tone();
-        let style = match tone {
-            crate::recorder_view::Tone::Error => cx.st("status.error", SIDEBAR),
-            crate::recorder_view::Tone::Warning => cx.st("status.warning", SIDEBAR),
-            crate::recorder_view::Tone::Secondary => cx.st(SECONDARY, SIDEBAR),
-        };
-        let x = g.recorder.x + 1;
-        let room = g.recorder.width.saturating_sub(1);
-        put(buf, x, g.recorder.y, &label, style, room);
-        hits.add(g.recorder, Target::Recorder);
-    }
-
-    // The wake-word toggle, left of the recorder pill: a sound-wave icon whose
-    // colour carries off/listening/error and whose dot marks listening elsewhere.
-    if g.wake.width > 0 {
-        let status = cx.app.ui.wake_status;
-        let token = match status {
-            crate::wake::WakeHeader::Off | crate::wake::WakeHeader::Elsewhere => MUTED,
-            crate::wake::WakeHeader::Listening => "status.info",
-            crate::wake::WakeHeader::Error => "status.error",
-        };
-        let style = cx.st(token, SIDEBAR);
-        let icon = cx.t.control("wave");
-        let x = g.wake.x + 1;
-        let room = g.wake.width.saturating_sub(1);
-        let end = put(buf, x, g.wake.y, icon, style, room);
-        if status == crate::wake::WakeHeader::Elsewhere {
-            let dot = cx.t.structure("separator");
             put(
                 buf,
-                end,
-                g.wake.y,
-                dot,
-                style,
-                g.wake.right().saturating_sub(end),
+                g.manager.x,
+                g.manager.y,
+                "Manager",
+                cx.st(MUTED, SIDEBAR),
+                g.manager.width,
             );
+            hits.add(g.manager, Target::ManagerSession);
         }
-        hits.add(g.wake, Target::WakeToggle);
     }
 
     // bell: only with unread notices
@@ -2026,6 +1968,7 @@ pub(crate) enum RailItem {
     ScrollDown,
     Automations,
     Scheduled,
+    Recorder,
     Usage,
     Add,
     Settings,
@@ -2040,14 +1983,20 @@ const RAIL_ITEM: u16 = 4;
 /// when there is something to show; each threshold leaves a row above the buttons and one project
 /// tile, so the list never becomes a column of buttons with no projects.
 fn rail_footer_items(a: &App, r: Rect) -> Vec<RailItem> {
-    let mut all = vec![RailItem::Settings, RailItem::Add, RailItem::Usage];
+    // Recorder sits directly above Usage; Settings and Add keep the foot.
+    let mut all = vec![
+        RailItem::Settings,
+        RailItem::Add,
+        RailItem::Usage,
+        RailItem::Recorder,
+    ];
     if a.rail_has_scheduled() {
         all.push(RailItem::Scheduled);
     }
     if a.rail_has_automations() {
         all.push(RailItem::Automations);
     }
-    let thresholds = [3u16, 6, 9, 17, 20];
+    let thresholds = [3u16, 6, 9, 12, 20, 24];
     let shown = all
         .iter()
         .enumerate()
@@ -2270,6 +2219,18 @@ fn draw_rail(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
                 put(buf, centre, band.y + 1, glyph, style, 1);
                 hits.add(band, Target::RailScheduled);
             }
+            RailItem::Recorder => {
+                let tone = a.recorder_header_tone();
+                let base = match tone {
+                    crate::recorder_view::Tone::Error => "status.error",
+                    crate::recorder_view::Tone::Warning => "status.warning",
+                    crate::recorder_view::Tone::Secondary => MUTED,
+                };
+                let style = cx.st(if hovered { PRIMARY } else { base }, SIDEBAR);
+                let glyph = if cx.t.opts.ascii { "o" } else { "◉" };
+                put(buf, centre, band.y + 1, glyph, style, 1);
+                hits.add(band, Target::RailRecorder);
+            }
             RailItem::Usage => {
                 let style = cx.st(if hovered { PRIMARY } else { MUTED }, SIDEBAR);
                 let glyph = if cx.t.opts.ascii { "%" } else { "◔" };
@@ -2442,6 +2403,13 @@ fn draw_rail_popup(cx: &Cx, buf: &mut Buffer, r: Rect, limit: Rect) {
         draw_usage_preview(cx, buf, r, limit, band);
         return;
     }
+    if let Some((_, band)) = rail_layout(a, r)
+        .into_iter()
+        .find(|(item, band)| *item == RailItem::Recorder && cx.hovered(*band))
+    {
+        draw_recorder_preview(cx, buf, r, limit, band);
+        return;
+    }
     let Some((RailItem::Project(i), band)) =
         rail_layout(a, r)
             .into_iter()
@@ -2510,6 +2478,34 @@ fn draw_rail_popup(cx: &Cx, buf: &mut Buffer, r: Rect, limit: Rect) {
             w - 3,
         );
     }
+}
+
+/// The rail Recorder button's hover preview: its name, like the Usage preview's title.
+fn draw_recorder_preview(cx: &Cx, buf: &mut Buffer, r: Rect, limit: Rect, band: Rect) {
+    let label = "Recorder";
+    let max = limit.right().saturating_sub(r.right() + 1).min(70) as usize;
+    if max < 10 {
+        return;
+    }
+    let w = (width(label) + 4).min(max) as u16;
+    let height = 3.min(limit.height);
+    let pop = Rect::new(
+        r.right(),
+        band.y.min(limit.bottom().saturating_sub(height)),
+        w,
+        height,
+    )
+    .intersection(limit);
+    let bg = RAISED;
+    clear(buf, pop, cx.st(PRIMARY, bg));
+    put(
+        buf,
+        pop.x + 2,
+        pop.y + 1,
+        label,
+        cx.st(PRIMARY, bg).add_modifier(Modifier::BOLD),
+        w.saturating_sub(3),
+    );
 }
 
 /// The rail Usage button's hover preview: one line per provider from the cached snapshot.
