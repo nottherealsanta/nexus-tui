@@ -46,13 +46,6 @@ pub const MANAGER_OFF: &str = "Manager is off. Turn it on in Settings \u{203a} M
 pub const ROW_GONE: &str = "That session no longer exists.";
 pub const PLACEHOLDER: &str = "Tell the Manager\u{2026}";
 
-/// Whose voice the header dot waveform shows.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WaveSpeaker {
-    User,
-    Manager,
-}
-
 /// What the header dot grid is showing; the control keeps one footprint in every state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum HeaderMode {
@@ -209,10 +202,11 @@ pub struct ManagerUi {
     pub phase: CallPhase,
     pub error: Option<Failure>,
     pub awaiting: Option<Instant>,
-    /// The header dot-grid waveform: eased level (fast attack, slow release) and
-    /// the cross-fade between the user's blue and the Manager's violet (0..1).
-    pub wave_level: f32,
-    pub wave_mix: f32,
+    /// The header dot-grid waveform's two lanes, each eased (fast attack, slow
+    /// release): the user's blue microphone level and the Manager's violet voice.
+    /// Both can be lit at once, as in a barge-in.
+    pub wave_user: f32,
+    pub wave_mgr: f32,
     wave_last: Option<Instant>,
     /// The header control's animation state, previous state and cross-fade progress.
     pub header_mode: HeaderMode,
@@ -287,8 +281,8 @@ impl Default for ManagerUi {
             phase: CallPhase::Idle,
             error: None,
             awaiting: None,
-            wave_level: 0.0,
-            wave_mix: 0.0,
+            wave_user: 0.0,
+            wave_mgr: 0.0,
             wave_last: None,
             header_mode: HeaderMode::IdleOff,
             header_prev: HeaderMode::IdleOff,
@@ -1074,8 +1068,8 @@ impl App {
         m.phase = CallPhase::Idle;
         m.error = None;
         m.awaiting = None;
-        m.wave_level = 0.0;
-        m.wave_mix = 0.0;
+        m.wave_user = 0.0;
+        m.wave_mgr = 0.0;
         m.wave_last = None;
         m.speaking = false;
         m.caption = None;
@@ -1804,21 +1798,15 @@ impl App {
         Some(IndicatorState::Idle)
     }
 
-    /// Who the header dot grid colours for right now and the measured level (0..1).
-    /// None means nobody is speaking (quiet call, silence, thinking): all dots grey.
-    pub fn manager_wave(&self, now: Instant) -> (Option<WaveSpeaker>, f32) {
+    /// The raw levels (0..1) of the header dot grid's two lanes: the user's microphone
+    /// (blue) and the Manager's voice (violet). Either, both or neither can be lit.
+    pub fn manager_wave(&self, now: Instant) -> (f32, f32) {
         let m = &self.ui.manager;
         if let Some(pin) = m.pin {
             return match pin {
-                Some((state, level)) => (
-                    match state {
-                        IndicatorState::Listening => Some(WaveSpeaker::User),
-                        IndicatorState::Speaking => Some(WaveSpeaker::Manager),
-                        _ => None,
-                    },
-                    level.clamp(0.0, 1.0),
-                ),
-                None => (None, 0.0),
+                Some((IndicatorState::Listening, level)) => (level.clamp(0.0, 1.0), 0.0),
+                Some((IndicatorState::Speaking, level)) => (0.0, level.clamp(0.0, 1.0)),
+                _ => (0.0, 0.0),
             };
         }
         let live = if m.live_call {
@@ -1827,27 +1815,24 @@ impl App {
             None
         };
         let live_speaking = live.as_ref().is_some_and(|l| l.speaking(now));
-        if m.speaking || live_speaking {
-            let level = live
-                .as_ref()
+        let mgr = if m.speaking || live_speaking {
+            live.as_ref()
                 .map(|l| l.speech())
                 .filter(|v| *v > 0.0)
                 .unwrap_or_else(|| m.indicator.level)
-                .max(if live_speaking || m.speaking {
-                    m.indicator.level
-                } else {
-                    0.0
-                });
-            return (Some(WaveSpeaker::Manager), level.clamp(0.0, 1.0));
-        }
-        let live_listening = m.live_call && m.phase == CallPhase::Idle && !m.mic_muted;
-        if live_listening {
-            let mic = live.as_ref().map_or(0.0, |l| l.mic());
-            if mic > 0.01 {
-                return (Some(WaveSpeaker::User), mic.clamp(0.0, 1.0));
-            }
-        }
-        (None, 0.0)
+                .max(m.indicator.level)
+                .clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let user = if m.live_call && !m.mic_muted {
+            live.as_ref()
+                .map_or(0.0, |l| l.mic())
+                .clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        (if user > 0.01 { user } else { 0.0 }, mgr)
     }
 
     /// The caption word for a state, where the indicator cannot say it itself.
@@ -2006,7 +1991,7 @@ impl App {
         let ending = self.ui.manager.header_ending_start.is_some();
         let connecting = self.manager_connecting();
         let phase_thinking = self.ui.manager.phase == CallPhase::Thinking;
-        let (speaker, _) = self.manager_wave(now);
+        let (user_wave, mgr_wave) = self.manager_wave(now);
         let mode = if let Some(pin) = self.ui.manager.header_pin {
             pin
         } else if ending {
@@ -2021,10 +2006,10 @@ impl App {
             }
         } else if connecting {
             HeaderMode::Starting
-        } else if matches!(speaker, Some(WaveSpeaker::User)) {
-            HeaderMode::UserSpeaking
-        } else if matches!(speaker, Some(WaveSpeaker::Manager)) {
+        } else if mgr_wave > 0.0 {
             HeaderMode::ManagerSpeaking
+        } else if user_wave > 0.0 {
+            HeaderMode::UserSpeaking
         } else if phase_thinking {
             HeaderMode::Thinking
         } else {
@@ -2082,16 +2067,14 @@ impl App {
             match pin {
                 Some((state, level)) => {
                     m.indicator.pin(state, level);
-                    m.wave_level = level.clamp(0.0, 1.0);
-                    m.wave_mix = match state {
-                        IndicatorState::Listening => 0.0,
-                        IndicatorState::Speaking => 1.0,
-                        _ => m.wave_mix,
-                    };
+                    let level = level.clamp(0.0, 1.0);
+                    m.wave_user = if state == IndicatorState::Listening { level } else { 0.0 };
+                    m.wave_mgr = if state == IndicatorState::Speaking { level } else { 0.0 };
                 }
                 None => {
                     m.indicator = Indicator::default();
-                    m.wave_level = 0.0;
+                    m.wave_user = 0.0;
+                    m.wave_mgr = 0.0;
                 }
             }
             return;
@@ -2109,15 +2092,10 @@ impl App {
             _ => 0.0,
         };
         m.indicator.advance(now, target, raw, reduced);
-        let (speaker, raw_wave) = wave;
-        let target_mix = match speaker {
-            Some(WaveSpeaker::User) => 0.0,
-            Some(WaveSpeaker::Manager) => 1.0,
-            None => m.wave_mix,
-        };
+        let (raw_user, raw_mgr) = wave;
         if reduced {
-            m.wave_level = raw_wave.clamp(0.0, 1.0);
-            m.wave_mix = target_mix;
+            m.wave_user = raw_user;
+            m.wave_mgr = raw_mgr;
             m.wave_last = Some(now);
         } else {
             let dt = m
@@ -2127,11 +2105,12 @@ impl App {
                 })
                 .min(0.1);
             m.wave_last = Some(now);
-            let tau = if raw_wave > m.wave_level { 0.05 } else { 0.20 };
-            let k = 1.0 - (-dt / tau).exp();
-            m.wave_level += (raw_wave.clamp(0.0, 1.0) - m.wave_level) * k;
-            let km = 1.0 - (-dt / 0.20).exp();
-            m.wave_mix += (target_mix - m.wave_mix) * km;
+            let ease = |current: f32, raw: f32| {
+                let tau = if raw > current { 0.05 } else { 0.20 };
+                current + (raw - current) * (1.0 - (-dt / tau).exp())
+            };
+            m.wave_user = ease(m.wave_user, raw_user);
+            m.wave_mgr = ease(m.wave_mgr, raw_mgr);
         }
     }
 

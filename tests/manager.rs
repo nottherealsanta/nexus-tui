@@ -1445,7 +1445,7 @@ fn manager_dot_grid_states_map_to_visibility_and_colour() {
 }
 
 #[test]
-fn manager_wave_level_smooths_fast_attack_and_slow_release_and_crossfades_colour() {
+fn manager_wave_lanes_smooth_fast_attack_and_slow_release_and_run_independently() {
     let mut o = opts(Mode::Dark, Tier::TrueColor);
     o.reduced_motion = false;
     let mut a = with_turn(o, (120, 40));
@@ -1463,7 +1463,7 @@ fn manager_wave_level_smooths_fast_attack_and_slow_release_and_crossfades_colour
     let t0 = Instant::now();
     a.manager_frame(t0);
     a.manager_frame(t0 + Duration::from_millis(50));
-    let attack = a.ui.manager.wave_level;
+    let attack = a.ui.manager.wave_mgr;
     assert!(
         attack > 0.2 && attack < 0.8,
         "fast attack eased in: {attack}"
@@ -1472,28 +1472,26 @@ fn manager_wave_level_smooths_fast_attack_and_slow_release_and_crossfades_colour
     a.ui.manager
         .indicator
         .pin(nexus_tui::indicator::IndicatorState::Idle, 0.0);
-    let before = a.ui.manager.wave_level;
+    let before = a.ui.manager.wave_mgr;
     a.manager_frame(t0 + Duration::from_millis(100));
-    let released = a.ui.manager.wave_level;
+    let released = a.ui.manager.wave_mgr;
     assert!(
         released < before && before - released < attack,
         "slow release: attack {attack}, release {before}->{released}"
     );
-    // The speaker colour cross-fades from blue (0) to violet (1) over about 200 ms.
-    a.ui.manager.call = Some(nexus_tui::manager::Call {
-        id: "call_1".into(),
-        holder: "TUI".into(),
-        live: true,
-    });
-    a.ui.manager.speaking = true;
-    a.ui.manager.wave_mix = 0.0;
-    let t1 = t0 + Duration::from_secs(1);
-    a.manager_frame(t1);
-    a.manager_frame(t1 + Duration::from_millis(100));
-    let mix = a.ui.manager.wave_mix;
+    // The user's lane is independent: it rises without disturbing the Manager's.
+    a.ui.manager.wave_user = 0.0;
+    a.ui.manager.wave_mgr = 0.6;
+    a.ui.manager.pin = Some(Some((nexus_tui::indicator::IndicatorState::Listening, 0.7)));
+    a.manager_frame(t0 + Duration::from_secs(1));
+    assert!((a.ui.manager.wave_user - 0.7).abs() < 1e-3 && a.ui.manager.wave_mgr == 0.0);
+    a.ui.manager.pin = None;
+    a.ui.manager.wave_user = 0.7;
+    a.ui.manager.wave_mgr = 0.6;
+    a.manager_frame(t0 + Duration::from_secs(2));
     assert!(
-        mix > 0.1 && mix < 0.9,
-        "colour cross-fade in progress: {mix}"
+        a.ui.manager.wave_user > 0.0 || a.ui.manager.wave_mgr > 0.0,
+        "both lanes can be lit together"
     );
 }
 

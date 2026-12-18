@@ -1115,43 +1115,41 @@ fn blend_styles(theme: &Theme, a: Style, b: Style, mix: f32) -> Style {
     base
 }
 
+/// The header waveform: the user's blue lane and the Manager's violet lane drawn
+/// together. A braille cell has one colour, so where both lanes light the same
+/// cell it blends toward the lane with more dots there.
 fn speaking_cells(
     theme: &Theme,
-    level: f32,
-    mix: f32,
+    user: f32,
+    mgr: f32,
     t: f32,
     width: u16,
     ascii: bool,
-    collapse: f32,
     fade: f32,
 ) -> Vec<DotCell> {
     let unlit = dot_style(theme, "text.muted", 0.20);
     let mut out = Vec::with_capacity(usize::from(width));
     for index in 0..usize::from(width) {
-        let (bits, outer) = waveform_bits_scaled(t, level, index, width, collapse);
-        let cell = if ascii {
-            if bits != 0 {
-                DotCell {
-                    symbol: '*',
-                    style: wave_style(theme, mix, 1.0 * fade),
-                }
-            } else {
-                DotCell {
-                    symbol: '.',
-                    style: unlit,
-                }
-            }
-        } else if bits == 0 {
+        let (ub, uo) = lane_bits(t, user, index, width, true);
+        let (mb, mo) = lane_bits(t, mgr, index, width, false);
+        let bits = ub | mb;
+        let cell = if bits == 0 {
             DotCell {
-                symbol: '\u{28ff}',
+                symbol: if ascii { '.' } else { '\u{28ff}' },
                 style: unlit,
             }
         } else {
-            let symbol = char::from_u32(0x2800 + u32::from(bits)).unwrap_or(' ');
+            let (un, mn) = (ub.count_ones() as f32, mb.count_ones() as f32);
+            let mix = mn / (un + mn);
+            let outer = (uo || ub == 0) && (mo || mb == 0);
             let alpha = if outer { 0.68 } else { 1.0 };
             DotCell {
-                symbol,
-                style: wave_style(theme, mix, alpha * fade),
+                symbol: if ascii {
+                    '*'
+                } else {
+                    char::from_u32(0x2800 + u32::from(bits)).unwrap_or(' ')
+                },
+                style: wave_style(theme, mix, if ascii { fade } else { alpha * fade }),
             }
         };
         out.push(cell);
@@ -1209,19 +1207,20 @@ fn thinking_cells(theme: &Theme, t: f32, width: u16, ascii: bool, fade: f32) -> 
     out
 }
 
-/// The barge-in Interrupt transition: the violet waveform collapses to the centre
-/// row while a blue burst ripples outward from the centre to both edges.
+/// The barge-in Interrupt transition: a blue burst ripples outward from the centre
+/// to both edges over the live waveform, so the Manager's voice stays visible
+/// beside the user's.
 fn interrupt_cells(
     theme: &Theme,
-    level: f32,
+    user: f32,
+    mgr: f32,
     wave_t: f32,
     t: f32,
     width: u16,
     ascii: bool,
 ) -> Vec<DotCell> {
     let progress = (t / crate::manager::HEADER_INTERRUPT.as_secs_f32()).clamp(0.0, 1.0);
-    let collapse = (1.0 - progress * 1.25).clamp(0.0, 1.0);
-    let violet = speaking_cells(theme, level, 1.0, wave_t, width, ascii, collapse, 1.0);
+    let violet = speaking_cells(theme, user, mgr, wave_t, width, ascii, 1.0);
     let w = f32::from(width);
     let mid = (w - 1.0) / 2.0;
     let max_dist = mid + 0.5;
@@ -1275,8 +1274,8 @@ fn mode_cells(
     t: f32,
     width: u16,
     ascii: bool,
-    level: f32,
-    mix: f32,
+    user: f32,
+    mgr: f32,
     wave_t: f32,
 ) -> Vec<DotCell> {
     use crate::manager::HeaderMode as M;
@@ -1290,10 +1289,10 @@ fn mode_cells(
             ascii,
         ),
         M::UserSpeaking | M::ManagerSpeaking => {
-            speaking_cells(theme, level, mix, wave_t, width, ascii, 1.0, 1.0)
+            speaking_cells(theme, user, mgr, wave_t, width, ascii, 1.0)
         }
         M::Thinking => thinking_cells(theme, t, width, ascii, 1.0),
-        M::Interrupt => interrupt_cells(theme, level, wave_t, t, width, ascii),
+        M::Interrupt => interrupt_cells(theme, user, mgr, wave_t, t, width, ascii),
         M::Ending => full_cells(width, dot_style(theme, "text.muted", 0.20), ascii),
     }
 }
@@ -1304,8 +1303,8 @@ fn ending_cells(
     t: f32,
     width: u16,
     ascii: bool,
-    level: f32,
-    mix: f32,
+    user: f32,
+    mgr: f32,
     wave_t: f32,
 ) -> Vec<DotCell> {
     use crate::manager::HeaderMode as M;
@@ -1313,11 +1312,11 @@ fn ending_cells(
     let fade = 1.0 - progress;
     match from {
         M::UserSpeaking | M::ManagerSpeaking => {
-            speaking_cells(theme, level, mix, wave_t, width, ascii, fade, fade)
+            speaking_cells(theme, user, mgr, wave_t, width, ascii, fade)
         }
         M::Thinking => thinking_cells(theme, 0.55, width, ascii, fade),
         _ => {
-            let cells = mode_cells(theme, from, 0.55, width, ascii, level, mix, wave_t);
+            let cells = mode_cells(theme, from, 0.55, width, ascii, user, mgr, wave_t);
             cells
                 .into_iter()
                 .map(|cell| DotCell {
@@ -1337,8 +1336,8 @@ pub(crate) fn draw_manager_dots(app: &App, buf: &mut Buffer, rect: Rect) {
     let theme = &app.theme;
     let m = &app.ui.manager;
     let ascii = theme.opts.ascii;
-    let level = m.wave_level.clamp(0.0, 1.0);
-    let mix = m.wave_mix.clamp(0.0, 1.0);
+    let user = m.wave_user.clamp(0.0, 1.0);
+    let mgr = m.wave_mgr.clamp(0.0, 1.0);
     let wave_t = if theme.opts.reduced_motion || m.pin.is_some() || m.header_pin.is_some() {
         2.4
     } else {
@@ -1351,8 +1350,8 @@ pub(crate) fn draw_manager_dots(app: &App, buf: &mut Buffer, rect: Rect) {
             m.header_t,
             rect.width,
             ascii,
-            level,
-            mix,
+            user,
+            mgr,
             wave_t,
         )
     } else {
@@ -1362,8 +1361,8 @@ pub(crate) fn draw_manager_dots(app: &App, buf: &mut Buffer, rect: Rect) {
             m.header_t,
             rect.width,
             ascii,
-            level,
-            mix,
+            user,
+            mgr,
             wave_t,
         )
     };
@@ -1375,8 +1374,8 @@ pub(crate) fn draw_manager_dots(app: &App, buf: &mut Buffer, rect: Rect) {
                 m.header_prev_t,
                 rect.width,
                 ascii,
-                level,
-                mix,
+                user,
+                mgr,
                 wave_t,
             )
         } else {
@@ -1386,8 +1385,8 @@ pub(crate) fn draw_manager_dots(app: &App, buf: &mut Buffer, rect: Rect) {
                 m.header_prev_t,
                 rect.width,
                 ascii,
-                level,
-                mix,
+                user,
+                mgr,
                 wave_t,
             )
         };
@@ -1418,50 +1417,27 @@ pub(crate) fn draw_manager_dots(app: &App, buf: &mut Buffer, rect: Rect) {
     }
 }
 
-/// One braille cell's two dot columns: a symmetric waveform about the horizontal
-/// centre line, from the eased live level and a travelling multi-sine envelope.
-fn waveform_bits(t: f32, level: f32, index: usize, width: u16) -> (u8, bool) {
+/// One lane's braille cell: two dot columns of a symmetric waveform about the
+/// horizontal centre line, from the eased live level and a travelling multi-sine
+/// envelope. The user's lane travels the other way. A silent lane lights nothing.
+fn lane_bits(t: f32, level: f32, index: usize, width: u16, user: bool) -> (u8, bool) {
+    let level = level.clamp(0.0, 1.0);
+    if level <= 0.01 {
+        return (0, false);
+    }
     let cols = f32::from(width) * 2.0;
     let mid = cols / 2.0;
-    let level = level.clamp(0.0, 1.0);
     let mut bits = 0u8;
     let mut outer = false;
     for col in 0..2 {
         let dx = (index * 2 + col) as f32 + 0.5;
         let centre = (1.0 - 0.30 * ((dx - mid) / mid).abs().min(1.0)).max(0.0);
-        let envelope =
-            0.55 + 0.27 * (dx * 0.42 - t * 3.1).sin() + 0.18 * (dx * 1.07 + t * 2.3 + 1.1).sin();
+        let (x, offset) = if user { (cols - dx, 1.7) } else { (dx, 0.0) };
+        let envelope = 0.55
+            + 0.27 * (x * 0.42 - t * 3.1 + offset).sin()
+            + 0.18 * (x * 1.07 + t * 2.3 + 1.1 - offset).sin();
         let amp = (0.10 + 0.90 * level) * envelope.clamp(0.12, 1.0) * centre;
         let reach = amp * 1.65;
-        for (row, dots) in DOT_BITS.iter().enumerate() {
-            let d = (row as f32 - 1.5).abs();
-            if d <= reach {
-                bits |= dots[col];
-                if d > 1.0 {
-                    outer = true;
-                }
-            }
-        }
-    }
-    (bits, outer)
-}
-
-fn waveform_bits_scaled(t: f32, level: f32, index: usize, width: u16, collapse: f32) -> (u8, bool) {
-    if collapse >= 1.0 {
-        return waveform_bits(t, level, index, width);
-    }
-    let cols = f32::from(width) * 2.0;
-    let mid = cols / 2.0;
-    let level = level.clamp(0.0, 1.0);
-    let mut bits = 0u8;
-    let mut outer = false;
-    for col in 0..2 {
-        let dx = (index * 2 + col) as f32 + 0.5;
-        let centre = (1.0 - 0.30 * ((dx - mid) / mid).abs().min(1.0)).max(0.0);
-        let envelope =
-            0.55 + 0.27 * (dx * 0.42 - t * 3.1).sin() + 0.18 * (dx * 1.07 + t * 2.3 + 1.1).sin();
-        let amp = (0.10 + 0.90 * level) * envelope.clamp(0.12, 1.0) * centre;
-        let reach = amp * 1.65 * collapse.clamp(0.0, 1.0);
         for (row, dots) in DOT_BITS.iter().enumerate() {
             let d = (row as f32 - 1.5).abs();
             if d <= reach {

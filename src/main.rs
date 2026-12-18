@@ -1490,19 +1490,18 @@ async fn dump(cfg: SyncConfig, args: &Args) -> i32 {
             } else if mode == nexus_tui::manager::HeaderMode::Ending {
                 app.ui.manager.ending_from = nexus_tui::manager::HeaderMode::ManagerSpeaking;
             }
+            // NEXUS_TUI_MANAGER_OVERLAP=1 lights both lanes, as in a barge-in.
+            let overlap = std::env::var("NEXUS_TUI_MANAGER_OVERLAP").is_ok();
             match mode {
                 nexus_tui::manager::HeaderMode::UserSpeaking => {
-                    app.ui.manager.wave_level = 0.8;
-                    app.ui.manager.wave_mix = 0.0;
+                    app.ui.manager.wave_user = 0.8;
+                    app.ui.manager.wave_mgr = if overlap { 0.8 } else { 0.0 };
                 }
                 nexus_tui::manager::HeaderMode::ManagerSpeaking
-                | nexus_tui::manager::HeaderMode::Ending => {
-                    app.ui.manager.wave_level = 0.8;
-                    app.ui.manager.wave_mix = 1.0;
-                }
-                nexus_tui::manager::HeaderMode::Interrupt => {
-                    app.ui.manager.wave_level = 0.8;
-                    app.ui.manager.wave_mix = 1.0;
+                | nexus_tui::manager::HeaderMode::Ending
+                | nexus_tui::manager::HeaderMode::Interrupt => {
+                    app.ui.manager.wave_user = if overlap { 0.8 } else { 0.0 };
+                    app.ui.manager.wave_mgr = 0.8;
                 }
                 _ => {}
             }
