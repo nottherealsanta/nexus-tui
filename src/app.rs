@@ -12209,7 +12209,7 @@ impl App {
             ApiCall::ManagerVoice { .. }
             | ApiCall::ManagerTranscribe { .. }
             | ApiCall::ManagerLive { .. }
-            | ApiCall::ManagerLfm
+            | ApiCall::ManagerLfm { .. }
             | ApiCall::ManagerSpeak { .. } => {
                 self.manager_done(done);
                 return;
@@ -22134,7 +22134,7 @@ impl ActionDone {
             | ApiCall::ManagerTranscribe { .. }
             | ApiCall::ManagerSpeak { .. }
             | ApiCall::ManagerLive { .. }
-            | ApiCall::ManagerLfm
+            | ApiCall::ManagerLfm { .. }
             | ApiCall::ManagerSpeakStop => "Manager voice failed",
             ApiCall::Interrupt { .. } => "Interrupt failed",
             ApiCall::Seen { .. } | ApiCall::Presence => "",

@@ -6,8 +6,7 @@
 //! While a session runs it holds the microphone (`MicOwner::Manager`), so the TUI's own capture and the wake
 //! listener stay off it.
 
-#[cfg(target_os = "macos")]
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 #[cfg(target_os = "macos")]
 use std::time::Duration;
@@ -35,6 +34,10 @@ pub enum LfmEvent {
     MicLevel {
         rms: f32,
         capturing: bool,
+    },
+    /// Reply audio RMS at the playback position (`SpeechLevel` from the voice crate).
+    SpeechLevel {
+        rms: f32,
     },
     Tool {
         name: String,
@@ -74,10 +77,25 @@ impl LfmStatus {
             LfmEvent::Error(message) => LfmStatus::Error(message.clone()),
             LfmEvent::Text(_)
             | LfmEvent::MicLevel { .. }
+            | LfmEvent::SpeechLevel { .. }
             | LfmEvent::Closed
             | LfmEvent::Metrics(_) => return None,
         })
     }
+}
+
+/// One event from a specific voice session generation.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LfmSessionEvent {
+    pub generation: u64,
+    pub event: LfmEvent,
+}
+
+/// A session has finished stopping (or had no session); its generation lets the Manager drop stale stops.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Stopped {
+    pub generation: u64,
+    pub summary: Option<String>,
 }
 
 /// The LFM server's state from `GET /api/manager/lfm`.
@@ -146,18 +164,41 @@ pub fn summarize<'a>(metrics: impl IntoIterator<Item = (&'a str, f64, f64)>) -> 
     }
 }
 
-#[cfg(target_os = "macos")]
-static CANCEL: AtomicBool = AtomicBool::new(false);
-static STOPPED: Mutex<Option<Option<String>>> = Mutex::new(None);
+static NEXT_GENERATION: AtomicU64 = AtomicU64::new(1);
+/// Any open at or below this generation is stale (stopped or superseded).
+static CANCELLED_THROUGH: AtomicU64 = AtomicU64::new(0);
+static STOPPED: Mutex<Vec<Stopped>> = Mutex::new(Vec::new());
 static RUN: Mutex<Option<Run>> = Mutex::new(None);
+#[cfg(target_os = "macos")]
+static STOP_WORKERS: Mutex<Vec<std::thread::JoinHandle<()>>> = Mutex::new(Vec::new());
 
 #[allow(dead_code)]
 struct Run {
+    generation: u64,
     #[cfg(target_os = "macos")]
     handle: nexus_voice::session::VoiceHandle,
     #[cfg(target_os = "macos")]
     events: std::sync::mpsc::Receiver<nexus_voice::session::VoiceEvent>,
     mic: MicGuard,
+}
+
+/// A monotonic generation id for one LFM open/session.
+pub fn next_generation() -> u64 {
+    NEXT_GENERATION.fetch_add(1, Ordering::SeqCst)
+}
+
+fn cancel_through(generation: u64) {
+    CANCELLED_THROUGH.fetch_max(generation, Ordering::SeqCst);
+}
+
+fn is_cancelled(generation: u64) -> bool {
+    generation <= CANCELLED_THROUGH.load(Ordering::SeqCst)
+}
+
+fn push_stopped(stopped: Stopped) {
+    if let Ok(mut list) = STOPPED.lock() {
+        list.push(stopped);
+    }
 }
 
 pub fn is_running() -> bool {
@@ -166,24 +207,75 @@ pub fn is_running() -> bool {
 
 /// Wait for the LFM server, then start the voice session. Errors are fit for the Manager's error line.
 #[cfg(not(target_os = "macos"))]
-pub async fn open(_http: &crate::transport::Http, _stream_id: &str) -> Result<(), String> {
+pub async fn open(
+    _http: &crate::transport::Http,
+    _stream_id: &str,
+    _generation: u64,
+) -> Result<(), String> {
     Err(NEEDS_MACOS.to_owned())
 }
 
 #[cfg(target_os = "macos")]
-pub async fn open(http: &crate::transport::Http, stream_id: &str) -> Result<(), String> {
+fn join_previous_for_open() {
+    let workers = STOP_WORKERS
+        .lock()
+        .map(|mut w| std::mem::take(&mut *w))
+        .unwrap_or_default();
+    for worker in workers {
+        let _ = worker.join();
+    }
+    let old = RUN.lock().ok().and_then(|mut r| r.take());
+    if let Some(run) = old {
+        stop_run(run);
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn stop_run(run: Run) {
+    let Run {
+        generation,
+        mut handle,
+        events,
+        mic,
+    } = run;
+    handle.stop();
+    let mut summary = None;
+    for event in events.try_iter() {
+        if let Some(LfmEvent::Metrics(line)) = convert(event) {
+            summary = Some(line);
+        }
+    }
+    drop(mic);
+    push_stopped(Stopped {
+        generation,
+        summary,
+    });
+}
+
+#[cfg(target_os = "macos")]
+pub async fn open(
+    http: &crate::transport::Http,
+    stream_id: &str,
+    generation: u64,
+) -> Result<(), String> {
     use nexus_voice::session::{VoiceConfig, VoiceSession};
 
-    CANCEL.store(false, Ordering::SeqCst);
-    if let Ok(mut stopped) = STOPPED.lock() {
-        *stopped = None;
+    cancel_through(generation.saturating_sub(1));
+    if is_cancelled(generation) {
+        return Err("The voice call was ended.".to_owned());
+    }
+    tokio::task::spawn_blocking(join_previous_for_open)
+        .await
+        .map_err(|e| e.to_string())?;
+    if is_cancelled(generation) {
+        return Err("The voice call was ended.".to_owned());
     }
     let mic = tokio::task::spawn_blocking(claim_mic)
         .await
         .map_err(|e| e.to_string())??;
     let started = std::time::Instant::now();
     let pid = loop {
-        if CANCEL.load(Ordering::SeqCst) {
+        if is_cancelled(generation) {
             return Err("The voice call was ended.".to_owned());
         }
         let body = http
@@ -203,7 +295,7 @@ pub async fn open(http: &crate::transport::Http, stream_id: &str) -> Result<(), 
         }
         tokio::time::sleep(READY_POLL).await;
     };
-    if CANCEL.load(Ordering::SeqCst) {
+    if is_cancelled(generation) {
         return Err("The voice call was ended.".to_owned());
     }
     let session_dir = crate::discovery::home()?
@@ -233,12 +325,37 @@ pub async fn open(http: &crate::transport::Http, stream_id: &str) -> Result<(), 
     let (handle, events) = tokio::task::spawn_blocking(move || VoiceSession::start(config))
         .await
         .map_err(|e| e.to_string())?;
-    if let Ok(mut run) = RUN.lock() {
-        *run = Some(Run {
-            handle,
-            events,
-            mic,
-        });
+    let rejected = {
+        match RUN.lock() {
+            Ok(mut slot) => {
+                if is_cancelled(generation)
+                    || slot.as_ref().is_some_and(|r| r.generation > generation)
+                {
+                    Some((handle, events, mic))
+                } else {
+                    if let Some(previous) = slot.replace(Run {
+                        generation,
+                        handle,
+                        events,
+                        mic,
+                    }) {
+                        let _ = std::thread::Builder::new()
+                            .name("nexus-lfm-stop".into())
+                            .spawn(move || stop_run(previous));
+                    }
+                    None
+                }
+            }
+            Err(_) => Some((handle, events, mic)),
+        }
+    };
+    if let Some((mut handle, _events, mic)) = rejected {
+        let _ = tokio::task::spawn_blocking(move || {
+            handle.stop();
+            drop(mic);
+        })
+        .await;
+        return Err("The voice call was ended.".to_owned());
     }
     Ok(())
 }
@@ -266,6 +383,7 @@ fn convert(event: nexus_voice::session::VoiceEvent) -> Option<LfmEvent> {
         V::Thinking | V::TurnSent { .. } => LfmEvent::Thinking,
         V::Speaking => LfmEvent::Speaking,
         V::MicLevel { rms, capturing } => LfmEvent::MicLevel { rms, capturing },
+        V::SpeechLevel { rms } => LfmEvent::SpeechLevel { rms },
         V::Tool { name, text } => LfmEvent::Tool { name, text },
         V::AssistantText { text } => LfmEvent::Text(text),
         V::Done => LfmEvent::Done,
@@ -282,15 +400,60 @@ fn convert(event: nexus_voice::session::VoiceEvent) -> Option<LfmEvent> {
     })
 }
 
-/// The events since the last call.
-pub fn poll() -> Vec<LfmEvent> {
-    #[cfg(target_os = "macos")]
-    if let Ok(run) = RUN.lock() {
-        if let Some(run) = run.as_ref() {
-            return run.events.try_iter().filter_map(convert).collect();
+#[cfg(target_os = "macos")]
+fn drain_receiver(
+    generation: u64,
+    receiver: &std::sync::mpsc::Receiver<nexus_voice::session::VoiceEvent>,
+) -> (Vec<LfmSessionEvent>, bool) {
+    let mut events = Vec::new();
+    let mut saw_closed = false;
+    loop {
+        match receiver.try_recv() {
+            Ok(event) => {
+                if let Some(event) = convert(event) {
+                    if matches!(event, LfmEvent::Closed) {
+                        saw_closed = true;
+                    }
+                    events.push(LfmSessionEvent { generation, event });
+                }
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => break,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                if !saw_closed {
+                    events.push(LfmSessionEvent {
+                        generation,
+                        event: LfmEvent::Closed,
+                    });
+                }
+                return (events, true);
+            }
         }
     }
-    Vec::new()
+    (events, false)
+}
+
+/// The events since the last poll, each tagged with its session generation.
+pub fn poll() -> Vec<LfmSessionEvent> {
+    #[cfg(target_os = "macos")]
+    {
+        let mut detached = None;
+        let mut events = Vec::new();
+        if let Ok(mut slot) = RUN.lock() {
+            if let Some(run) = slot.as_ref() {
+                let (drained, disconnected) = drain_receiver(run.generation, &run.events);
+                events = drained;
+                if disconnected {
+                    detached = slot.take();
+                }
+            }
+        }
+        drop(detached);
+        events
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        Vec::new()
+    }
 }
 
 /// Mute or unmute the microphone for the running session.
@@ -310,52 +473,86 @@ pub fn set_muted(muted: bool) {
 }
 
 /// End the session. The crate plays its goodbye and saves its metrics; that blocks, so it runs on its own
-/// thread and [`take_stopped`] reports the end (with the metrics line). Also cancels a model still loading.
-pub fn stop() {
+/// thread and [`take_stopped`] reports the end (with the generation and metrics line). Also cancels a model
+/// still loading. A delayed stop for an older generation never touches a newer running session.
+pub fn stop(generation: u64) {
+    cancel_through(generation);
     #[cfg(target_os = "macos")]
-    CANCEL.store(true, Ordering::SeqCst);
-    let run = RUN.lock().ok().and_then(|mut r| r.take());
-    let Some(run) = run else {
-        if let Ok(mut stopped) = STOPPED.lock() {
-            *stopped = Some(None);
-        }
-        return;
-    };
-    std::thread::spawn(move || {
-        #[allow(unused_mut)]
-        let mut summary = None;
-        #[cfg(target_os = "macos")]
-        {
-            let Run {
-                mut handle,
-                events,
-                mic,
-            } = run;
-            handle.stop();
-            for event in events.try_iter() {
-                if let Some(LfmEvent::Metrics(line)) = convert(event) {
-                    summary = Some(line);
-                }
+    {
+        let taken = {
+            match RUN.lock() {
+                Ok(mut slot) => match slot.as_ref() {
+                    Some(run) if run.generation > generation => return,
+                    _ => slot.take(),
+                },
+                Err(_) => None,
             }
-            drop(mic);
+        };
+        if let Some(run) = taken {
+            let run_generation = run.generation;
+            if let Ok(mut workers) = STOP_WORKERS.lock() {
+                workers.retain(|w| !w.is_finished());
+                if let Ok(worker) = std::thread::Builder::new()
+                    .name("nexus-lfm-stop".into())
+                    .spawn(move || stop_run(run))
+                {
+                    workers.push(worker);
+                }
+            } else {
+                stop_run(run);
+            }
+            if run_generation != generation {
+                push_stopped(Stopped {
+                    generation,
+                    summary: None,
+                });
+            }
+        } else {
+            push_stopped(Stopped {
+                generation,
+                summary: None,
+            });
         }
-        #[cfg(not(target_os = "macos"))]
-        drop(run);
-        if let Ok(mut stopped) = STOPPED.lock() {
-            *stopped = Some(summary);
-        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    push_stopped(Stopped {
+        generation,
+        summary: None,
     });
 }
 
-/// `Some(metrics line)` once, after [`stop`] has finished.
-pub fn take_stopped() -> Option<Option<String>> {
-    STOPPED.lock().ok().and_then(|mut s| s.take())
+/// The stops that finished since the last poll.
+pub fn take_stopped() -> Vec<Stopped> {
+    STOPPED
+        .lock()
+        .ok()
+        .map(|mut list| std::mem::take(&mut *list))
+        .unwrap_or_default()
+}
+
+/// The stops for one generation, leaving other generations' stops untouched.
+pub fn take_stopped_for(generation: u64) -> Vec<Stopped> {
+    let Ok(mut list) = STOPPED.lock() else {
+        return Vec::new();
+    };
+    let mut matched = Vec::new();
+    let mut rest = Vec::with_capacity(list.len());
+    for stopped in list.drain(..) {
+        if stopped.generation == generation {
+            matched.push(stopped);
+        } else {
+            rest.push(stopped);
+        }
+    }
+    *list = rest;
+    matched
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+    use std::sync::atomic::AtomicBool;
 
     #[test]
     fn readiness_follows_core_states() {
@@ -400,6 +597,7 @@ mod tests {
                 },
                 None,
             ),
+            (E::SpeechLevel { rms: 0.2 }, None),
         ];
         for (event, status) in cases {
             assert_eq!(LfmStatus::after(&event), status, "{event:?}");
@@ -430,7 +628,85 @@ mod tests {
             convert(V::AssistantText { text: "hi".into() }),
             Some(LfmEvent::Text("hi".into()))
         );
+        assert_eq!(
+            convert(V::SpeechLevel { rms: 0.2 }),
+            Some(LfmEvent::SpeechLevel { rms: 0.2 })
+        );
         assert_eq!(convert(V::Fallback), None);
+    }
+
+    #[test]
+    fn generations_are_monotonic() {
+        let first = next_generation();
+        let second = next_generation();
+        assert!(second > first, "{second} > {first}");
+    }
+
+    #[test]
+    fn older_stops_only_cancel_their_generation() {
+        let old = next_generation();
+        let new = next_generation();
+        stop(old);
+        assert!(is_cancelled(old));
+        assert!(
+            !is_cancelled(new),
+            "a newer open is not cancelled by an old stop"
+        );
+        let _ = take_stopped_for(old);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn joining_previous_run_waits_for_old_stop_workers() {
+        use std::sync::Arc;
+        let done = Arc::new(AtomicBool::new(false));
+        let flag = done.clone();
+        let worker = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(20));
+            flag.store(true, Ordering::SeqCst);
+        });
+        STOP_WORKERS.lock().unwrap().push(worker);
+        join_previous_for_open();
+        assert!(done.load(Ordering::SeqCst), "the previous stop finished");
+        assert!(STOP_WORKERS.lock().unwrap().is_empty());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn drain_tags_every_event_and_posts_terminal_closed_on_disconnect() {
+        use nexus_voice::session::VoiceEvent as V;
+        let (tx, rx) = std::sync::mpsc::channel();
+        tx.send(V::Listening).unwrap();
+        tx.send(V::Error("boom".into())).unwrap();
+        drop(tx);
+        let (events, disconnected) = drain_receiver(7, &rx);
+        assert!(disconnected);
+        assert_eq!(
+            events,
+            vec![
+                LfmSessionEvent {
+                    generation: 7,
+                    event: LfmEvent::Listening,
+                },
+                LfmSessionEvent {
+                    generation: 7,
+                    event: LfmEvent::Error("boom".into()),
+                },
+                LfmSessionEvent {
+                    generation: 7,
+                    event: LfmEvent::Closed,
+                },
+            ]
+        );
+        // An explicit Closed is not duplicated on disconnect.
+        let (tx, rx) = std::sync::mpsc::channel();
+        tx.send(V::Closed).unwrap();
+        drop(tx);
+        let (events, disconnected) = drain_receiver(9, &rx);
+        assert!(disconnected);
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].event, LfmEvent::Closed);
+        assert_eq!(events[0].generation, 9);
     }
 
     #[test]
@@ -462,8 +738,14 @@ mod tests {
 
     #[test]
     fn stop_without_a_session_reports_at_once() {
-        take_stopped();
-        stop();
-        assert_eq!(take_stopped(), Some(None));
+        let generation = next_generation();
+        stop(generation);
+        assert_eq!(
+            take_stopped_for(generation),
+            vec![Stopped {
+                generation,
+                summary: None,
+            }]
+        );
     }
 }

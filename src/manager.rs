@@ -148,14 +148,18 @@ pub struct LfmUi {
     pub active: bool,
     /// Waiting for Core's LFM server to be ready.
     pub loading: bool,
+    /// Monotonic generation of this open/session; stale events and callbacks are ignored.
+    pub generation: u64,
     pub status: crate::lfm::LfmStatus,
     /// Core's call stop (tag, path) waits for the voice session's goodbye.
-    pub then: Option<(&'static str, &'static str)>,
+    pub then: Option<(&'static str, &'static str, Option<String>)>,
     /// `start_recording` arrived during the call: the recorder starts once the goodbye is done.
     pub record_after: bool,
     /// Smoothed microphone level from `MicLevel` events (0..1) and whether capture is live.
     pub mic_level: f32,
     pub capturing: bool,
+    /// Reply audio RMS from `SpeechLevel` events (0..1) while the Manager speaks.
+    pub speech_level: f32,
 }
 
 /// Only public web pages open from a Manager event: `http` and `https`, one line, a host.
@@ -870,6 +874,19 @@ impl App {
             })));
     }
 
+    fn stop_manager_call(
+        &mut self,
+        tag: &'static str,
+        path: &'static str,
+        call_id: Option<String>,
+    ) {
+        let mut body = json!({});
+        if let Some(id) = call_id.filter(|id| !id.is_empty()) {
+            body["call_id"] = Value::String(id);
+        }
+        self.call_core(tag, path, body);
+    }
+
     /// GPT-Live mode: Core opens its call, then this client carries the microphone and speaker.
     fn start_live(&mut self) {
         self.ui.manager.live_call = true;
@@ -903,29 +920,34 @@ impl App {
         if self.ui.dictation.phase != crate::dictation::Phase::Idle {
             self.cancel_dictation_for_manager();
         }
+        let generation = crate::lfm::next_generation();
         let m = &mut self.ui.manager;
         m.error = None;
         m.mic_muted = false;
         m.lfm = LfmUi {
             active: true,
             loading: true,
+            generation,
             ..LfmUi::default()
         };
         m.touch(self.clock);
         if !m.silent {
-            self.effects.push(Effect::Api(ApiCall::ManagerLfm));
+            self.effects
+                .push(Effect::Api(ApiCall::ManagerLfm { generation }));
         }
     }
 
     /// The voice session is over on this side. The crate's goodbye plays on its own thread; `then` is Core's
     /// call stop, sent when it has finished.
-    fn end_lfm(&mut self, then: Option<(&'static str, &'static str)>) {
+    fn end_lfm(&mut self, then: Option<(&'static str, &'static str, Option<String>)>) {
         if !self.ui.manager.lfm.active {
             return;
         }
-        crate::lfm::stop();
+        let generation = self.ui.manager.lfm.generation;
+        crate::lfm::stop(generation);
         let m = &mut self.ui.manager;
         m.lfm = LfmUi {
+            generation,
             then,
             ..LfmUi::default()
         };
@@ -937,9 +959,15 @@ impl App {
 
     /// Apply one event from the voice session to what the Manager shows.
     pub fn lfm_event(&mut self, event: crate::lfm::LfmEvent) {
+        let generation = self.ui.manager.lfm.generation;
+        self.lfm_event_for(generation, event);
+    }
+
+    /// Apply one event from a specific session generation; stale generations are ignored.
+    pub fn lfm_event_for(&mut self, generation: u64, event: crate::lfm::LfmEvent) {
         use crate::lfm::{LfmEvent, LfmStatus};
         let now = self.clock;
-        if !self.ui.manager.lfm.active {
+        if !self.ui.manager.lfm.active || generation != self.ui.manager.lfm.generation {
             return;
         }
         if matches!(event, LfmEvent::Interrupted) {
@@ -960,6 +988,9 @@ impl App {
                     fix: "End the call and start it again to retry the voice.".into(),
                 });
             }
+            if status != LfmStatus::Speaking {
+                m.lfm.speech_level = 0.0;
+            }
             m.lfm.status = status;
             m.touch(now);
         }
@@ -978,17 +1009,49 @@ impl App {
                 };
                 m.touch(now);
             }
+            LfmEvent::SpeechLevel { rms } => {
+                let m = &mut self.ui.manager;
+                m.lfm.speech_level = (rms * 5.0).clamp(0.0, 1.0);
+                m.touch(now);
+            }
             LfmEvent::Closed => {
-                self.end_lfm(None);
-                self.ui.manager.error = Some(Failure {
-                    code: "lfm_closed".into(),
-                    message: "The voice connection closed.".into(),
-                    fix: "The call is still open for typing; start it again to retry the voice."
-                        .into(),
-                });
+                let (code, message) = match &self.ui.manager.error {
+                    Some(error) if error.code == "lfm_error" => {
+                        ("lfm_error", error.message.clone())
+                    }
+                    _ => ("lfm_closed", "The voice connection closed.".to_owned()),
+                };
+                self.lfm_abort_to_idle(code, message);
             }
             _ => {}
         }
+    }
+
+    /// The voice died unexpectedly or could not start: stop the Core call, clear it, and return to idle.
+    fn lfm_abort_to_idle(&mut self, code: &'static str, message: String) {
+        let call_id = self.ui.manager.call.as_ref().map(|c| c.id.clone());
+        if self.ui.manager.lfm.active {
+            self.end_lfm(None);
+        } else {
+            let generation = self.ui.manager.lfm.generation;
+            crate::lfm::stop(generation);
+            self.ui.manager.lfm = LfmUi {
+                generation,
+                ..LfmUi::default()
+            };
+            self.ui.manager.speaking = false;
+            self.ui.manager.mic_level = 0.0;
+            self.ui.manager.phase = CallPhase::Idle;
+        }
+        if let Some(call_id) = call_id {
+            self.stop_manager_call("stop", "/api/manager/stop", Some(call_id));
+        }
+        self.clear_all();
+        self.ui.manager.error = Some(Failure {
+            code: code.into(),
+            message,
+            fix: "Start the call again to retry the voice.".into(),
+        });
     }
 
     /// The global `open_url` event: the system browser, for `http(s)` only.
@@ -1016,18 +1079,19 @@ impl App {
     /// The voice session's events, and Core's stop once its goodbye is done. Runs even with nothing on screen.
     fn lfm_tick(&mut self) -> bool {
         let mut changed = false;
-        if crate::lfm::take_stopped().is_some() {
+        let generation = self.ui.manager.lfm.generation;
+        for _stopped in crate::lfm::take_stopped_for(generation) {
             if std::mem::take(&mut self.ui.manager.lfm.record_after) {
                 self.recorder_start();
             }
-            if let Some((tag, path)) = self.ui.manager.lfm.then.take() {
-                self.call_core(tag, path, json!({}));
+            if let Some((tag, path, call_id)) = self.ui.manager.lfm.then.take() {
+                self.stop_manager_call(tag, path, call_id);
             }
             changed = true;
         }
         if self.ui.manager.lfm.active && !self.ui.manager.lfm.loading {
             for event in crate::lfm::poll() {
-                self.lfm_event(event);
+                self.lfm_event_for(event.generation, event.event);
                 changed = true;
             }
         }
@@ -1285,11 +1349,12 @@ impl App {
         if self.ui.manager.call.is_none() {
             return;
         }
+        let call_id = self.ui.manager.call.as_ref().map(|c| c.id.clone());
         if self.ui.manager.lfm.active {
             // The goodbye plays first; Core's stop follows in `lfm_tick`.
-            self.end_lfm(Some(("stop", "/api/manager/stop")));
+            self.end_lfm(Some(("stop", "/api/manager/stop", call_id)));
         } else {
-            self.call_core("stop", "/api/manager/stop", json!({}));
+            self.stop_manager_call("stop", "/api/manager/stop", call_id);
         }
         self.clear_all();
     }
@@ -1577,10 +1642,9 @@ impl App {
                     });
                 }
             }
-            ApiCall::ManagerLfm => {
-                if !self.ui.manager.lfm.active {
-                    // The call ended while the model was loading.
-                    crate::lfm::stop();
+            ApiCall::ManagerLfm { generation } => {
+                if generation != self.ui.manager.lfm.generation || !self.ui.manager.lfm.active {
+                    // A stale open, or the call ended while the model was loading.
                     return;
                 }
                 self.ui.manager.lfm.loading = false;
@@ -1588,14 +1652,7 @@ impl App {
                     crate::lfm::set_muted(true);
                 }
                 if let Err(message) = done.result {
-                    self.ui.manager.lfm = LfmUi::default();
-                    self.ui.manager.error = Some(Failure {
-                        code: "lfm_failed".into(),
-                        message,
-                        fix:
-                            "The call is still open for typing; start it again to retry the voice."
-                                .into(),
-                    });
+                    self.lfm_abort_to_idle("lfm_failed", message);
                 } else if self.ui.sound && !self.ui.manager.silent {
                     self.effects.push(Effect::Sound(Sound::LiveConnected));
                 }
@@ -2188,7 +2245,11 @@ impl App {
         let tag = if let Some(epoch) = tag.strip_prefix("start:") {
             if epoch.parse::<u64>().ok() != Some(self.ui.manager.start_epoch) {
                 if result.is_ok() && !self.ui.manager.starting && self.ui.manager.call.is_none() {
-                    self.call_core("stop", "/api/manager/stop", json!({}));
+                    let call_id = result
+                        .as_ref()
+                        .ok()
+                        .and_then(|body| body["call_id"].as_str().map(str::to_owned));
+                    self.stop_manager_call("stop", "/api/manager/stop", call_id);
                 }
                 return;
             }
@@ -2479,13 +2540,19 @@ impl App {
         };
         let live_speaking = live.as_ref().is_some_and(|l| l.speaking(now));
         let lfm_speaking = m.lfm.active && matches!(m.lfm.status, crate::lfm::LfmStatus::Speaking);
-        if m.speaking || m.playing.is_some() || live_speaking || lfm_speaking {
+        if lfm_speaking {
+            return (
+                Some(WaveSpeaker::Manager),
+                m.lfm.speech_level.clamp(0.0, 1.0),
+            );
+        }
+        if m.speaking || m.playing.is_some() || live_speaking {
             let level = live
                 .as_ref()
                 .map(|l| l.speech())
                 .filter(|v| *v > 0.0)
                 .unwrap_or_else(|| m.playback.level())
-                .max(if live_speaking || lfm_speaking || m.speaking {
+                .max(if live_speaking || m.speaking {
                     m.indicator.level
                 } else {
                     0.0
@@ -3026,15 +3093,20 @@ impl App {
             }
         } else {
             self.end_live();
+            let call_id = self.ui.manager.call.as_ref().map(|c| c.id.clone());
             let lfm = self.ui.manager.lfm.active;
             if lfm {
-                self.end_lfm(Some(("audio_stop", "/api/manager/live/stop")));
+                self.end_lfm(Some((
+                    "audio_stop",
+                    "/api/manager/live/stop",
+                    call_id.clone(),
+                )));
             }
             self.cancel_listening();
             self.silence(self.clock);
             self.ui.manager.audio_requested = false;
-            if self.ui.manager.call.is_some() && !lfm {
-                self.call_core("audio_stop", "/api/manager/live/stop", json!({}));
+            if call_id.is_some() && !lfm {
+                self.stop_manager_call("audio_stop", "/api/manager/live/stop", call_id);
             }
         }
     }

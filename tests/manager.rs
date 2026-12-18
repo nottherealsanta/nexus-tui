@@ -1028,7 +1028,8 @@ fn lfm_mode_dispatches_to_the_lfm_voice_and_not_to_the_pipeline_mic() {
         assert!(a
             .effects
             .iter()
-            .any(|e| matches!(e, Effect::Api(ApiCall::ManagerLfm))));
+            .any(|e| matches!(e, Effect::Api(ApiCall::ManagerLfm { .. }))));
+        let generation = a.ui.manager.lfm.generation;
         // Loading shows in the existing status line, and the indicator thinks.
         assert!(a.manager_dropdown_text().contains("Loading voice model…"));
         assert!(a.manager_connecting());
@@ -1038,7 +1039,7 @@ fn lfm_mode_dispatches_to_the_lfm_voice_and_not_to_the_pipeline_mic() {
         );
         // Ready: the loading line goes.
         a.apply_done(nexus_tui::actions::ActionDone {
-            call: ApiCall::ManagerLfm,
+            call: ApiCall::ManagerLfm { generation },
             result: Ok(Default::default()),
         });
         assert!(!a.ui.manager.lfm.loading);
@@ -1899,4 +1900,282 @@ fn lfm_barge_triggers_interrupt_then_user_speaking() {
     let (_, _, cells) = header_grid(&mut a);
     let blue = a.theme.color("agent.blue").unwrap();
     assert!(cells.iter().any(|(_, fg)| *fg == blue));
+}
+
+#[test]
+fn lfm_cold_start_keeps_starting_and_server_error_returns_to_idle() {
+    use nexus_tui::actions::{ActionDone, ApiCall};
+    use nexus_tui::lfm::next_generation;
+    use nexus_tui::manager::{Call, HeaderMode as H, LfmUi};
+    let mut a = app();
+    a.ui.manager.call = Some(Call {
+        id: "call_1".into(),
+        holder: "TUI".into(),
+        live: false,
+        lfm: true,
+    });
+    a.ui.manager.minimised = true;
+    let generation = next_generation();
+    a.ui.manager.lfm = LfmUi {
+        active: true,
+        loading: true,
+        generation,
+        ..LfmUi::default()
+    };
+    let t0 = Instant::now();
+    a.manager_frame(t0);
+    assert_eq!(a.ui.manager.header_mode, H::Starting);
+    assert!(a.manager_connecting());
+
+    // A delayed result from an older open must not stop or clear the current session.
+    a.effects.clear();
+    a.apply_done(ActionDone {
+        call: ApiCall::ManagerLfm {
+            generation: generation.saturating_sub(1),
+        },
+        result: Err("old open failed".into()),
+    });
+    assert!(a.ui.manager.lfm.active && a.ui.manager.lfm.loading);
+    assert!(a.ui.manager.call.is_some());
+    assert!(!manager_calls(&a)
+        .iter()
+        .any(|(path, _)| path == "/api/manager/stop"));
+
+    // A server error for the current open returns to clickable idle and stops Core's call.
+    a.apply_done(ActionDone {
+        call: ApiCall::ManagerLfm { generation },
+        result: Err("voice model failed".into()),
+    });
+    assert!(!a.ui.manager.lfm.active && !a.ui.manager.lfm.loading);
+    assert!(a.ui.manager.call.is_none() && !a.ui.manager.starting);
+    assert_eq!(a.ui.manager.error.as_ref().unwrap().code, "lfm_failed");
+    assert_eq!(
+        a.ui.manager.error.as_ref().unwrap().message,
+        "voice model failed"
+    );
+    let stops: Vec<_> = manager_calls(&a)
+        .into_iter()
+        .filter(|(path, _)| path == "/api/manager/stop")
+        .collect();
+    assert_eq!(stops.len(), 1);
+    assert_eq!(
+        stops[0].1.as_ref().unwrap()["call_id"],
+        json!("call_1"),
+        "the stop names the call it ends"
+    );
+    a.manager_frame(t0 + Duration::from_millis(500));
+    a.manager_frame(t0 + Duration::from_secs(1));
+    assert_eq!(a.ui.manager.header_mode, H::IdleOff);
+    a.effects.clear();
+    a.manager_control_click();
+    assert!(a.ui.manager.starting, "the next click starts a call");
+    assert!(manager_calls(&a)
+        .iter()
+        .any(|(path, _)| path == "/api/manager/start"));
+}
+
+#[test]
+fn lfm_stale_events_are_ignored_and_unexpected_close_resets_to_idle() {
+    use nexus_tui::lfm::{next_generation, LfmEvent as E, LfmStatus};
+    use nexus_tui::manager::{Call, LfmUi};
+    let mut a = app();
+    let old = next_generation();
+    let current = next_generation();
+    a.ui.manager.call = Some(Call {
+        id: "call_2".into(),
+        holder: "TUI".into(),
+        live: false,
+        lfm: true,
+    });
+    a.ui.manager.minimised = true;
+    a.ui.manager.lfm = LfmUi {
+        active: true,
+        generation: current,
+        status: LfmStatus::Listening,
+        ..LfmUi::default()
+    };
+    a.effects.clear();
+    a.lfm_event_for(old, E::Closed);
+    assert!(a.ui.manager.lfm.active, "a stale close is ignored");
+    assert!(a.ui.manager.call.is_some());
+    assert!(a.ui.manager.error.is_none());
+    assert!(manager_calls(&a).is_empty());
+    a.lfm_event_for(old, E::Speaking);
+    assert!(matches!(a.ui.manager.lfm.status, LfmStatus::Listening));
+
+    a.lfm_event_for(current, E::Closed);
+    assert!(!a.ui.manager.lfm.active);
+    assert!(a.ui.manager.call.is_none() && !a.ui.manager.starting);
+    assert_eq!(a.ui.manager.error.as_ref().unwrap().code, "lfm_closed");
+    let calls = manager_calls(&a);
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|(path, _)| path == "/api/manager/stop")
+            .count(),
+        1
+    );
+    assert!(calls.iter().any(|(path, body)| path == "/api/manager/stop"
+        && body.as_ref().unwrap()["call_id"] == json!("call_2")));
+    a.effects.clear();
+    a.manager_control_click();
+    assert!(
+        a.ui.manager.starting,
+        "after an unexpected end the next click starts rather than stops"
+    );
+    assert!(manager_calls(&a)
+        .iter()
+        .any(|(path, _)| path == "/api/manager/start"));
+}
+
+#[test]
+fn lfm_delayed_stop_for_older_call_does_not_hit_newer_call() {
+    use nexus_tui::lfm::{next_generation, stop, LfmStatus};
+    use nexus_tui::manager::{Call, LfmUi};
+    let old = next_generation();
+    let new = next_generation();
+    stop(old);
+    let mut a = app();
+    a.ui.manager.call = Some(Call {
+        id: "call_new".into(),
+        holder: "TUI".into(),
+        live: false,
+        lfm: true,
+    });
+    a.ui.manager.minimised = true;
+    a.ui.manager.lfm = LfmUi {
+        active: true,
+        generation: new,
+        status: LfmStatus::Listening,
+        then: Some(("stop", "/api/manager/stop", Some("call_new".into()))),
+        ..LfmUi::default()
+    };
+    a.effects.clear();
+    let t0 = Instant::now();
+    a.manager_tick(t0);
+    assert!(
+        manager_calls(&a).is_empty(),
+        "the delayed stop for the older call is dropped"
+    );
+    assert!(a.ui.manager.lfm.then.is_some());
+
+    stop(new);
+    a.manager_tick(t0 + Duration::from_millis(10));
+    assert!(manager_calls(&a)
+        .iter()
+        .any(|(path, body)| path == "/api/manager/stop"
+            && body.as_ref().unwrap()["call_id"] == json!("call_new")));
+}
+
+#[test]
+fn lfm_speech_level_drives_the_violet_waveform_height() {
+    use nexus_tui::lfm::{next_generation, LfmEvent as E, LfmStatus};
+    use nexus_tui::manager::{Call, LfmUi, WaveSpeaker};
+    let mut o = opts(Mode::Dark, Tier::TrueColor);
+    o.reduced_motion = false;
+    let mut a = with_turn(o, (120, 40));
+    a.ui.manager.silent = true;
+    a.state.config = Some(json!({"values": {"manager": {"enabled": true}}}));
+    let generation = next_generation();
+    a.ui.manager.call = Some(Call {
+        id: "call_1".into(),
+        holder: "TUI".into(),
+        live: false,
+        lfm: true,
+    });
+    a.ui.manager.minimised = true;
+    a.ui.manager.lfm = LfmUi {
+        active: true,
+        generation,
+        status: LfmStatus::Speaking,
+        ..LfmUi::default()
+    };
+    let t0 = Instant::now();
+    a.clock = t0;
+    a.lfm_event_for(generation, E::Speaking);
+    assert_eq!(a.manager_wave(t0), (Some(WaveSpeaker::Manager), 0.0));
+    a.lfm_event_for(generation, E::SpeechLevel { rms: 0.2 });
+    assert!((a.ui.manager.lfm.speech_level - 1.0).abs() < 0.001);
+    assert_eq!(a.manager_wave(t0), (Some(WaveSpeaker::Manager), 1.0));
+
+    a.ui.manager.wave_level = 0.0;
+    a.manager_frame(t0);
+    a.manager_frame(t0 + Duration::from_millis(50));
+    let attack = a.ui.manager.wave_level;
+    assert!(
+        attack > 0.2 && attack < 1.0,
+        "speech level eases in like the mic: {attack}"
+    );
+    a.clock = t0 + Duration::from_millis(60);
+    a.lfm_event_for(generation, E::SpeechLevel { rms: 0.0 });
+    assert_eq!(a.ui.manager.lfm.speech_level, 0.0);
+    assert_eq!(a.manager_wave(t0), (Some(WaveSpeaker::Manager), 0.0));
+    a.manager_frame(t0 + Duration::from_millis(100));
+    let released = a.ui.manager.wave_level;
+    assert!(
+        released < attack && released > 0.0,
+        "speech level releases slowly: {attack}->{released}"
+    );
+
+    // Higher SpeechLevel renders more violet dots than a quiet level.
+    let lit = |a: &mut App| -> usize {
+        let (_, _, cells) = header_grid(a);
+        cells.iter().filter(|(c, _)| *c != '\u{28ff}').count()
+    };
+    a.clock = t0 + Duration::from_millis(200);
+    a.lfm_event_for(generation, E::SpeechLevel { rms: 0.005 });
+    for step in 0..20 {
+        a.manager_frame(t0 + Duration::from_millis(220 + step * 100));
+    }
+    let quiet = lit(&mut a);
+    a.clock = t0 + Duration::from_secs(3);
+    a.lfm_event_for(generation, E::SpeechLevel { rms: 0.2 });
+    for step in 0..20 {
+        a.manager_frame(t0 + Duration::from_millis(3020 + step * 100));
+    }
+    let loud = lit(&mut a);
+    assert!(
+        loud > quiet,
+        "SpeechLevel drives the violet wave height: quiet {quiet}, loud {loud}"
+    );
+
+    a.lfm_event_for(generation, E::Closed);
+    assert_eq!(a.ui.manager.lfm.speech_level, 0.0);
+}
+
+#[test]
+fn lfm_server_error_then_closed_returns_to_idle_with_its_message() {
+    use nexus_tui::lfm::{next_generation, LfmEvent as E, LfmStatus};
+    use nexus_tui::manager::{Call, LfmUi};
+    let mut a = app();
+    let generation = next_generation();
+    a.ui.manager.call = Some(Call {
+        id: "call_3".into(),
+        holder: "TUI".into(),
+        live: false,
+        lfm: true,
+    });
+    a.ui.manager.minimised = true;
+    a.ui.manager.lfm = LfmUi {
+        active: true,
+        generation,
+        status: LfmStatus::Listening,
+        ..LfmUi::default()
+    };
+    a.effects.clear();
+    a.lfm_event_for(generation, E::Error("server boom".into()));
+    assert!(
+        a.ui.manager.lfm.active,
+        "an error event may precede the close"
+    );
+    assert_eq!(a.ui.manager.error.as_ref().unwrap().message, "server boom");
+    a.lfm_event_for(generation, E::Closed);
+    assert!(!a.ui.manager.lfm.active);
+    assert!(a.ui.manager.call.is_none() && !a.ui.manager.starting);
+    assert_eq!(a.ui.manager.error.as_ref().unwrap().code, "lfm_error");
+    assert_eq!(a.ui.manager.error.as_ref().unwrap().message, "server boom");
+    assert!(manager_calls(&a)
+        .iter()
+        .any(|(path, body)| path == "/api/manager/stop"
+            && body.as_ref().unwrap()["call_id"] == json!("call_3")));
 }
