@@ -20861,7 +20861,6 @@ impl App {
             | Target::ManagerDebugSession
             | Target::ManagerAllSessions
             | Target::ManagerDetails
-            | Target::ManagerIndicator
             | Target::ManagerEnd
             | Target::ManagerScrim
             | Target::ManagerCard
@@ -20928,9 +20927,16 @@ impl App {
             }
             Target::RemoveProject(id) => self.ask_remove_project_id(id),
             Target::Notifications => self.run_command("notifications.open"),
-            Target::ManagerSession => self.run_command("manager.header"),
-            Target::Recorder => self.run_command("recorder.open"),
-            Target::WakeToggle => self.toggle_wake(),
+            Target::ManagerSession | Target::ManagerIndicator => self.manager_control_click(),
+            Target::ManagerMenuItem(item) => match item {
+                crate::ui::ManagerMenuItem::WakeWord => self.toggle_wake(),
+                crate::ui::ManagerMenuItem::OpenPanel => {
+                    self.manager_execute("manager.header");
+                }
+                crate::ui::ManagerMenuItem::AllSessions => {
+                    self.manager_execute("manager.all_sessions");
+                }
+            },
             Target::RecorderButton(id) => self.run_command(&id),
             Target::RecorderRecent(index) => {
                 self.recorder_row_click(index);
@@ -20982,6 +20988,7 @@ impl App {
             Target::SettingsEntry => self.run_command("app.settings"),
             Target::RailAutomations => self.run_command("automations.open"),
             Target::RailScheduled => self.run_command("scheduled.open"),
+            Target::RailRecorder => self.run_command("recorder.open"),
             Target::RailUsage => self.run_command("app.usage"),
             Target::RailPage(dir) => {
                 if let Some(rail) = self.regions.rail {

@@ -702,26 +702,37 @@ fn opening_never_creates_a_recording_or_opens_the_microphone() {
 }
 
 #[test]
-fn header_order_is_bell_then_manager_then_recorder() {
+fn header_order_is_bell_then_manager_then_toggle_and_recorder_is_on_the_rail() {
     let mut a = app();
     a.state.config = Some(json!({"values": {"manager": {"enabled": true}}}));
     a.ui.alerts
         .push(Level::Info, "notice", std::time::Instant::now());
     let _ = draw(&mut a, 120, 40);
-    let recorder = a.hits.rect_of(&Target::Recorder).expect("recorder entry");
     let bell = a.hits.rect_of(&Target::Notifications).expect("bell");
     let manager = a.hits.rect_of(&Target::ManagerSession).expect("manager");
     assert!(bell.right() <= manager.x, "{bell:?} {manager:?}");
-    assert!(manager.right() <= recorder.x, "{manager:?} {recorder:?}");
+    let recorder = a
+        .hits
+        .rect_of(&Target::RailRecorder)
+        .expect("recorder rail entry");
+    let usage = a
+        .hits
+        .rect_of(&Target::RailUsage)
+        .expect("usage rail entry");
+    assert_eq!(
+        recorder.bottom(),
+        usage.y,
+        "the Recorder rail entry sits directly above Usage"
+    );
 }
 
 #[test]
 fn the_entry_shows_with_zero_notifications_and_manager_disabled() {
     let mut a = app();
     let (_, rows) = draw(&mut a, 120, 40);
-    assert!(rows[0].contains("\u{25c9}"), "{}", rows[0]);
+    assert!(!rows[0].contains("\u{25c9}"), "{}", rows[0]);
     assert!(!rows[0].contains("Record"), "{}", rows[0]);
-    assert!(a.hits.rect_of(&Target::Recorder).is_some());
+    assert!(a.hits.rect_of(&Target::RailRecorder).is_some());
     assert!(a.hits.rect_of(&Target::Notifications).is_none());
     assert!(a.hits.rect_of(&Target::ManagerSession).is_none());
 }
@@ -731,18 +742,21 @@ fn the_header_glyph_keeps_the_state_text_and_drops_the_dot() {
     let mut a = app();
     a.ui.recorder.owner = Some(owner(CapturePhase::Recording, 112000, true));
     let (_, rows) = draw(&mut a, 120, 40);
-    assert!(rows[0].contains("\u{25c9} REC 00:07"), "{}", rows[0]);
+    assert!(!rows[0].contains("REC"), "{}", rows[0]);
     assert!(!rows[0].contains('\u{25cf}'), "{}", rows[0]);
-    assert!(a.hits.rect_of(&Target::Recorder).is_some());
+    assert!(a.hits.rect_of(&Target::RailRecorder).is_some());
 }
 
 #[test]
 fn the_record_entry_opens_the_recorder() {
     let mut a = app();
     let (_, rows) = draw(&mut a, 120, 40);
-    assert!(rows[0].contains("\u{25c9}"), "{}", rows[0]);
-    let r = a.hits.rect_of(&Target::Recorder).expect("recorder entry");
-    click(&mut a, r.x + r.width / 2, r.y);
+    assert!(!rows[0].contains("\u{25c9}"), "{}", rows[0]);
+    let r = a
+        .hits
+        .rect_of(&Target::RailRecorder)
+        .expect("recorder rail entry");
+    click(&mut a, r.x + r.width / 2, r.y + 1);
     assert!(a.recorder_modal());
 }
 
@@ -751,13 +765,13 @@ fn an_active_recording_is_visible_at_fifty_columns() {
     let mut a = app();
     a.ui.recorder.owner = Some(owner(CapturePhase::Recording, 112000, true));
     let (_, rows) = draw(&mut a, 50, 24);
-    assert!(rows[0].contains("\u{25c9} 00:07"), "{}", rows[0]);
+    assert!(!rows[0].contains("REC"), "{}", rows[0]);
     assert!(!rows[0].contains('\u{25cf}'), "{}", rows[0]);
-    assert!(a.hits.rect_of(&Target::Recorder).is_some());
+    assert!(a.hits.rect_of(&Target::RailRecorder).is_none());
 
     let mut idle = app();
     let _ = draw(&mut idle, 50, 24);
-    assert!(idle.hits.rect_of(&Target::Recorder).is_none());
+    assert!(idle.hits.rect_of(&Target::RailRecorder).is_none());
 }
 
 #[test]

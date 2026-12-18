@@ -51,6 +51,13 @@ pub const MANAGER_OFF: &str = "Manager is off. Turn it on in Settings \u{203a} M
 pub const ROW_GONE: &str = "That session no longer exists.";
 pub const PLACEHOLDER: &str = "Tell the Manager\u{2026}";
 
+/// Whose voice the header dot-wave pill shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WaveSpeaker {
+    User,
+    Manager,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum CallPhase {
     #[default]
@@ -187,6 +194,8 @@ pub struct ManagerUi {
     pub call: Option<Call>,
     pub starting: bool,
     pub dropdown_open: bool,
+    /// The Manager control's right-click menu is open (Wake word, Open Manager panel, View all sessions).
+    pub menu_open: bool,
     pub dropdown_interactive: bool,
     pub audio_requested: bool,
     pub voice_enabled: bool,
@@ -255,6 +264,7 @@ impl Default for ManagerUi {
             call: None,
             starting: false,
             dropdown_open: false,
+            menu_open: false,
             dropdown_interactive: false,
             audio_requested: false,
             voice_enabled: true,
@@ -337,6 +347,7 @@ impl ManagerUi {
     /// Something of the Manager is on screen or about to be.
     pub fn live(&self) -> bool {
         self.dropdown_open
+            || self.menu_open
             || self.call.is_some()
             || self.starting
             || self.caption.is_some()
@@ -460,6 +471,10 @@ impl App {
     pub fn manager_key(&mut self, ev: &KeyEvent, name: &str) -> bool {
         if self.blocking().is_some() {
             return false;
+        }
+        if self.ui.manager.menu_open && name == "esc" {
+            self.ui.manager.menu_open = false;
+            return true;
         }
         let alt_shift = |letter: char| {
             ev.modifiers.contains(KeyModifiers::ALT)
@@ -603,12 +618,48 @@ impl App {
             }
             return true;
         }
+        if matches!(ev.kind, MouseEventKind::Down(MouseButton::Right)) {
+            let target = self.hits.at(ev.column, ev.row).cloned();
+            if matches!(
+                target,
+                Some(Target::ManagerSession | Target::ManagerIndicator)
+            ) {
+                self.ui.manager.menu_open = !self.ui.manager.menu_open;
+                return true;
+            }
+            if self.ui.manager.menu_open {
+                self.ui.manager.menu_open = false;
+                return true;
+            }
+            return false;
+        }
         if !matches!(ev.kind, MouseEventKind::Down(MouseButton::Left)) {
             return false;
         }
         let Some(target) = self.hits.at(ev.column, ev.row).cloned() else {
+            if self.ui.manager.menu_open {
+                self.ui.manager.menu_open = false;
+                return true;
+            }
             return false;
         };
+        if self.ui.manager.menu_open {
+            if let Target::ManagerMenuItem(item) = target {
+                self.ui.manager.menu_open = false;
+                match item {
+                    crate::ui::ManagerMenuItem::WakeWord => self.toggle_wake(),
+                    crate::ui::ManagerMenuItem::OpenPanel => {
+                        self.manager_execute("manager.header");
+                    }
+                    crate::ui::ManagerMenuItem::AllSessions => {
+                        self.manager_execute("manager.all_sessions");
+                    }
+                }
+            } else {
+                self.ui.manager.menu_open = false;
+            }
+            return true;
+        }
         if self.ui.manager.dropdown_open
             && !matches!(
                 target,
@@ -622,6 +673,7 @@ impl App {
                     | Target::ManagerDetails
                     | Target::ManagerRow(_)
                     | Target::ManagerCard
+                    | Target::ManagerMenuItem(_)
                     | Target::Swallow
             )
         {
@@ -630,12 +682,9 @@ impl App {
             return true;
         }
         match target {
-            // With the live voice on the indicator is its own stop control; otherwise
-            // it opens and closes the dropdown, as it always has.
-            Target::ManagerIndicator if self.ui.manager.live_call || self.ui.manager.lfm.active => {
-                self.stop_manager_voice()
-            }
-            Target::ManagerIndicator => self.run_command("manager.header"),
+            // The header's Manager control: a quiet start with voice when there is no call,
+            // and the end of the call when one is active.
+            Target::ManagerIndicator | Target::ManagerSession => self.manager_control_click(),
             Target::ManagerVoice => self.run_command("manager.audio_toggle"),
             Target::ManagerMute => self.run_command("manager.mute_toggle"),
             Target::ManagerDebugSession => self.run_command("manager.open_session"),
@@ -1013,15 +1062,36 @@ impl App {
         self.start_call_via(talk, "/api/manager/start");
     }
 
+    /// The header Manager control's left click: start a call with voice (no panel), or end one.
+    pub fn manager_control_click(&mut self) {
+        if self.ui.manager.call.is_some() || self.ui.manager.starting {
+            self.manager_execute("manager.stop");
+            return;
+        }
+        if !self.writable() {
+            self.toast(Level::Warning, crate::app::READ_ONLY);
+            return;
+        }
+        let m = &mut self.ui.manager;
+        m.dropdown_open = false;
+        m.dropdown_interactive = false;
+        m.menu_open = false;
+        m.voice_enabled = true;
+        m.audio_requested = true;
+        self.start_call(true);
+    }
+
     /// The wake word always starts the Manager: Core enables it if needed and starts a call in its mode.
+    /// It starts the call the same way as the header control, without opening the dropdown.
     pub(crate) fn wake_start_manager(&mut self) {
         if !self.writable() {
             self.toast(Level::Warning, crate::app::READ_ONLY);
             return;
         }
         let m = &mut self.ui.manager;
-        m.dropdown_open = true;
-        m.dropdown_interactive = true;
+        m.dropdown_open = false;
+        m.dropdown_interactive = false;
+        m.menu_open = false;
         m.audio_requested = true;
         m.voice_enabled = true;
         self.start_call_via(true, "/api/manager/wake");
@@ -1099,6 +1169,7 @@ impl App {
         m.call = None;
         m.dropdown_open = false;
         m.dropdown_interactive = false;
+        m.menu_open = false;
         m.start_epoch += 1;
         m.details_scroll = 0;
         m.details_max.set(0);
@@ -1776,6 +1847,22 @@ impl App {
             "manager.caption" => {
                 let text = d["text"].as_str().unwrap_or("").to_owned();
                 let role = d["role"].as_str().unwrap_or("manager");
+                let voice_mode = self
+                    .ui
+                    .manager
+                    .call
+                    .as_ref()
+                    .is_some_and(|c| c.live || c.lfm)
+                    || self.ui.manager.live_call
+                    || self.ui.manager.lfm.active;
+                if role == "user"
+                    && voice_mode
+                    && d.get("final").and_then(Value::as_bool).unwrap_or(true)
+                    && ends_call(&text)
+                {
+                    self.stop_call();
+                    return;
+                }
                 let caption = self.ui.manager.caption_mut(now);
                 if role == "user" {
                     caption.user = Some(text);
@@ -2183,6 +2270,77 @@ impl App {
         Some(IndicatorState::Idle)
     }
 
+    /// Who the header dot-wave pill colours for right now and the measured level (0..1).
+    pub fn manager_wave(&self, now: Instant) -> (Option<WaveSpeaker>, f32) {
+        let m = &self.ui.manager;
+        if let Some(pin) = m.pin {
+            return match pin {
+                Some((state, level)) => (
+                    match state {
+                        IndicatorState::Listening => Some(WaveSpeaker::User),
+                        IndicatorState::Speaking => Some(WaveSpeaker::Manager),
+                        _ => None,
+                    },
+                    level.clamp(0.0, 1.0),
+                ),
+                None => (None, 0.0),
+            };
+        }
+        let live = if m.live_call {
+            crate::live::levels()
+        } else {
+            None
+        };
+        let live_speaking = live.as_ref().is_some_and(|l| l.speaking(now));
+        let lfm_speaking = m.lfm.active && matches!(m.lfm.status, crate::lfm::LfmStatus::Speaking);
+        if m.speaking
+            || m.playing.is_some()
+            || live_speaking
+            || lfm_speaking
+            || m.phase == CallPhase::Replying
+        {
+            let level = live
+                .as_ref()
+                .map(|l| l.speech())
+                .filter(|v| *v > 0.0)
+                .unwrap_or_else(|| m.playback.level())
+                .max(if live_speaking || lfm_speaking || m.speaking {
+                    m.indicator.level
+                } else {
+                    0.0
+                });
+            return (Some(WaveSpeaker::Manager), level.clamp(0.0, 1.0));
+        }
+        let lfm_listening = m.lfm.active
+            && !m.lfm.loading
+            && matches!(
+                m.lfm.status,
+                crate::lfm::LfmStatus::Listening | crate::lfm::LfmStatus::Interrupted
+            );
+        let caption_user = m
+            .caption
+            .as_ref()
+            .is_some_and(|c| c.user.is_some() && c.manager.is_none());
+        let live_listening = m.live_call && m.phase == CallPhase::Idle && !m.mic_muted;
+        if m.listening() || lfm_listening || live_listening || (m.call.is_some() && caption_user) {
+            let mic = live.as_ref().map_or(m.mic_level, |l| l.mic());
+            let level = mic.max(if m.listening() {
+                m.indicator.level
+            } else {
+                0.0
+            });
+            return (Some(WaveSpeaker::User), level.clamp(0.0, 1.0));
+        }
+        let caption_manager = m
+            .caption
+            .as_ref()
+            .is_some_and(|c| c.manager.is_some() && c.user.is_none());
+        if caption_manager || m.phase == CallPhase::Thinking {
+            return (Some(WaveSpeaker::Manager), 0.0);
+        }
+        (None, 0.0)
+    }
+
     /// The caption word for a state, where the indicator cannot say it itself.
     pub fn indicator_word(&self, now: Instant) -> Option<&'static str> {
         let plain = self.theme.opts.reduced_motion
@@ -2269,6 +2427,10 @@ impl App {
         let m = &self.ui.manager;
         if self.theme.opts.reduced_motion || m.pin.is_some() || !m.live() {
             return false;
+        }
+        // The header dot-wave pill keeps breathing while a call is open.
+        if m.call.is_some() || m.starting {
+            return true;
         }
         let target = self.indicator_target(now);
         // An idle call left in the background stays still (no frame clock); the
@@ -2548,15 +2710,6 @@ impl App {
                 self.call_core("audio_stop", "/api/manager/live/stop", json!({}));
             }
         }
-    }
-
-    /// The header indicator while the live voice is on: stop the voice, keep the call,
-    /// its session and the typed field.
-    fn stop_manager_voice(&mut self) {
-        if !self.ui.manager.live_call && !self.ui.manager.lfm.active {
-            return;
-        }
-        self.set_manager_audio(false);
     }
 
     pub fn manager_connecting(&self) -> bool {

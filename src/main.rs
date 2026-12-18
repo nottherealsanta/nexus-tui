@@ -1354,6 +1354,12 @@ async fn dump(cfg: SyncConfig, args: &Args) -> i32 {
         .ok()
         .and_then(|spec| nexus_tui::manager::parse_pin(&spec));
     app.ui.manager.live_call = std::env::var("NEXUS_TUI_MANAGER_LIVE").is_ok();
+    if std::env::var("NEXUS_TUI_WAKE").is_ok() {
+        app.ui.wake = true;
+    }
+    if std::env::var("NEXUS_TUI_MANAGER_MENU").is_ok() {
+        app.ui.manager.menu_open = true;
+    }
     app.mouse = std::env::var("NEXUS_TUI_MOUSE").ok().and_then(|spec| {
         let (x, y) = spec.split_once(',')?;
         Some((x.trim().parse().ok()?, y.trim().parse().ok()?))
@@ -1471,6 +1477,15 @@ async fn dump(cfg: SyncConfig, args: &Args) -> i32 {
         }
     }
     // A frame-only dictation fixture, like the Manager pin above: no microphone is opened.
+    if std::env::var("NEXUS_TUI_MANAGER_CALL").is_ok() {
+        app.ui.manager.call = Some(nexus_tui::manager::Call {
+            id: "call_1".into(),
+            holder: "TUI".into(),
+            live: false,
+            lfm: false,
+        });
+        app.ui.manager.minimised = true;
+    }
     if let Ok(pin) = std::env::var("NEXUS_TUI_WAKE_PIN") {
         app.ui.wake_status = match pin.as_str() {
             "listening" => nexus_tui::wake::WakeHeader::Listening,

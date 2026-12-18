@@ -522,3 +522,26 @@ fn rail_keys_walk_the_projects_only() {
     assert!(!app.general_selected());
     assert_eq!(app.project_ids(), app.rail_project_ids());
 }
+
+#[test]
+fn the_recorder_sits_in_the_rail_directly_above_provider_usage() {
+    let mut app = three_projects();
+    draw(&mut app, 120, 36);
+    let recorder = app
+        .hits
+        .rect_of(&Target::RailRecorder)
+        .expect("recorder rail entry");
+    let usage = app
+        .hits
+        .rect_of(&Target::RailUsage)
+        .expect("usage rail entry");
+    assert_eq!(
+        recorder.bottom(),
+        usage.y,
+        "Recorder is directly above Usage"
+    );
+    assert_eq!(recorder.x, usage.x);
+    // Same action as the old header entry.
+    click(&mut app, recorder.x + recorder.width / 2, recorder.y + 1);
+    assert!(app.recorder_modal(), "the rail entry opens the recorder");
+}

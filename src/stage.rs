@@ -9,7 +9,7 @@ use ratatui::text::Span;
 use serde_json::Value;
 
 use crate::app::App;
-use crate::indicator::{self, blend, Anchor};
+use crate::indicator::blend;
 use crate::layout::HitMap;
 use crate::manager::{RowKind, RowView, PLACEHOLDER};
 use crate::markdown::{self, wrap_spans};
@@ -141,8 +141,12 @@ pub fn draw(
     let strip = Rect::new(header.x, header.y, header.width, 1).intersection(area);
     let enabled = app.manager_setting_value("manager.enabled").as_deref() == Some("on");
     if strip.width > 0 && enabled {
-        hits.add(strip, Target::ManagerIndicator);
-        draw_indicator(app, buf, area, strip);
+        if m.call.is_some() || m.starting {
+            draw_wave_pill(app, buf, strip);
+            hits.add(strip, Target::ManagerIndicator);
+        } else if m.dropdown_open || m.indicator.visible() {
+            hits.add(strip, Target::ManagerIndicator);
+        }
     }
     if m.dropdown_open {
         // Everything outside the panel recedes; the header indicator stays clickable.
@@ -162,6 +166,9 @@ pub fn draw(
     }
     if m.dropdown_open {
         draw_dropdown(app, &look, buf, area, header, hits);
+    }
+    if m.menu_open {
+        draw_manager_menu(app, &look, buf, area, header, hits);
     }
 }
 
@@ -995,20 +1002,208 @@ fn draw_card(
     }
 }
 
-/// The braille wave field in the header strip.
-fn draw_indicator(app: &App, buf: &mut Buffer, area: Rect, strip: Rect) {
-    indicator::paint_sized(
+/// Braille dot bits, [row][column].
+const DOT_BITS: [[u8; 2]; 4] = [[0x01, 0x08], [0x02, 0x10], [0x04, 0x20], [0x40, 0x80]];
+
+/// The header control's dot-matrix pill while a call is active: blue while the user
+/// speaks, violet while the Manager speaks, a low dim breathing wave between turns.
+fn draw_wave_pill(app: &App, buf: &mut Buffer, strip: Rect) {
+    let now = Instant::now();
+    let (speaker, level) = app.manager_wave(now);
+    let t = if app.theme.opts.reduced_motion || app.ui.manager.pin.is_some() {
+        3.1
+    } else {
+        app.ui.manager.indicator.t
+    };
+    paint_dots(
         buf,
-        area,
-        Anchor {
-            x: strip.x + strip.width / 2,
-            bottom: strip.bottom(),
-        },
-        strip.width,
-        1,
-        &app.ui.manager.indicator,
+        strip,
         &app.theme,
+        speaker,
+        level,
+        t,
+        !app.theme.opts.reduced_motion,
     );
+}
+
+/// The idle control's faint static dot wave while the wake word is listening.
+pub fn draw_static_wave(buf: &mut Buffer, rect: Rect, theme: &Theme) {
+    paint_dots(buf, rect, theme, None, 0.16, 1.7, false);
+}
+
+/// One dot-matrix password cell: two dot columns and four dot rows, symmetric about
+/// the horizontal centre line. Unlit cells keep the faint grey grid.
+fn dot_cell(t: f32, level: f32, quiet: bool, index: usize, width: u16, animate: bool) -> char {
+    let cols = f32::from(width) * 2.0;
+    let mid = cols / 2.0;
+    let speed = if quiet { 0.9 } else { 2.8 };
+    let amp = if quiet {
+        0.30 + 0.16
+            * if animate {
+                (t * 0.8).sin() * 0.5 + 0.5
+            } else {
+                0.5
+            }
+    } else {
+        0.30 + 0.70 * level.clamp(0.0, 1.0)
+    };
+    let mut bits = 0u8;
+    for col in 0..2 {
+        let dx = (index * 2 + col) as f32 + 0.5;
+        let bias = (1.0 - 0.35 * ((dx - mid) / mid).abs().min(1.0)).max(0.0);
+        let ripple = 0.72 + 0.28 * (dx * 0.55 - t * speed).sin();
+        let reach = amp * bias * ripple * 2.0;
+        for (row, dots) in DOT_BITS.iter().enumerate() {
+            let d = (row as f32 - 1.5).abs();
+            if d <= reach {
+                bits |= dots[col];
+            }
+        }
+    }
+    if bits == 0 {
+        '\u{28ff}'
+    } else {
+        char::from_u32(0x2800 + u32::from(bits)).unwrap_or(' ')
+    }
+}
+
+fn paint_dots(
+    buf: &mut Buffer,
+    rect: Rect,
+    theme: &Theme,
+    speaker: Option<crate::manager::WaveSpeaker>,
+    level: f32,
+    t: f32,
+    animate: bool,
+) {
+    if rect.width == 0 || rect.height == 0 {
+        return;
+    }
+    let quiet = speaker.is_none();
+    let token = match speaker {
+        Some(crate::manager::WaveSpeaker::User) => "agent.blue",
+        Some(crate::manager::WaveSpeaker::Manager) => "agent.violet",
+        None => "text.muted",
+    };
+    let bg = "surface.panel";
+    let mut lit_style = theme.style(token, bg);
+    if !quiet && level < 0.04 {
+        lit_style = lit_style.add_modifier(Modifier::DIM);
+    }
+    let dim_style = theme.style("text.faint", bg);
+    let fill = theme.style(PRIMARY, bg);
+    for y in rect.y..rect.bottom() {
+        for x in rect.x..rect.right() {
+            let cell = &mut buf[(x, y)];
+            cell.reset();
+            cell.set_style(fill);
+        }
+    }
+    let y = rect.y;
+    for x in rect.x..rect.right() {
+        let index = usize::from(x - rect.x);
+        let (symbol, style) = if theme.opts.ascii {
+            let lit = !quiet && level > 0.08;
+            if lit {
+                ("*".to_owned(), lit_style)
+            } else {
+                (".".to_owned(), dim_style)
+            }
+        } else {
+            let symbol = dot_cell(t, level, quiet, index, rect.width, animate);
+            let style = if symbol == '\u{28ff}' {
+                dim_style
+            } else {
+                lit_style
+            };
+            (symbol.to_string(), style)
+        };
+        let cell = &mut buf[(x, y)];
+        cell.set_symbol(&symbol);
+        cell.set_style(style);
+    }
+}
+
+/// The Manager control's small right-click menu: Wake word on/off, Open Manager
+/// panel and View all sessions.
+fn draw_manager_menu(
+    app: &App,
+    look: &Look,
+    buf: &mut Buffer,
+    area: Rect,
+    anchor: Rect,
+    hits: &mut HitMap,
+) {
+    use crate::ui::ManagerMenuItem;
+    let wake = if app.ui.wake { "on" } else { "off" };
+    let items: [(ManagerMenuItem, &str, Option<&str>); 3] = [
+        (ManagerMenuItem::WakeWord, "Wake word", Some(wake)),
+        (ManagerMenuItem::OpenPanel, "Open Manager panel", None),
+        (ManagerMenuItem::AllSessions, "View all sessions", None),
+    ];
+    let body: usize = items
+        .iter()
+        .map(|(_, label, state)| width(label) + state.map_or(0, |s| width(s) + 2))
+        .max()
+        .unwrap_or(0);
+    let w = (body + 4).min(usize::from(area.width)) as u16;
+    let h = 5u16.min(area.height);
+    if w < 8 || h < 5 {
+        return;
+    }
+    let x = anchor
+        .right()
+        .saturating_sub(w)
+        .max(area.x)
+        .min(area.right().saturating_sub(w));
+    let y = anchor.bottom().min(area.bottom().saturating_sub(h));
+    let r = Rect::new(x, y, w, h);
+    let fill = look.st(PRIMARY);
+    for yy in r.y..r.bottom() {
+        for xx in r.x..r.right() {
+            let cell = &mut buf[(xx, yy)];
+            cell.reset();
+            cell.set_style(fill);
+        }
+    }
+    hits.add(r, Target::Swallow);
+    for (i, (item, label, state)) in items.iter().enumerate() {
+        let row = Rect::new(r.x, r.y + 1 + i as u16, r.width, 1);
+        let hovered = app.mouse.is_some_and(|(mx, my)| {
+            mx >= row.x && mx < row.right() && my >= row.y && my < row.bottom()
+        });
+        let style = if hovered {
+            look.t.style(PRIMARY, PANEL)
+        } else {
+            look.st(PRIMARY)
+        };
+        for xx in row.x..row.right() {
+            let cell = &mut buf[(xx, row.y)];
+            cell.reset();
+            cell.set_style(style);
+        }
+        put(
+            buf,
+            row.x + 2,
+            row.y,
+            label,
+            style,
+            row.width.saturating_sub(2),
+        );
+        if let Some(state) = state {
+            let sw = width(state) as u16;
+            put(
+                buf,
+                row.right().saturating_sub(sw + 2),
+                row.y,
+                state,
+                look.t
+                    .style(SECONDARY, if hovered { PANEL } else { RAISED }),
+                sw,
+            );
+        }
+        hits.add(row, Target::ManagerMenuItem(*item));
+    }
 }
 
 /// The live voice is on: hovering the indicator offers to stop the voice, not the call.

@@ -1246,6 +1246,14 @@ pub enum OnboardingTarget {
     Retry,
 }
 
+/// The Manager control's right-click menu items.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ManagerMenuItem {
+    WakeWord,
+    OpenPanel,
+    AllSessions,
+}
+
 /// Everything the mouse can hit. Registered by the renderer as it draws.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Target {
@@ -1275,12 +1283,10 @@ pub enum Target {
     /// The heading row's compact back control: return to the viewed session's root.
     SessionRootBack,
     Notifications,
-    /// The header's Manager button.
+    /// The header's Manager control (idle: the word or static wake wave).
     ManagerSession,
-    /// The header's recorder entry.
-    Recorder,
-    /// The header's wake-word toggle.
-    WakeToggle,
+    /// One item of the Manager control's right-click menu.
+    ManagerMenuItem(ManagerMenuItem),
     /// A recorder action-row button, by command id.
     RecorderButton(String),
     /// One row of the Recent recordings page.
@@ -1312,6 +1318,8 @@ pub enum Target {
     RailAutomations,
     /// The rail's Scheduled button.
     RailScheduled,
+    /// The rail's Recorder button, directly above Usage.
+    RailRecorder,
     /// The rail's Usage button.
     RailUsage,
     /// A rail chevron: one page of projects up (-1) or down (+1).

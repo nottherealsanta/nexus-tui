@@ -340,14 +340,14 @@ fn the_indicator_clock_runs_while_the_dropdown_or_a_state_is_moving() {
         a.manager_animating(Instant::now()),
         "an open dropdown shows moving idle waves"
     );
-    // A call left in the background is still: no frame clock for it.
+    // A call left in the background keeps the header dot-wave breathing between turns.
     a.manager_execute("manager.header");
     let later = Instant::now() + Duration::from_secs(5);
     for step in 0..12 {
         a.manager_frame(later + Duration::from_millis(100 * step));
     }
     a.manager_tick(later + Duration::from_millis(1200));
-    assert!(!a.manager_animating(later + Duration::from_secs(2)));
+    assert!(a.manager_animating(later + Duration::from_secs(2)));
     a.manager_execute("manager.talk");
     assert!(a.manager_animating(Instant::now()));
     a.manager_execute("manager.listen_cancel");
@@ -448,17 +448,10 @@ fn the_header_has_a_manager_button_left_of_the_right_toggle_that_opens_the_conte
     let (_, _) = draw(&mut a, 120, 40);
     let g = a.regions.clone();
     assert!(g.manager.width > 0, "a wide header has the button");
-    let right = if g.wake.width > 0 {
-        g.wake.x
-    } else if g.recorder.width > 0 {
-        g.recorder.x
-    } else {
-        g.toggle_right.x
-    };
     assert_eq!(
         g.manager.x + g.manager.width,
-        right,
-        "it sits directly against the wake toggle, recorder entry, or the right toggle"
+        g.toggle_right.x,
+        "it sits directly against the right toggle"
     );
     assert!(g.manager.x > g.title.x, "and to the right of the title");
     // Clicking it runs the command, which asks Core for the current context.
@@ -738,7 +731,7 @@ fn the_header_indicator_is_a_braille_wave_field_and_goes_on_end() {
 }
 
 #[test]
-fn hovering_the_live_voice_indicator_offers_stop_and_clicking_it_stops_the_voice() {
+fn hovering_the_live_voice_indicator_offers_stop_and_clicking_it_ends_the_call() {
     let mut a = app();
     start(&mut a);
     a.ui.manager.live_call = true;
@@ -756,11 +749,11 @@ fn hovering_the_live_voice_indicator_offers_stop_and_clicking_it_stops_the_voice
     assert!(
         manager_calls(&a)
             .iter()
-            .any(|(path, _)| path == "/api/manager/live/stop"),
-        "the voice is stopped through the existing path"
+            .any(|(path, _)| path == "/api/manager/stop"),
+        "an active call ends through the stop path"
     );
-    assert!(!a.ui.manager.live_call && !a.ui.manager.voice_enabled);
-    assert!(a.ui.manager.call.is_some(), "the control call stays open");
+    assert!(!a.ui.manager.live_call, "the voice is released");
+    assert!(a.ui.manager.call.is_none(), "the control call ends too");
 }
 
 #[test]
@@ -1150,6 +1143,10 @@ fn the_wake_word_starts_the_manager_through_core_instead_of_dictation() {
     assert_eq!(calls[0].1.as_ref().unwrap()["client_id"], "TUI");
     assert_eq!(calls[0].1.as_ref().unwrap()["audio"], true);
     assert!(a.ui.manager.starting && a.ui.manager.audio_requested);
+    assert!(
+        !a.ui.manager.dropdown_open,
+        "the wake word never opens the panel"
+    );
     assert!(!a.effects.iter().any(|e| matches!(
         e,
         Effect::Api(nexus_tui::actions::ApiCall::VoiceStatus { .. })
@@ -1160,6 +1157,10 @@ fn the_wake_word_starts_the_manager_through_core_instead_of_dictation() {
         Ok(json!({"call_id": "call_1", "holder": "TUI", "mode": "lfm", "enabled_now": true})),
     );
     assert!(a.ui.manager.call.as_ref().unwrap().lfm);
+    assert!(
+        !a.ui.manager.dropdown_open,
+        "still closed when the call opens"
+    );
 }
 
 #[test]
@@ -1170,4 +1171,213 @@ fn the_voice_session_holds_the_microphone_against_the_wake_listener() {
     assert!(a.wake_local_busy(), "the wake listener is told to stand by");
     a.ui.manager.lfm.active = false;
     assert!(!a.wake_local_busy());
+}
+
+#[test]
+fn header_manager_control_starts_a_quiet_voice_call_and_ends_an_active_one() {
+    let mut a = with_turn(opts(Mode::Dark, Tier::TrueColor), (120, 40));
+    a.ui.manager.silent = true;
+    a.state.config = Some(json!({"values": {"manager": {"enabled": true}}}));
+    assert!(a.ui.manager.voice_enabled, "voice is on by default");
+    let _ = draw(&mut a, 120, 40);
+    let control = a
+        .hits
+        .rect_of(&Target::ManagerSession)
+        .expect("manager control");
+    a.effects.clear();
+    click(&mut a, control.x + 2, control.y);
+    assert!(a.ui.manager.starting, "left click starts the call");
+    assert!(!a.ui.manager.dropdown_open, "the panel stays closed");
+    let calls = manager_calls(&a);
+    assert_eq!(calls[0].0, "/api/manager/start");
+    assert_eq!(calls[0].1.as_ref().unwrap()["audio"], true);
+    a.manager_reply(
+        "start:1",
+        Ok(json!({"call_id": "call_1", "holder": "TUI", "mode": "pipeline"})),
+    );
+    assert!(a.ui.manager.call.is_some());
+    assert!(
+        !a.ui.manager.dropdown_open,
+        "still closed after the start reply"
+    );
+    assert!(a.ui.manager.minimised);
+    let _ = draw(&mut a, 120, 40);
+    let control = a
+        .hits
+        .rect_of(&Target::ManagerIndicator)
+        .expect("manager pill");
+    a.effects.clear();
+    click(&mut a, control.x + 2, control.y);
+    assert!(a.ui.manager.call.is_none(), "the active call ends");
+    assert!(a
+        .effects
+        .iter()
+        .any(|e| matches!(e, Effect::Sync(Command::Manager(c)) if c.path == "/api/manager/stop")));
+}
+
+#[test]
+fn right_clicking_the_manager_control_opens_the_three_item_menu() {
+    use nexus_tui::ui::ManagerMenuItem;
+    let mut a = app();
+    let _ = draw(&mut a, 120, 40);
+    let control = a
+        .hits
+        .rect_of(&Target::ManagerSession)
+        .expect("manager control");
+    right_click(&mut a, control.x + 2, control.y);
+    assert!(a.ui.manager.menu_open);
+    let (_, rows) = draw(&mut a, 120, 40);
+    let shown = rows.join("\n");
+    assert!(shown.contains("Wake word"), "{shown}");
+    assert!(shown.contains("off"), "wake is off by default: {shown}");
+    assert!(shown.contains("Open Manager panel"), "{shown}");
+    assert!(shown.contains("View all sessions"), "{shown}");
+    let wake = a
+        .hits
+        .rect_of(&Target::ManagerMenuItem(ManagerMenuItem::WakeWord))
+        .expect("wake item");
+    let panel = a
+        .hits
+        .rect_of(&Target::ManagerMenuItem(ManagerMenuItem::OpenPanel))
+        .expect("panel item");
+    let all = a
+        .hits
+        .rect_of(&Target::ManagerMenuItem(ManagerMenuItem::AllSessions))
+        .expect("all sessions item");
+    assert_eq!(panel.y, wake.y + 1);
+    assert_eq!(all.y, panel.y + 1);
+
+    a.effects.clear();
+    click(&mut a, wake.x + 2, wake.y);
+    assert!(a.ui.wake, "Wake word toggles the dictation.wake setting");
+    assert!(!a.ui.manager.menu_open);
+    assert!(a.effects.iter().any(|e| matches!(
+        e,
+        Effect::Sync(Command::Wake(nexus_tui::wake::WakeAction::Settings(s))) if s.enabled
+    )));
+
+    let _ = draw(&mut a, 120, 40);
+    let control = a.hits.rect_of(&Target::ManagerSession).unwrap();
+    right_click(&mut a, control.x + 2, control.y);
+    let (_, rows) = draw(&mut a, 120, 40);
+    assert!(rows.join("\n").contains("on"), "the wake state shows on");
+    let panel = a
+        .hits
+        .rect_of(&Target::ManagerMenuItem(ManagerMenuItem::OpenPanel))
+        .unwrap();
+    click(&mut a, panel.x + 2, panel.y);
+    assert!(
+        a.ui.manager.dropdown_open,
+        "Open Manager panel opens the former dropdown"
+    );
+    assert!(!a.ui.manager.menu_open);
+
+    a.manager_execute("manager.minimise");
+    let _ = draw(&mut a, 120, 40);
+    let control = a
+        .hits
+        .rect_of(&Target::ManagerSession)
+        .or_else(|| a.hits.rect_of(&Target::ManagerIndicator))
+        .unwrap();
+    right_click(&mut a, control.x + 2, control.y);
+    let all = {
+        draw(&mut a, 120, 40);
+        a.hits
+            .rect_of(&Target::ManagerMenuItem(ManagerMenuItem::AllSessions))
+            .unwrap()
+    };
+    click(&mut a, all.x + 2, all.y);
+    assert!(
+        a.general_selected(),
+        "View all sessions lists the Manager sessions"
+    );
+    assert!(!a.ui.manager.dropdown_open);
+    assert!(!a.ui.manager.menu_open);
+}
+
+#[test]
+fn the_header_pill_colours_blue_for_the_user_and_violet_for_the_manager() {
+    use nexus_tui::indicator::IndicatorState as S;
+    let mut a = app();
+    start(&mut a);
+    let theme = a.theme.clone();
+    let blue = theme.color("agent.blue").unwrap();
+    let violet = theme.color("agent.violet").unwrap();
+    for (state, want) in [(S::Listening, blue), (S::Speaking, violet)] {
+        a.ui.manager.pin = Some(Some((state, 0.8)));
+        let (buf, _) = draw(&mut a, 120, 40);
+        let pill = a.hits.rect_of(&Target::ManagerIndicator).unwrap();
+        let cols: Vec<_> = (pill.x..pill.right())
+            .map(|x| buf[(x, pill.y)].fg)
+            .collect();
+        assert!(cols.contains(&want), "{state:?}: {cols:?}");
+        let other = if want == blue { violet } else { blue };
+        assert!(
+            !cols.contains(&other),
+            "{state:?} is not the other speaker's colour"
+        );
+    }
+    // Between turns the wave is dim, not either speaker colour.
+    a.ui.manager.pin = Some(Some((S::Idle, 0.0)));
+    let (buf, _) = draw(&mut a, 120, 40);
+    let pill = a.hits.rect_of(&Target::ManagerIndicator).unwrap();
+    let cols: Vec<_> = (pill.x..pill.right())
+        .map(|x| buf[(x, pill.y)].fg)
+        .collect();
+    assert!(!cols.contains(&blue) && !cols.contains(&violet), "{cols:?}");
+}
+
+#[test]
+fn saying_bye_in_live_mode_ends_the_call_and_blocks_further_voice_input() {
+    let mut a = app();
+    a.manager_reply(
+        "start",
+        Ok(json!({"call_id": "call_1", "holder": "TUI", "mode": "live"})),
+    );
+    assert!(a.ui.manager.call.as_ref().unwrap().live);
+    a.ui.manager.live_call = true;
+    a.effects.clear();
+    // A partial caption and the Manager's own words never end the call.
+    send(
+        &mut a,
+        90,
+        "manager.caption",
+        json!({"role": "user", "text": "bye", "final": false}),
+    );
+    send(
+        &mut a,
+        91,
+        "manager.caption",
+        json!({"role": "manager", "text": "bye", "final": true}),
+    );
+    assert!(a.ui.manager.call.is_some());
+    assert!(manager_calls(&a).is_empty());
+    // The final user transcript does.
+    send(
+        &mut a,
+        92,
+        "manager.caption",
+        json!({"role": "user", "text": "bye", "final": true}),
+    );
+    assert!(a.ui.manager.call.is_none(), "bye ends the live call");
+    assert!(!a.ui.manager.live_call, "live audio is released");
+    assert!(!a.ui.manager.listening() && !a.ui.manager.lfm.active);
+    let calls = manager_calls(&a);
+    assert!(
+        calls.iter().any(|(path, _)| path == "/api/manager/stop"),
+        "{calls:?}"
+    );
+    assert!(calls.iter().all(|(path, _)| path != "/api/manager/say"));
+    // Nothing spoken after the call reaches the model until the user starts again.
+    a.effects.clear();
+    send(
+        &mut a,
+        93,
+        "manager.caption",
+        json!({"role": "user", "text": "are you there", "final": true}),
+    );
+    assert!(
+        manager_calls(&a).is_empty(),
+        "no voice input reaches the model after bye"
+    );
 }
