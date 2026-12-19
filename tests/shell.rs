@@ -1029,8 +1029,8 @@ fn dark_frames_use_the_theme_file_surfaces() {
     assert!(
         buf.content
             .iter()
-            .any(|cell| cell.bg == Color::Rgb(0x24, 0x24, 0x24)),
-        "user block uses raised surface"
+            .any(|cell| cell.bg == panel),
+        "user block uses the panel surface"
     );
     // The chrome: header band and both sidebars share surface.sidebar, the
     // surface step is the edge, so no rule is drawn between them (D01/D02).
@@ -7526,10 +7526,18 @@ fn the_narrow_header_keeps_the_toggles_without_a_session_title() {
     let head = &rows[0];
     assert!(!head.contains("cannot fit the header"), "{head:?}");
     assert!(!head.contains("An exceedingly"), "{head:?}");
-    // the wide layout has the tab in the group's strip, not the header
+    // the wide layout has the tab in the group's strip, not the header;
+    // the close control stays reserved and appears on hover
     app.set_size(120, 36);
+    app.mouse = Some((0, 35));
     let (_, rows) = draw(&mut app, 120, 36);
     let strip = app.ui.groups.rects[0].1.y as usize;
+    assert!(!rows[strip].contains('\u{d7}'), "{:?}", rows[strip]);
+    assert!(!rows[0].contains('\u{d7}'), "{:?}", rows[0]);
+    let g = app.groups().focused;
+    let tab = app.hits.rect_of(&Target::GroupTab(g, 0)).expect("tab");
+    app.mouse = Some((tab.x + 2, tab.y));
+    let (_, rows) = draw(&mut app, 120, 36);
     assert!(rows[strip].contains('\u{d7}'), "{:?}", rows[strip]);
     assert!(!rows[0].contains('\u{d7}'), "{:?}", rows[0]);
 }
