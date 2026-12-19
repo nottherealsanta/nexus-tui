@@ -48,6 +48,10 @@ selection beyond the visible rows. Releasing the button copies the selected text
 the half-opacity highlight remains until the next click. Limited-colour terminals
 use a palette highlight, and monochrome uses reverse video.
 
+Persistent timeline **Copy** controls briefly show a checkmark after the OSC 52
+clipboard request is written and flushed. OSC 52 has no acknowledgement, so this
+confirms the terminal write, not that the terminal or operating system accepted it.
+
 **Terminal** in the command palette, and ``Ctrl+` `` from anywhere (including while
 the terminal screen owns the keys), focus the most recent terminal tab, or open a new
 terminal in a split below the focused group when there is none. ``Ctrl+Shift+` `` /

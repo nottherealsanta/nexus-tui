@@ -2942,11 +2942,11 @@ impl Builder<'_> {
         let bg = self.t.role_style("user_text");
         let raised = "surface.raised";
         let gutter = self.st(MUTED, raised);
-        // The rail is muted, and the focus colour while the band is focused.
+        // Use a neutral rail with enough contrast to separate the user band.
         let rail = if self.selected() {
             self.st("interactive.focus", raised)
         } else {
-            self.st(MUTED, raised)
+            self.st("text.secondary", raised)
         };
         let big = text.len() > 4096 || text.lines().count() > 40;
         let full = self.is_open(&message_key, !big);

@@ -54,6 +54,9 @@ pub enum Effect {
     Dictation(crate::dictation::CaptureCommand),
     DictationLoadingCue(bool),
     Copy(String),
+    /// Copy from a persistent timeline control, so the shell can report the
+    /// best-available OSC 52 write result against that exact control.
+    CopyControl { text: String, control: CopyControl },
     PasteImage(String),
     /// Suspend the TUI, open this path in `$VISUAL`/`$EDITOR`, and resume.
     OpenEditor(String),
@@ -65,6 +68,16 @@ pub enum Effect {
     /// A notification cue: a session finished or needs the user.
     Sound(Sound),
 }
+
+/// Identity of a persistent timeline copy control. Kept separate per action so
+/// a successful write never changes a neighboring Copy label.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CopyControl {
+    Block(usize),
+    Turn(usize, bool),
+}
+
+const COPY_CONFIRMATION: std::time::Duration = std::time::Duration::from_millis(1400);
 
 /// The two notification cues (Settings › Notifications › Notification sounds).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1448,6 +1461,8 @@ pub struct App {
     pub file_watch_status: String,
     /// A line (zero-based) to scroll to once the requested file arrives.
     pending_file_line: Option<(String, usize)>,
+    pending_link_directory: Option<(String, Option<String>, String)>,
+    pending_link_selection: Option<String>,
     /// A timeline file link handed to the system app, kept for a fallback to the file view.
     pending_system_open: Option<(String, Option<usize>)>,
     pub manifest: Arc<Manifest>,
@@ -1464,6 +1479,7 @@ pub struct App {
     pub terminal_focused: bool,
     pub terminal_controlled: bool,
     pub clock: Instant,
+    copy_confirmation: Option<(CopyControl, Instant)>,
     pub size: (u16, u16),
     pub frame: usize,
     pub mouse: Option<(u16, u16)>,
@@ -1928,6 +1944,8 @@ impl App {
             file_watch_client: format!("tui-{}", uuid::Uuid::new_v4()),
             file_watch_status: String::new(),
             pending_file_line: None,
+            pending_link_directory: None,
+            pending_link_selection: None,
             pending_system_open: None,
             manifest,
             theme,
@@ -2116,6 +2134,7 @@ impl App {
             regions,
             effects: Vec::new(),
             clock: Instant::now(),
+            copy_confirmation: None,
             size,
             frame: 0,
             mouse: None,
@@ -5699,6 +5718,7 @@ impl App {
             Some(path.to_string_lossy().into_owned())
         };
         relative
+            .map(|p| p.trim_end_matches('/').to_owned())
             .filter(|p| !p.is_empty())
             .map(|p| (p, line.map(|line| line.saturating_sub(1))))
     }
@@ -5736,7 +5756,25 @@ impl App {
         }
     }
 
+    fn reveal_link_folder(&mut self, path: String) {
+        self.set_tab(Tab::Files);
+        let mut parent = String::new();
+        for component in path.split('/').filter(|part| !part.is_empty()) {
+            if !parent.is_empty() {
+                parent.push('/');
+            }
+            parent.push_str(component);
+            self.ui.files_expanded.insert(parent.clone());
+            if parent != path {
+                self.request_files(parent.clone(), false);
+            }
+        }
+        self.pending_link_selection = Some(path);
+    }
+
     fn reset_files(&mut self) {
+        self.pending_link_selection = None;
+        self.pending_link_directory = None;
         self.state.file_dirs.clear();
         self.state.file_scope = None;
         self.state.file = None;
@@ -9501,21 +9539,19 @@ impl App {
                 self.open_inspector()
             }
             "copy.final_message"
-            | "copy.tool_output"
-            | "copy.user_message"
-            | "copy.assistant_block" => self.copy_selected(),
-            "copy.code_block" => self.copy_selected(),
+            | "copy.tool_output" => self.copy_selected(),
+            "copy.user_message" | "copy.assistant_block" | "copy.code_block" => {
+                let control = self.ui.timeline_sel.map(CopyControl::Block);
+                self.copy_selected_with_control(control);
+            }
             "copy.file_path" => {
-                let Some(row) = self
-                    .selected_file()
-                    .filter(|row| row.kind != "directory" && row.kind != "error")
-                else {
-                    self.toast(Level::Info, "Focus a file first");
+                let Some(row) = self.selected_file().filter(|row| row.kind != "error") else {
+                    self.toast(Level::Info, "Select a file or folder first");
                     return;
                 };
                 if let Some(path) = self.file_absolute(&row) {
                     self.effects.push(Effect::Copy(path));
-                    self.toast(Level::Success, "Copied file path");
+                    self.toast(Level::Success, "Copied path");
                 }
             }
             "file.insert_mention" => {
@@ -11238,7 +11274,30 @@ impl App {
             // A fresh snapshot is authoritative: an accepted start that never showed output is over.
             self.ui.pending_turns.retain(|_, p| !p.accepted || p.queued);
         }
+        let link_probe = match (&msg, &self.pending_link_directory) {
+            (SyncMsg::Files { project, session, path, data, file: false }, Some((p, s, target)))
+                if (project, session, path) == (p, s, target) => Some((path.clone(), data.is_ok())),
+            _ => None,
+        };
+        if let Some((path, directory)) = link_probe {
+            let (project, session, _) = self.pending_link_directory.take().expect("matched probe");
+            if self.current_project().as_ref() == Some(&project) && self.files_session() == session {
+                if directory {
+                    self.reveal_link_folder(path);
+                } else {
+                    self.open_project_file_at(path, None);
+                }
+            }
+        }
         self.state.apply(msg);
+        if self.ui.tab == Tab::Files {
+            if let Some(index) = self.pending_link_selection.as_ref().and_then(|path| {
+                self.file_rows().iter().position(|row| &row.path == path)
+            }) {
+                self.ui.cursor.insert(Tab::Files, index);
+                self.pending_link_selection = None;
+            }
+        }
         if let Some((owner, root)) = details_event.as_deref().zip(self.viewed_id()) {
             if if self.ui.right_subagents {
                 owner != root && self.is_descendant(owner, root)
@@ -13362,6 +13421,12 @@ impl App {
 
     pub fn tick(&mut self, now: Instant) -> bool {
         self.clock = now;
+        let confirmation_expired = self
+            .copy_confirmation
+            .is_some_and(|(_, until)| now >= until);
+        if confirmation_expired {
+            self.copy_confirmation = None;
+        }
         if self.ui.sidebar_search_due.is_some_and(|due| now >= due) {
             self.ui.sidebar_search_due = None;
             let query = self.ui.sidebar_query.trim().to_owned();
@@ -13390,7 +13455,7 @@ impl App {
             }
         }
         self.renew_file_watch(now);
-        let mut changed = self.option_tick(now);
+        let mut changed = self.option_tick(now) || confirmation_expired;
         if self.writable() {
             let queued: Vec<(String, crate::api::RequestId)> = self
                 .ui
@@ -15779,14 +15844,14 @@ impl App {
         }
     }
 
-    /// Run one right-aligned action on queued input `index`. Steer rows have no
-    /// actions; queued rows move only within the queued group.
+    /// Run one right-aligned action on pending input `index`.
     fn pending_action(&mut self, index: usize, action: PendingAction) {
         let inputs = self.pending_inputs();
         let Some(item) = inputs.get(index) else {
             return;
         };
-        if item["mode"] != "queue" {
+        let queued = item["mode"] == "queue";
+        if !queued && !matches!(action, PendingAction::Edit | PendingAction::Remove) {
             return;
         }
         match action {
@@ -15836,7 +15901,7 @@ impl App {
                 self.ui.dialog = Some(Dialog::new(
                     "Remove pending input",
                     vec![
-                        format!("Remove the queued message \"{text}\"?"),
+                        format!("Remove the {} \"{text}\"?", if queued { "queued message" } else { "steer" }),
                         "This cannot be undone.".into(),
                     ],
                     "Cancel",
@@ -15849,6 +15914,27 @@ impl App {
                     0,
                     restore,
                 ));
+                self.ui.pending_selected = None;
+            }
+            PendingAction::Steer => {
+                if self.question_pending() {
+                    self.toast(Level::Info, QUESTION_LOCK);
+                    return;
+                }
+                if !self.writable() {
+                    self.toast(Level::Warning, READ_ONLY);
+                    return;
+                }
+                let Some(session) = self.viewed_id().map(str::to_owned) else {
+                    return;
+                };
+                self.api(ApiCall::Input {
+                    session,
+                    id: item["id"].as_str().unwrap_or("").to_owned(),
+                    action: "steer".into(),
+                    before: None,
+                    parts: item["parts"].as_array().cloned().unwrap_or_default(),
+                });
                 self.ui.pending_selected = None;
             }
             PendingAction::Up | PendingAction::Down => {
@@ -16468,6 +16554,10 @@ impl App {
     }
 
     fn copy_selected(&mut self) {
+        self.copy_selected_with_control(None);
+    }
+
+    fn copy_selected_with_control(&mut self, control: Option<CopyControl>) {
         let Some(b) = self
             .ui
             .timeline_sel
@@ -16499,8 +16589,24 @@ impl App {
             self.toast(Level::Info, "Nothing to copy here");
             return;
         }
-        self.effects.push(Effect::Copy(text));
-        self.toast(Level::Success, "Copied");
+        if let Some(control) = control {
+            self.effects.push(Effect::CopyControl { text, control });
+        } else {
+            self.effects.push(Effect::Copy(text));
+            self.toast(Level::Success, "Copied");
+        }
+    }
+
+    /// Record confirmation only when the shell's OSC 52 write and flush succeed.
+    pub fn confirm_copy_control(&mut self, control: CopyControl, now: Instant, success: bool) {
+        if success {
+            self.copy_confirmation = Some((control, now + COPY_CONFIRMATION));
+        }
+    }
+
+    pub fn copy_control_confirmed(&self, control: CopyControl) -> bool {
+        self.copy_confirmation
+            .is_some_and(|(active, until)| active == control && self.clock < until)
     }
 
     fn message_by_prefix(&self, id: &str) -> Option<Message> {
@@ -21128,15 +21234,17 @@ impl App {
             }
             Target::CopyBlock(i) => {
                 self.select_block(i);
-                self.copy_selected();
+                self.copy_selected_with_control(Some(CopyControl::Block(i)));
             }
             Target::CopyTurn(i, all) => {
                 if let Some(n) = self.ui.timeline_blocks.get(i).and_then(|b| b.turn) {
                     let (last, whole) = copy_turn(self.messages(), n);
                     let text = if all { whole } else { last };
                     if !text.is_empty() {
-                        self.effects.push(Effect::Copy(text));
-                        self.toast(Level::Success, "Copied");
+                        self.effects.push(Effect::CopyControl {
+                            text,
+                            control: CopyControl::Turn(i, all),
+                        });
                     }
                 }
             }
@@ -21195,6 +21303,16 @@ impl App {
                     if let Some((path, line)) = self.markdown_file_target(&target) {
                         if ctrl {
                             self.open_project_file_with_system(path, line);
+                        } else if line.is_none() && !self.state.file_dirs.contains_key(&path) {
+                            if let Some(project) = self.current_project() {
+                                let session = self.files_session();
+                                self.pending_link_directory = Some((project.clone(), session.clone(), path.clone()));
+                                self.effects.push(Effect::Sync(SyncCommand::Files { project, session, path, file: false }));
+                            } else {
+                                self.open_project_file_at(path, line);
+                            }
+                        } else if line.is_none() && self.state.file_dirs.get(&path).is_some_and(Result::is_ok) {
+                            self.reveal_link_folder(path);
                         } else {
                             self.open_project_file_at(path, line);
                         }
