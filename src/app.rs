@@ -1298,6 +1298,8 @@ pub struct Ui {
     pub onboarding: crate::onboarding::Onboarding,
     pub onboarding_offered: bool,
     pub pending_selected: Option<usize>,
+    /// The pending input being edited in the composer: (session, input id). Saving PATCHes it.
+    pub editing_input: Option<(String, String)>,
     pub settings_row: usize,
     pub settings_search: Composer,
     pub settings_search_active: bool,
@@ -2034,6 +2036,7 @@ impl App {
                 onboarding: crate::onboarding::Onboarding::default(),
                 onboarding_offered: false,
                 pending_selected: None,
+                editing_input: None,
                 settings_row: 0,
                 settings_search: Composer::new(),
                 settings_search_active: false,
@@ -10446,6 +10449,40 @@ impl App {
         self.send_mode_confirmed(requested, false);
     }
 
+    /// Enter while editing a pending input saves the text into that input (never a new send).
+    fn submit_input_edit(&mut self, session: String, id: String) {
+        if !self.writable() {
+            self.toast(Level::Warning, READ_ONLY);
+            return;
+        }
+        let text = self.composer_ref().text().trim().to_owned();
+        if text.is_empty() {
+            self.toast(
+                Level::Info,
+                "A pending input cannot be empty: esc cancels the edit",
+            );
+            return;
+        }
+        self.api(ApiCall::Input {
+            session,
+            id,
+            action: "edit".into(),
+            before: None,
+            parts: vec![json!({"type": "text", "text": text})],
+        });
+    }
+
+    /// The input being edited left the pending list: it was sent first. The edited text stays in the
+    /// composer as an unsent draft; nothing is resent.
+    fn input_edit_dispatched(&mut self) {
+        if self.ui.editing_input.take().is_some() {
+            self.toast(
+                Level::Warning,
+                "That input was already sent; your edit is kept as an unsent draft",
+            );
+        }
+    }
+
     fn ask_resume(&mut self, action: Confirmed) {
         let restore = self.restore_point();
         self.ui.dialog = Some(Dialog::new(
@@ -10463,6 +10500,12 @@ impl App {
     fn send_mode_confirmed(&mut self, requested: Option<&str>, resume: bool) {
         if self.viewing_archived_manager() {
             return;
+        }
+        if let Some((session, id)) = self.ui.editing_input.clone() {
+            if self.viewed_id() == Some(session.as_str()) {
+                return self.submit_input_edit(session, id);
+            }
+            self.ui.editing_input = None;
         }
         if self.viewing_manager_session() {
             let busy = self.viewed_id().is_some_and(|id| self.is_busy(id));
@@ -11290,6 +11333,18 @@ impl App {
             }
         }
         self.state.apply(msg);
+        if let Some((session, id)) = &self.ui.editing_input {
+            let gone = self.state.inputs.get(session).is_some_and(|v| {
+                !v["inputs"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .any(|i| i["id"] == id.as_str())
+            });
+            if gone {
+                self.input_edit_dispatched();
+            }
+        }
         if self.ui.tab == Tab::Files {
             if let Some(index) = self.pending_link_selection.as_ref().and_then(|path| {
                 self.file_rows().iter().position(|row| &row.path == path)
@@ -12619,6 +12674,17 @@ impl App {
             Ok(r) => {
                 if matches!(done.call, ApiCall::Prompt { .. }) {
                     self.refresh_history();
+                }
+                if let ApiCall::Input { action, .. } = &done.call {
+                    if action == "edit" {
+                        if r.input_dispatched {
+                            self.input_edit_dispatched();
+                        } else {
+                            self.ui.editing_input = None;
+                            self.composer().take();
+                        }
+                        return;
+                    }
                 }
                 if let ApiCall::Input {
                     session,
@@ -14654,6 +14720,18 @@ impl App {
             self.recorder_key(&ev, "esc");
             return;
         }
+        if name == "esc"
+            && self.ui.editing_input.is_some()
+            && self.ui.focus == Focus::Composer
+            && self.ui.overlay.is_none()
+            && self.ui.dialog.is_none()
+            && self.ui.edit.is_none()
+            && self.inline_list().is_none()
+        {
+            self.ui.editing_input = None;
+            self.composer().take();
+            return;
+        }
         if name == "esc" {
             if self.ui.file_search.is_some()
                 && self.ui.overlay.is_none()
@@ -15780,8 +15858,12 @@ impl App {
                 if name == "enter" && !empty {
                     self.toast(
                         Level::Warning,
-                        "Clear the draft before restoring a pending input",
+                        "Clear the draft before editing a pending input",
                     );
+                    return true;
+                }
+                if name == "enter" {
+                    self.pending_action(at, PendingAction::Edit);
                     return true;
                 }
                 let Some(session) = self.viewed_id().map(str::to_owned) else {
@@ -15869,19 +15951,25 @@ impl App {
                     let Some(session) = self.viewed_id().map(str::to_owned) else {
                         return;
                     };
-                    let parts = item["parts"].as_array().cloned().unwrap_or_default();
-                    self.api(ApiCall::Input {
-                        session,
-                        id: item["id"].as_str().unwrap_or("").to_owned(),
-                        action: "remove".into(),
-                        before: None,
-                        parts,
-                    });
+                    let text = item["parts"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter(|p| p["type"] == "text" && p["collapsed"] != true)
+                        .filter_map(|p| p["text"].as_str())
+                        .filter(|t| !t.starts_with("[Image "))
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    self.composer().set_text(&text);
+                    self.ui.editing_input =
+                        Some((session, item["id"].as_str().unwrap_or("").to_owned()));
                     self.ui.pending_selected = None;
+                    self.ui.focus = Focus::Composer;
+                    self.toast(Level::Info, "Editing a pending input: enter saves · esc cancels");
                 } else {
                     self.toast(
                         Level::Warning,
-                        "Clear the draft before restoring a pending input",
+                        "Clear the draft before editing a pending input",
                     );
                 }
             }

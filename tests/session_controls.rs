@@ -929,10 +929,12 @@ fn clicking_each_queued_action_runs_the_matching_key_action() {
     hover_row(&mut app, "Second queued message");
     let edit = action_rect(&app, 1, PendingAction::Edit).unwrap();
     click(&mut app, edit.x, edit.y);
-    assert!(matches!(
-        input_call(&app),
-        Some(ApiCall::Input { id, action, .. }) if id == "q2" && action == "remove"
-    ));
+    assert!(input_call(&app).is_none(), "Edit sends nothing until it is saved");
+    assert_eq!(app.composer_ref().text(), "Second queued message");
+    assert_eq!(
+        app.ui.editing_input,
+        Some((SESSION.to_owned(), "q2".to_owned()))
+    );
 
     // Remove still asks first.
     let mut app = pending_app();
@@ -1527,10 +1529,125 @@ fn enter_on_a_multiline_steer_restores_every_line() {
     );
     app.ui.pending_selected = Some(0);
     press(&mut app, &["enter"]);
-    let call = input_call(&app).cloned().expect("remove call");
+    assert!(input_call(&app).is_none(), "Enter edits in place; nothing is removed");
+    assert_eq!(app.composer_ref().text(), "one\ntwo\n\nfour");
+    assert_eq!(app.ui.editing_input, Some((SESSION.to_owned(), "s1".to_owned())));
+}
+
+// ---- Plan 90, slice 1: composer control ---------------------------------------------
+
+fn start_edit(app: &mut App, row_text: &str, index: usize) {
+    hover_row(app, row_text);
+    let edit = action_rect(app, index, PendingAction::Edit).expect("edit");
+    click(app, edit.x, edit.y);
+    app.effects.clear();
+}
+
+#[test]
+fn saving_an_edit_patches_the_same_input_and_never_sends_a_new_message() {
+    let mut app = pending_app();
+    start_edit(&mut app, "Pending steer message", 3);
+    assert_eq!(app.composer_ref().text(), "Pending steer message");
+    typing(&mut app, " now");
+    press(&mut app, &["enter"]);
+    assert!(app.effects.iter().all(|e| !matches!(e, Effect::Api(ApiCall::Prompt { .. }))));
+    assert!(matches!(
+        input_call(&app),
+        Some(ApiCall::Input { id, action, parts, .. })
+            if id == "s1" && action == "edit" && parts[0]["text"] == "Pending steer message now"
+    ));
+    // Core keeps the mode and attachments: only `text` goes in the PATCH (see actions.rs).
+    let done = nexus_tui::actions::ActionDone {
+        call: input_call(&app).cloned().unwrap(),
+        result: Ok(nexus_tui::actions::Done::default()),
+    };
+    app.apply_done(done);
+    assert!(app.ui.editing_input.is_none());
+    assert_eq!(app.composer_ref().text(), "");
+}
+
+#[test]
+fn esc_cancels_an_edit_without_touching_the_input() {
+    let mut app = pending_app();
+    start_edit(&mut app, "Second queued message", 1);
+    press(&mut app, &["esc"]);
+    assert!(app.ui.editing_input.is_none());
+    assert_eq!(app.composer_ref().text(), "");
+    assert!(input_call(&app).is_none());
+    assert_eq!(app.pending_inputs().len(), 4);
+}
+
+#[test]
+fn an_input_dispatched_during_an_edit_keeps_the_text_as_an_unsent_draft_and_is_never_resent() {
+    // The list changes under the edit (Core delivered it).
+    let mut app = pending_app();
+    start_edit(&mut app, "Pending steer message", 3);
+    typing(&mut app, " plus");
+    app.apply_sync(SyncMsg::Inputs {
+        session: SESSION.into(),
+        data: serde_json::json!({"held": false, "inputs": [
+            {"id": "q1", "mode": "queue", "parts": [{"type": "text", "text": "First queued message"}]}
+        ]}),
+    });
+    assert!(app.ui.editing_input.is_none());
+    assert_eq!(app.composer_ref().text(), "Pending steer message plus");
+    assert!(app.effects.iter().all(|e| !matches!(e, Effect::Api(_))), "nothing was resent");
+    let (_, rows) = draw(&mut app, 120, 36);
+    assert!(rows.iter().any(|r| r.contains("already sent")), "{rows:#?}");
+
+    // The PATCH itself is refused (409/404): same outcome.
+    let mut app = pending_app();
+    start_edit(&mut app, "Pending steer message", 3);
+    press(&mut app, &["enter"]);
+    let call = input_call(&app).cloned().unwrap();
+    app.effects.clear();
     app.apply_done(nexus_tui::actions::ActionDone {
         call,
-        result: Ok(nexus_tui::actions::Done::default()),
+        result: Ok(nexus_tui::actions::Done { input_dispatched: true, ..Default::default() }),
     });
-    assert_eq!(app.composer_ref().text(), "one\ntwo\n\nfour");
+    assert!(app.ui.editing_input.is_none());
+    assert_eq!(app.composer_ref().text(), "Pending steer message");
+    assert!(app.effects.iter().all(|e| !matches!(e, Effect::Api(ApiCall::Prompt { .. } | ApiCall::Input { .. }))));
+}
+
+#[test]
+fn draft_and_focus_survive_streaming_status_and_reconnect() {
+    let mut app = pending_app();
+    typing(&mut app, "half typed");
+    press(&mut app, &["left", "left"]);
+    let before = (app.composer_ref().text(), app.ui.focus);
+    assert_eq!(before.1, Focus::Composer);
+    busy(&mut app);
+    event(&mut app, 0, "message.delta", Some(SESSION), serde_json::json!({"text": "streaming"}));
+    event(&mut app, 0, "session.status", Some(SESSION), serde_json::json!({"status": "busy"}));
+    app.apply_sync(SyncMsg::Connection(nexus_tui::state::ConnectionState::Reconnecting {
+        attempt: 1,
+        retry_in: std::time::Duration::from_millis(500),
+        reason: "x".into(),
+    }));
+    app.apply_sync(SyncMsg::Connection(nexus_tui::state::ConnectionState::Live));
+    draw(&mut app, 120, 36);
+    assert_eq!((app.composer_ref().text(), app.ui.focus), before);
+    typing(&mut app, "!");
+    assert_eq!(app.composer_ref().text(), "half typ!ed", "the caret stayed where the user left it");
+}
+
+#[test]
+fn cancelling_the_inline_picker_keeps_the_draft_and_composer_focus_but_not_another_surface() {
+    let mut app = pending_app();
+    typing(&mut app, "draft");
+    press(&mut app, &["ctrl+m"]);
+    assert!(app.inline_list().is_some());
+    press(&mut app, &["esc"]);
+    assert!(app.inline_list().is_none());
+    assert_eq!(app.ui.focus, Focus::Composer, "focus stays on the composer after cancel");
+    assert_eq!(app.composer_ref().text(), "draft");
+
+    // A deliberate move to another surface while the list is open is never pulled back.
+    press(&mut app, &["ctrl+m"]);
+    app.ui.focus = Focus::Sidebar;
+    assert!(app.inline_list().is_none(), "the list only lives with composer focus");
+    event(&mut app, 0, "message.delta", Some(SESSION), serde_json::json!({"text": "more"}));
+    draw(&mut app, 120, 36);
+    assert_eq!(app.ui.focus, Focus::Sidebar, "background updates do not pull focus back to the composer");
 }

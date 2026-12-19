@@ -207,12 +207,18 @@ drawn only in ANSI-16 and mono. Pending inputs reserve space in a padded card be
 the timeline and composer; their text starts where the input starts (after a `via Browser` label when the extension queued it),
 with a primary-colour,
 normal-weight `Q` for a queued message or `S` for a steer one cell to its left. Alt+Enter (`ESC CR` in Ghostty, a modified Enter with the kitty protocol) while busy cancels the turn and sends the draft first (`composer.interrupt_send`); the busy placeholder lists `Enter steer · Tab queue · Alt+Enter interrupt`. A held queue says `held`
-after the message. Hovering or selecting a **queued** row right-aligns `✎ ↑ ↓ ×`
-(ASCII `e ^ v x`): edit restores it to the composer, up and down move it within
-the queued group only (disabled on the first and last queued row), and remove asks
-before deleting it. Steer rows keep the keyboard selection and the existing keys
-but have no action icons. The keyboard path is unchanged: Enter edits, Backspace
-removes, Shift+↑/↓ moves. Up from an empty composer selects the last pending row;
+after the message. Hovering or selecting a pending row right-aligns labeled actions: `Edit`, then on a
+**queued** row `↑ ↓` (ASCII `^ v`) and `Promote to steer`, then `×`. Edit puts the text in the
+composer while the input stays in the stack with its id, mode and attachments; Enter saves it with a PATCH
+(never a new send) and Esc cancels. If Core dispatched the input meanwhile (the PATCH answers 404/409, or it
+leaves the list), a toast says it was already sent and the edited text stays in the composer as an unsent
+draft; nothing is resent. Up and down move a row within the queued group only (disabled on the first and last
+queued row), and remove asks before deleting it. The keyboard path is unchanged: Enter edits, Backspace
+removes, `s` promotes a queued row, Shift+↑/↓ moves. With text in the composer the footer's right side offers
+labeled `[Send]` (idle) or `[Steer] [Queue] [Interrupt]` (busy); a click runs `session.send`,
+`composer.steer`, `composer.queue` or `composer.interrupt_send`, whose keys come from the manifest. The draft,
+caret and focus survive streaming, status updates and reconnects, and cancelling the inline model/agent/effort
+list keeps focus in the composer. Up from an empty composer selects the last pending row;
 on a held queue, `n` or the shared **Send next** control releases the next input.
 The centre is a tree of groups of tabs (plan 45, [docs/layout.md](https://github.com/nottherealsanta/nexus/blob/main/docs/layout.md); `groups.rs` is the pure
 tree, `app/tabs.rs` the glue and `render/groups_ui.rs` the strips). Middle-click closes the pointed tab with the usual
