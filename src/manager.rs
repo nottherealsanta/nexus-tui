@@ -84,7 +84,7 @@ impl HeaderMode {
             Self::Starting => 0.42,
             Self::Listening => 0.98,
             Self::UserSpeaking | Self::ManagerSpeaking => 2.4,
-            Self::Thinking => 0.55,
+            Self::Thinking => 1.7,
             Self::Interrupt => 0.16,
             Self::Ending => 0.20,
         }
@@ -95,6 +95,10 @@ impl HeaderMode {
 pub const HEADER_ENDING: Duration = Duration::from_millis(400);
 /// How long the barge-in interrupt transition takes before the header follows the user.
 pub const HEADER_INTERRUPT: Duration = Duration::from_millis(350);
+/// The working handoff sweep: energy enters from the edges and turns green.
+pub const WORKING_HANDOFF_SECS: f32 = 0.6;
+/// The hover word's left-to-right reveal/shimmer.
+pub const HOVER_SECS: f32 = 0.35;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum CallPhase {
@@ -200,6 +204,15 @@ pub struct ManagerUi {
     say_after_start: Option<String>,
     early: Vec<Event>,
     pub phase: CallPhase,
+    /// The Manager has a turn or delegated voice work in flight (`working` on
+    /// `manager.state` / `GET /api/manager`; absent means false).
+    pub working: bool,
+    /// Seconds since the working handoff began (clamped), for the green sweep.
+    pub working_t: f32,
+    working_was_active: bool,
+    /// Hover word reveal/shimmer progress, reset when the pointer leaves.
+    pub hover_t: f32,
+    hover_last: Option<Instant>,
     pub error: Option<Failure>,
     pub awaiting: Option<Instant>,
     /// The header dot-grid waveform's two lanes, each eased (fast attack, slow
@@ -279,6 +292,11 @@ impl Default for ManagerUi {
             say_after_start: None,
             early: Vec::new(),
             phase: CallPhase::Idle,
+            working: false,
+            working_t: 0.0,
+            working_was_active: false,
+            hover_t: 0.0,
+            hover_last: None,
             error: None,
             awaiting: None,
             wave_user: 0.0,
@@ -354,6 +372,20 @@ impl ManagerUi {
             || self.card.is_some()
             || self.consent.is_some()
             || self.indicator.visible()
+    }
+
+    /// The word a hovered header control offers: Start with no call, Stop during
+    /// a call (any phase); no word while starting or ending.
+    pub fn hover_label(&self) -> Option<&'static str> {
+        if self.starting || self.header_mode == HeaderMode::Ending || self.header_ending_start.is_some()
+        {
+            return None;
+        }
+        if self.call.is_some() || self.live_call {
+            Some("Stop")
+        } else {
+            Some("Start")
+        }
     }
 
     /// The exchange is still going on: the indicator stays and the caption stays.
@@ -1066,6 +1098,11 @@ impl App {
         m.say_after_start = None;
         m.early.clear();
         m.phase = CallPhase::Idle;
+        m.working = false;
+        m.working_t = 0.0;
+        m.working_was_active = false;
+        m.hover_t = 0.0;
+        m.hover_last = None;
         m.error = None;
         m.awaiting = None;
         m.wave_user = 0.0;
@@ -1418,6 +1455,8 @@ impl App {
                     m.thinking_since = Some(now);
                 }
                 m.phase = phase;
+                // Optional while Core rolls out the field: absent means false.
+                m.working = d["working"].as_bool().unwrap_or(false);
                 if let Some(preview) = d.get("preview") {
                     m.preview = preview.is_object().then(|| preview.clone());
                 }
@@ -1712,6 +1751,10 @@ impl App {
                             .get("preview")
                             .filter(|p| p.is_object())
                             .cloned();
+                        self.ui.manager.working = body["working"]
+                            .as_bool()
+                            .or_else(|| body["call"].get("working").and_then(Value::as_bool))
+                            .unwrap_or(false);
                     }
                     Some(_) => {
                         let holder = body["call"]["holder"].as_str().unwrap_or("another client");
@@ -1926,10 +1969,26 @@ impl App {
         {
             return true;
         }
+        let enabled = self.manager_setting_value("manager.enabled").as_deref() == Some("on");
+        let pending_hover = enabled
+            && self
+                .mouse
+                .and_then(|(x, y)| self.hits.at(x, y))
+                .is_some_and(|t| matches!(t, Target::ManagerIndicator | Target::ManagerSession))
+            && m.hover_label().is_some()
+            && m.hover_t < HOVER_SECS;
+        if pending_hover {
+            return true;
+        }
+        // Wake armed without a call: sparse dots blink on a settled background.
+        let idle = m.call.is_none() && !m.starting && m.header_ending_start.is_none();
+        if enabled && idle && self.ui.wake {
+            return true;
+        }
         if !m.live() {
             return false;
         }
-        // Every call state animates: starting ripple, listening breath, thinking sweep, speaking wave.
+        // Every call state animates: starting ripple, listening breath, working field, speaking wave.
         if m.call.is_some() || m.starting {
             return true;
         }
@@ -1991,6 +2050,9 @@ impl App {
         let ending = self.ui.manager.header_ending_start.is_some();
         let connecting = self.manager_connecting();
         let phase_thinking = self.ui.manager.phase == CallPhase::Thinking;
+        let working_now = call_active
+            && !ending
+            && (self.ui.manager.working || phase_thinking);
         let (user_wave, mgr_wave) = self.manager_wave(now);
         let mode = if let Some(pin) = self.ui.manager.header_pin {
             pin
@@ -2010,7 +2072,7 @@ impl App {
             HeaderMode::ManagerSpeaking
         } else if user_wave > 0.0 {
             HeaderMode::UserSpeaking
-        } else if phase_thinking {
+        } else if working_now {
             HeaderMode::Thinking
         } else {
             HeaderMode::Listening
@@ -2025,12 +2087,26 @@ impl App {
             .min(0.1);
         let m = &mut self.ui.manager;
         m.header_last = Some(now);
+        if working_now {
+            if !m.working_was_active {
+                m.working_t = 0.0;
+            } else if !reduced {
+                m.working_t = (m.working_t + dt).min(WORKING_HANDOFF_SECS + 30.0);
+            }
+            if reduced {
+                m.working_t = WORKING_HANDOFF_SECS;
+            }
+        } else {
+            m.working_t = 0.0;
+        }
+        m.working_was_active = working_now;
         if m.header_pin.is_some() {
             m.header_prev = mode;
             m.header_mode = mode;
             m.header_prev_t = m.header_t;
             m.header_mix = 1.0;
             m.header_t = m.header_time_pin.unwrap_or_else(|| mode.representative_t());
+            m.working_t = m.header_time_pin.unwrap_or(WORKING_HANDOFF_SECS);
             return;
         }
         if mode != m.header_mode {
@@ -2056,6 +2132,30 @@ impl App {
     /// Advance the indicator to `now`. Called by the renderer before it draws.
     pub fn manager_frame(&mut self, now: Instant) {
         let reduced = self.theme.opts.reduced_motion;
+        let hovered = self
+            .mouse
+            .and_then(|(x, y)| self.hits.at(x, y))
+            .is_some_and(|t| matches!(t, Target::ManagerIndicator | Target::ManagerSession));
+        let hover_word = self.ui.manager.hover_label().is_some();
+        {
+            let m = &mut self.ui.manager;
+            if hovered && hover_word {
+                if reduced {
+                    m.hover_t = HOVER_SECS;
+                    m.hover_last = Some(now);
+                } else {
+                    let dt = m
+                        .hover_last
+                        .map_or(0.0, |last| now.saturating_duration_since(last).as_secs_f32())
+                        .clamp(0.0, 0.1);
+                    m.hover_last = Some(now);
+                    m.hover_t = (m.hover_t + dt).min(HOVER_SECS);
+                }
+            } else {
+                m.hover_t = 0.0;
+                m.hover_last = None;
+            }
+        }
         self.advance_header(now, reduced);
         if !self.ui.manager.live() {
             return;

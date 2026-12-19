@@ -100,7 +100,24 @@ pub fn draw(
 ) {
     let m = &app.ui.manager;
     m.cursor.set(None);
+    let enabled = app.manager_setting_value("manager.enabled").as_deref() == Some("on");
+    let hover_word = if enabled && hovered(app, header) {
+        m.hover_label()
+    } else {
+        None
+    };
+    let hover_progress = (m.hover_t / crate::manager::HOVER_SECS).clamp(0.0, 1.0);
     if !m.live() {
+        if let Some(word) = hover_word {
+            draw_hover_label(
+                buf,
+                header,
+                &app.theme,
+                word,
+                hover_progress,
+                app.theme.opts.reduced_motion,
+            );
+        }
         return;
     }
     let now = Instant::now();
@@ -139,7 +156,6 @@ pub fn draw(
     }
     // The header owns audio; the dropdown owns text, cards and debug navigation.
     let strip = Rect::new(header.x, header.y, header.width, 1).intersection(area);
-    let enabled = app.manager_setting_value("manager.enabled").as_deref() == Some("on");
     if strip.width > 0 && enabled {
         if m.call.is_some() || m.starting {
             draw_manager_dots(app, buf, strip);
@@ -160,9 +176,18 @@ pub fn draw(
             buf[(x, y)] = cell;
         }
     }
-    // A hovered indicator that can stop the live voice says so, over the scrim.
-    if strip.width > 0 && enabled && m.live_call && hovered(app, strip) {
-        draw_stop_label(buf, strip, t);
+    // The hover word (Start or Stop) sits over the scrim, on the header control.
+    if strip.width > 0 && enabled {
+        if let Some(word) = hover_word {
+            draw_hover_label(
+                buf,
+                strip,
+                t,
+                word,
+                hover_progress,
+                t.opts.reduced_motion,
+            );
+        }
     }
     if m.dropdown_open {
         draw_dropdown(app, &look, buf, area, header, hits);
@@ -1115,9 +1140,210 @@ fn blend_styles(theme: &Theme, a: Style, b: Style, mix: f32) -> Style {
     base
 }
 
+/// Fade to zero over the outer few dot columns (about 2.5 cells) on each side.
+fn edge_fade(x: f32, cols: f32) -> f32 {
+    let d = x.min(cols - x);
+    let k = ((d - 0.5) / 5.0).clamp(0.0, 1.0);
+    k * k * (3.0 - 2.0 * k)
+}
+
+/// Deterministic hash for the wake scatter (no rand crate needed).
+fn dot_hash(mut x: u32) -> u32 {
+    x = x.wrapping_add(0x9e37_79b9);
+    x = (x ^ (x >> 16)).wrapping_mul(0x85eb_ca6b);
+    x = (x ^ (x >> 13)).wrapping_mul(0xc2b2_ae35);
+    x ^ (x >> 16)
+}
+
+fn dot_rand(x: u32) -> f32 {
+    (dot_hash(x) >> 8) as f32 / 16_777_216.0
+}
+
+#[derive(Clone, Copy)]
+struct WorkingFrame {
+    t: f32,
+    handoff: f32,
+}
+
+/// A Braille cell's sub-rows taper: outer rows ~20% darker, the next ~8%.
+fn row_weight(row: usize) -> f32 {
+    if row == 0 || row == 3 {
+        0.80
+    } else {
+        0.92
+    }
+}
+
+/// The working field: an aurora/plasma of three interfering travelling waves,
+/// per-dot shimmer and a slow bright comet sweep, in agent.green. During the
+/// handoff (`handoff` 0..1) energy sweeps in from the edges and turns green.
+fn working_cells(
+    theme: &Theme,
+    t: f32,
+    width: u16,
+    ascii: bool,
+    fade: f32,
+    handoff: f32,
+) -> Vec<DotCell> {
+    let unlit = dot_style(theme, "text.muted", 0.20);
+    let cols = f32::from(width) * 2.0;
+    let cx = cols / 2.0;
+    let truecolor = theme.opts.tier == Tier::TrueColor;
+    let green = rgb(theme, "agent.green");
+    let blue = rgb(theme, "agent.blue");
+    let bg = rgb(theme, SIDEBAR_BG);
+    let mut out = Vec::with_capacity(usize::from(width));
+    for index in 0..usize::from(width) {
+        let mut bits = 0u8;
+        let mut best_energy = 0.0_f32;
+        let mut best_turn = 1.0_f32;
+        for col in 0..2 {
+            for (row, row_bits) in DOT_BITS.iter().enumerate() {
+                let x = (index * 2 + col) as f32 + 0.5;
+                let y = row as f32 + 0.5;
+                let yn = (y - 2.0) / 2.0;
+                let edge = edge_fade(x, cols);
+                if edge <= 0.0 {
+                    continue;
+                }
+                let w1 = (x * 0.34 + t * 1.7 + (yn * 2.6).sin() * 0.9).sin();
+                let w2 = (x * 0.19 - t * 1.15 + yn * 2.9 + 1.3).sin();
+                let w3 = ((((x - cx) * (x - cx)) * 0.021 + yn * yn * 1.1).sqrt() * 1.5 - t * 2.1)
+                    .sin();
+                let plasma = (w1 + w2 + 0.7 * w3) / 2.7;
+                let mut energy = (0.5 + 0.5 * plasma).powf(1.25);
+                let shimmer =
+                    0.76 + 0.24 * ((x * 1.7 + y * 2.3 + t * 4.6) + (t * 0.7).sin() * 1.4).sin();
+                energy *= shimmer;
+                let sweep_pos = ((t * 0.23).rem_euclid(1.0)) * (cols + 16.0) - 8.0;
+                let comet = (-((x - sweep_pos) / 4.2).powi(2)).exp() * 0.55;
+                energy = (energy * 0.82 + comet).clamp(0.0, 1.0);
+                let d_edge = (x.min(cols - x) / cx).clamp(0.0, 1.0);
+                let vis = if handoff >= 1.0 {
+                    1.0
+                } else {
+                    ((handoff * 1.25 - d_edge) / 0.22).clamp(0.0, 1.0)
+                };
+                let turn = ((handoff * 1.3 - d_edge) / 0.3).clamp(0.0, 1.0);
+                let intensity = energy * edge * row_weight(row) * vis;
+                if intensity > 0.16 {
+                    bits |= row_bits[col];
+                    if intensity > best_energy {
+                        best_energy = intensity;
+                        best_turn = turn;
+                    }
+                }
+            }
+        }
+        let cell = if bits == 0 {
+            DotCell {
+                symbol: if ascii { '.' } else { '\u{28ff}' },
+                style: unlit,
+            }
+        } else {
+            let alpha = ((0.22 + 0.78 * best_energy).min(1.0) * fade).clamp(0.0, 1.0);
+            let style = if truecolor {
+                if let (Some(g), Some(b), Some(bg)) = (green, blue, bg) {
+                    let base = mix_rgb(b, g, best_turn);
+                    theme
+                        .style("agent.green", SIDEBAR_BG)
+                        .fg(color_of(mix_rgb(bg, base, alpha)))
+                } else {
+                    dot_style(theme, "agent.green", alpha)
+                }
+            } else {
+                dot_style(theme, "agent.green", alpha)
+            };
+            DotCell {
+                symbol: if ascii {
+                    '*'
+                } else {
+                    char::from_u32(0x2800 + u32::from(bits)).unwrap_or(' ')
+                },
+                style,
+            }
+        };
+        out.push(cell);
+    }
+    out
+}
+
+/// Wake word armed (no call): sparse deterministic blinking of very dark blue
+/// dots, each fading in and out over 0.6-1.2 s. Reduced motion: static scatter.
+fn wake_cells(theme: &Theme, t: f32, width: u16, ascii: bool, reduced: bool) -> Vec<DotCell> {
+    let unlit = dot_style(theme, "text.muted", 0.20);
+    let cols = f32::from(width) * 2.0;
+    let mut out = Vec::with_capacity(usize::from(width));
+    for index in 0..usize::from(width) {
+        let mut bits = 0u8;
+        let mut best = 0.0_f32;
+        for col in 0..2 {
+            for (row, row_bits) in DOT_BITS.iter().enumerate() {
+                let seed = (index * 2 + col) as u32 | ((row as u32) << 16);
+                let x = (index * 2 + col) as f32 + 0.5;
+                let edge = edge_fade(x, cols);
+                if edge <= 0.02 {
+                    continue;
+                }
+                let (active, alpha) = if reduced {
+                    (dot_rand(seed ^ 0x51ed_270b) < 0.05, 0.17)
+                } else if dot_rand(seed ^ 0x51ed_270b) >= 0.06 {
+                    (false, 0.0)
+                } else {
+                    let period = 0.6 + 0.6 * dot_rand(seed ^ 0x9e37_79b9);
+                    let phase = dot_rand(seed ^ 0x85eb_ca6b);
+                    let p = (t / period + phase).rem_euclid(1.0);
+                    let env = (std::f32::consts::PI * p).sin().max(0.0);
+                    let env = env * env;
+                    if env > 0.06 {
+                        (true, env * 0.24)
+                    } else {
+                        (false, 0.0)
+                    }
+                };
+                if active {
+                    let alpha = alpha * edge;
+                    if alpha > 0.02 {
+                        bits |= row_bits[col];
+                        best = best.max(alpha);
+                    }
+                }
+            }
+        }
+        let cell = if bits == 0 {
+            DotCell {
+                symbol: if ascii { '.' } else { '\u{28ff}' },
+                style: unlit,
+            }
+        } else {
+            DotCell {
+                symbol: if ascii {
+                    '*'
+                } else {
+                    char::from_u32(0x2800 + u32::from(bits)).unwrap_or(' ')
+                },
+                style: dot_style(theme, "agent.blue", best),
+            }
+        };
+        out.push(cell);
+    }
+    out
+}
+
+/// Edge fade for a whole Braille cell, symmetric about the grid centre.
+fn cell_edge_fade(index: usize, width: u16) -> f32 {
+    let cols = f32::from(width) * 2.0;
+    let x = index as f32 * 2.0 + 1.0;
+    let d = x.min(cols - x);
+    let k = ((d - 1.0) / 5.0).clamp(0.0, 1.0);
+    k * k * (3.0 - 2.0 * k)
+}
+
 /// The header waveform: the user's blue lane and the Manager's violet lane drawn
-/// together. A braille cell has one colour, so where both lanes light the same
-/// cell it blends toward the lane with more dots there.
+/// together over the working field when one is there. Per dot the z-order is
+/// green (bottom), violet (AI), blue (user) on top; one Braille cell carries one
+/// colour, so a cell with wave dots takes the topmost lane present.
+#[allow(clippy::too_many_arguments)]
 fn speaking_cells(
     theme: &Theme,
     user: f32,
@@ -1126,97 +1352,59 @@ fn speaking_cells(
     width: u16,
     ascii: bool,
     fade: f32,
+    working: Option<WorkingFrame>,
 ) -> Vec<DotCell> {
     let unlit = dot_style(theme, "text.muted", 0.20);
+    let base = working.map(|w| working_cells(theme, w.t, width, ascii, 0.35 * fade, w.handoff));
     let mut out = Vec::with_capacity(usize::from(width));
     for index in 0..usize::from(width) {
+        let edge = cell_edge_fade(index, width);
         let (ub, uo) = lane_bits(t, user, index, width, true);
         let (mb, mo) = lane_bits(t, mgr, index, width, false);
-        let bits = ub | mb;
-        let cell = if bits == 0 {
-            DotCell {
-                symbol: if ascii { '.' } else { '\u{28ff}' },
-                style: unlit,
+        let mut bits = if edge > 0.01 { ub | mb } else { 0 };
+        if bits == 0 {
+            if let Some(cell) = base.as_ref().map(|cells| cells[index]) {
+                out.push(cell);
+            } else {
+                out.push(DotCell {
+                    symbol: if ascii { '.' } else { '\u{28ff}' },
+                    style: unlit,
+                });
             }
-        } else {
-            let (un, mn) = (ub.count_ones() as f32, mb.count_ones() as f32);
-            let mix = mn / (un + mn);
-            let outer = (uo || ub == 0) && (mo || mb == 0);
-            let alpha = if outer { 0.68 } else { 1.0 };
-            DotCell {
-                symbol: if ascii {
-                    '*'
-                } else {
-                    char::from_u32(0x2800 + u32::from(bits)).unwrap_or(' ')
-                },
-                style: wave_style(theme, mix, if ascii { fade } else { alpha * fade }),
-            }
-        };
-        out.push(cell);
-    }
-    out
-}
-
-const THINK_PERIOD: f32 = 1.4;
-/// Pulse half-width and soft falloff as fractions of the header grid's half-width.
-const THINK_PULSE_HALF: f32 = 5.0 / 26.0;
-const THINK_SOFT: f32 = 2.0 / 26.0;
-
-fn thinking_cells(
-    theme: &Theme,
-    t: f32,
-    width: u16,
-    ascii: bool,
-    fade: f32,
-    reduced: bool,
-) -> Vec<DotCell> {
-    let unlit = dot_style(theme, "text.muted", 0.20);
-    let cols = f32::from(width) * 2.0;
-    let half_cols = cols / 2.0;
-    let p = if reduced {
-        1.0
-    } else {
-        (t / THINK_PERIOD).rem_euclid(1.0)
-    };
-    let eased = p * p * (3.0 - 2.0 * p);
-    let offset = (1.0 - eased) * (1.0 - THINK_PULSE_HALF);
-    let pulse = |v: f32, centre: f32| {
-        let d = (v - centre).abs();
-        if d <= THINK_PULSE_HALF {
+            continue;
+        }
+        let blue_top = ub != 0;
+        let mix = if blue_top { 0.0 } else { 1.0 };
+        let alpha = if ub != 0 && mb != 0 {
             1.0
-        } else if d <= THINK_PULSE_HALF + THINK_SOFT {
-            0.55 * ((THINK_PULSE_HALF + THINK_SOFT - d) / THINK_SOFT)
+        } else if blue_top {
+            if uo { 0.68 } else { 1.0 }
+        } else if mo {
+            0.68
         } else {
-            0.0
-        }
-    };
-    let mut out = Vec::with_capacity(usize::from(width));
-    for index in 0..usize::from(width) {
-        let mut bits = 0u8;
-        let mut brightness = 0.0_f32;
-        for col in 0..2 {
-            let dx = (index * 2 + col) as f32 + 0.5;
-            let v = (dx - half_cols) / half_cols;
-            let b = pulse(v, -offset).max(pulse(v, offset));
-            if b > 0.04 {
-                brightness = brightness.max(b);
-                bits |= if col == 0 { 0x02 | 0x04 } else { 0x10 | 0x20 };
-            }
+            1.0
+        };
+        let alpha = (alpha * edge * fade).clamp(0.0, 1.0);
+        if alpha <= 0.02 {
+            bits = 0;
         }
         let cell = if bits == 0 {
-            DotCell {
-                symbol: if ascii { '.' } else { '\u{28ff}' },
-                style: unlit,
+            if let Some(cell) = base.as_ref().map(|cells| cells[index]) {
+                cell
+            } else {
+                DotCell {
+                    symbol: if ascii { '.' } else { '\u{28ff}' },
+                    style: unlit,
+                }
             }
         } else {
-            let alpha = (0.22 + 0.68 * brightness) * fade;
             DotCell {
                 symbol: if ascii {
                     '*'
                 } else {
                     char::from_u32(0x2800 + u32::from(bits)).unwrap_or(' ')
                 },
-                style: dot_style(theme, "agent.teal", alpha),
+                style: wave_style(theme, mix, alpha),
             }
         };
         out.push(cell);
@@ -1227,6 +1415,7 @@ fn thinking_cells(
 /// The barge-in Interrupt transition: a blue burst ripples outward from the centre
 /// to both edges over the live waveform, so the Manager's voice stays visible
 /// beside the user's.
+#[allow(clippy::too_many_arguments)]
 fn interrupt_cells(
     theme: &Theme,
     user: f32,
@@ -1235,9 +1424,10 @@ fn interrupt_cells(
     t: f32,
     width: u16,
     ascii: bool,
+    working: Option<WorkingFrame>,
 ) -> Vec<DotCell> {
     let progress = (t / crate::manager::HEADER_INTERRUPT.as_secs_f32()).clamp(0.0, 1.0);
-    let violet = speaking_cells(theme, user, mgr, wave_t, width, ascii, 1.0);
+    let violet = speaking_cells(theme, user, mgr, wave_t, width, ascii, 1.0, working);
     let w = f32::from(width);
     let mid = (w - 1.0) / 2.0;
     let max_dist = mid + 0.5;
@@ -1272,7 +1462,8 @@ fn starting_cells(theme: &Theme, t: f32, width: u16, ascii: bool) -> Vec<DotCell
     for index in 0..w {
         let dist = (index as f32 - mid).abs();
         let ring = (-((dist - radius) / 1.0).powi(2)).exp();
-        let alpha = (0.20 + 0.80 * ring * fade).clamp(0.18, 1.0);
+        let edge = cell_edge_fade(index, width);
+        let alpha = ((0.20 + 0.80 * ring * fade).clamp(0.18, 1.0) * edge).clamp(0.0, 1.0);
         out.push(DotCell {
             symbol: if ascii { '.' } else { '\u{28ff}' },
             style: dot_style(theme, "border.strong", alpha),
@@ -1285,6 +1476,7 @@ fn quiet_alpha(t: f32) -> f32 {
     0.78 + 0.14 * (t * 1.6).sin()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn mode_cells(
     theme: &Theme,
     mode: crate::manager::HeaderMode,
@@ -1295,11 +1487,12 @@ fn mode_cells(
     mgr: f32,
     wave_t: f32,
     reduced: bool,
+    working: Option<WorkingFrame>,
 ) -> Vec<DotCell> {
     use crate::manager::HeaderMode as M;
     match mode {
         M::IdleOff => full_cells(width, dot_style(theme, "text.muted", 0.20), ascii),
-        M::IdleOn => full_cells(width, dot_style(theme, "text.muted", 0.42), ascii),
+        M::IdleOn => wake_cells(theme, t, width, ascii, reduced),
         M::Starting => starting_cells(theme, t, width, ascii),
         M::Listening => full_cells(
             width,
@@ -1307,14 +1500,17 @@ fn mode_cells(
             ascii,
         ),
         M::UserSpeaking | M::ManagerSpeaking => {
-            speaking_cells(theme, user, mgr, wave_t, width, ascii, 1.0)
+            speaking_cells(theme, user, mgr, wave_t, width, ascii, 1.0, working)
         }
-        M::Thinking => thinking_cells(theme, t, width, ascii, 1.0, reduced),
-        M::Interrupt => interrupt_cells(theme, user, mgr, wave_t, t, width, ascii),
+        M::Thinking => working
+            .map(|w| working_cells(theme, w.t, width, ascii, 1.0, w.handoff))
+            .unwrap_or_else(|| full_cells(width, dot_style(theme, "text.muted", 0.20), ascii)),
+        M::Interrupt => interrupt_cells(theme, user, mgr, wave_t, t, width, ascii, working),
         M::Ending => full_cells(width, dot_style(theme, "text.muted", 0.20), ascii),
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn ending_cells(
     theme: &Theme,
     from: crate::manager::HeaderMode,
@@ -1325,17 +1521,26 @@ fn ending_cells(
     mgr: f32,
     wave_t: f32,
     reduced: bool,
+    working: Option<WorkingFrame>,
 ) -> Vec<DotCell> {
     use crate::manager::HeaderMode as M;
     let progress = (t / 0.4).clamp(0.0, 1.0);
     let fade = 1.0 - progress;
     match from {
         M::UserSpeaking | M::ManagerSpeaking => {
-            speaking_cells(theme, user, mgr, wave_t, width, ascii, fade)
+            speaking_cells(theme, user, mgr, wave_t, width, ascii, fade, working)
         }
-        M::Thinking => thinking_cells(theme, 0.55, width, ascii, fade, reduced),
+        M::Thinking => {
+            if let Some(w) = working {
+                working_cells(theme, w.t, width, ascii, fade, w.handoff)
+            } else {
+                full_cells(width, dot_style(theme, "text.muted", 0.20 * fade), ascii)
+            }
+        }
         _ => {
-            let cells = mode_cells(theme, from, 0.55, width, ascii, user, mgr, wave_t, reduced);
+            let cells = mode_cells(
+                theme, from, 0.55, width, ascii, user, mgr, wave_t, reduced, working,
+            );
             cells
                 .into_iter()
                 .map(|cell| DotCell {
@@ -1363,6 +1568,29 @@ pub(crate) fn draw_manager_dots(app: &App, buf: &mut Buffer, rect: Rect) {
         m.indicator.t
     };
     let reduced = theme.opts.reduced_motion && m.header_time_pin.is_none();
+    let working_on = m.working
+        || m.phase == crate::manager::CallPhase::Thinking
+        || matches!(m.header_mode, crate::manager::HeaderMode::Thinking)
+        || matches!(m.header_prev, crate::manager::HeaderMode::Thinking)
+        || (m.header_mode == crate::manager::HeaderMode::Ending
+            && matches!(m.ending_from, crate::manager::HeaderMode::Thinking));
+    let pinned = m.header_pin.is_some() || m.header_time_pin.is_some();
+    let working_t = if reduced {
+        1.7
+    } else if pinned {
+        m.header_t
+    } else {
+        m.working_t
+    };
+    let handoff = if reduced || pinned || m.working_t >= crate::manager::WORKING_HANDOFF_SECS {
+        1.0
+    } else {
+        (m.working_t / crate::manager::WORKING_HANDOFF_SECS).clamp(0.0, 1.0)
+    };
+    let working = working_on.then_some(WorkingFrame {
+        t: working_t,
+        handoff,
+    });
     let current = if m.header_mode == crate::manager::HeaderMode::Ending {
         ending_cells(
             theme,
@@ -1374,6 +1602,7 @@ pub(crate) fn draw_manager_dots(app: &App, buf: &mut Buffer, rect: Rect) {
             mgr,
             wave_t,
             reduced,
+            working,
         )
     } else {
         mode_cells(
@@ -1386,6 +1615,7 @@ pub(crate) fn draw_manager_dots(app: &App, buf: &mut Buffer, rect: Rect) {
             mgr,
             wave_t,
             reduced,
+            working,
         )
     };
     let cells = if m.header_mix < 1.0 && m.header_prev != m.header_mode {
@@ -1400,6 +1630,7 @@ pub(crate) fn draw_manager_dots(app: &App, buf: &mut Buffer, rect: Rect) {
                 mgr,
                 wave_t,
                 reduced,
+                working,
             )
         } else {
             mode_cells(
@@ -1412,6 +1643,7 @@ pub(crate) fn draw_manager_dots(app: &App, buf: &mut Buffer, rect: Rect) {
                 mgr,
                 wave_t,
                 reduced,
+                working,
             )
         };
         current
@@ -1559,19 +1791,42 @@ fn draw_manager_menu(
     }
 }
 
-/// The live voice is on: hovering the indicator offers to stop the voice, not the call.
-fn draw_stop_label(buf: &mut Buffer, strip: Rect, theme: &Theme) {
-    let width = 6.min(strip.width);
-    if width < 4 {
+/// The hover word ("Start" with no call, "Stop" during a call), as centred text
+/// over a raised pill with a short left-to-right reveal/shimmer.
+fn draw_hover_label(
+    buf: &mut Buffer,
+    strip: Rect,
+    theme: &Theme,
+    word: &str,
+    progress: f32,
+    reduced: bool,
+) {
+    let wlen = word.chars().count() as u16;
+    let width = (wlen + 2).min(strip.width);
+    if width <= wlen {
         return;
     }
     let x = strip.x + (strip.width - width) / 2;
-    let style = theme.style(PRIMARY, RAISED);
+    let base = theme.style(PRIMARY, RAISED);
     for xx in x..x + width {
         let cell = &mut buf[(xx, strip.y)];
         cell.set_symbol(" ");
-        cell.set_style(style);
+        cell.set_style(base);
         cell.modifier = Modifier::empty();
     }
-    put(buf, x + 1, strip.y, "Stop", style, width - 1);
+    let shimmer = if reduced {
+        None
+    } else {
+        let p = progress.clamp(0.0, 1.0);
+        Some(p * (wlen as f32 + 1.5) - 0.5)
+    };
+    let highlight = theme.style("text.highlight", RAISED).add_modifier(Modifier::BOLD);
+    for (i, ch) in word.chars().enumerate() {
+        let style = if shimmer.is_some_and(|pos| (i as f32 - pos).abs() < 0.9) {
+            highlight
+        } else {
+            base
+        };
+        put(buf, x + 1 + i as u16, strip.y, &ch.to_string(), style, 1);
+    }
 }

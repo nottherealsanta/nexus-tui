@@ -1522,6 +1522,13 @@ async fn dump(cfg: SyncConfig, args: &Args) -> i32 {
             }
         }
     }
+    // A frame-only working state (green field) for captured frames.
+    if let Ok(t) = std::env::var("NEXUS_TUI_MANAGER_WORKING") {
+        app.ui.manager.working = true;
+        app.ui.manager.working_t = t
+            .parse()
+            .unwrap_or(nexus_tui::manager::WORKING_HANDOFF_SECS);
+    }
     // A frame-only dictation fixture, like the Manager pin above: no microphone is opened.
     if std::env::var("NEXUS_TUI_MANAGER_CALL").is_ok() {
         app.ui.manager.call = Some(nexus_tui::manager::Call {

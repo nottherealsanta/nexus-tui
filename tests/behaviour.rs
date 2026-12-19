@@ -5912,7 +5912,11 @@ fn header_manager_control_shows_a_dim_dot_grid_when_wake_listens() {
         let symbols: Vec<char> = (rect.x..rect.right())
             .filter_map(|x| buf[(x, rect.y)].symbol().chars().next())
             .collect();
-        let fg = buf[(rect.x, rect.y)].fg;
+        let fg = (rect.x..rect.right())
+            .map(|x| buf[(x, rect.y)].clone())
+            .find(|c| c.symbol() != "\u{28ff}")
+            .map(|c| c.fg)
+            .unwrap_or(buf[(rect.x, rect.y)].fg);
         (symbols, fg, rows)
     };
     a.ui.wake_status = WakeHeader::Off;
@@ -5930,10 +5934,17 @@ fn header_manager_control_shows_a_dim_dot_grid_when_wake_listens() {
     for status in [WakeHeader::Listening, WakeHeader::Elsewhere] {
         a.ui.wake_status = status;
         let (symbols, on_fg, rows) = grid(&mut a);
-        assert!(symbols.iter().all(|c| *c == '\u{28ff}'));
+        assert!(
+            symbols.iter().any(|c| *c != '\u{28ff}'),
+            "{status:?}: wake armed scatters blinking dots"
+        );
+        assert!(
+            symbols.iter().any(|c| *c == '\u{28ff}'),
+            "{status:?}: the grid stays mostly unlit"
+        );
         assert_ne!(
             on_fg, off_fg,
-            "{status:?}: wake on is a little more visible"
+            "{status:?}: the dark-blue wake dots differ from the dim grey grid"
         );
         assert_ne!(on_fg, blue);
         assert_ne!(on_fg, violet);

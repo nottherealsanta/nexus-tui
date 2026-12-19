@@ -24,7 +24,7 @@ pub const MIN_CENTRE: u16 = 40;
 pub const CONVERSATION_MIN: u16 = 60;
 /// The project rail, always left of the sidebar: initials per project.
 /// Cells of the header's Manager control: one fixed dot-grid footprint in every state.
-pub const MANAGER_GRID: u16 = 18;
+pub const MANAGER_GRID: u16 = 26;
 
 pub const RAIL_WIDTH: u16 = 5;
 /// Below this many columns there is no room for the rail beside the page.

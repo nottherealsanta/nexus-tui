@@ -1423,15 +1423,32 @@ fn manager_dot_grid_states_map_to_visibility_and_colour() {
         assert_ne!(off_fg, blue);
         assert_ne!(off_fg, violet);
 
-        // 2. Idle, wake on: same grey grid, a little more visible.
+        // 2. Idle, wake on: sparse very dark blue blinking dots on the same grid.
         a.ui.wake = true;
         let (_, on, on_cells) = header_grid(&mut a);
-        let on_fg = on_cells[0].1;
-        assert!(on_cells.iter().all(|(c, _)| *c == '\u{28ff}'));
-        assert_ne!(on_fg, off_fg, "{mode:?}: wake on is more visible");
-        assert_ne!(on_fg, blue);
-        assert_ne!(on_fg, violet);
         assert_eq!(footprint(on), footprint(off));
+        let wake_lit: Vec<_> = on_cells
+            .iter()
+            .filter(|(c, _)| *c != '\u{28ff}')
+            .collect();
+        let lit_dots: usize = wake_lit
+            .iter()
+            .map(|(c, _)| {
+                let b = *c as u32 - 0x2800;
+                (0..8).filter(|bit| (b >> bit) & 1 == 1).count()
+            })
+            .sum();
+        let total_dots = on_cells.len() * 8;
+        assert!(
+            lit_dots > 0 && lit_dots * 100 <= total_dots * 9,
+            "{mode:?}: wake dots stay sparse: {lit_dots} of {total_dots}"
+        );
+        assert!(wake_lit
+            .iter()
+            .all(|(_, fg)| *fg != off_fg && *fg != blue && *fg != violet));
+        assert!(on_cells
+            .iter()
+            .any(|(c, _)| *c == '\u{28ff}'), "the rest of the grid stays dim");
 
         // 3. Call active, nobody speaking: all dots in the theme's grey token.
         start(&mut a);
@@ -1536,8 +1553,12 @@ fn manager_header_modes_follow_starting_thinking_and_ending_and_only_animate_whi
     a.ui.wake = true;
     a.manager_frame(t0 + Duration::from_millis(16));
     assert_eq!(a.ui.manager.header_mode, H::IdleOn);
-    assert!(!a.manager_animating(t0 + Duration::from_millis(16)));
+    assert!(
+        a.manager_animating(t0 + Duration::from_millis(16)),
+        "wake armed blinks while idle"
+    );
     a.ui.wake = false;
+    assert!(!a.manager_animating(t0 + Duration::from_millis(16)));
 
     // Starting begins on the same frame as the click and runs until the call is ready.
     a.ui.manager.voice_enabled = true;
@@ -1607,7 +1628,7 @@ fn reduced_motion_keeps_a_static_representative_frame_for_animated_header_modes(
         );
         assert!(!a.manager_animating(t0 + Duration::from_secs(2)));
     }
-    // Thinking holds a static, centred teal mark with reduced motion.
+    // Working holds a static green mark under reduced motion.
     a.ui.manager.call = Some(nexus_tui::manager::Call {
         id: "call_1".into(),
         holder: "TUI".into(),
@@ -1641,7 +1662,7 @@ fn reduced_motion_keeps_a_static_representative_frame_for_animated_header_modes(
         .enumerate()
         .filter(|(_, (c, _))| *c != '\u{28ff}')
         .collect();
-    assert!(!lit.is_empty(), "the thinking mark is drawn");
+    assert!(lit.len() >= 8, "the reduced-motion working field is drawn");
     assert!(lit
         .iter()
         .all(|(_, (_, fg))| *fg != unlit && *fg != blue && *fg != violet));
@@ -1649,20 +1670,16 @@ fn reduced_motion_keeps_a_static_representative_frame_for_animated_header_modes(
     assert!(colours.iter().all(|fg| match fg {
         ratatui::style::Color::Rgb(r, g, b) => *g > *r && *g > *b,
         _ => true,
-    }), "the centred mark is teal: {colours:?}");
-    let width = cells.len();
-    for (index, _) in &lit {
-        assert!(
-            lit.iter().any(|(other, _)| *other == width - 1 - index),
-            "the static mark is centred and symmetric: {lit:?}"
-        );
-    }
-    assert!(lit.iter().any(|(index, _)| *index == width / 2 || *index + 1 == width / 2),
-        "the static mark sits at the centre");
+    }), "the reduced-motion working mark is green: {colours:?}");
+    let (buf2, _) = draw(&mut a, 120, 40);
+    let again: Vec<_> = (rect.x..rect.right())
+        .map(|x| (buf2[(x, rect.y)].symbol().chars().next().unwrap(), buf2[(x, rect.y)].fg))
+        .collect();
+    assert_eq!(cells, again, "reduced motion holds one static frame");
 }
 
 #[test]
-fn thinking_renders_two_symmetric_teal_pulses_that_converge_on_the_centre() {
+fn working_renders_a_rich_green_aurora_that_changes_and_fades_at_the_edges() {
     use nexus_tui::manager::HeaderMode as H;
     let mut a = app();
     a.ui.manager.call = Some(nexus_tui::manager::Call {
@@ -1671,64 +1688,150 @@ fn thinking_renders_two_symmetric_teal_pulses_that_converge_on_the_centre() {
         live: true,
     });
     a.ui.manager.minimised = true;
-    let measure = |a: &mut App, t: f32| -> (Vec<usize>, Vec<ratatui::style::Color>, usize) {
+    let measure = |a: &mut App, t: f32| -> Vec<(usize, char, ratatui::style::Color)> {
         a.ui.manager.header_pin = Some(H::Thinking);
         a.ui.manager.header_time_pin = Some(t);
         let (_, _, cells) = header_grid(a);
-        let lit: Vec<usize> = cells
-            .iter()
+        cells
+            .into_iter()
             .enumerate()
             .filter(|(_, (c, _))| *c != '\u{28ff}')
-            .map(|(i, _)| i)
-            .collect();
-        let colours = cells
-            .iter()
-            .filter(|(c, _)| *c != '\u{28ff}')
-            .map(|(_, fg)| *fg)
-            .collect();
-        let solid_cells = cells.iter().filter(|(c, _)| *c == '\u{2836}').count();
-        (lit, colours, solid_cells)
+            .map(|(i, (c, fg))| (i, c, fg))
+            .collect()
     };
-    let runs = |cols: &[usize]| {
-        let mut out: Vec<Vec<usize>> = Vec::new();
-        for &col in cols {
-            match out.last_mut() {
-                Some(run) if run.last().is_some_and(|last| *last + 1 == col) => run.push(col),
-                _ => out.push(vec![col]),
-            }
+    let early = measure(&mut a, 0.2);
+    let mid = measure(&mut a, 0.7);
+    let late = measure(&mut a, 1.2);
+    assert!(early.len() >= 8 && mid.len() >= 8 && late.len() >= 8);
+    for frame in [&early, &mid, &late] {
+        for (_, _, fg) in frame {
+            assert!(match fg {
+                ratatui::style::Color::Rgb(r, g, b) => *g > *r && *g > *b,
+                _ => true,
+            }, "the working field is green: {fg:?}");
         }
-        out
+        let width = nexus_tui::layout::MANAGER_GRID as usize;
+        assert!(frame.iter().all(|(i, _, _)| *i > 0 && *i + 1 < width));
+    }
+    let glyphs = |frame: &[(usize, char, ratatui::style::Color)]| -> Vec<(usize, char)> {
+        frame.iter().map(|(i, c, _)| (*i, *c)).collect()
     };
-    let (early, early_colours, _) = measure(&mut a, 0.2);
-    let (mid, mid_colours, mid_solid) = measure(&mut a, 0.7);
-    let (late, late_colours, _) = measure(&mut a, 1.2);
-    assert!(!early.is_empty() && !mid.is_empty() && !late.is_empty());
-    for colours in [&early_colours, &mid_colours, &late_colours] {
-        assert!(colours.iter().all(|fg| match fg {
-            ratatui::style::Color::Rgb(r, g, b) => *g > *r && *g > *b,
-            _ => true,
-        }), "thinking pulses are teal: {colours:?}");
-    }
-    let early_runs = runs(&early);
-    let mid_runs = runs(&mid);
-    let late_runs = runs(&late);
-    assert_eq!(early_runs.len(), 2, "two pulses at the start: {early_runs:?}");
-    assert_eq!(mid_runs.len(), 2, "two pulses halfway: {mid_runs:?}");
-    assert_eq!(late_runs.len(), 1, "pulses merge at the centre: {late_runs:?}");
-    let early_gap = early_runs[1][0] - *early_runs[0].last().unwrap();
-    let mid_gap = mid_runs[1][0] - *mid_runs[0].last().unwrap();
-    assert!(mid_gap < early_gap, "the pulses converge: {early_gap} -> {mid_gap}");
-    assert!(mid_solid >= 2, "solid teal pulse cells");
-    let width = nexus_tui::layout::MANAGER_GRID as usize;
-    for cols in [&early, &mid, &late] {
-        for &index in cols {
-            assert!(
-                cols.contains(&(width - 1 - index)),
-                "pulses are symmetric about the centre: {cols:?}"
-            );
-        }
-    }
-    let centre = width / 2;
-    assert!(late_runs[0].iter().any(|i| *i == centre - 1 || *i == centre),
-        "the merged pulse sits at the centre: {late_runs:?}");
+    assert_ne!(glyphs(&early), glyphs(&mid), "the aurora travels");
+    assert_ne!(glyphs(&mid), glyphs(&late), "the aurora keeps moving");
+}
+
+#[test]
+fn working_comes_from_phase_thinking_or_the_optional_working_field() {
+    use nexus_tui::manager::HeaderMode as H;
+    let mut a = app();
+    start_quiet(&mut a);
+    let quiet_call = |a: &mut App| {
+        let gen = a.state.model.generation.clone().unwrap();
+        let v = json!({"id": 301, "type": "manager.state", "session_id": null,
+            "cursor": format!("{gen}:301"), "time": 1793113317.0,
+            "data": {"call_id": "call_1", "active": true, "phase": "replying", "holder": "TUI"}});
+        let Frame::Event(ev) = Frame::from_value("manager.state", None, &v).unwrap() else {
+            panic!("event");
+        };
+        a.manager_event(&ev);
+        let t = Instant::now() + Duration::from_millis(50);
+        a.manager_frame(t);
+    };
+    // Replying without `working`: not working.
+    quiet_call(&mut a);
+    assert!(!a.ui.manager.working);
+    assert_ne!(a.ui.manager.header_mode, H::Thinking);
+    // Replying with `working: true`: working, green field mode.
+    let gen = a.state.model.generation.clone().unwrap();
+    let v = json!({"id": 302, "type": "manager.state", "session_id": null,
+        "cursor": format!("{gen}:302"), "time": 1793113317.0,
+        "data": {"call_id": "call_1", "active": true, "phase": "replying",
+                 "holder": "TUI", "working": true}});
+    let Frame::Event(ev) = Frame::from_value("manager.state", None, &v).unwrap() else {
+        panic!("event");
+    };
+    a.manager_event(&ev);
+    let t = Instant::now() + Duration::from_millis(100);
+    a.manager_frame(t);
+    assert!(a.ui.manager.working);
+    assert_eq!(a.ui.manager.header_mode, H::Thinking);
+    // Phase thinking alone is working even when the field is absent.
+    let v = json!({"id": 303, "type": "manager.state", "session_id": null,
+        "cursor": format!("{gen}:303"), "time": 1793113317.0,
+        "data": {"call_id": "call_1", "active": true, "phase": "thinking", "holder": "TUI"}});
+    let Frame::Event(ev) = Frame::from_value("manager.state", None, &v).unwrap() else {
+        panic!("event");
+    };
+    a.manager_event(&ev);
+    assert!(!a.ui.manager.working, "absent working parses as false");
+    let t = Instant::now() + Duration::from_millis(150);
+    a.manager_frame(t);
+    assert_eq!(a.ui.manager.header_mode, H::Thinking);
+    // GET /api/manager restore also carries working.
+    a.ui.manager.working = false;
+    a.manager_reply(
+        "restore",
+        Ok(json!({"call": {"call_id": "call_1", "holder": "TUI"}, "working": true})),
+    );
+    assert!(a.ui.manager.working);
+}
+
+#[test]
+fn hover_offers_start_when_idle_and_stop_during_a_call_any_phase() {
+    let mut a = app();
+    let (_, _) = draw(&mut a, 120, 40);
+    let control = a
+        .hits
+        .rect_of(&Target::ManagerSession)
+        .expect("idle manager control");
+    a.mouse = Some((control.x + 2, control.y));
+    assert!(text(&mut a).contains("Start"), "idle hover offers Start");
+    a.mouse = None;
+    assert!(!text(&mut a).contains("Start"), "only while hovered");
+
+    start(&mut a);
+    let v = json!({"call_id": "call_1", "active": true, "phase": "thinking", "holder": "TUI"});
+    send(&mut a, 1, "manager.state", v);
+    let (_, _) = draw(&mut a, 120, 40);
+    let strip = a.hits.rect_of(&Target::ManagerIndicator).unwrap();
+    a.mouse = Some((strip.x + 2, strip.y));
+    let shown = text(&mut a);
+    assert!(shown.contains("Stop"), "a call phase still offers Stop");
+    assert!(!shown.contains("Start"));
+
+    // Starting shows no hover word.
+    a.ui.manager.call = None;
+    a.ui.manager.starting = true;
+    let (_, _) = draw(&mut a, 120, 40);
+    let strip = a.hits.rect_of(&Target::ManagerIndicator).unwrap();
+    a.mouse = Some((strip.x + 2, strip.y));
+    let shown = text(&mut a);
+    assert!(!shown.contains("Start") && !shown.contains("Stop"), "{shown}");
+}
+
+#[test]
+fn speaking_layers_blue_over_violet_over_the_green_working_field() {
+    use nexus_tui::manager::HeaderMode as H;
+    let greenish = |fg: ratatui::style::Color| match fg {
+        ratatui::style::Color::Rgb(r, g, b) => g > r && g > b,
+        _ => false,
+    };
+    let mut a = app();
+    let theme = a.theme.clone();
+    let blue = theme.color("agent.blue").unwrap();
+    let violet = theme.color("agent.violet").unwrap();
+    a.ui.manager.working = true;
+    a.ui.manager.header_pin = Some(H::UserSpeaking);
+    a.ui.manager.wave_user = 0.8;
+    a.ui.manager.wave_mgr = 0.8;
+    let (_, _, cells) = header_grid(&mut a);
+    assert!(cells.iter().any(|(_, fg)| greenish(*fg)), "green continues underneath");
+    assert!(cells.iter().any(|(_, fg)| *fg == blue), "blue user wave on top");
+
+    a.ui.manager.header_pin = Some(H::ManagerSpeaking);
+    a.ui.manager.wave_user = 0.0;
+    let (_, _, cells) = header_grid(&mut a);
+    assert!(cells.iter().any(|(_, fg)| greenish(*fg)), "green continues underneath");
+    assert!(cells.iter().any(|(_, fg)| *fg == violet), "violet AI wave above green");
+    assert!(cells.iter().all(|(_, fg)| *fg != blue));
 }
