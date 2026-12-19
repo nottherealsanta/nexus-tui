@@ -203,5 +203,7 @@ fn an_automation_notification_is_a_notice_that_opens_its_run() {
     app.effects.clear();
     notified(&mut app, 901, Some(SESSION));
     assert!(!app.effects.iter().any(|e| matches!(e, Effect::Notify(_))));
-    assert_eq!(app.ui.alerts.history.len(), 2);
+    // The repeat refreshes the one entry and counts it.
+    assert_eq!(app.ui.alerts.history.len(), 1);
+    assert_eq!(app.ui.alerts.history[0].count, 2);
 }
