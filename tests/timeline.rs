@@ -4412,3 +4412,26 @@ fn a_read_preview_hangs_wrapped_lines_under_the_code_indent() {
         "the continuation hangs under the code indent: {cont:?}"
     );
 }
+
+#[test]
+fn resizing_while_scrolled_back_keeps_the_same_message_at_the_top() {
+    let mut a = app();
+    for n in 0..40 {
+        add_assistant_message(&mut a, n, &format!("paragraph number {n} with a few words to wrap differently across widths"));
+    }
+    let _ = draw(&mut a, 120, 36);
+    a.ui.focus = Focus::Timeline;
+    a.scroll_timeline(-65);
+    let _ = draw(&mut a, 120, 36);
+    assert!(!a.ui.scroll.follow);
+    let block_at_top = |a: &nexus_tui::app::App| {
+        let top = a.ui.scroll.top;
+        a.ui.timeline_blocks.iter().find(|b| b.start <= top && top < b.end).map(|b| b.key.clone())
+    };
+    let anchor = block_at_top(&a).expect("the top row is in a message block");
+    for (w, h) in [(80, 24), (160, 48)] {
+        let _ = draw(&mut a, w, h);
+        assert!(!a.ui.scroll.follow, "{w}x{h}: still scrolled back");
+        assert_eq!(block_at_top(&a).as_deref(), Some(anchor.as_str()), "{w}x{h}: the same message stays at the top");
+    }
+}

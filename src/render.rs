@@ -325,6 +325,19 @@ fn render_frame(frame: &mut Frame, app: &mut App) {
     };
     if let Some(t) = &timeline {
         app.note_live_groups(t);
+        if let Some((key, offset)) = app.ui.pending_timeline_anchor.take() {
+            if !app.ui.scroll.follow {
+                if let Some(b) = t.blocks.iter().find(|b| b.key == key) {
+                    let max_top = t.lines.len().saturating_sub(regions.timeline.height as usize);
+                    let offset = offset.min(b.end.saturating_sub(b.start).saturating_sub(1));
+                    let top = (b.start + offset).min(max_top);
+                    app.ui.scroll = Scroll {
+                        follow: top >= max_top,
+                        top,
+                    };
+                }
+            }
+        }
     }
     {
         let a: &App = app;

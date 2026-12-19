@@ -8946,3 +8946,27 @@ fn settings_manager_voice_rows_show_and_patch_live() {
         Some(("manager.effort".into(), serde_json::json!("high")))
     );
 }
+
+#[test]
+fn turn_go_to_jumps_to_an_exact_message_by_keyboard_and_leaves_the_tail() {
+    let mut app = with_turn(opts(Mode::Dark, Tier::TrueColor), (120, 36));
+    for n in 1..9u64 {
+        add_message(&mut app, n * 2, "user", &format!("question {n}"));
+        add_message(&mut app, n * 2 + 1, "assistant", &format!("answer {n}"));
+    }
+    let _ = draw(&mut app, 120, 36);
+    let before = app.timeline_top();
+    press(&mut app, &["ctrl+p"]);
+    typing(&mut app, "go to turn");
+    press(&mut app, &["enter"]);
+    let (_, lines) = draw(&mut app, 120, 36);
+    assert!(lines.join("\n").contains("Go to turn"), "{lines:#?}");
+    typing(&mut app, &"5");
+    press(&mut app, &["enter"]);
+    let (_, lines) = draw(&mut app, 120, 36);
+    let shown = lines.join("\n");
+    assert!(shown.contains("question 4") || shown.contains("answer 4"), "turn 5 is shown: {shown}");
+    assert!(!app.ui.scroll.follow, "turn.go_to leaves the live tail");
+    assert_ne!(app.timeline_top(), before);
+    assert!(app.hits.rect_of(&Target::JumpLatest).is_some(), "the jump pill offers the way back");
+}

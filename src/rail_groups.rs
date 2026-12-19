@@ -2,8 +2,8 @@
 //! count, a label and every member kept, so activating a multi-member dot can list exact
 //! destinations. The same rules as Rune's `timeline_rail::group_marks`.
 
-/// Marks on adjacent rail rows share one dot, so every dot stays a separate, hittable cell.
-pub const GAP_ROWS: usize = 2;
+/// Marks on the same rail row share one dot; different rows are different, hittable cells.
+pub const GAP_ROWS: usize = 1;
 
 /// One turn's mark: its block index, its turn number (`#n`), its rail row and whether it is on screen.
 #[derive(Debug, Clone, PartialEq, Eq)]
