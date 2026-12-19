@@ -694,6 +694,8 @@ pub struct Done {
     /// A project the app should make current (added projects).
     pub project: Option<String>,
     pub input_parts: Option<Vec<Value>>,
+    /// An edit of a pending input found it already dispatched (PATCH 404/409).
+    pub input_dispatched: bool,
     /// The project's prompts, oldest first (history recall).
     pub prompts: Option<Vec<String>>,
     /// The save's answer: the file's new revision.
@@ -1409,10 +1411,15 @@ async fn execute(api: &CoreApi, call: &ApiCall) -> Result<Done, String> {
             id,
             action,
             before,
-            ..
+            parts,
         } => {
             let base = format!("/api/session/{session}/input");
             let (method, path, body) = match action.as_str() {
+                "edit" => (
+                    reqwest::Method::PATCH,
+                    format!("{base}/{id}"),
+                    Some(json!({"text": parts.first().and_then(|p| p["text"].as_str()).unwrap_or("")})),
+                ),
                 "remove" | "delete" => (reqwest::Method::DELETE, format!("{base}/{id}"), None),
                 "steer" => (
                     reqwest::Method::PATCH,
@@ -1430,11 +1437,20 @@ async fn execute(api: &CoreApi, call: &ApiCall) -> Result<Done, String> {
                     Some(json!({})),
                 ),
             };
-            let reply = api
+            let reply = match api
                 .http
                 .call(method, &path, &[], body.as_ref(), None, None)
                 .await
-                .map_err(e)?;
+            {
+                Ok(reply) => reply,
+                Err(crate::transport::Error::Api(error))
+                    if action == "edit" && matches!(error.status, 404 | 409) =>
+                {
+                    done.input_dispatched = true;
+                    return Ok(done);
+                }
+                Err(error) => return Err(e(error)),
+            };
             if action == "remove" {
                 done.input_parts = reply.body["parts"].as_array().cloned();
             }
