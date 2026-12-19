@@ -5921,6 +5921,7 @@ fn wake_detection_starts_the_manager_exactly_once() {
         phrase: "nexus".into(),
         score: 0.91,
         token: "tok-1".into(),
+        at: 12.0,
     }));
     // The wake word always starts the Manager; it never starts dictation.
     assert_eq!(a.ui.dictation.phase, Phase::Idle);
@@ -5929,6 +5930,7 @@ fn wake_detection_starts_the_manager_exactly_once() {
         phrase: "nexus".into(),
         score: 0.95,
         token: "tok-1".into(),
+        at: 12.0,
     }));
     assert_eq!(wakes(&a), 1, "a call already starting is not restarted");
 }

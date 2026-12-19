@@ -169,14 +169,22 @@ async fn run(
 
 /// Play Core's spoken wake acknowledgement. 204 (disabled or no TTS) is a silent no-op.
 /// Microphone frames stay held from the request until 150 ms after playback ends.
-pub async fn acknowledge(http: &Http, token: Option<&str>) -> Result<(), String> {
+pub async fn acknowledge(
+    http: &Http,
+    token: Option<&str>,
+    detected_at: f64,
+) -> Result<(), String> {
     crate::live::set_ack_hold(true);
-    let result = acknowledge_inner(http, token).await;
+    let result = acknowledge_inner(http, token, detected_at).await;
     crate::live::set_ack_hold(false);
     result
 }
 
-async fn acknowledge_inner(http: &Http, token: Option<&str>) -> Result<(), String> {
+async fn acknowledge_inner(
+    http: &Http,
+    token: Option<&str>,
+    detected_at: f64,
+) -> Result<(), String> {
     let request = match token {
         Some(token) => json!({ "token": token }),
         None => json!({}),
@@ -184,20 +192,26 @@ async fn acknowledge_inner(http: &Http, token: Option<&str>) -> Result<(), Strin
     let resp = http
         .post_stream("/api/wake/acknowledge", &request)
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| {
+            crate::wake::wake_log(format!("acknowledge failed: {e}"));
+            e.to_string()
+        })?;
     let status = resp.status().as_u16();
-    if status == 204 {
-        return Ok(());
-    }
-    if status != 200 {
-        return Err(format!("Core answered {status} for the wake acknowledgement"));
-    }
     let text = resp
         .headers()
         .get("x-nexus-ack-text")
         .and_then(|v| v.to_str().ok())
         .unwrap_or("")
         .to_owned();
+    crate::wake::wake_log(format!(
+        "acknowledge response status={status} text={text:?}"
+    ));
+    if status == 204 {
+        return Ok(());
+    }
+    if status != 200 {
+        return Err(format!("Core answered {status} for the wake acknowledgement"));
+    }
     let mut body = resp.bytes_stream();
     let mut header: Vec<u8> = Vec::new();
     let mut pcm = Pcm::default();
@@ -229,7 +243,14 @@ async fn acknowledge_inner(http: &Http, token: Option<&str>) -> Result<(), Strin
                 failure = Some("Core sent audio that is not a WAV".into());
                 break;
             };
-            eprintln!("nexus-tui: wake ack 200 {text:?}: playback started at {rate} Hz");
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs_f64())
+                .unwrap_or(0.0);
+            let first_audio_ms = ((now - detected_at) * 1000.0).max(0.0);
+            crate::wake::wake_log(format!(
+                "ack text={text:?} first_audio_ms={first_audio_ms:.1} rate={rate} channels=1"
+            ));
             player = Some(start_player(rate, stop.clone()));
         }
         if let Some((tx, _)) = &player {
@@ -334,7 +355,7 @@ mod tests {
             request
         });
         let http = Http::new(&url, "tok").unwrap();
-        acknowledge(&http, Some("tok-wake")).await.unwrap();
+        acknowledge(&http, Some("tok-wake"), 0.0).await.unwrap();
         let request = server.await.unwrap();
         assert!(request.starts_with("POST /api/wake/acknowledge HTTP/1.1"), "{request}");
         assert!(request.to_ascii_lowercase().contains("authorization: bearer tok"), "{request}");
@@ -367,7 +388,7 @@ mod live {
             std::env::var("NEXUS_ACK_TOKEN").unwrap(),
         );
         let http = crate::transport::Http::new(&url, &token).unwrap();
-        super::acknowledge(&http, None).await.unwrap();
+        super::acknowledge(&http, None, 0.0).await.unwrap();
     }
 
     #[tokio::test]

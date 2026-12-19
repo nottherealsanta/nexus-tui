@@ -181,6 +181,8 @@ pub struct ManagerUi {
     debug_refreshed: Option<Instant>,
     debug_dirty: bool,
     start_epoch: u64,
+    /// When the last `/api/manager/wake` request was sent, for its diagnostics.
+    wake_start: Option<Instant>,
     talk_after_start: bool,
     say_after_start: Option<String>,
     early: Vec<Event>,
@@ -265,6 +267,7 @@ impl Default for ManagerUi {
             debug_refreshed: None,
             debug_dirty: false,
             start_epoch: 0,
+            wake_start: None,
             talk_after_start: false,
             say_after_start: None,
             early: Vec::new(),
@@ -908,12 +911,24 @@ impl App {
 
     /// The wake word always starts the Manager: Core enables it if needed and starts a call in its mode.
     /// It starts the call the same way as the header control.
-    pub(crate) fn wake_start_manager(&mut self, token: String) {
+    pub(crate) fn wake_start_manager(&mut self, token: String, detected_at: f64) {
+        crate::wake::wake_log(format!(
+            "wake_start begin live={} starting={} live_call={} call={} consent={}",
+            self.writable(),
+            self.ui.manager.starting,
+            self.ui.manager.live_call,
+            self.ui.manager.call.is_some(),
+            self.ui.manager.consent.is_some(),
+        ));
         if !self.writable() {
+            crate::wake::wake_log("wake_start rejected reason=read_only_core");
             self.toast(Level::Warning, crate::app::READ_ONLY);
             return;
         }
-        self.effects.push(crate::app::Effect::WakeAck { token: Some(token) });
+        self.effects.push(crate::app::Effect::WakeAck {
+            token: Some(token),
+            detected_at,
+        });
         let m = &mut self.ui.manager;
         m.menu_open = false;
         m.audio_requested = true;
@@ -922,16 +937,34 @@ impl App {
     }
 
     fn start_call_via(&mut self, talk: bool, path: &str) {
+        let wake = path == "/api/manager/wake";
         if self.ui.manager.call.is_some() && !(talk && !self.ui.manager.live_call) {
+            if wake {
+                crate::wake::wake_log(format!(
+                    "wake_start rejected reason=existing_call call={} live_call={}",
+                    self.ui.manager.call.is_some(),
+                    self.ui.manager.live_call,
+                ));
+            }
             return;
         }
         let m = &mut self.ui.manager;
         m.talk_after_start |= talk;
         m.audio_requested |= talk;
         if m.starting {
+            if wake {
+                crate::wake::wake_log(format!(
+                    "wake_start rejected reason=busy call={} starting=true",
+                    m.call.is_some()
+                ));
+            }
             return;
         }
         m.starting = true;
+        if wake {
+            m.wake_start = Some(Instant::now());
+            crate::wake::wake_log("POST /api/manager/wake sent client=TUI audio=true");
+        }
         m.indicator.pin(IndicatorState::Thinking, 0.3);
         m.start_epoch += 1;
         let epoch = m.start_epoch;
@@ -985,6 +1018,7 @@ impl App {
         m.menu_open = false;
         m.start_epoch += 1;
         m.starting = false;
+        m.wake_start = None;
         m.audio_requested = false;
         m.talk_after_start = false;
         m.say_after_start = None;
@@ -1523,6 +1557,12 @@ impl App {
         let choice = tag.strip_prefix("choose:").map(str::to_owned);
         let tag = if let Some(epoch) = tag.strip_prefix("start:") {
             if epoch.parse::<u64>().ok() != Some(self.ui.manager.start_epoch) {
+                if let Some(sent) = self.ui.manager.wake_start.take() {
+                    crate::wake::wake_log(format!(
+                        "wake_start ignored reason=stale_start roundtrip_ms={:.1}",
+                        sent.elapsed().as_secs_f64() * 1000.0
+                    ));
+                }
                 if result.is_ok() && !self.ui.manager.starting && self.ui.manager.call.is_none() {
                     let call_id = result
                         .as_ref()
@@ -1543,10 +1583,20 @@ impl App {
             "start" => {
                 let talk = std::mem::take(&mut self.ui.manager.talk_after_start);
                 let say = self.ui.manager.say_after_start.take();
+                let wake_sent = self.ui.manager.wake_start.take();
                 self.ui.manager.starting = false;
                 match result {
                     Ok(body) => {
                         let mode = body["mode"].as_str().unwrap_or("duplex");
+                        if let Some(sent) = wake_sent {
+                            crate::wake::wake_log(format!(
+                                "POST /api/manager/wake ok call_id={} mode={} enabled_now={} roundtrip_ms={:.1}",
+                                body["call_id"].as_str().unwrap_or("?"),
+                                mode,
+                                body["enabled_now"].as_bool().unwrap_or(false),
+                                sent.elapsed().as_secs_f64() * 1000.0,
+                            ));
+                        }
                         let voice = matches!(mode, "duplex" | "live" | "cascade");
                         self.ui.manager.call = Some(Call {
                             id: body["call_id"].as_str().unwrap_or("").to_owned(),
@@ -1568,10 +1618,28 @@ impl App {
                         }
                     }
                     Err(e) if e.code.as_deref() == Some("consent_required") => {
+                        if let Some(sent) = wake_sent {
+                            crate::wake::wake_log(format!(
+                                "wake_start deferred reason=consent roundtrip_ms={:.1}",
+                                sent.elapsed().as_secs_f64() * 1000.0
+                            ));
+                            crate::wake::wake_log(format!(
+                                "POST /api/manager/wake failed roundtrip_ms={:.1} error={}",
+                                sent.elapsed().as_secs_f64() * 1000.0,
+                                e.message,
+                            ));
+                        }
                         self.ui.manager.early.clear();
                         self.ask_consent(&e.body, talk, say);
                     }
                     Err(e) => {
+                        if let Some(sent) = wake_sent {
+                            crate::wake::wake_log(format!(
+                                "POST /api/manager/wake failed roundtrip_ms={:.1} error={}",
+                                sent.elapsed().as_secs_f64() * 1000.0,
+                                e.message,
+                            ));
+                        }
                         self.ui.manager.early.clear();
                         if e.code.as_deref() == Some("manager_disabled") {
                             self.toast(Level::Info, MANAGER_OFF);

@@ -70,6 +70,7 @@ pub enum Effect {
     /// Play Core's spoken wake acknowledgement, holding the live mic until it ends.
     WakeAck {
         token: Option<String>,
+        detected_at: f64,
     },
 }
 
@@ -1524,6 +1525,8 @@ pub struct App {
     view_sent: Option<ClientView>,
     /// The last local-busy state sent to the wake listener.
     wake_local_busy: bool,
+    /// The reason accompanying the local-busy state.
+    wake_local_busy_reason: &'static str,
     /// The session `ui.scroll` belongs to, so another session's offset is never reused.
     scroll_session: Option<String>,
     pub timeline_screen: Option<ratatui::buffer::Buffer>,
@@ -2182,6 +2185,7 @@ impl App {
             mouse: None,
             view_sent: None,
             wake_local_busy: false,
+            wake_local_busy_reason: "local_busy",
             scroll_session: None,
             timeline_screen: None,
             timeline_drag: None,
@@ -2435,7 +2439,9 @@ impl App {
     pub fn wake_update(&mut self, update: crate::wake::WakeUpdate) {
         match update {
             crate::wake::WakeUpdate::Status(status) => self.ui.wake_status = status,
-            crate::wake::WakeUpdate::Detected { token, .. } => self.wake_start_manager(token),
+            crate::wake::WakeUpdate::Detected { token, at, .. } => {
+                self.wake_start_manager(token, at)
+            }
             crate::wake::WakeUpdate::Error(message) => {
                 let text = self.mic_busy_text(&message).unwrap_or(message);
                 self.toast(Level::Error, text);
@@ -2443,10 +2449,24 @@ impl App {
         }
     }
 
+    pub fn wake_local_busy_reason(&self) -> Option<&'static str> {
+        if self.ui.dictation.phase != crate::dictation::Phase::Idle {
+            Some("voice_busy")
+        } else if self.recorder_owner_active() {
+            Some("recorder")
+        } else if self.ui.manager.starting {
+            Some("manager_connecting")
+        } else if self.ui.manager.live_call || self.ui.manager.call.is_some() {
+            Some("manager_call")
+        } else if crate::live::ack_hold() {
+            Some("wake_ack")
+        } else {
+            None
+        }
+    }
+
     pub fn wake_local_busy(&self) -> bool {
-        self.ui.dictation.phase != crate::dictation::Phase::Idle
-            || self.recorder_owner_active()
-            || self.ui.manager.live_call
+        self.wake_local_busy_reason().is_some()
     }
 
     /// Session switches in their visible order: ordinary tools, then skills,
@@ -14029,10 +14049,15 @@ impl App {
             changed = true;
         }
         let local_busy = self.wake_local_busy();
-        if local_busy != self.wake_local_busy {
+        let local_busy_reason = self.wake_local_busy_reason().unwrap_or("local_busy");
+        if local_busy != self.wake_local_busy || local_busy_reason != self.wake_local_busy_reason {
             self.wake_local_busy = local_busy;
+            self.wake_local_busy_reason = local_busy_reason;
             self.effects.push(Effect::Sync(SyncCommand::Wake(
-                crate::wake::WakeAction::LocalBusy(local_busy),
+                crate::wake::WakeAction::LocalBusy {
+                    busy: local_busy,
+                    reason: local_busy_reason,
+                },
             )));
         }
         // A tick follows every interaction closely enough, and the supervisor

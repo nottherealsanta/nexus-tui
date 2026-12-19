@@ -1049,6 +1049,7 @@ fn the_wake_word_starts_the_manager_through_core_instead_of_dictation() {
         phrase: "nexus".into(),
         score: 0.9,
         token: "tok-1".into(),
+        at: 12.0,
     });
     let calls = manager_calls(&a);
     assert_eq!(calls.len(), 1, "{calls:?}");
@@ -1056,7 +1057,7 @@ fn the_wake_word_starts_the_manager_through_core_instead_of_dictation() {
     assert!(
         a.effects.iter().any(|e| matches!(
             e,
-            Effect::WakeAck { token: Some(token) } if token == "tok-1"
+            Effect::WakeAck { token: Some(token), .. } if token == "tok-1"
         )),
         "the spoken acknowledgement is fired alongside the wake call: {:?}",
         a.effects

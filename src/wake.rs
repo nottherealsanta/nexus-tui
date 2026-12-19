@@ -8,9 +8,10 @@
 
 use std::collections::VecDeque;
 use std::future::Future;
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Value};
@@ -23,6 +24,83 @@ use crate::dictation::{open_input, AudioMessage};
 const FRAME_QUEUE_CAPACITY: usize = 128;
 const MIC_RESUME_DELAY: Duration = Duration::from_millis(50);
 const TICK_INTERVAL: Duration = Duration::from_millis(50);
+const NEAR_MISS_SCORE: f32 = 0.30;
+const DIAGNOSTIC_WINDOW: Duration = Duration::from_secs(5);
+const MAX_LOG_BYTES: u64 = 4 * 1024 * 1024;
+
+static DIAG_LOG: OnceLock<PathBuf> = OnceLock::new();
+static LISTENER_GENERATION: AtomicU64 = AtomicU64::new(1);
+
+/// Point the persistent `[wake]` / `[manager-audio]` diagnostics at
+/// `<home>/logs/tui-audio.log`. Without it (tests, `--once`) only stderr sees them.
+pub fn init_log(home: &Path) {
+    let _ = DIAG_LOG.set(home.join("logs").join("tui-audio.log"));
+}
+
+fn iso_timestamp(now: SystemTime) -> String {
+    let since = now.duration_since(UNIX_EPOCH).unwrap_or_default();
+    let secs = since.as_secs();
+    let millis = since.subsec_millis();
+    let days = (secs / 86_400) as i64;
+    let rem = secs % 86_400;
+    let (y, m, d) = civil_from_days(days);
+    format!(
+        "{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}.{millis:03}Z",
+        rem / 3600,
+        (rem % 3600) / 60,
+        rem % 60,
+    )
+}
+
+fn civil_from_days(z: i64) -> (i64, i64, i64) {
+    let z = z + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = mp + if mp < 10 { 3 } else { -9 };
+    let y = y + if m <= 2 { 1 } else { 0 };
+    (y, m, d)
+}
+
+fn write_diag(full: &str) {
+    eprintln!("{full}");
+    let Some(path) = DIAG_LOG.get() else {
+        return;
+    };
+    if std::fs::metadata(path).is_ok_and(|m| m.len() > MAX_LOG_BYTES) {
+        let _ = std::fs::rename(path, path.with_extension("log.1"));
+    }
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    {
+        let _ = writeln!(file, "{} {full}", iso_timestamp(SystemTime::now()));
+    }
+}
+
+/// One `[wake]` diagnostic line (also echoed to stderr).
+pub fn wake_log(line: impl AsRef<str>) {
+    let line = line.as_ref();
+    let full = if line.starts_with("[wake]") {
+        line.to_owned()
+    } else {
+        format!("[wake] {line}")
+    };
+    write_diag(&full);
+}
+
+/// One `[manager-audio]` diagnostic line, in the same file as wake diagnostics.
+pub fn audio_log(line: impl AsRef<str>) {
+    write_diag(line.as_ref());
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum WakeSensitivity {
@@ -86,6 +164,7 @@ pub enum WakeUpdate {
         phrase: String,
         score: f32,
         token: String,
+        at: f64,
     },
     Error(String),
 }
@@ -97,7 +176,10 @@ pub enum WakeAction {
     Connected { stream_id: Option<String> },
     ConnectionLost,
     ViewReady,
-    LocalBusy(bool),
+    LocalBusy {
+        busy: bool,
+        reason: &'static str,
+    },
     CoreEvent { kind: String, data: Value },
 }
 
@@ -462,6 +544,7 @@ struct WakeEngine {
     holder: Option<String>,
     playing: bool,
     local_busy: bool,
+    local_busy_reason: &'static str,
     listening: bool,
     capture_lost: bool,
     resume_at: Option<Instant>,
@@ -491,6 +574,7 @@ impl WakeEngine {
             holder: None,
             playing: false,
             local_busy: false,
+            local_busy_reason: "local_busy",
             listening: false,
             capture_lost: false,
             resume_at: None,
@@ -528,6 +612,16 @@ impl WakeEngine {
 
     fn is_paused(&self) -> bool {
         self.playing || self.local_busy
+    }
+
+    fn pause_reason(&self) -> &'static str {
+        if self.playing {
+            "remote_playback"
+        } else if self.local_busy {
+            self.local_busy_reason
+        } else {
+            "none"
+        }
     }
 
     fn update_pause(&mut self, out: &mut EngineOut) {
@@ -708,8 +802,9 @@ impl WakeEngine {
                     self.maybe_acquire(out);
                 }
             }
-            WakeAction::LocalBusy(busy) => {
+            WakeAction::LocalBusy { busy, reason } => {
                 self.local_busy = busy;
+                self.local_busy_reason = reason;
                 self.update_pause(out);
             }
             WakeAction::CoreEvent { kind, data } => {
@@ -767,22 +862,45 @@ impl WakeEngine {
     fn apply_listener(&mut self, event: ListenerEvent, out: &mut EngineOut, now: Instant) {
         match event {
             ListenerEvent::Detection { phrase, score, at } => {
-                if !self.settings.enabled
-                    || self.lease.is_none()
-                    || !self.listening
-                    || self.capture_lost
-                    || self.is_paused()
-                {
+                let gen = self.epoch;
+                let reject = |reason: String, phrase: &str, score: f32| {
+                    wake_log(format!(
+                        "detection rejected reason={reason} gen={gen} phrase={phrase} score={score:.4}"
+                    ));
+                };
+                if !self.settings.enabled {
+                    reject("disabled".into(), &phrase, score);
+                    return;
+                }
+                let Some(token) = self.lease.as_ref().map(|lease| lease.token.clone()) else {
+                    reject("stale_lease".into(), &phrase, score);
+                    return;
+                };
+                if !self.listening {
+                    reject("not_listening".into(), &phrase, score);
+                    return;
+                }
+                if self.capture_lost {
+                    reject("capture_lost".into(), &phrase, score);
+                    return;
+                }
+                if self.is_paused() {
+                    reject(
+                        format!("paused({})", self.pause_reason()),
+                        &phrase,
+                        score,
+                    );
                     return;
                 }
                 let score = score.clamp(0.0, 1.0);
-                let Some(token) = self.lease.as_ref().map(|lease| lease.token.clone()) else {
-                    return;
-                };
+                wake_log(format!(
+                    "detection accepted gen={gen} phrase={phrase} score={score:.4} at={at:.3} -> report + wake_start"
+                ));
                 out.update(WakeUpdate::Detected {
                     phrase: phrase.clone(),
                     score,
                     token: token.clone(),
+                    at,
                 });
                 out.effects.push(Effect::Detect {
                     token,
@@ -1034,8 +1152,13 @@ async fn execute(
         } => {
             let core = core.clone();
             tokio::spawn(async move {
-                if let Err(error) = core.detect(&token, &phrase, score, at).await {
-                    eprintln!("nexus-tui: wake detection report failed: {error}");
+                match core.detect(&token, &phrase, score, at).await {
+                    Ok(()) => wake_log(format!(
+                        "POST /api/wake ok phrase={phrase} score={score:.4} at={at:.3}"
+                    )),
+                    Err(error) => wake_log(format!(
+                        "POST /api/wake failed phrase={phrase} score={score:.4} at={at:.3} error={error}"
+                    )),
                 }
             });
         }
@@ -1183,9 +1306,40 @@ mod macos {
     struct DetectorState {
         frames: VecDeque<Vec<i16>>,
         settings: WakeSettings,
+        generation: u64,
         paused: bool,
         reset: bool,
         stop: bool,
+        capture_alive: bool,
+        chunks: u64,
+        in_samples: u64,
+        out_samples: u64,
+        sum_sq: f64,
+        peak: f32,
+        clipped: u64,
+        queue_drops: u64,
+        window_start: Instant,
+    }
+
+    struct WindowSnapshot {
+        elapsed_s: f64,
+        chunks: u64,
+        in_samples: u64,
+        out_samples: u64,
+        sum_sq: f64,
+        peak: f32,
+        clipped: u64,
+        queue_drops: u64,
+    }
+
+    impl WindowSnapshot {
+        fn rms(&self) -> f64 {
+            if self.out_samples == 0 {
+                0.0
+            } else {
+                (self.sum_sq / self.out_samples as f64).sqrt()
+            }
+        }
     }
 
     struct DetectorShared {
@@ -1194,14 +1348,24 @@ mod macos {
     }
 
     impl DetectorShared {
-        fn new(settings: WakeSettings, paused: bool) -> Self {
+        fn new(settings: WakeSettings, paused: bool, generation: u64) -> Self {
             Self {
                 state: Mutex::new(DetectorState {
                     frames: VecDeque::with_capacity(FRAME_QUEUE_CAPACITY),
                     settings,
+                    generation,
                     paused,
                     reset: false,
                     stop: false,
+                    capture_alive: false,
+                    chunks: 0,
+                    in_samples: 0,
+                    out_samples: 0,
+                    sum_sq: 0.0,
+                    peak: 0.0,
+                    clipped: 0,
+                    queue_drops: 0,
+                    window_start: Instant::now(),
                 }),
                 cv: Condvar::new(),
             }
@@ -1213,16 +1377,82 @@ mod macos {
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
         }
 
-        fn push_frame(&self, frame: Vec<i16>) {
+        fn generation(&self) -> u64 {
+            self.lock().generation
+        }
+
+        fn is_paused(&self) -> bool {
+            self.lock().paused
+        }
+
+        fn set_capture_alive(&self, alive: bool) {
+            self.lock().capture_alive = alive;
+        }
+
+        fn capture_alive(&self) -> bool {
+            self.lock().capture_alive
+        }
+
+        fn note_input(&self, samples: usize) {
             let mut state = self.lock();
-            if state.stop || frame.is_empty() {
+            state.chunks += 1;
+            state.in_samples += samples as u64;
+        }
+
+        fn push_pcm(&self, pcm: Vec<i16>) {
+            let mut state = self.lock();
+            if state.stop || pcm.is_empty() {
                 return;
+            }
+            state.out_samples += pcm.len() as u64;
+            for sample in &pcm {
+                let c = (*sample as f32 / i16::MAX as f32).clamp(-1.0, 1.0);
+                if *sample == i16::MIN || *sample == i16::MAX {
+                    state.clipped += 1;
+                }
+                state.peak = state.peak.max(c.abs());
+                state.sum_sq += f64::from(c) * f64::from(c);
             }
             if state.frames.len() >= FRAME_QUEUE_CAPACITY {
                 state.frames.pop_front();
+                state.queue_drops += 1;
             }
-            state.frames.push_back(frame);
+            state.frames.push_back(pcm);
             self.cv.notify_one();
+        }
+
+        fn reset_window(&self) {
+            let mut state = self.lock();
+            state.chunks = 0;
+            state.in_samples = 0;
+            state.out_samples = 0;
+            state.sum_sq = 0.0;
+            state.peak = 0.0;
+            state.clipped = 0;
+            state.window_start = Instant::now();
+        }
+
+        fn take_window(&self) -> WindowSnapshot {
+            let mut state = self.lock();
+            let elapsed_s = state.window_start.elapsed().as_secs_f64();
+            let snapshot = WindowSnapshot {
+                elapsed_s,
+                chunks: state.chunks,
+                in_samples: state.in_samples,
+                out_samples: state.out_samples,
+                sum_sq: state.sum_sq,
+                peak: state.peak,
+                clipped: state.clipped,
+                queue_drops: state.queue_drops,
+            };
+            state.chunks = 0;
+            state.in_samples = 0;
+            state.out_samples = 0;
+            state.sum_sq = 0.0;
+            state.peak = 0.0;
+            state.clipped = 0;
+            state.window_start = Instant::now();
+            snapshot
         }
 
         fn update_settings(&self, settings: &WakeSettings) {
@@ -1241,6 +1471,13 @@ mod macos {
                     state.frames.clear();
                 } else {
                     state.reset = true;
+                    state.chunks = 0;
+                    state.in_samples = 0;
+                    state.out_samples = 0;
+                    state.sum_sq = 0.0;
+                    state.peak = 0.0;
+                    state.clipped = 0;
+                    state.window_start = Instant::now();
                 }
                 self.cv.notify_one();
             }
@@ -1270,14 +1507,30 @@ mod macos {
             let state = shared.lock();
             (state.settings.clone(), state.paused)
         };
+        let generation = shared.generation();
+        wake_log(format!(
+            "detector load start gen={generation} enabled_nexus={} enabled_hey_nexus={} sensitivity={}",
+            settings.nexus, settings.hey_nexus, settings.sensitivity.as_str()
+        ));
+        let load_started = Instant::now();
         let mut detector = match Detector::embedded(DetectorOptions {
             sensitivity: native_sensitivity(settings.sensitivity),
             enabled_nexus: settings.nexus,
             enabled_hey_nexus: settings.hey_nexus,
             ..DetectorOptions::default()
         }) {
-            Ok(detector) => detector,
+            Ok(detector) => {
+                wake_log(format!(
+                    "detector loaded gen={generation} load_ms={:.1}",
+                    load_started.elapsed().as_secs_f64() * 1000.0
+                ));
+                detector
+            }
             Err(error) => {
+                wake_log(format!(
+                    "detector load failed gen={generation} load_ms={:.1} error={error}",
+                    load_started.elapsed().as_secs_f64() * 1000.0
+                ));
                 if !shared.is_stopped() {
                     let _ = events.send(ListenerEvent::Failed(format!(
                         "Could not load the wake-word model: {error}"
@@ -1288,7 +1541,37 @@ mod macos {
         };
         let mut applied_settings = settings;
         let mut applied_paused = paused;
+        let mut window_start = Instant::now();
+        let mut window_max = [0.0f32; 2];
+        let mut window_feeds = 0u32;
         loop {
+            if !shared.is_paused() && window_start.elapsed() >= DIAGNOSTIC_WINDOW {
+                let snap = shared.take_window();
+                wake_log(format!(
+                    "listen gen={generation} window_s={:.1} chunks={} in_samples={} out_samples={} rms={:.4} peak={:.3} clipped={} queue_drops={} feeds={} max_nexus={:.3} max_hey_nexus={:.3}",
+                    window_start.elapsed().as_secs_f64(),
+                    snap.chunks,
+                    snap.in_samples,
+                    snap.out_samples,
+                    snap.rms(),
+                    snap.peak,
+                    snap.clipped,
+                    snap.queue_drops,
+                    window_feeds,
+                    window_max[0],
+                    window_max[1],
+                ));
+                if window_max[0] >= NEAR_MISS_SCORE || window_max[1] >= NEAR_MISS_SCORE {
+                    wake_log(format!(
+                        "near-miss gen={generation} window_s=5.0 nexus={:.3} hey_nexus={:.3} (below threshold, no detection)",
+                        window_max[0], window_max[1]
+                    ));
+                }
+                let _ = snap.elapsed_s;
+                window_start = Instant::now();
+                window_max = [0.0f32; 2];
+                window_feeds = 0;
+            }
             let chunk = {
                 let mut state = shared.lock();
                 if state.stop {
@@ -1305,6 +1588,16 @@ mod macos {
                     if !applied_paused {
                         detector.reset();
                         state.reset = false;
+                        window_start = Instant::now();
+                        window_max = [0.0f32; 2];
+                        window_feeds = 0;
+                        state.chunks = 0;
+                        state.in_samples = 0;
+                        state.out_samples = 0;
+                        state.sum_sq = 0.0;
+                        state.peak = 0.0;
+                        state.clipped = 0;
+                        state.window_start = Instant::now();
                     }
                 }
                 if state.paused {
@@ -1330,19 +1623,34 @@ mod macos {
                 }
             };
             let Some(chunk) = chunk else { continue };
+            window_feeds += 1;
             match detector.feed_i16(&chunk) {
                 Ok(steps) => {
                     for step in steps {
+                        for (idx, key) in ["nexus", "hey_nexus"].iter().enumerate() {
+                            if let Some(Some(score)) = step.scores.get(*key) {
+                                window_max[idx] = window_max[idx].max(*score);
+                            }
+                        }
                         if let Some(detection) = step.detection {
+                            let at = unix_now();
+                            wake_log(format!(
+                                "detected gen={generation} phrase={} score={:.4} at={at:.3}",
+                                detection.phrase.key(),
+                                detection.score,
+                            ));
                             let _ = events.send(ListenerEvent::Detection {
                                 phrase: detection.phrase.key().to_owned(),
                                 score: detection.score,
-                                at: unix_now(),
+                                at,
                             });
                         }
                     }
                 }
                 Err(error) => {
+                    wake_log(format!(
+                        "detector feed failed gen={generation} error={error}"
+                    ));
                     let _ = events.send(ListenerEvent::Failed(format!(
                         "Wake-word detection failed: {error}"
                     )));
@@ -1368,98 +1676,203 @@ mod macos {
                 });
             }
             if !pcm.is_empty() {
-                self.shared.push_frame(pcm);
+                self.shared.push_pcm(pcm);
             }
         }
     }
 
+    trait CaptureInput {
+        fn stop(&mut self);
+    }
+
+    impl CaptureInput for cpal::Stream {
+        fn stop(&mut self) {
+            let _ = self.pause();
+        }
+    }
+
+    fn open_capture_input(
+        sender: std::sync::mpsc::Sender<AudioMessage>,
+    ) -> Result<(Box<dyn CaptureInput>, u32, usize), String> {
+        let (stream, rate, channels) = open_input(sender)?;
+        stream
+            .play()
+            .map_err(|error| format!("Could not start the microphone input stream: {error}"))?;
+        Ok((Box::new(stream), rate, channels))
+    }
+
     fn capture_thread(shared: Arc<DetectorShared>, events: mpsc::UnboundedSender<ListenerEvent>) {
-        let guard = match acquire_mic(MicOwner::Wake) {
-            Ok(guard) => guard,
-            Err(message) => {
-                if message.to_lowercase().contains("in use") {
-                    let _ = events.send(ListenerEvent::Preempted);
-                } else {
-                    let _ = events.send(ListenerEvent::Failed(message));
-                }
-                return;
+        struct Alive(Arc<DetectorShared>);
+        impl Drop for Alive {
+            fn drop(&mut self) {
+                self.0.set_capture_alive(false);
             }
-        };
-        let preempted = Arc::new(AtomicBool::new(false));
-        let preempt_flag = preempted.clone();
-        guard.set_stop_callback(move || preempt_flag.store(true, Ordering::SeqCst));
-        if shared.is_stopped() || preempted.load(Ordering::SeqCst) {
-            drop(guard);
-            if !shared.is_stopped() {
-                let _ = events.send(ListenerEvent::Preempted);
-            }
-            return;
         }
-        let (audio_tx, audio_rx) = std::sync::mpsc::channel();
-        let (stream, sample_rate, channels) = match open_input(audio_tx) {
-            Ok(opened) => opened,
-            Err(message) => {
-                drop(guard);
-                let _ = events.send(ListenerEvent::Failed(message));
-                return;
-            }
-        };
-        if let Err(error) = stream.play() {
-            drop(stream);
-            drop(guard);
-            let _ = events.send(ListenerEvent::Failed(format!(
-                "Could not start the microphone input stream: {error}"
-            )));
-            return;
-        }
-        let Some(mut pump) = FramePump::new(
-            sample_rate,
-            channels,
-            WakeSink {
-                shared: shared.clone(),
-            },
-        ) else {
-            drop(stream);
-            drop(guard);
-            let _ = events.send(ListenerEvent::Failed(
-                "The microphone reported an invalid audio format".into(),
-            ));
-            return;
-        };
-        shared.request_reset();
+        let _alive = Alive(shared.clone());
+        run_capture(shared, events, open_capture_input);
+    }
+
+    fn run_capture<F>(
+        shared: Arc<DetectorShared>,
+        events: mpsc::UnboundedSender<ListenerEvent>,
+        mut open: F,
+    ) where
+        F: FnMut(std::sync::mpsc::Sender<AudioMessage>)
+            -> Result<(Box<dyn CaptureInput>, u32, usize), String>,
+    {
+        let generation = shared.generation();
         loop {
-            if shared.is_stopped() || preempted.load(Ordering::SeqCst) {
-                break;
+            {
+                let mut state = shared.lock();
+                if state.stop {
+                    return;
+                }
+                if state.paused {
+                    wake_log(format!(
+                        "listener paused gen={generation} (not holding mic)"
+                    ));
+                    while state.paused && !state.stop {
+                        state = shared
+                            .cv
+                            .wait_timeout(state, Duration::from_millis(20))
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .0;
+                    }
+                    if state.stop {
+                        return;
+                    }
+                    wake_log(format!("listener resumed gen={generation}"));
+                }
             }
-            match audio_rx.recv_timeout(Duration::from_millis(30)) {
-                Ok(AudioMessage::Samples(samples)) => pump.push_block(&samples),
-                Ok(AudioMessage::Failed(message)) => {
-                    drop(pump);
-                    drop(stream);
+            let guard = match acquire_mic(MicOwner::Wake) {
+                Ok(guard) => guard,
+                Err(message) => {
+                    wake_log(format!("mic busy gen={generation}: {message}"));
+                    if message.to_lowercase().contains("in use") {
+                        let _ = events.send(ListenerEvent::Preempted);
+                    } else {
+                        let _ = events.send(ListenerEvent::Failed(message));
+                    }
+                    return;
+                }
+            };
+            wake_log(format!("mic acquired gen={generation}"));
+            let preempted = Arc::new(AtomicBool::new(false));
+            let preempt_flag = preempted.clone();
+            if !guard.set_stop_callback(move || preempt_flag.store(true, Ordering::SeqCst)) {
+                wake_log(format!("mic guard stale gen={generation}; reacquiring"));
+                drop(guard);
+                continue;
+            }
+            if shared.is_stopped() || preempted.load(Ordering::SeqCst) {
+                let reason = if shared.is_stopped() {
+                    "stopped"
+                } else {
+                    "preempted"
+                };
+                wake_log(format!("mic released gen={generation} reason={reason}"));
+                drop(guard);
+                if !shared.is_stopped() {
+                    let _ = events.send(ListenerEvent::Preempted);
+                }
+                return;
+            }
+            let (audio_tx, audio_rx) = std::sync::mpsc::channel();
+            let (mut stream, sample_rate, channels) = match open(audio_tx) {
+                Ok(opened) => opened,
+                Err(message) => {
+                    wake_log(format!(
+                        "input stream open failed gen={generation} error={message}"
+                    ));
+                    wake_log(format!("mic released gen={generation} reason=error"));
                     drop(guard);
-                    shared.request_reset();
                     let _ = events.send(ListenerEvent::Failed(message));
                     return;
                 }
-                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
-                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
-                    drop(pump);
-                    drop(stream);
-                    drop(guard);
-                    shared.request_reset();
-                    let _ = events.send(ListenerEvent::Failed(
-                        "Microphone input stopped unexpectedly".into(),
-                    ));
-                    return;
+            };
+            wake_log(format!(
+                "input stream open gen={generation} sample_rate={sample_rate}"
+            ));
+            let Some(mut pump) = FramePump::new(
+                sample_rate,
+                channels,
+                WakeSink {
+                    shared: shared.clone(),
+                },
+            ) else {
+                stream.stop();
+                drop(stream);
+                wake_log(format!("mic released gen={generation} reason=error"));
+                drop(guard);
+                let _ = events.send(ListenerEvent::Failed(
+                    "The microphone reported an invalid audio format".into(),
+                ));
+                return;
+            };
+            shared.request_reset();
+            shared.reset_window();
+            let mut paused_break = false;
+            let mut failed = false;
+            loop {
+                {
+                    let state = shared.lock();
+                    if state.stop || preempted.load(Ordering::SeqCst) {
+                        break;
+                    }
+                    if state.paused {
+                        paused_break = true;
+                        break;
+                    }
+                }
+                match audio_rx.recv_timeout(Duration::from_millis(30)) {
+                    Ok(AudioMessage::Samples(samples)) => {
+                        shared.note_input(samples.len());
+                        pump.push_block(&samples);
+                    }
+                    Ok(AudioMessage::Failed(message)) => {
+                        let _ = events.send(ListenerEvent::Failed(message));
+                        failed = true;
+                        break;
+                    }
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                        let _ = events.send(ListenerEvent::Failed(
+                            "Microphone input stopped unexpectedly".into(),
+                        ));
+                        failed = true;
+                        break;
+                    }
                 }
             }
-        }
-        drop(pump);
-        drop(stream);
-        drop(guard);
-        shared.request_reset();
-        if !shared.is_stopped() {
-            let _ = events.send(ListenerEvent::Preempted);
+            drop(pump);
+            stream.stop();
+            drop(stream);
+            drop(guard);
+            shared.request_reset();
+            let stopped = shared.is_stopped();
+            let reason = if stopped {
+                "stopped"
+            } else if paused_break {
+                "paused"
+            } else if failed {
+                "error"
+            } else if preempted.load(Ordering::SeqCst) {
+                "preempted"
+            } else {
+                "stopped"
+            };
+            wake_log(format!("mic released gen={generation} reason={reason}"));
+            if failed || stopped {
+                return;
+            }
+            if paused_break {
+                continue;
+            }
+            if preempted.load(Ordering::SeqCst) {
+                let _ = events.send(ListenerEvent::Preempted);
+                return;
+            }
+            return;
         }
     }
 
@@ -1482,6 +1895,10 @@ mod macos {
 
         fn stop_inner(&mut self) {
             if let Some(inner) = self.inner.take() {
+                wake_log(format!(
+                    "listener stop gen={}",
+                    inner.shared.generation()
+                ));
                 inner.shared.stop();
             }
         }
@@ -1490,7 +1907,15 @@ mod macos {
     impl WakeListener for AudioWakeListener {
         fn start(&mut self, settings: &WakeSettings, paused: bool) {
             self.stop_inner();
-            let shared = Arc::new(DetectorShared::new(settings.clone(), paused));
+            let generation = LISTENER_GENERATION.fetch_add(1, Ordering::Relaxed);
+            wake_log(format!(
+                "listener start gen={generation} paused={paused} nexus={} hey_nexus={} sensitivity={}",
+                settings.nexus,
+                settings.hey_nexus,
+                settings.sensitivity.as_str(),
+            ));
+            let shared = Arc::new(DetectorShared::new(settings.clone(), paused, generation));
+            shared.set_capture_alive(true);
             let detector_shared = shared.clone();
             let detector_events = self.events.clone();
             let _ = thread::Builder::new()
@@ -1512,11 +1937,14 @@ mod macos {
             inner.shared.update_settings(settings);
             inner.shared.set_paused(paused);
             inner.shared.request_reset();
-            let capture_shared = inner.shared.clone();
-            let capture_events = self.events.clone();
-            let _ = thread::Builder::new()
-                .name("nexus-wake-capture".into())
-                .spawn(move || capture_thread(capture_shared, capture_events));
+            if !inner.shared.capture_alive() {
+                inner.shared.set_capture_alive(true);
+                let capture_shared = inner.shared.clone();
+                let capture_events = self.events.clone();
+                let _ = thread::Builder::new()
+                    .name("nexus-wake-capture".into())
+                    .spawn(move || capture_thread(capture_shared, capture_events));
+            }
         }
 
         fn update(&mut self, settings: &WakeSettings) {
@@ -1539,6 +1967,61 @@ mod macos {
     impl Drop for AudioWakeListener {
         fn drop(&mut self) {
             self.stop_inner();
+        }
+    }
+
+    #[cfg(test)]
+    mod pause_tests {
+        use super::*;
+
+        struct FakeInput {
+            _sender: std::sync::mpsc::Sender<AudioMessage>,
+        }
+        impl CaptureInput for FakeInput {
+            fn stop(&mut self) {}
+        }
+
+        #[test]
+        fn pausing_stops_the_input_stream_and_drops_the_microphone_guard() {
+            let _mic = crate::audio_capture::mic_test_guard();
+            let shared = Arc::new(DetectorShared::new(WakeSettings::default(), false, 1));
+            shared.set_capture_alive(true);
+            let (events, _events_rx) = mpsc::unbounded_channel();
+            let capture_shared = shared.clone();
+            let handle = std::thread::spawn(move || {
+                run_capture(capture_shared, events, |sender| {
+                    Ok((
+                        Box::new(FakeInput { _sender: sender }) as Box<dyn CaptureInput>,
+                        48_000,
+                        1,
+                    ))
+                });
+            });
+            let wait = |check: &dyn Fn() -> bool| {
+                let deadline = Instant::now() + Duration::from_secs(2);
+                while Instant::now() < deadline {
+                    if check() {
+                        return true;
+                    }
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                false
+            };
+            assert!(wait(&|| current_mic_owner() == Some(MicOwner::Wake)));
+            shared.set_paused(true);
+            assert!(
+                wait(&|| current_mic_owner().is_none()),
+                "pausing must release the microphone guard"
+            );
+            assert!(shared.is_paused());
+            shared.set_paused(false);
+            assert!(
+                wait(&|| current_mic_owner() == Some(MicOwner::Wake)),
+                "resuming must reacquire the microphone"
+            );
+            shared.stop();
+            handle.join().unwrap();
+            assert!(wait(&|| current_mic_owner().is_none()));
         }
     }
 }
@@ -2013,6 +2496,7 @@ mod tests {
                 phrase: "hey_nexus".into(),
                 score: 0.97,
                 token: "tok-1".into(),
+                at: 13.0,
             }
         );
     }
@@ -2044,6 +2528,7 @@ mod tests {
                 phrase: "nexus".into(),
                 score: 0.81,
                 token: "tok-1".into(),
+                at: 7.25,
             }
         );
         wait_until(|| h.core.detections().len() == 1).await;
