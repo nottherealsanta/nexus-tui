@@ -1,4 +1,4 @@
-//! Manager header indicator and notification dropdown, painted over the finished frame.
+//! Manager header indicator and card modal, painted over the finished frame.
 
 use std::time::Instant;
 
@@ -9,9 +9,8 @@ use ratatui::text::Span;
 use serde_json::Value;
 
 use crate::app::App;
-use crate::indicator::blend;
 use crate::layout::HitMap;
-use crate::manager::{RowKind, RowView, PLACEHOLDER};
+use crate::manager::{CardState, RowKind, RowView};
 use crate::markdown::{self, wrap_spans};
 use crate::paint;
 use crate::text::{truncate, width};
@@ -26,10 +25,8 @@ const MUTED: &str = "text.muted";
 
 /// The scrim under a focused card is far lighter than a normal modal's.
 pub const SCRIM_PERCENT: u8 = 25;
-/// An open Manager dropdown dims everything outside it, so the panel owns the screen.
-pub const DROPDOWN_SCRIM_PERCENT: u8 = 40;
-/// How much of the raised surface shows over what is underneath.
-pub const PANEL_OPACITY: f32 = 0.8;
+/// The card modal dims everything outside it.
+pub const CARD_SCRIM_PERCENT: u8 = 40;
 
 type Line = Vec<Span<'static>>;
 
@@ -49,9 +46,6 @@ impl Look<'_> {
     }
     fn sep(&self) -> String {
         format!(" {} ", self.t.structure("separator"))
-    }
-    fn blended(&self) -> bool {
-        self.t.opts.tier == Tier::TrueColor
     }
 }
 
@@ -99,7 +93,6 @@ pub fn draw(
     hits: &mut HitMap,
 ) {
     let m = &app.ui.manager;
-    m.cursor.set(None);
     let enabled = app.manager_setting_value("manager.enabled").as_deref() == Some("on");
     let hover_word = if enabled && hovered(app, header) {
         m.hover_label()
@@ -127,7 +120,7 @@ pub fn draw(
     if let Some(consent) = m.consent.as_ref() {
         paint::scrim_by(t, buf, area, SCRIM_PERCENT);
         hits.add(area, Target::Swallow);
-        let card = crate::manager::CardState {
+        let card = CardState {
             id: String::new(),
             value: serde_json::json!({
                 "type": "consent",
@@ -137,43 +130,48 @@ pub fn draw(
             }),
             focused: true,
             shown: now,
-            collapsed: false,
             scroll: 0,
+            choice: 0,
+            max_scroll: std::cell::Cell::new(0),
         };
-        let (_, bottom, bounds) = if composer.height > 0 && composer.width > 0 {
-            (composer.x + composer.width / 2, composer.y, composer)
-        } else {
-            (
-                area.x + area.width / 2,
-                area.bottom().saturating_sub(1),
-                area,
-            )
-        };
-        draw_card(
-            app, &look, buf, area, bounds, bottom, &card, 1.0, hits, false,
-        );
+        let _ = composer;
+        draw_modal(app, &look, buf, area, &card, None, hits, true);
         return;
     }
-    // The header owns audio; the dropdown owns text, cards and debug navigation.
+    // The header owns audio; the card modal sits above the scrim.
     let strip = Rect::new(header.x, header.y, header.width, 1).intersection(area);
     if strip.width > 0 && enabled {
         if m.call.is_some() || m.starting {
             draw_manager_dots(app, buf, strip);
             hits.add(strip, Target::ManagerIndicator);
-        } else if m.dropdown_open || m.indicator.visible() {
+        } else if m.indicator.visible() {
             hits.add(strip, Target::ManagerIndicator);
         }
     }
-    if m.dropdown_open {
-        // Everything outside the panel recedes; the header indicator stays clickable.
+    if let Some(card) = m.card.as_ref() {
+        // Everything outside the modal recedes; the header indicator stays above it.
         // The indicator is never dimmed: its cells keep their colours through the scrim.
         let keep: Vec<_> = (strip.x..strip.right())
             .flat_map(|x| (strip.y..strip.bottom()).map(move |y| (x, y)))
             .map(|(x, y)| ((x, y), buf[(x, y)].clone()))
             .collect();
-        paint::scrim_by(t, buf, area, DROPDOWN_SCRIM_PERCENT);
+        paint::scrim_by(t, buf, area, CARD_SCRIM_PERCENT);
         for ((x, y), cell) in keep {
             buf[(x, y)] = cell;
+        }
+        draw_modal(
+            app,
+            &look,
+            buf,
+            area,
+            card,
+            m.card_notice.as_deref(),
+            hits,
+            false,
+        );
+        // The header control stays above the scrim and clickable.
+        if strip.width > 0 && enabled && (m.call.is_some() || m.starting) {
+            hits.add(strip, Target::ManagerIndicator);
         }
     }
     // The hover word (Start or Stop) sits over the scrim, on the header control.
@@ -189,9 +187,6 @@ pub fn draw(
             );
         }
     }
-    if m.dropdown_open {
-        draw_dropdown(app, &look, buf, area, header, hits);
-    }
     if m.menu_open {
         draw_manager_menu(app, &look, buf, area, header, hits);
     }
@@ -203,226 +198,20 @@ fn hovered(app: &App, strip: Rect) -> bool {
     })
 }
 
-/// Notification-style popover, anchored below the first row, over the scrim.
-fn draw_dropdown(
-    app: &App,
-    look: &Look,
-    buf: &mut Buffer,
-    area: Rect,
-    header: Rect,
-    hits: &mut HitMap,
-) {
-    let m = &app.ui.manager;
-    let w = 68.min(area.width.saturating_sub(2));
-    let max_h = 24.min(area.height.saturating_sub(2));
-    if w < 12 || max_h < 11 {
-        return;
-    }
-    let mut lines = wrapped(
-        &app.manager_dropdown_text(),
-        (w - 4) as usize,
-        look.st(PRIMARY),
-    );
-    let mut rows = Vec::new();
-    if let Some(card) = m.card.as_ref() {
-        lines.push(Vec::new());
-        lines.extend(wrapped(
-            &default_title(&card.value),
-            (w - 4) as usize,
-            look.bold(PRIMARY),
-        ));
-        let offset = lines.len();
-        let built = build(app, look, &card.value, (w - 4) as usize);
-        lines.extend(built.lines);
-        rows = built.rows;
-        for row in &mut rows {
-            row.line += offset;
-        }
-    }
-    let h = (lines.len() as u16 + 9).clamp(11, max_h);
-    let r = Rect::new(
-        header
-            .right()
-            .min(area.right())
-            .saturating_sub(w)
-            .max(area.x),
-        header.bottom(),
-        w,
-        h,
-    )
-    .intersection(area);
-    buf.set_style(r, look.st(PRIMARY));
-    for y in r.y..r.bottom() {
-        put(
-            buf,
-            r.x,
-            y,
-            &" ".repeat(r.width as usize),
-            look.st(PRIMARY),
-            r.width,
-        );
-    }
-    hits.add(r, Target::Swallow);
-    put(buf, r.x + 2, r.y + 1, "Manager", look.bold(PRIMARY), w - 4);
-    let inner = Rect::new(r.x + 2, r.y + 2, w - 4, h - 9);
-    let max = lines.len().saturating_sub(inner.height as usize);
-    m.details_max.set(max);
-    let scroll = m.details_scroll.min(max);
-    hits.add(inner, Target::ManagerDetails);
-    for (i, line) in lines
-        .iter()
-        .skip(scroll)
-        .take(inner.height as usize)
-        .enumerate()
-    {
-        put_line(buf, inner.x, inner.y + i as u16, line, inner.width);
-    }
-    for row in rows {
-        if row.line >= scroll && row.line < scroll + inner.height as usize {
-            hits.add(
-                Rect::new(
-                    inner.x + row.x as u16,
-                    inner.y + (row.line - scroll) as u16,
-                    row.w.min(inner.width as usize) as u16,
-                    row.count.min(1) as u16,
-                ),
-                Target::ManagerRow(row.n),
-            );
-        }
-    }
-    let input = Rect::new(inner.x, r.bottom() - 7, inner.width, 3);
-    let input_style = look.t.style(PRIMARY, PANEL);
-    for y in input.y..input.bottom() {
-        put(
-            buf,
-            input.x,
-            y,
-            &" ".repeat(input.width as usize),
-            input_style,
-            input.width,
-        );
-    }
-    let text = m.field.as_ref().map(|f| f.text()).unwrap_or_default();
-    put(
-        buf,
-        input.x + 1,
-        input.y + 1,
-        if text.is_empty() { PLACEHOLDER } else { &text },
-        look.t
-            .style(if text.is_empty() { SECONDARY } else { PRIMARY }, PANEL),
-        input.width.saturating_sub(2),
-    );
-    hits.add(input, Target::ManagerInput);
-    if m.dropdown_interactive {
-        m.cursor.set(Some((
-            input.x + 1 + width(&text).min(input.width.saturating_sub(3) as usize) as u16,
-            input.y + 1,
-        )));
-    }
-    let footer = Rect::new(inner.x, r.bottom() - 3, inner.width, 1);
-    // Two voice buttons, each named by its action: Connect / Disconnect and Mute / Unmute.
-    let voice = Rect::new(footer.x, footer.y, 12.min(footer.width), 1);
-    put(
-        buf,
-        voice.x,
-        voice.y,
-        if m.voice_connected() {
-            "Disconnect"
-        } else {
-            "Connect"
-        },
-        look.bold(PRIMARY),
-        voice.width,
-    );
-    hits.add(voice, Target::ManagerVoice);
-    let mute = Rect::new(
-        voice.right(),
-        footer.y,
-        8.min(footer.right().saturating_sub(voice.right())),
-        1,
-    );
-    put(
-        buf,
-        mute.x,
-        mute.y,
-        if m.mic_muted { "Unmute" } else { "Mute" },
-        if m.live_call {
-            look.bold(PRIMARY)
-        } else {
-            look.t.style(SECONDARY, PANEL)
-        },
-        mute.width,
-    );
-    if m.live_call {
-        hits.add(mute, Target::ManagerMute);
-    }
-    let button = Rect::new(
-        footer.right().saturating_sub(20).max(mute.right()),
-        footer.y,
-        20.min(footer.width.saturating_sub(voice.width + mute.width)),
-        1,
-    );
-    put(
-        buf,
-        button.x,
-        button.y,
-        "Open Manager session",
-        look.bold(PRIMARY),
-        button.width,
-    );
-    hits.add(button, Target::ManagerDebugSession);
-    // View all sessions sits right under Open Manager session.
-    let all = Rect::new(
-        footer.right().saturating_sub(17).max(footer.x),
-        footer.y + 1,
-        17.min(footer.width),
-        1,
-    );
-    put(
-        buf,
-        all.x,
-        all.y,
-        "View all sessions",
-        look.bold(PRIMARY),
-        all.width,
-    );
-    hits.add(all, Target::ManagerAllSessions);
-}
-
-fn fill(look: &Look, buf: &mut Buffer, r: Rect) -> Vec<Color> {
+fn fill(look: &Look, buf: &mut Buffer, r: Rect) {
     let base = look.st(PRIMARY);
-    let mut under = Vec::with_capacity(usize::from(r.width) * usize::from(r.height));
     for y in r.y..r.bottom() {
         for x in r.x..r.right() {
             let cell = &mut buf[(x, y)];
-            under.push(cell.bg);
             cell.reset();
             cell.set_style(base);
-        }
-    }
-    under
-}
-
-/// 80% of the raised surface over the colours `fill` remembered, in true colour.
-/// Other tiers keep the solid surface.
-fn finish(look: &Look, buf: &mut Buffer, r: Rect, under: &[Color], opacity: f32) {
-    let Some(raised) = look.t.color(RAISED).filter(|_| look.blended()) else {
-        return;
-    };
-    let mut at = 0;
-    for y in r.y..r.bottom() {
-        for x in r.x..r.right() {
-            let cell = &mut buf[(x, y)];
-            if cell.bg == raised {
-                cell.bg = blend(under[at], raised, opacity);
-            }
-            at += 1;
         }
     }
 }
 
 // ---- the card ---------------------------------------------------------------------------------
 
+/// A pickable row: its first line, how many lines, its number, and the cells it spans.
 /// A pickable row: its first line, how many lines, its number, and the cells it spans.
 struct RowHit {
     line: usize,
@@ -432,9 +221,18 @@ struct RowHit {
     w: usize,
 }
 
+/// A clickable choices option on its first line.
+struct ChoiceHit {
+    line: usize,
+    index: usize,
+    x: usize,
+    w: usize,
+}
+
 struct Built {
     lines: Vec<Line>,
     rows: Vec<RowHit>,
+    choices: Vec<ChoiceHit>,
 }
 
 fn glyph(app: &App, look: &Look, kind: RowKind) -> Span<'static> {
@@ -467,12 +265,25 @@ fn default_title(card: &Value) -> String {
                 format!("Sessions in {project}")
             }),
         "sessions" => "Matching sessions".to_owned(),
+        "markdown" => "Markdown".to_owned(),
+        "diff" => "Diff".to_owned(),
+        "choices" => "Choices".to_owned(),
         "approval" => "Approval".to_owned(),
         "question" => "Question".to_owned(),
         "diagram" => "Diagram".to_owned(),
         "excerpt" => "Excerpt".to_owned(),
         "note" => "Note".to_owned(),
-        other => other.to_owned(),
+        other => {
+            let kind = card["kind"]
+                .as_str()
+                .filter(|k| !k.is_empty())
+                .unwrap_or(other);
+            if kind.is_empty() {
+                "Card".to_owned()
+            } else {
+                kind.to_owned()
+            }
+        }
     }
 }
 
@@ -525,12 +336,122 @@ fn markdown_lines(look: &Look, text: &str, w: usize, tint: Option<&str>) -> Vec<
     out
 }
 
-fn build(app: &App, look: &Look, card: &Value, w: usize) -> Built {
+fn build(app: &App, look: &Look, card: &Value, w: usize, selected: usize) -> Built {
     let mut lines: Vec<Line> = Vec::new();
     let mut rows: Vec<RowHit> = Vec::new();
+    let mut choices: Vec<ChoiceHit> = Vec::new();
     let t = look.t;
     let ell = look.ell().to_owned();
     match card["type"].as_str().unwrap_or("") {
+        "markdown" => {
+            let text = card["markdown"].as_str().unwrap_or("");
+            lines.extend(markdown_lines(look, text, w, None));
+            if card["clipped"].as_bool() == Some(true) {
+                lines.push(clipped_line(look));
+            }
+        }
+        "diff" => {
+            let handle = card["handle"].as_str().unwrap_or("");
+            let path = card["path"].as_str().unwrap_or("");
+            if !handle.is_empty() || !path.is_empty() {
+                let mut head: Line = Vec::new();
+                if !handle.is_empty() {
+                    head.push(Span::styled(handle.to_owned(), look.bold(SECONDARY)));
+                }
+                if !path.is_empty() {
+                    if !head.is_empty() {
+                        head.push(Span::styled("  ".to_owned(), look.st(MUTED)));
+                    }
+                    head.push(Span::styled(path.to_owned(), look.st(MUTED)));
+                }
+                lines.push(head);
+                lines.push(Vec::new());
+            }
+            let body = card["diff"].as_str().unwrap_or("");
+            for raw in body.lines() {
+                if raw.is_empty() {
+                    lines.push(Vec::new());
+                    continue;
+                }
+                let style = if raw.starts_with("+++") || raw.starts_with("---") {
+                    look.bold(MUTED)
+                } else if raw.starts_with("@@") {
+                    look.st(SECONDARY)
+                } else if raw.starts_with('+') {
+                    look.t.style("diff.add", "diff.add_bg")
+                } else if raw.starts_with('-') {
+                    look.t.style("diff.del", "diff.del_bg")
+                } else if raw.starts_with('\\') {
+                    look.st(MUTED)
+                } else {
+                    look.st(PRIMARY)
+                };
+                let band = raw.starts_with('+') || raw.starts_with('-');
+                for mut line in
+                    wrap_spans(&[Span::styled(raw.to_owned(), style)], w.max(1))
+                {
+                    if band {
+                        let have = line_width(&line);
+                        if have < w {
+                            line.push(Span::styled(" ".repeat(w - have), style));
+                        }
+                    }
+                    lines.push(line);
+                }
+            }
+            if card["clipped"].as_bool() == Some(true) {
+                lines.push(clipped_line(look));
+            }
+        }
+        "choices" => {
+            let prompt = card["prompt"].as_str().unwrap_or("");
+            if !prompt.is_empty() {
+                lines.extend(wrapped(prompt, w, look.st(PRIMARY)));
+                lines.push(Vec::new());
+            }
+            let options = card["options"].as_array().cloned().unwrap_or_default();
+            for (i, option) in options.iter().enumerate() {
+                let text = option.as_str().unwrap_or("");
+                let active = i == selected;
+                let style = if active {
+                    look.bold(PRIMARY)
+                } else {
+                    look.st(SECONDARY)
+                };
+                let marker = if active { "> " } else { "  " };
+                let prefix = format!("{marker}{}. ", i + 1);
+                let prefix_w = width(&prefix);
+                let first = lines.len();
+                for (j, part) in wrap_spans(
+                    &[Span::styled(text.to_owned(), style)],
+                    w.saturating_sub(prefix_w).max(1),
+                )
+                .into_iter()
+                .enumerate()
+                {
+                    let mut line: Line = if j == 0 {
+                        vec![Span::styled(
+                            prefix.clone(),
+                            if active {
+                                look.bold(SECONDARY)
+                            } else {
+                                look.st(MUTED)
+                            },
+                        )]
+                    } else {
+                        vec![Span::raw(" ".repeat(prefix_w))]
+                    };
+                    line.extend(part);
+                    lines.push(line);
+                }
+                choices.push(ChoiceHit {
+                    line: first,
+                    index: i,
+                    x: 0,
+                    w,
+                });
+            }
+        }
         "board" => {
             let all = app.card_rows(card);
             let columns = [
@@ -840,30 +761,48 @@ fn build(app: &App, look: &Look, card: &Value, w: usize) -> Built {
     while lines.last().is_some_and(Vec::is_empty) {
         lines.pop();
     }
-    Built { lines, rows }
+    Built {
+        lines,
+        rows,
+        choices,
+    }
 }
 
-/// `1-6 open · space talk · alt+shift+d dismiss`: only the hints that apply, in this order.
-fn hints(look: &Look, max_n: usize, focused: bool, consent: bool, dismiss: &str) -> Option<Line> {
-    if !focused {
-        return None;
-    }
+/// The quiet key line at the foot of the card modal.
+fn hints(
+    look: &Look,
+    kind: &str,
+    options: usize,
+    max_n: usize,
+    consent: bool,
+) -> Option<Line> {
     let mut parts: Vec<(String, &str)> = Vec::new();
     if consent {
         parts.push(("enter".to_owned(), "accept"));
         parts.push(("esc".to_owned(), "cancel"));
         return Some(join_hints(look, parts));
     }
-    if max_n > 0 {
+    if kind == "choices" && options > 0 {
+        let keys = if options == 1 {
+            "1".to_owned()
+        } else {
+            format!("1-{}", options.min(6))
+        };
+        parts.push((keys, "choose"));
+        parts.push(("\u{2191}\u{2193} enter".to_owned(), ""));
+    } else if max_n > 0 {
         let keys = if max_n == 1 {
             "1".to_owned()
         } else {
             format!("1-{}", max_n.min(9))
         };
         parts.push((keys, "open"));
+        parts.push(("space".to_owned(), "talk"));
+    } else {
+        parts.push(("\u{2191}\u{2193}".to_owned(), "scroll"));
+        parts.push(("space".to_owned(), "talk"));
     }
-    parts.push(("space".to_owned(), "talk"));
-    parts.push((dismiss.to_owned(), "dismiss"));
+    parts.push(("esc".to_owned(), "dismiss"));
     Some(join_hints(look, parts))
 }
 
@@ -874,23 +813,24 @@ fn join_hints(look: &Look, parts: Vec<(String, &str)>) -> Line {
             line.push(Span::styled(look.sep(), look.st(MUTED)));
         }
         line.push(Span::styled(key, look.bold(PRIMARY)));
-        line.push(Span::styled(format!(" {label}"), look.st(MUTED)));
+        if !label.is_empty() {
+            line.push(Span::styled(format!(" {label}"), look.st(MUTED)));
+        }
     }
     line
 }
 
+/// The card modal: centred, opaque, with a scrollable body and a scrim behind it.
 #[allow(clippy::too_many_arguments)]
-fn draw_card(
+fn draw_modal(
     app: &App,
     look: &Look,
     buf: &mut Buffer,
     area: Rect,
-    bounds: Rect,
-    top: u16,
-    card: &crate::manager::CardState,
-    enter: f32,
+    card: &CardState,
+    notice: Option<&str>,
     hits: &mut HitMap,
-    below: bool,
+    consent: bool,
 ) {
     let value = &card.value;
     let ty = value["type"].as_str().unwrap_or("");
@@ -898,62 +838,37 @@ fn draw_card(
         "board" => 96,
         "diagram" => 92,
         "sessions" | "excerpt" | "approval" => 88,
+        "diff" => 88,
+        "markdown" => 84,
         _ => 72,
     };
-    // Wider than the centre column when it must be: a wrapped card reads worse than an overlapped sidebar.
     let avail_w = area.width.saturating_sub(4);
     let panel_w = preferred.min(avail_w).max(24.min(area.width));
-    let inner_w = panel_w.saturating_sub(6) as usize;
-    let built = build(app, look, value, inner_w.max(8));
-    let dismiss = app
-        .manifest
-        .command("manager.card_dismiss")
-        .and_then(|c| c.tui_key())
-        .unwrap_or("alt+shift+d")
-        .to_owned();
-    let hint = hints(
-        look,
-        app.card_max_n(),
-        card.focused,
-        ty == "consent",
-        &dismiss,
-    );
-    // Padding: 1 row top and bottom, 3 cells left and right. A quiet title, a gap, the body, a gap, the hints.
-    let chrome = 2 + 2 + if hint.is_some() { 2 } else { 0 };
-    let room = if below {
-        area.bottom().saturating_sub(top + 1)
-    } else {
-        top.saturating_sub(area.y + 1)
-    }
-    .min(area.height * 7 / 10) as usize;
-    let max_body = room.saturating_sub(chrome).max(1);
-    let mut body = built.lines.clone();
-    let cut = body.len() > max_body;
-    if cut {
-        body.truncate(max_body.saturating_sub(1).max(1));
-        body.push(plain(look.ell(), look.st(MUTED)));
-    }
-    let height = (body.len() + chrome) as u16;
-    // Rises a few cells as it fades in.
-    let lift = ((1.0 - enter) * 2.0).round() as u16;
-    let y = if below {
-        top
-    } else {
-        top.saturating_sub(1)
-            .saturating_sub(height)
-            .saturating_add(lift)
-            .max(area.y)
-    };
-    let x = (bounds.x + bounds.width / 2)
-        .saturating_sub(panel_w / 2)
-        .max(area.x);
-    let x = x.min(area.right().saturating_sub(panel_w));
+    let inner_w = panel_w.saturating_sub(6).max(1);
+    let built = build(app, look, value, inner_w as usize, card.choice);
+    let options = value["options"].as_array().map_or(0, Vec::len);
+    let max_n = built.rows.iter().map(|r| r.n).max().unwrap_or(0);
+    let hint = hints(look, ty, options, max_n, consent);
+    // Padding: 1 row top and bottom, 3 cells left and right. A title, a gap, the body, a gap, the hints.
+    let chrome: u16 = 4 + if hint.is_some() { 2 } else { 0 };
+    let max_h = (area.height * 8 / 10).max(chrome + 1).min(area.height);
+    let max_body = max_h.saturating_sub(chrome).max(1) as usize;
+    let total = built.lines.len();
+    let body_h = total.min(max_body);
+    let max_scroll = total.saturating_sub(body_h);
+    card.max_scroll.set(max_scroll);
+    let scroll = card.scroll.min(max_scroll);
+    let height = (body_h as u16 + chrome).min(area.height);
+    let x = area.x + area.width.saturating_sub(panel_w) / 2;
+    let y = area.y + area.height.saturating_sub(height) / 2;
     let r = Rect::new(x, y, panel_w, height).intersection(area);
     if r.height < 3 || r.width < 12 {
         return;
     }
-    // Remember what is underneath so the surface can be blended over it.
-    let under = fill(look, buf, r);
+    if !consent {
+        hits.add(area, Target::ManagerScrim);
+    }
+    fill(look, buf, r);
     if look.t.mono() {
         let set = look.t.border_set();
         let st = look.st(MUTED);
@@ -972,61 +887,61 @@ fn draw_card(
     }
     let ix = r.x + 3;
     let iw = r.width.saturating_sub(6);
-    let mut row = r.y + 1;
+    let mut title = default_title(value);
+    if let Some(note) = notice.filter(|n| !n.is_empty()) {
+        title = format!("{title} - {note}");
+    }
     put(
         buf,
         ix,
-        row,
-        &truncate(&default_title(value), iw as usize, look.ell()),
-        look.st(MUTED),
+        r.y + 1,
+        &truncate(&title, iw as usize, look.ell()),
+        look.bold(PRIMARY),
         iw,
     );
-    row += 2;
-    let body_top = row;
-    for (i, line) in body.iter().enumerate() {
-        if row >= r.bottom().saturating_sub(1) {
-            break;
-        }
-        // A code band runs the whole width of the panel body.
-        put_line(buf, ix, row, line, iw);
-        let _ = i;
-        row += 1;
+    let body_top = r.y + 3;
+    for (i, line) in built.lines.iter().skip(scroll).take(body_h).enumerate() {
+        put_line(buf, ix, body_top + i as u16, line, iw);
     }
     if let Some(hint) = &hint {
         put_line(buf, ix, r.bottom().saturating_sub(2), hint, iw);
     }
-    finish(look, buf, r, &under, PANEL_OPACITY);
-    // The card is a surface: clicks stop here. A focused card's rows can be picked.
-    if card.focused {
-        hits.add(r, Target::Swallow);
-        for hit in &built.rows {
-            let at = body_top + hit.line as u16;
-            if at + hit.count as u16 <= r.bottom().saturating_sub(2) {
-                hits.add(
-                    Rect::new(
-                        ix + hit.x as u16,
-                        at,
-                        (hit.w as u16).min(iw),
-                        hit.count as u16,
-                    ),
-                    Target::ManagerRow(hit.n),
-                );
-            }
+    // The modal is a surface: clicks stop here; rows and choices inside it act.
+    hits.add(r, Target::ManagerCard);
+    for hit in &built.rows {
+        if hit.line < scroll || hit.line >= scroll + body_h {
+            continue;
         }
-    } else {
-        hits.add(r, Target::ManagerCard);
+        let at_line = hit.line - scroll;
+        let visible = (body_h - at_line).min(hit.count);
+        if visible == 0 {
+            continue;
+        }
+        let cx = hit.x.min(iw as usize) as u16;
+        let cw = (hit.w as u16).min(iw.saturating_sub(cx));
+        if cw == 0 {
+            continue;
+        }
+        hits.add(
+            Rect::new(ix + cx, body_top + at_line as u16, cw, visible as u16),
+            Target::ManagerRow(hit.n),
+        );
     }
-    // Fade in: the words come up out of the surface.
-    if enter < 1.0 && look.blended() {
-        for yy in r.y..r.bottom() {
-            for xx in r.x..r.right() {
-                let cell = &mut buf[(xx, yy)];
-                cell.fg = blend(cell.bg, cell.fg, enter);
-            }
+    for hit in &built.choices {
+        if hit.line < scroll || hit.line >= scroll + body_h {
+            continue;
         }
+        let cx = hit.x.min(iw as usize) as u16;
+        let cw = (hit.w as u16).min(iw.saturating_sub(cx));
+        if cw == 0 {
+            continue;
+        }
+        hits.add(
+            Rect::new(ix + cx, body_top + (hit.line - scroll) as u16, cw, 1),
+            Target::ManagerChoice(hit.index),
+        );
     }
 }
-
 /// Braille dot bits, [row][column].
 const DOT_BITS: [[u8; 2]; 4] = [[0x01, 0x08], [0x02, 0x10], [0x04, 0x20], [0x40, 0x80]];
 const SIDEBAR_BG: &str = "surface.sidebar";
@@ -1707,8 +1622,9 @@ fn lane_bits(t: f32, level: f32, index: usize, width: u16, user: bool) -> (u8, b
     (bits, outer)
 }
 
-/// The Manager control's small right-click menu: Wake word on/off, Open Manager
-/// panel and View all sessions.
+/// The Manager control's small right-click menu: Wake word on/off, Mute/Unmute
+/// during a call, Reopen last card when one exists, Open Manager session and
+/// View all sessions.
 fn draw_manager_menu(
     app: &App,
     look: &Look,
@@ -1719,19 +1635,30 @@ fn draw_manager_menu(
 ) {
     use crate::ui::ManagerMenuItem;
     let wake = if app.ui.wake { "on" } else { "off" };
-    let items: [(ManagerMenuItem, &str, Option<&str>); 3] = [
-        (ManagerMenuItem::WakeWord, "Wake word", Some(wake)),
-        (ManagerMenuItem::OpenPanel, "Open Manager panel", None),
-        (ManagerMenuItem::AllSessions, "View all sessions", None),
-    ];
+    let muted = if app.ui.manager.mic_muted {
+        "Unmute"
+    } else {
+        "Mute"
+    };
+    let items: Vec<(ManagerMenuItem, &str, Option<&str>)> = app
+        .manager_menu_items()
+        .into_iter()
+        .map(|item| match item {
+            ManagerMenuItem::WakeWord => (item, "Wake word", Some(wake)),
+            ManagerMenuItem::Mute => (item, muted, None),
+            ManagerMenuItem::ReopenCard => (item, "Reopen last card", None),
+            ManagerMenuItem::OpenSession => (item, "Open Manager session", None),
+            ManagerMenuItem::AllSessions => (item, "View all sessions", None),
+        })
+        .collect();
     let body: usize = items
         .iter()
         .map(|(_, label, state)| width(label) + state.map_or(0, |s| width(s) + 2))
         .max()
         .unwrap_or(0);
     let w = (body + 4).min(usize::from(area.width)) as u16;
-    let h = 5u16.min(area.height);
-    if w < 8 || h < 5 {
+    let h = (items.len() + 2).min(usize::from(area.height)) as u16;
+    if w < 8 || h < 3 {
         return;
     }
     let x = anchor
@@ -1790,7 +1717,6 @@ fn draw_manager_menu(
         hits.add(row, Target::ManagerMenuItem(*item));
     }
 }
-
 /// The hover word ("Start" with no call, "Stop" during a call), as centred text
 /// over a raised pill with a short left-to-right reveal/shimmer.
 fn draw_hover_label(

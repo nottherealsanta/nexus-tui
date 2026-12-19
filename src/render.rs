@@ -612,7 +612,7 @@ fn render_frame(frame: &mut Frame, app: &mut App) {
         } else if let Some((title, body)) = a.blocking() {
             draw_dialog(&cx, buf, area, &title, &body, None, None, &mut hits);
         }
-        // The Manager's indicator, caption and card are painted over everything else.
+        // The Manager's indicator and card modal are painted over everything else.
         crate::stage::draw(a, buf, area, regions.composer, regions.manager, &mut hits);
         // The Manager's debug context is a modal above even the call stage.
         if let Some(context) = &a.ui.manager.context {
@@ -921,12 +921,6 @@ fn draw_file_edit(cx: &Cx, buf: &mut Buffer, r: Rect, edit: &FileEdit, hits: &mu
 fn cursor_position(app: &App, g: &Regions) -> Option<Position> {
     if app.ui.dialog.is_some() || app.blocking().is_some() {
         return None;
-    }
-    // The Manager's typed field takes the caret while it is open.
-    if app.ui.manager.field.is_some() {
-        if let Some((x, y)) = app.ui.manager.cursor.get() {
-            return Some(Position::new(x, y));
-        }
     }
     if let (Some(edit), true, None, View::Session) = (
         &app.ui.file_edit,

@@ -368,7 +368,7 @@ mod tests {
         assert_eq!(
             chain,
             [
-                "manager_call",
+                "manager_card",
                 "recorder",
                 "overlay",
                 "dialog",

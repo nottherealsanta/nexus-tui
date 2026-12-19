@@ -238,16 +238,13 @@ pub const WIRED: &[&str] = &[
     "manager.open_session",
     "manager.all_sessions",
     "manager.stop",
-    "manager.minimise",
+    "manager.reopen_card",
     "manager.turn_cancel",
     "manager.send",
-    "manager.field_send",
     "manager.card_mic",
     "manager.listen_cancel",
     "manager.speech_stop",
-    "manager.field_close",
     "manager.card_dismiss",
-    "manager.field_open",
     "manager.card_pick",
     "recorder.open",
     "recorder.stop",
@@ -1371,7 +1368,7 @@ pub struct Ui {
     /// cannot affect a newer dialog.
     pub dialog_inflight: Option<(u64, ApiCall)>,
     pub dictation: crate::dictation::DictationUi,
-    /// The Manager's indicator, caption and card (`manager.rs`).
+    /// The Manager's indicator and card modal (`manager.rs`).
     pub manager: crate::manager::ManagerUi,
     /// The recorder's page, capture, transcript and dialogs (`app/recorder.rs`).
     pub recorder: crate::ui::RecorderUi,
@@ -4605,7 +4602,7 @@ impl App {
     }
 
     /// The rail's entries: the active projects in saved order. General (the Manager's
-    /// sessions) is opened from the Manager dropdown, not the rail.
+    /// sessions) is opened from the Manager header menu, not the rail.
     pub fn rail_project_ids(&self) -> Vec<String> {
         self.ordered_projects()
             .into_iter()
@@ -8875,7 +8872,7 @@ impl App {
     }
 
     /// List the Manager's sessions (General) in the sessions sidebar. It is not a project, so
-    /// the rail has no entry for it; the Manager dropdown's View all sessions opens it.
+    /// the rail has no entry for it; the Manager header menu's View all sessions opens it.
     pub(crate) fn show_general(&mut self) {
         if self.edit_blocks() {
             return;
@@ -14666,7 +14663,7 @@ impl App {
                 crate::dictation::Phase::Starting | crate::dictation::Phase::Recording
             );
             let same_draft = key == self.draft_key();
-            let manager_owns = self.ui.manager.focused_call()
+            let manager_owns = self.ui.manager.modal_open()
                 || self.ui.manager.consent.is_some()
                 || self.ui.manager.context.is_some();
             let ordinary_composer = self.ui.view == View::Session
@@ -21427,16 +21424,10 @@ impl App {
             Target::Swallow => {}
             Target::Onboarding(t) => self.onboarding_click(t),
             // The Manager's own targets are taken by `manager_mouse` before a click gets here.
-            Target::ManagerInput
-            | Target::ManagerVoice
-            | Target::ManagerMute
-            | Target::ManagerDebugSession
-            | Target::ManagerAllSessions
-            | Target::ManagerDetails
-            | Target::ManagerEnd
-            | Target::ManagerScrim
+            Target::ManagerScrim
             | Target::ManagerCard
-            | Target::ManagerRow(_) => {}
+            | Target::ManagerRow(_)
+            | Target::ManagerChoice(_) => {}
             Target::OverviewRow(index) => {
                 if let Some(Overlay {
                     kind: OverlayKind::Projects(o),

@@ -597,7 +597,7 @@ impl Interactive {
         Ok(applied)
     }
 
-    /// A frame of the Manager's indicator (or its caption fading): move the clock on and draw.
+    /// A frame of the Manager's indicator: move the clock on and draw.
     fn apply_indicator(&mut self, now: Instant) -> std::io::Result<Applied> {
         self.app.manager_tick(now);
         let mut applied = self.settle()?;
@@ -1536,7 +1536,70 @@ async fn dump(cfg: SyncConfig, args: &Args) -> i32 {
             holder: "TUI".into(),
             live: true,
         });
-        app.ui.manager.minimised = true;
+    }
+    // Frame-only card modal fixtures for captured frames: `NEXUS_TUI_MANAGER_CARD`
+    // names a preset (`markdown`, `diff`, `choices`, `sessions`) or a JSON payload,
+    // and `NEXUS_TUI_MANAGER_LAST_CARD=1` supplies a dismissed card for the menu.
+    if let Ok(spec) = std::env::var("NEXUS_TUI_MANAGER_CARD") {
+        use serde_json::json;
+        let value = match spec.as_str() {
+            "markdown" => json!({
+                "id": "card-markdown",
+                "type": "markdown",
+                "focused": true,
+                "title": "Release notes",
+                "markdown": "# Release notes\n\nThe migration adds `expires_at` and backfills it in batches.\n\n- Run `alembic upgrade head`\n- Then `pytest -q`",
+                "clipped": false
+            }),
+            "diff" => json!({
+                "id": "card-diff",
+                "type": "diff",
+                "focused": true,
+                "title": "Uncommitted changes",
+                "handle": "auth-refactor",
+                "path": "db.py",
+                "diff": "--- a/db.py\n+++ b/db.py\n@@ -1,3 +1,4 @@\n def upgrade():\n-    create_table()\n+    add_expires_at()\n+    backfill_batches(500)\n",
+                "clipped": false
+            }),
+            "choices" => json!({
+                "id": "card-choices",
+                "type": "choices",
+                "focused": true,
+                "title": "Deployment target",
+                "prompt": "Where should the migration run?",
+                "options": ["Staging", "Production", "Not yet"]
+            }),
+            "sessions" => json!({
+                "id": "card-sessions",
+                "type": "sessions",
+                "focused": true,
+                "title": "Matching sessions",
+                "rows": [
+                    {"n": 1, "session_id": "s_auth01", "handle": "auth-refactor", "title": "Refactor auth to tokens", "project": "nexus", "state": "waiting", "why": "matched \"auth\""},
+                    {"n": 2, "session_id": "s_mig02", "handle": "migration", "title": "Add expires_at column", "project": "nexus", "state": "waiting", "why": "matched \"migrate\""}
+                ],
+                "more": 3
+            }),
+            other => serde_json::from_str(other)
+                .unwrap_or_else(|e| panic!("NEXUS_TUI_MANAGER_CARD is not a card payload: {e}")),
+        };
+        app.ui.manager.card = Some(nexus_tui::manager::CardState {
+            id: value["id"].as_str().unwrap_or("").to_owned(),
+            value,
+            focused: true,
+            shown: Instant::now(),
+            scroll: 0,
+            choice: 0,
+            max_scroll: std::cell::Cell::new(0),
+        });
+    }
+    if std::env::var("NEXUS_TUI_MANAGER_LAST_CARD").is_ok() {
+        app.ui.manager.last_card = Some(serde_json::json!({
+            "id": "card-last",
+            "type": "note",
+            "focused": true,
+            "markdown": "Earlier card"
+        }));
     }
     if let Ok(pin) = std::env::var("NEXUS_TUI_WAKE_PIN") {
         app.ui.wake_status = match pin.as_str() {

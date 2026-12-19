@@ -39,16 +39,12 @@ fn send(a: &mut App, id: i64, kind: &str, mut data: Value) {
 
 fn start(a: &mut App) {
     a.manager_reply("start", Ok(json!({"call_id": "call_1", "holder": "TUI"})));
-    // Most tests want the call on the stage; the quiet corner has its own test.
-    a.ui.manager.minimised = false;
-    a.ui.manager.dropdown_open = true;
-    a.ui.manager.dropdown_interactive = true;
     a.effects.clear();
 }
 
 fn start_quiet(a: &mut App) {
     a.manager_reply("start", Ok(json!({"call_id": "call_1", "holder": "TUI"})));
-    assert!(a.ui.manager.minimised, "a quiet start is minimised");
+    assert!(!a.ui.manager.modal_open(), "a quiet start opens no modal");
     a.effects.clear();
 }
 
@@ -94,7 +90,11 @@ fn every_card_draws_what_the_scenarios_expect() {
         let flat = shown.split_whitespace().collect::<Vec<_>>().join(" ");
         for want in case["expect"].as_array().unwrap() {
             let want = want.as_str().unwrap();
-            assert!(flat.contains(want), "{name}: missing {want:?}\n{shown}");
+            let loose = want.split_whitespace().collect::<Vec<_>>().join(" ");
+            assert!(
+                shown.contains(want) || flat.contains(&loose),
+                "{name}: missing {want:?}\n{shown}"
+            );
         }
         for absent in case["absent"].as_array().unwrap() {
             let absent = absent.as_str().unwrap();
@@ -130,52 +130,50 @@ fn at_rest_nothing_is_taken_drawn_or_scheduled() {
 fn the_shortcut_starts_a_call_and_keys_are_taken_only_while_engaged() {
     let mut a = app();
     a.manager_execute("manager.talk");
-    assert!(a.ui.manager.starting && a.ui.manager.dropdown_open);
+    assert!(a.ui.manager.starting && !a.ui.manager.modal_open());
     assert_eq!(manager_calls(&a)[0].1.as_ref().unwrap()["audio"], true);
     a.manager_reply("start", Ok(json!({"call_id":"call_1","holder":"TUI"})));
-    press(&mut a, &["esc"]);
-    assert!(!a.ui.manager.dropdown_open && a.ui.manager.call.is_some());
+    assert!(a.ui.manager.call.is_some());
+    // With no card modal, ordinary keys stay the app's.
     assert!(!a.manager_key(&key("x"), "x"));
-}
-
-#[test]
-fn a_printable_key_opens_the_field_and_enter_sends_it() {
-    let mut a = app();
-    a.open_manager_panel();
-    typing(&mut a, "hi");
-    press(&mut a, &["enter"]);
-    assert_eq!(manager_calls(&a)[0].1.as_ref().unwrap()["audio"], false);
-    a.manager_reply(
-        "start",
-        Ok(json!({"call_id":"call_1","holder":"TUI","mode":"live"})),
+    // A card modal takes every key except global modifiers.
+    send(
+        &mut a,
+        90,
+        "manager.card",
+        json!({"card": {"id": "c", "type": "note", "markdown": "hi", "focused": true}}),
     );
-    assert!(!a.ui.manager.live_call);
-    let calls = manager_calls(&a);
-    let say = calls.iter().find(|c| c.0 == "/api/manager/say").unwrap();
-    assert_eq!(say.1.as_ref().unwrap()["text"], "hi");
-    assert_eq!(a.ui.manager.field.as_ref().unwrap().text(), "");
+    assert!(a.manager_key(&key("x"), "x"));
 }
 
 #[test]
-fn an_unfocused_card_takes_no_keys_until_it_is_focused() {
+fn printable_keys_do_not_type_into_a_card_modal() {
     let mut a = app();
-    // A minimised call leaves the app's keys alone, so the card's own keys are
-    // what this checks; a focused call would take every key.
+    start(&mut a);
+    send(
+        &mut a,
+        90,
+        "manager.card",
+        json!({"card": {"id": "c", "type": "note", "markdown": "hi", "focused": true}}),
+    );
+    assert!(a.manager_key(&key("h"), "h"));
+    assert_eq!(a.composer().text(), "");
+    assert!(a.ui.manager.card.is_some());
+}
+
+#[test]
+fn a_card_opens_the_modal_and_takes_its_keys() {
+    let mut a = app();
     start_quiet(&mut a);
     let card = json!({"id": "c", "type": "approval", "focused": false, "handle": "m",
         "summary": "s", "detail": "ls", "session_id": "x", "approval_id": "a", "clipped": false});
     send(&mut a, 90, "manager.card", json!({"card": card}));
-    assert!(!a.holds("manager.card_focused"));
-    for k in ["1", "space", "x"] {
-        assert!(!a.manager_key(&key(k), k), "{k}");
-    }
-    // The shortcut focuses it locally.
-    press(&mut a, &["alt+m"]);
     assert!(a.holds("manager.card_focused"));
-    assert!(a.manager_key(&key("space"), "space"));
-    // Esc closes the dropdown while the call stays active.
+    assert!(a.ui.manager.card.is_some());
+    assert!(a.manager_key(&key("x"), "x"));
+    // Esc dismisses the card while the call stays active.
     assert!(a.manager_key(&key("esc"), "esc"));
-    assert!(a.ui.manager.call.is_some());
+    assert!(a.ui.manager.card.is_none() && a.ui.manager.call.is_some());
 }
 
 #[test]
@@ -188,15 +186,12 @@ fn slash_manager_parses_start_stop_and_text() {
     press(&mut a, &["enter"]);
     assert_eq!(manager_calls(&a)[0].0, "/api/manager/start");
     start(&mut a);
-    // A focused call owns printable keys; the palette action tucks it away.
-    a.manager_execute("manager.minimise");
     typing(&mut a, "/manager what is going on");
     press(&mut a, &["enter"]);
     let calls = manager_calls(&a);
     assert_eq!(calls[0].0, "/api/manager/say");
     assert_eq!(calls[0].1.as_ref().unwrap()["text"], "what is going on");
     a.effects.clear();
-    a.manager_execute("manager.minimise");
     typing(&mut a, "/manager stop");
     press(&mut a, &["enter"]);
     assert!(manager_calls(&a).iter().any(|c| c.0 == "/api/manager/stop"));
@@ -236,8 +231,8 @@ fn a_call_moved_elsewhere_clears_everything_and_says_so() {
     );
     a.manager_event(&e);
     assert!(a.ui.manager.call.is_none() && !a.holds("manager.listening"));
-    let caption = a.ui.manager.caption.clone().unwrap();
-    assert_eq!(caption.manager.as_deref(), Some("Moved to NSH"));
+    let toasts: Vec<String> = a.ui.alerts.toasts.iter().map(|t| t.text.clone()).collect();
+    assert!(toasts.iter().any(|t| t == "Moved to NSH"), "{toasts:?}");
     // Events of a call that is not ours are ignored.
     send(
         &mut a,
@@ -293,9 +288,12 @@ fn a_row_that_is_gone_says_so_and_the_card_stays() {
     send(&mut a, 90, "manager.card", json!({"card": card}));
     press(&mut a, &["1"]);
     assert!(a.ui.manager.card.is_some());
-    assert_eq!(
-        a.ui.manager.caption.as_ref().unwrap().manager.as_deref(),
-        Some("That session no longer exists.")
+    let toasts: Vec<String> = a.ui.alerts.toasts.iter().map(|t| t.text.clone()).collect();
+    assert!(
+        toasts
+            .iter()
+            .any(|t| t == "That session no longer exists."),
+        "{toasts:?}"
     );
 }
 
@@ -332,22 +330,13 @@ fn messages_the_manager_sent_say_via_manager() {
 }
 
 #[test]
-fn the_indicator_clock_runs_while_the_dropdown_or_a_state_is_moving() {
+fn the_indicator_clock_runs_while_a_call_is_moving() {
     let mut o = opts(Mode::Dark, Tier::TrueColor);
     o.reduced_motion = false;
     let mut a = with_turn(o, (120, 40));
     a.ui.manager.silent = true;
     start(&mut a);
-    // The real dropdown path pins the field visible when it opens.
-    a.ui.manager
-        .indicator
-        .pin(nexus_tui::indicator::IndicatorState::Idle, 0.2);
-    assert!(
-        a.manager_animating(Instant::now()),
-        "an open dropdown shows moving idle waves"
-    );
-    // A call left in the background keeps the header dot-wave breathing between turns.
-    a.open_manager_panel();
+    assert!(a.manager_animating(Instant::now()), "a call animates");
     let later = Instant::now() + Duration::from_secs(5);
     for step in 0..12 {
         a.manager_frame(later + Duration::from_millis(100 * step));
@@ -356,11 +345,6 @@ fn the_indicator_clock_runs_while_the_dropdown_or_a_state_is_moving() {
     assert!(a.manager_animating(later + Duration::from_secs(2)));
     a.manager_execute("manager.talk");
     assert!(a.manager_animating(Instant::now()));
-    a.manager_execute("manager.listen_cancel");
-    assert!(
-        a.manager_animating(Instant::now()),
-        "the open dropdown keeps moving"
-    );
     a.manager_execute("manager.stop");
     let later = Instant::now() + Duration::from_secs(5);
     for step in 0..12 {
@@ -455,10 +439,6 @@ fn live_mode_failure_keeps_the_call_open_and_says_why() {
     let error = a.ui.manager.error.clone().unwrap();
     assert_eq!(error.code, "live_failed");
     assert!(error.message.contains("ChatGPT plan"));
-    a.ui.manager.silent = false;
-    a.effects.clear();
-    a.manager_execute("manager.field_open");
-    assert!(a.ui.manager.field.is_some());
     assert_eq!(a.ui.manager.error.as_ref().unwrap(), &error);
     assert!(!a.effects.iter().any(|e| matches!(e, Effect::Dictation(_))));
 }
@@ -538,12 +518,10 @@ fn focused_call(a: &mut App) {
 
 fn assert_ended(a: &mut App, what: &str) {
     assert!(a.ui.manager.call.is_none(), "{what}: the call ended");
-    assert!(!a.ui.manager.minimised, "{what}: not minimised");
     assert!(
         manager_calls(a).iter().any(|c| c.0 == "/api/manager/stop"),
         "{what}: Esc asks Core to end the call"
     );
-    assert!(a.ui.manager.field.is_none(), "{what}: the field went");
     assert!(a.ui.manager.card.is_none(), "{what}: the card went");
     assert!(!a.effects.iter().any(|e| matches!(
         e,
@@ -552,7 +530,7 @@ fn assert_ended(a: &mut App, what: &str) {
 }
 
 #[test]
-fn escape_closes_only_the_dropdown_in_every_work_phase() {
+fn escape_dismisses_the_card_without_ending_the_call_in_every_work_phase() {
     for phase in ["idle", "thinking", "replying"] {
         let mut a = app();
         focused_call(&mut a);
@@ -562,8 +540,18 @@ fn escape_closes_only_the_dropdown_in_every_work_phase() {
             "manager.state",
             json!({"active":true,"phase":phase,"holder":"TUI"}),
         );
+        send(
+            &mut a,
+            91,
+            "manager.card",
+            json!({"card": {"id": "c", "type": "note", "focused": true, "markdown": "x"}}),
+        );
+        a.effects.clear();
         press(&mut a, &["esc"]);
-        assert!(!a.ui.manager.dropdown_open && a.ui.manager.call.is_some());
+        assert!(a.ui.manager.card.is_none() && a.ui.manager.call.is_some());
+        assert!(manager_calls(&a)
+            .iter()
+            .any(|c| c.0 == "/api/manager/card/dismiss"));
         assert!(!manager_calls(&a).iter().any(|c| c.0 == "/api/manager/stop"));
     }
 }
@@ -574,14 +562,21 @@ fn background_audio_leaves_session_escape_available() {
     busy(&mut a);
     start_quiet(&mut a);
     assert_eq!(a.escape_rule().as_deref(), Some("interrupt"));
-    a.open_manager_panel();
-    assert_eq!(a.escape_rule().as_deref(), Some("manager_call"));
+    send(
+        &mut a,
+        90,
+        "manager.card",
+        json!({"card": {"id": "c", "type": "note", "focused": true, "markdown": "x"}}),
+    );
+    assert_eq!(a.escape_rule().as_deref(), Some("manager_card"));
     press(&mut a, &["esc"]);
+    assert!(a.ui.manager.card.is_none());
     assert!(a.ui.manager.call.is_some());
+    assert_eq!(a.escape_rule().as_deref(), Some("interrupt"));
 }
 
 #[test]
-fn palette_context_modal_closes_before_the_dropdown() {
+fn palette_context_modal_closes_before_the_card_modal() {
     let mut a = app();
     a.state.core = Some(nexus_tui::api::Info {
         name: "nexus".into(),
@@ -625,34 +620,23 @@ fn palette_context_modal_closes_before_the_dropdown() {
     draw(&mut a, 120, 40);
     press(&mut a, &["down"]);
     assert_eq!(a.ui.manager.context.as_ref().unwrap().top, 1);
-    a.execute("manager.minimise");
-    assert!(a.ui.manager.minimised, "minimise is still a palette action");
-    a.manager_execute("manager.talk");
     // Esc closes the modal first; the call is still open.
     press(&mut a, &["esc"]);
     assert!(a.ui.manager.context.is_none());
     assert!(a.ui.manager.call.is_some());
-    // The next Esc ends the call.
-    a.effects.clear();
-    press(&mut a, &["esc"]);
-    assert!(a.ui.manager.call.is_some());
 }
 
 #[test]
-fn talking_from_the_minimised_indicator_brings_the_call_back() {
+fn talking_from_a_quiet_indicator_starts_audio_without_opening_a_modal() {
     let mut a = app();
     start_quiet(&mut a);
-    assert!(
-        a.ui.manager.minimised,
-        "/manager opens quietly in the corner"
-    );
+    assert!(!a.ui.manager.modal_open());
     press(&mut a, &["alt+m"]);
-    assert!(!a.ui.manager.minimised);
     assert!(a.ui.manager.starting);
     assert!(manager_calls(&a).iter().any(
         |(path, body)| path == "/api/manager/start" && body.as_ref().unwrap()["audio"] == true
     ));
-    assert_eq!(a.escape_rule().as_deref(), Some("manager_call"));
+    assert!(!a.ui.manager.modal_open());
 }
 
 #[test]
@@ -698,33 +682,37 @@ fn the_four_call_actions_stay_distinct() {
 }
 
 #[test]
-fn explicit_stop_ends_the_call_and_the_dropdown_has_no_end_button() {
+fn explicit_stop_ends_the_call_without_any_panel_button() {
     let mut a = app();
     focused_call(&mut a);
     draw(&mut a, 120, 40);
-    assert!(a.hits.rect_of(&Target::ManagerEnd).is_none());
+    assert!(a.hits.rect_of(&Target::ManagerCard).is_none());
     a.manager_execute("manager.stop");
     assert_ended(&mut a, "explicit stop");
     assert!(ends_call("that's all"));
 }
 
 #[test]
-fn the_hint_line_names_the_state_and_how_to_end() {
+fn the_hint_line_names_talk_and_the_modal_keys() {
     let mut a = app();
-    focused_call(&mut a);
-    assert!(text(&mut a).contains("Open Manager session"));
-    assert!(a.hits.rect_of(&Target::ManagerDebugSession).is_some());
+    start(&mut a);
+    assert!(a.manager_hint().contains("talk"), "{}", a.manager_hint());
+    send(
+        &mut a,
+        90,
+        "manager.card",
+        json!({"card": {"id": "c", "type": "note", "focused": true, "markdown": "x"}}),
+    );
+    let shown = text(&mut a);
+    assert!(shown.contains("scroll"), "{shown}");
+    assert!(shown.contains("dismiss"), "{shown}");
 }
 
 #[test]
-fn space_talks_while_the_call_is_focused() {
+fn space_talks_from_a_card_modal_without_opening_a_pipeline_mic() {
     let mut a = app();
     focused_call(&mut a);
-    press(&mut a, &["space"]);
-    assert!(manager_calls(&a)
-        .iter()
-        .any(|(path, _)| path == "/api/manager/cancel"));
-    // And in a focused card state, space talks/interrupts without a pipeline mic.
+    assert!(!a.manager_key(&key("space"), "space"));
     send(
         &mut a,
         98,
@@ -739,7 +727,7 @@ fn space_talks_while_the_call_is_focused() {
 }
 
 #[test]
-fn the_minimised_caption_opens_a_waiting_card() {
+fn a_card_modal_opens_even_when_the_card_is_not_focused() {
     let mut a = app();
     start_quiet(&mut a);
     send(
@@ -748,9 +736,9 @@ fn the_minimised_caption_opens_a_waiting_card() {
         "manager.card",
         json!({"card":{"id":"c","type":"note","focused":false,"markdown":"Notification"}}),
     );
-    assert!(a.ui.manager.dropdown_open && !a.ui.manager.dropdown_interactive);
+    assert!(a.ui.manager.modal_open());
     assert!(text(&mut a).contains("Notification"));
-    assert!(!a.manager_key(&key("x"), "x"));
+    assert!(a.manager_key(&key("x"), "x"));
 }
 
 fn braille(shown: &str) -> usize {
@@ -812,15 +800,22 @@ fn hovering_the_live_voice_indicator_offers_stop_and_clicking_it_ends_the_call()
 }
 
 #[test]
-fn an_open_manager_panel_dims_the_rest_of_the_screen() {
+fn an_open_card_modal_dims_the_rest_of_the_screen() {
     let f: Value =
-        serde_json::from_str(nexus_interface::scenarios::get("manager-dropdown").unwrap()).unwrap();
-    assert_eq!(f["panel_dim"], true);
+        serde_json::from_str(nexus_interface::scenarios::get("manager-modal").unwrap()).unwrap();
+    assert_eq!(f["scrim_percent"], 40);
+    assert_eq!(f["modal_opaque"], true);
     let mut a = app();
+    start(&mut a);
     let (before, _) = draw(&mut a, 120, 40);
-    a.open_manager_panel();
+    send(
+        &mut a,
+        90,
+        "manager.card",
+        json!({"card": f["cards"][0]["card"]}),
+    );
     let (after, _) = draw(&mut a, 120, 40);
-    // The left column is nowhere near the dropdown: every cell there is dimmed.
+    // The left column is nowhere near the modal: every cell there is dimmed.
     let mut changed = 0;
     for y in 2..38u16 {
         for x in 0..40u16 {
@@ -832,7 +827,7 @@ fn an_open_manager_panel_dims_the_rest_of_the_screen() {
     }
     assert!(
         changed > 100,
-        "the app behind the panel is dimmed: {changed}"
+        "the app behind the modal is dimmed: {changed}"
     );
 }
 
@@ -857,11 +852,10 @@ fn the_focused_call_shows_the_latest_model_excerpt_and_real_tool() {
 #[test]
 fn header_indicator_and_connecting_show_before_the_start_reply() {
     let mut a = app();
-    a.open_manager_panel();
     a.manager_execute("manager.audio_toggle");
     assert!(a.ui.manager.starting && a.ui.manager.indicator.visible());
+    assert!(a.manager_connecting());
     let shown = text(&mut a);
-    assert!(shown.contains("Connecting…"));
     assert!(braille(&shown) > 0, "the header is braille text: {shown}");
     let indicator = a.hits.rect_of(&Target::ManagerIndicator).unwrap();
     assert_eq!(indicator.height, 1);
@@ -874,13 +868,11 @@ fn header_indicator_and_connecting_show_before_the_start_reply() {
 }
 
 #[test]
-fn dropdown_input_and_debug_action_work_without_an_audio_call() {
+fn debug_action_works_without_an_audio_call() {
     let mut a = app();
-    a.open_manager_panel();
     assert!(a.ui.manager.call.is_none());
     assert!(manager_calls(&a).is_empty());
-    assert!(text(&mut a).contains("Tell the Manager"));
-    assert!(a.hits.rect_of(&Target::ManagerInput).is_some());
+    assert!(a.ui.manager.card.is_none());
     a.effects.clear();
     a.manager_execute("manager.open_session");
     // Debug opening is not an audio action and does not start the Manager call.
@@ -888,61 +880,61 @@ fn dropdown_input_and_debug_action_work_without_an_audio_call() {
 }
 
 #[test]
-fn view_all_sessions_sits_below_open_manager_session_and_lists_the_manager_sessions() {
+fn header_menu_lists_the_dynamic_items_and_view_all_sessions_opens_general() {
     let mut a = app();
-    a.open_manager_panel();
-    let rows = {
-        draw(&mut a, 120, 40);
-        text(&mut a)
-    };
-    println!("{rows}");
-    let open = a.hits.rect_of(&Target::ManagerDebugSession).unwrap();
-    let all = a.hits.rect_of(&Target::ManagerAllSessions).unwrap();
+    a.open_manager_menu();
+    draw(&mut a, 120, 40);
+    let rows = text(&mut a);
+    let open = a
+        .hits
+        .rect_of(&Target::ManagerMenuItem(
+            nexus_tui::ui::ManagerMenuItem::OpenSession,
+        ))
+        .unwrap();
+    let all = a
+        .hits
+        .rect_of(&Target::ManagerMenuItem(
+            nexus_tui::ui::ManagerMenuItem::AllSessions,
+        ))
+        .unwrap();
     assert_eq!(all.y, open.y + 1, "directly below");
     assert_eq!(all.right(), open.right(), "right edges line up");
     assert!(rows.contains("View all sessions"));
+    assert!(rows.contains("Open Manager session"));
     click(&mut a, all.x + 1, all.y);
     assert!(a.general_selected());
-    assert!(!a.ui.manager.dropdown_open, "the dropdown closes");
+    assert!(!a.ui.manager.menu_open, "the menu closes");
 }
 
 #[test]
-fn shared_dropdown_contract_keeps_text_audio_and_debug_separate() {
+fn shared_modal_contract_keeps_cards_and_controls_separate() {
     let f: Value =
-        serde_json::from_str(nexus_interface::scenarios::get("manager-dropdown").unwrap()).unwrap();
+        serde_json::from_str(nexus_interface::scenarios::get("manager-modal").unwrap()).unwrap();
     let mut a = app();
-    a.open_manager_panel();
+    start(&mut a);
+    send(
+        &mut a,
+        90,
+        "manager.card",
+        json!({"card": f["cards"][0]["card"]}),
+    );
     let shown = text(&mut a);
-    assert!(shown.contains(f["placeholder"].as_str().unwrap()));
-    assert!(shown.contains(f["debug_action"].as_str().unwrap()));
+    assert!(shown.contains("Release notes"));
     assert_eq!(
         a.hits.rect_of(&Target::ManagerIndicator).unwrap().height,
         f["indicator_rows"].as_u64().unwrap() as u16
     );
-    // The live voice turns the indicator into a Stop control.
-    a.ui.manager.live_call = true;
-    let strip = a.hits.rect_of(&Target::ManagerIndicator).unwrap();
-    a.mouse = Some((strip.x + 2, strip.y));
-    assert!(text(&mut a).contains(f["indicator_stop"].as_str().unwrap()));
-    a.ui.manager.live_call = false;
-    a.mouse = None;
-    typing(&mut a, f["input"].as_str().unwrap());
-    press(&mut a, &["enter"]);
-    assert_eq!(
-        manager_calls(&a)[0].1.as_ref().unwrap()["audio"],
-        f["start_audio"]
-    );
-    press(&mut a, &["esc"]);
-    assert!(a.ui.manager.starting);
+    assert!(a.hits.rect_of(&Target::ManagerCard).is_some());
+    assert_eq!(f["choices_number_keys"], 6);
 }
 
 #[test]
-fn default_voice_starts_on_open_and_can_be_disabled_while_connecting() {
+fn default_voice_starts_on_talk_and_can_be_disabled_while_connecting() {
     let mut a = with_turn(opts(Mode::Dark, Tier::TrueColor), (120, 40));
     a.ui.manager.silent = true;
     assert!(a.ui.manager.voice_enabled);
-    a.open_manager_panel();
-    assert!(a.ui.manager.dropdown_open && a.ui.manager.starting);
+    a.manager_execute("manager.talk");
+    assert!(a.ui.manager.starting && !a.ui.manager.modal_open());
     assert_eq!(manager_calls(&a)[0].1.as_ref().unwrap()["audio"], true);
     a.manager_execute("manager.audio_toggle");
     assert!(!a.ui.manager.voice_enabled && !a.ui.manager.audio_requested);
@@ -952,60 +944,57 @@ fn default_voice_starts_on_open_and_can_be_disabled_while_connecting() {
     );
     assert!(a.ui.manager.call.is_some() && !a.ui.manager.live_call);
     let shown = text(&mut a);
-    assert!(shown.contains("Connect") && !shown.contains("Disconnect"));
-    assert!(shown.contains("Mute"));
-    assert!(
-        a.hits.rect_of(&Target::ManagerMute).is_none(),
-        "nothing to mute until the voice is connected"
-    );
-    assert!(!shown.lines().next().unwrap().contains("Manager"));
-    assert!(a.hits.rect_of(&Target::ManagerVoice).is_some());
+    assert!(!shown.contains("Disconnect"));
+    assert!(!shown.contains("Mute"));
     assert!(!shown.contains('┌'));
 }
 
 #[test]
-fn voice_has_connect_and_mute_buttons() {
+fn mute_lives_in_the_header_menu_during_a_call() {
     let mut a = with_turn(opts(Mode::Dark, Tier::TrueColor), (120, 40));
     a.ui.manager.silent = true;
-    a.open_manager_panel();
+    start(&mut a);
+    a.open_manager_menu();
     let shown = text(&mut a);
-    assert!(
-        shown.contains("Disconnect") && shown.contains("Mute"),
-        "{shown}"
-    );
-    assert!(a.hits.rect_of(&Target::ManagerVoice).is_some());
+    assert!(shown.contains("Mute"), "{shown}");
     // Muting needs a live voice: with none the command does nothing.
     a.manager_execute("manager.mute_toggle");
     assert!(!a.ui.manager.mic_muted);
     a.ui.manager.live_call = true;
     assert!(a.manager_term("manager.voice"));
-    let shown = text(&mut a);
-    assert!(a.hits.rect_of(&Target::ManagerMute).is_some(), "{shown}");
-    a.manager_execute("manager.mute_toggle");
+    a.open_manager_menu();
+    let mute = a
+        .hits
+        .rect_of(&Target::ManagerMenuItem(
+            nexus_tui::ui::ManagerMenuItem::Mute,
+        ))
+        .unwrap();
+    assert!(text(&mut a).contains("Mute"));
+    click(&mut a, mute.x + 1, mute.y);
     assert!(a.ui.manager.mic_muted);
-    let shown = text(&mut a);
-    assert!(shown.contains("Unmute"), "{shown}");
+    a.open_manager_menu();
+    assert!(text(&mut a).contains("Unmute"));
     a.manager_execute("manager.mute_toggle");
+    a.open_manager_menu();
     assert!(!a.ui.manager.mic_muted && text(&mut a).contains("Mute"));
-    // Disconnect clears the mute and swaps the button back to Connect.
     a.manager_execute("manager.mute_toggle");
     a.manager_execute("manager.audio_toggle");
     assert!(!a.ui.manager.mic_muted && !a.ui.manager.live_call);
-    assert!(text(&mut a).contains("Connect"));
 }
 
 #[test]
 fn indicator_is_still_unless_the_voice_is_connected() {
     use nexus_tui::indicator::IndicatorState as S;
     let mut a = with_turn(opts(Mode::Dark, Tier::TrueColor), (120, 40));
-    a.open_manager_panel();
+    a.manager_reply("start", Ok(json!({"call_id":"call_1","holder":"TUI"})));
+    a.ui.manager.voice_enabled = true;
+    a.ui.manager.audio_requested = true;
     let now = std::time::Instant::now();
     // Connected (the default) and quiet: the quiet wave; disconnected: a still mark, no frames.
     assert!(a.ui.manager.voice_connected());
     a.ui.manager.starting = false;
     assert_eq!(a.indicator_target(now), Some(S::Idle));
-    a.manager_execute("manager.audio_toggle");
-    a.ui.manager.starting = false;
+    a.ui.manager.voice_enabled = false;
     assert!(!a.ui.manager.voice_connected());
     assert_eq!(a.indicator_target(now), Some(S::Still));
     a.manager_frame(now);
@@ -1066,10 +1055,7 @@ fn the_wake_word_starts_the_manager_through_core_instead_of_dictation() {
     assert_eq!(calls[0].1.as_ref().unwrap()["client_id"], "TUI");
     assert_eq!(calls[0].1.as_ref().unwrap()["audio"], true);
     assert!(a.ui.manager.starting && a.ui.manager.audio_requested);
-    assert!(
-        !a.ui.manager.dropdown_open,
-        "the wake word never opens the panel"
-    );
+    assert!(!a.ui.manager.modal_open(), "the wake word opens no modal");
     assert!(!a.effects.iter().any(|e| matches!(
         e,
         Effect::Api(nexus_tui::actions::ApiCall::VoiceStatus { .. })
@@ -1080,10 +1066,7 @@ fn the_wake_word_starts_the_manager_through_core_instead_of_dictation() {
         Ok(json!({"call_id": "call_1", "holder": "TUI", "mode": "duplex", "enabled_now": true})),
     );
     assert!(a.ui.manager.call.as_ref().unwrap().live);
-    assert!(
-        !a.ui.manager.dropdown_open,
-        "still closed when the call opens"
-    );
+    assert!(!a.ui.manager.modal_open());
 }
 
 #[test]
@@ -1110,7 +1093,7 @@ fn header_manager_control_starts_a_quiet_voice_call_and_ends_an_active_one() {
     a.effects.clear();
     click(&mut a, control.x + 2, control.y);
     assert!(a.ui.manager.starting, "left click starts the call");
-    assert!(!a.ui.manager.dropdown_open, "the panel stays closed");
+    assert!(!a.ui.manager.modal_open());
     let calls = manager_calls(&a);
     assert_eq!(calls[0].0, "/api/manager/start");
     assert_eq!(calls[0].1.as_ref().unwrap()["audio"], true);
@@ -1119,11 +1102,7 @@ fn header_manager_control_starts_a_quiet_voice_call_and_ends_an_active_one() {
         Ok(json!({"call_id": "call_1", "holder": "TUI", "mode": "pipeline"})),
     );
     assert!(a.ui.manager.call.is_some());
-    assert!(
-        !a.ui.manager.dropdown_open,
-        "still closed after the start reply"
-    );
-    assert!(a.ui.manager.minimised);
+    assert!(!a.ui.manager.modal_open());
     let _ = draw(&mut a, 120, 40);
     let control = a
         .hits
@@ -1139,7 +1118,7 @@ fn header_manager_control_starts_a_quiet_voice_call_and_ends_an_active_one() {
 }
 
 #[test]
-fn right_clicking_the_manager_control_opens_the_three_item_menu() {
+fn right_clicking_the_manager_control_opens_the_dynamic_menu() {
     use nexus_tui::ui::ManagerMenuItem;
     let mut a = app();
     let _ = draw(&mut a, 120, 40);
@@ -1153,22 +1132,25 @@ fn right_clicking_the_manager_control_opens_the_three_item_menu() {
     let shown = rows.join("\n");
     assert!(shown.contains("Wake word"), "{shown}");
     assert!(shown.contains("off"), "wake is off by default: {shown}");
-    assert!(shown.contains("Open Manager panel"), "{shown}");
+    assert!(shown.contains("Open Manager session"), "{shown}");
     assert!(shown.contains("View all sessions"), "{shown}");
+    assert!(!shown.contains("Open Manager panel"), "{shown}");
+    assert!(!shown.contains("Reopen last card"), "{shown}");
+    assert!(!shown.contains("Mute"), "{shown}");
     let wake = a
         .hits
         .rect_of(&Target::ManagerMenuItem(ManagerMenuItem::WakeWord))
         .expect("wake item");
-    let panel = a
+    let open = a
         .hits
-        .rect_of(&Target::ManagerMenuItem(ManagerMenuItem::OpenPanel))
-        .expect("panel item");
+        .rect_of(&Target::ManagerMenuItem(ManagerMenuItem::OpenSession))
+        .expect("open session item");
     let all = a
         .hits
         .rect_of(&Target::ManagerMenuItem(ManagerMenuItem::AllSessions))
         .expect("all sessions item");
-    assert_eq!(panel.y, wake.y + 1);
-    assert_eq!(all.y, panel.y + 1);
+    assert_eq!(open.y, wake.y + 1);
+    assert_eq!(all.y, open.y + 1);
 
     a.effects.clear();
     click(&mut a, wake.x + 2, wake.y);
@@ -1184,37 +1166,15 @@ fn right_clicking_the_manager_control_opens_the_three_item_menu() {
     right_click(&mut a, control.x + 2, control.y);
     let (_, rows) = draw(&mut a, 120, 40);
     assert!(rows.join("\n").contains("on"), "the wake state shows on");
-    let panel = a
+    let all = a
         .hits
-        .rect_of(&Target::ManagerMenuItem(ManagerMenuItem::OpenPanel))
+        .rect_of(&Target::ManagerMenuItem(ManagerMenuItem::AllSessions))
         .unwrap();
-    click(&mut a, panel.x + 2, panel.y);
-    assert!(
-        a.ui.manager.dropdown_open,
-        "Open Manager panel opens the former dropdown"
-    );
-    assert!(!a.ui.manager.menu_open);
-
-    a.manager_execute("manager.minimise");
-    let _ = draw(&mut a, 120, 40);
-    let control = a
-        .hits
-        .rect_of(&Target::ManagerSession)
-        .or_else(|| a.hits.rect_of(&Target::ManagerIndicator))
-        .unwrap();
-    right_click(&mut a, control.x + 2, control.y);
-    let all = {
-        draw(&mut a, 120, 40);
-        a.hits
-            .rect_of(&Target::ManagerMenuItem(ManagerMenuItem::AllSessions))
-            .unwrap()
-    };
     click(&mut a, all.x + 2, all.y);
     assert!(
         a.general_selected(),
         "View all sessions lists the Manager sessions"
     );
-    assert!(!a.ui.manager.dropdown_open);
     assert!(!a.ui.manager.menu_open);
 }
 
@@ -1308,11 +1268,13 @@ fn saying_bye_in_live_mode_ends_the_call_and_blocks_further_voice_input() {
 fn manager_header_opens_the_menu_and_arrows_enter_and_esc_navigate_it() {
     let mut a = app();
     a.manager_execute("manager.header");
-    assert!(a.ui.manager.menu_open && !a.ui.manager.dropdown_open);
+    assert!(a.ui.manager.menu_open && !a.ui.manager.modal_open());
     let (_, rows) = draw(&mut a, 120, 40);
     let shown = rows.join("\n");
     assert!(
-        shown.contains("Wake word") && shown.contains("Open Manager panel"),
+        shown.contains("Wake word")
+            && shown.contains("Open Manager session")
+            && !shown.contains("Open Manager panel"),
         "{shown}"
     );
     assert!(shown.contains("View all sessions"), "{shown}");
@@ -1320,22 +1282,32 @@ fn manager_header_opens_the_menu_and_arrows_enter_and_esc_navigate_it() {
     assert!(!a.ui.manager.menu_open, "Esc closes the menu");
 
     a.manager_execute("manager.header");
-    press(&mut a, &["down", "enter"]);
-    assert!(
-        a.ui.manager.dropdown_open,
-        "Open Manager panel opens the dropdown"
-    );
-    assert!(!a.ui.manager.menu_open);
-    a.open_manager_panel();
-    assert!(!a.ui.manager.dropdown_open);
-
-    a.effects.clear();
-    a.manager_execute("manager.header");
     press(&mut a, &["down", "down", "enter"]);
     assert!(
         a.general_selected(),
         "View all sessions lists the Manager sessions"
     );
+    assert!(!a.ui.manager.menu_open);
+
+    // Inside a call with a dismissed card the menu adds Mute and Reopen last card.
+    start(&mut a);
+    a.ui.manager.live_call = true;
+    send(
+        &mut a,
+        90,
+        "manager.card",
+        json!({"card": {"id": "c", "type": "note", "focused": true, "markdown": "x"}}),
+    );
+    press(&mut a, &["esc"]);
+    assert!(!a.ui.manager.modal_open() && a.ui.manager.last_card.is_some());
+    a.manager_execute("manager.header");
+    let (_, rows) = draw(&mut a, 120, 40);
+    let shown = rows.join("\n");
+    assert!(shown.contains("Mute"), "{shown}");
+    assert!(shown.contains("Reopen last card"), "{shown}");
+    a.manager_execute("manager.header");
+    press(&mut a, &["down", "down", "enter"]);
+    assert!(a.ui.manager.modal_open(), "Reopen last card restores the modal");
     assert!(!a.ui.manager.menu_open);
 
     a.manager_execute("manager.header");
@@ -1497,7 +1469,6 @@ fn manager_wave_lanes_smooth_fast_attack_and_slow_release_and_run_independently(
         "start",
         Ok(json!({"call_id": "call_1", "holder": "TUI", "mode": "duplex"})),
     );
-    a.ui.manager.minimised = true;
     a.ui.manager.speaking = true;
     a.ui.manager
         .indicator
@@ -1687,7 +1658,6 @@ fn working_renders_a_rich_green_aurora_that_changes_and_fades_at_the_edges() {
         holder: "TUI".into(),
         live: true,
     });
-    a.ui.manager.minimised = true;
     let measure = |a: &mut App, t: f32| -> Vec<(usize, char, ratatui::style::Color)> {
         a.ui.manager.header_pin = Some(H::Thinking);
         a.ui.manager.header_time_pin = Some(t);
@@ -1834,4 +1804,450 @@ fn speaking_layers_blue_over_violet_over_the_green_working_field() {
     assert!(cells.iter().any(|(_, fg)| greenish(*fg)), "green continues underneath");
     assert!(cells.iter().any(|(_, fg)| *fg == violet), "violet AI wave above green");
     assert!(cells.iter().all(|(_, fg)| *fg != blue));
+}
+
+#[test]
+fn manager_modal_cards_render_their_payloads_from_the_shared_scenario() {
+    let scenario: Value =
+        serde_json::from_str(nexus_interface::scenarios::get("manager-modal").unwrap()).unwrap();
+    for case in scenario["cards"].as_array().unwrap() {
+        let name = case["name"].as_str().unwrap();
+        let mut a = app();
+        start(&mut a);
+        send(&mut a, 90, "manager.card", json!({"card": case["card"]}));
+        assert!(a.ui.manager.modal_open(), "{name}: modal opens");
+        let shown = text(&mut a);
+        let flat = shown.split_whitespace().collect::<Vec<_>>().join(" ");
+        for want in case["expect"].as_array().unwrap() {
+            let want = want.as_str().unwrap();
+            let loose = want.split_whitespace().collect::<Vec<_>>().join(" ");
+            assert!(
+                shown.contains(want) || flat.contains(&loose),
+                "{name}: missing {want:?}\n{shown}"
+            );
+        }
+        for absent in case["absent"].as_array().unwrap() {
+            let absent = absent.as_str().unwrap();
+            assert!(!flat.contains(absent), "{name}: has {absent:?}\n{shown}");
+        }
+        assert!(
+            a.hits.rect_of(&Target::ManagerCard).is_some(),
+            "{name}: modal surface"
+        );
+        assert!(
+            a.hits.rect_of(&Target::ManagerScrim).is_some(),
+            "{name}: scrim"
+        );
+        let (_, rows) = draw(&mut a, 60, 30);
+        assert!(!rows.is_empty(), "{name}: narrow");
+    }
+}
+
+#[test]
+fn diff_cards_use_the_add_and_delete_theme_colours() {
+    let scenario: Value =
+        serde_json::from_str(nexus_interface::scenarios::get("manager-modal").unwrap()).unwrap();
+    let card = scenario["cards"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["name"] == "diff")
+        .unwrap()["card"]
+        .clone();
+    let mut a = app();
+    start(&mut a);
+    send(&mut a, 90, "manager.card", json!({"card": card}));
+    let (buf, _) = draw(&mut a, 120, 40);
+    let theme = a.theme.clone();
+    let add = theme.color("diff.add").unwrap();
+    let add_bg = theme.color("diff.add_bg").unwrap();
+    let del = theme.color("diff.del").unwrap();
+    let del_bg = theme.color("diff.del_bg").unwrap();
+    let mut has_add = false;
+    let mut has_del = false;
+    for y in 0..40 {
+        for x in 0..120 {
+            let cell = &buf[(x, y)];
+            if cell.fg == add && cell.bg == add_bg {
+                has_add = true;
+            }
+            if cell.fg == del && cell.bg == del_bg {
+                has_del = true;
+            }
+        }
+    }
+    assert!(has_add, "diff.add on diff.add_bg");
+    assert!(has_del, "diff.del on diff.del_bg");
+}
+
+#[test]
+fn choices_arrows_and_digits_choose_and_close_on_success() {
+    let mut a = app();
+    start(&mut a);
+    let card = json!({
+        "id": "card-choices",
+        "type": "choices",
+        "focused": true,
+        "title": "Deployment target",
+        "prompt": "Where should the migration run?",
+        "options": ["Staging", "Production", "Not yet"]
+    });
+    send(&mut a, 90, "manager.card", json!({"card": card}));
+    assert_eq!(a.ui.manager.card.as_ref().unwrap().choice, 0);
+    press(&mut a, &["down"]);
+    assert_eq!(a.ui.manager.card.as_ref().unwrap().choice, 1);
+    a.effects.clear();
+    press(&mut a, &["enter"]);
+    let calls = manager_calls(&a);
+    let choose = calls
+        .iter()
+        .find(|c| c.0 == "/api/manager/card/choose")
+        .expect("choose posted");
+    assert_eq!(choose.1.as_ref().unwrap()["card_id"], "card-choices");
+    assert_eq!(choose.1.as_ref().unwrap()["option"], "Production");
+    a.manager_reply("choose:card-choices", Ok(json!({"ok": true})));
+    assert!(a.ui.manager.card.is_none());
+    assert!(a.ui.manager.last_card.is_none());
+
+    // Digits 1-6 pick an option directly.
+    send(&mut a, 91, "manager.card", json!({"card": card}));
+    a.effects.clear();
+    press(&mut a, &["3"]);
+    let calls = manager_calls(&a);
+    assert_eq!(calls[0].1.as_ref().unwrap()["option"], "Not yet");
+
+    // Option 7 is outside the 1-6 keys and does nothing.
+    let seven = json!({
+        "id": "card-seven",
+        "type": "choices",
+        "focused": true,
+        "title": "Seven",
+        "prompt": "Pick",
+        "options": ["1", "2", "3", "4", "5", "6", "7"]
+    });
+    send(&mut a, 92, "manager.card", json!({"card": seven}));
+    a.effects.clear();
+    press(&mut a, &["7"]);
+    assert!(manager_calls(&a).is_empty());
+    press(&mut a, &["6"]);
+    assert_eq!(
+        manager_calls(&a)[0].1.as_ref().unwrap()["option"],
+        "6"
+    );
+    a.manager_reply("choose:card-seven", Ok(json!({})));
+    assert!(a.ui.manager.card.is_none());
+}
+
+#[test]
+fn a_stale_choice_409_shows_the_notice_and_refreshes() {
+    let mut a = app();
+    start(&mut a);
+    let card = json!({
+        "id": "card-choices",
+        "type": "choices",
+        "focused": true,
+        "title": "Deployment target",
+        "prompt": "Where should the migration run?",
+        "options": ["Staging", "Production"]
+    });
+    send(&mut a, 90, "manager.card", json!({"card": card}));
+    press(&mut a, &["enter"]);
+    a.effects.clear();
+    a.manager_reply(
+        "choose:card-choices",
+        Err(ManagerError {
+            status: 409,
+            code: Some("card_stale".into()),
+            message: "stale".into(),
+            body: json!({"error": {"code": "card_stale"}}),
+        }),
+    );
+    assert_eq!(
+        a.ui.manager.card_notice.as_deref(),
+        Some("That card has changed")
+    );
+    let shown = text(&mut a);
+    assert!(shown.contains("That card has changed"), "{shown}");
+    assert!(manager_calls(&a)
+        .iter()
+        .any(|c| c.0 == "/api/manager"));
+}
+
+#[test]
+fn outside_click_dismisses_while_inside_click_stays() {
+    let mut a = app();
+    start(&mut a);
+    let card = json!({
+        "id": "card-note",
+        "type": "note",
+        "focused": true,
+        "title": "Note",
+        "markdown": "Hello"
+    });
+    send(&mut a, 90, "manager.card", json!({"card": card}));
+    draw(&mut a, 120, 40);
+    let surface = a.hits.rect_of(&Target::ManagerCard).unwrap();
+    click(&mut a, surface.x + surface.width / 2, surface.y + surface.height / 2);
+    assert!(a.ui.manager.card.is_some());
+    assert!(manager_calls(&a).is_empty());
+    a.effects.clear();
+    click(&mut a, 0, 35);
+    assert!(a.ui.manager.card.is_none());
+    assert_eq!(
+        a.ui.manager.last_card.as_ref().unwrap()["id"],
+        "card-note"
+    );
+    let dismiss = manager_calls(&a);
+    assert!(dismiss
+        .iter()
+        .any(|c| c.0 == "/api/manager/card/dismiss"
+            && c.1.as_ref().unwrap()["card_id"] == "card-note"));
+}
+
+#[test]
+fn core_card_null_closes_without_dismiss_and_keeps_a_local_last_card() {
+    let mut a = app();
+    start(&mut a);
+    let card = json!({"id": "card-note", "type": "note", "focused": true, "markdown": "x"});
+    send(&mut a, 90, "manager.card", json!({"card": card}));
+    a.effects.clear();
+    send(&mut a, 91, "manager.card", json!({"card": null}));
+    assert!(a.ui.manager.card.is_none());
+    assert!(a.ui.manager.last_card.is_none());
+    assert!(manager_calls(&a).is_empty(), "no dismiss posted for Core's null");
+
+    send(&mut a, 92, "manager.card", json!({"card": card}));
+    a.effects.clear();
+    press(&mut a, &["esc"]);
+    assert!(a.ui.manager.last_card.is_some());
+    a.effects.clear();
+    send(&mut a, 93, "manager.card", json!({"card": null}));
+    assert!(a.ui.manager.card.is_none());
+    assert!(a.ui.manager.last_card.is_some(), "local dismiss survives echo");
+    assert!(manager_calls(&a).is_empty());
+}
+
+#[test]
+fn new_card_replaces_the_open_one_and_clears_last_card() {
+    let mut a = app();
+    start(&mut a);
+    let first = json!({"id": "card-one", "type": "note", "focused": true, "markdown": "one"});
+    let second = json!({"id": "card-two", "type": "note", "focused": true, "markdown": "two"});
+    send(&mut a, 90, "manager.card", json!({"card": first}));
+    press(&mut a, &["esc"]);
+    assert!(a.ui.manager.last_card.is_some());
+    send(&mut a, 91, "manager.card", json!({"card": second}));
+    assert_eq!(a.ui.manager.card.as_ref().unwrap().id, "card-two");
+    assert!(a.ui.manager.last_card.is_none());
+    assert!(text(&mut a).contains("two"));
+}
+
+#[test]
+fn reopen_last_card_command_and_restore() {
+    let mut a = app();
+    start(&mut a);
+    let card = json!({"id": "card-note", "type": "note", "focused": true, "markdown": "again"});
+    send(&mut a, 90, "manager.card", json!({"card": card}));
+    press(&mut a, &["esc"]);
+    assert!(a.manager_term("manager.last_card"));
+    a.ui.manager.menu_open = false;
+    a.manager_execute("manager.reopen_card");
+    assert!(a.ui.manager.modal_open());
+    assert_eq!(a.ui.manager.card.as_ref().unwrap().id, "card-note");
+    a.manager_execute("manager.stop");
+    assert!(a.ui.manager.call.is_none());
+    assert!(a.ui.manager.last_card.is_some(), "last card survives a stop");
+    a.manager_execute("manager.reopen_card");
+    assert!(a.ui.manager.modal_open(), "reopen works outside a call");
+    a.manager_reply("start", Ok(json!({"call_id": "call_2", "holder": "TUI"})));
+    assert!(a.ui.manager.last_card.is_none(), "a new call clears last card");
+
+    let mut b = app();
+    b.manager_reply("start", Ok(json!({"call_id": "call_1", "holder": "TUI"})));
+    b.effects.clear();
+    b.manager_reply(
+        "restore",
+        Ok(json!({
+            "working": false,
+            "call": {
+                "call_id": "call_1",
+                "card": {"id": "card-restored", "type": "note", "focused": true, "title": "Restored", "markdown": "back"},
+                "last_card": {"id": "card-old", "type": "note", "markdown": "old"}
+            }
+        })),
+    );
+    assert!(b.ui.manager.modal_open());
+    assert!(text(&mut b).contains("Restored"));
+    assert_eq!(
+        b.ui.manager.last_card.as_ref().unwrap()["id"],
+        "card-old"
+    );
+
+    b.manager_reply(
+        "restore",
+        Ok(json!({
+            "working": false,
+            "call": {
+                "call_id": "call_1",
+                "card": null,
+                "last_card": {"id": "card-old", "type": "note", "markdown": "old"}
+            }
+        })),
+    );
+    assert!(b.ui.manager.card.is_none());
+    assert!(b.ui.manager.last_card.is_some());
+}
+
+#[test]
+fn a_sessions_row_opens_the_session_and_closes_the_modal() {
+    let mut a = app();
+    start(&mut a);
+    let card = json!({
+        "id": "card-sessions",
+        "type": "sessions",
+        "focused": true,
+        "rows": [{
+            "n": 1,
+            "session_id": SESSION,
+            "handle": "auth-refactor",
+            "title": "Refactor auth to tokens",
+            "project": "nexus",
+            "state": "waiting",
+            "why": "matched"
+        }],
+        "more": 0
+    });
+    send(&mut a, 90, "manager.card", json!({"card": card}));
+    a.effects.clear();
+    press(&mut a, &["1"]);
+    assert_eq!(a.viewed_id(), Some(SESSION));
+    assert!(a.ui.manager.card.is_none());
+    assert!(manager_calls(&a)
+        .iter()
+        .any(|c| c.0 == "/api/manager/card/dismiss"));
+}
+
+#[test]
+fn header_menu_labels_follow_the_shared_matrix() {
+    use nexus_tui::ui::ManagerMenuItem as I;
+    let scenario: Value =
+        serde_json::from_str(nexus_interface::scenarios::get("manager-modal").unwrap()).unwrap();
+    let labels = |a: &App| -> Vec<String> {
+        a.manager_menu_items()
+            .into_iter()
+            .map(|i| match i {
+                I::WakeWord => "Wake word".to_owned(),
+                I::Mute => "Mute".to_owned(),
+                I::ReopenCard => "Reopen last card".to_owned(),
+                I::OpenSession => "Open Manager session".to_owned(),
+                I::AllSessions => "View all sessions".to_owned(),
+            })
+            .collect()
+    };
+    let mut a = app();
+    assert_eq!(
+        labels(&a),
+        scenario["header_menu_outside_call_without_last_card"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    );
+    a.ui.manager.last_card = Some(json!({"id": "c", "type": "note"}));
+    assert_eq!(
+        labels(&a),
+        scenario["header_menu_outside_call"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    );
+    a.ui.manager.last_card = None;
+    start(&mut a);
+    assert_eq!(
+        labels(&a),
+        scenario["header_menu_without_last_card"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    );
+    a.ui.manager.last_card = Some(json!({"id": "c", "type": "note"}));
+    assert_eq!(
+        labels(&a),
+        scenario["header_menu"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn auto_dismiss_uses_the_mic_lane_except_for_sticky_kinds() {
+    use nexus_tui::indicator::IndicatorState as S;
+    let sticky = ["choices", "approval", "question"];
+    let other = ["note", "markdown", "diff", "sessions"];
+    for kind in sticky.iter().chain(other.iter()) {
+        let mut a = app();
+        start(&mut a);
+        let card = match *kind {
+            "choices" => json!({"id": "c", "type": "choices", "focused": true, "prompt": "p?", "options": ["a", "b"]}),
+            "approval" => json!({"id": "c", "type": "approval", "focused": true, "handle": "h", "summary": "s", "detail": "d"}),
+            "question" => json!({"id": "c", "type": "question", "focused": true, "handle": "h", "question": "q?", "options": ["a"]}),
+            "markdown" => json!({"id": "c", "type": "markdown", "focused": true, "markdown": "text"}),
+            "diff" => json!({"id": "c", "type": "diff", "focused": true, "diff": "@@ -1 +1 @@\n-a\n+b"}),
+            "sessions" => json!({"id": "c", "type": "sessions", "focused": true, "rows": []}),
+            _ => json!({"id": "c", "type": "note", "focused": true, "markdown": "text"}),
+        };
+        send(&mut a, 90, "manager.card", json!({"card": card}));
+        assert!(a.ui.manager.modal_open(), "{kind}");
+        a.effects.clear();
+        a.ui.manager.pin = Some(Some((S::Listening, 0.8)));
+        let now = Instant::now();
+        a.manager_frame(now);
+        let is_sticky = sticky.contains(kind);
+        assert_eq!(
+            a.ui.manager.card.is_some(),
+            is_sticky,
+            "{kind}: sticky={is_sticky}"
+        );
+        assert_eq!(
+            manager_calls(&a)
+                .iter()
+                .any(|c| c.0 == "/api/manager/card/dismiss"),
+            !is_sticky,
+            "{kind}"
+        );
+    }
+}
+
+#[test]
+fn modal_scrolls_long_bodies_and_clamps_to_the_built_lines() {
+    let mut a = app();
+    start(&mut a);
+    let markdown = (0..80)
+        .map(|n| format!("line {n}"))
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    send(
+        &mut a,
+        90,
+        "manager.card",
+        json!({"card": {"id": "c", "type": "markdown", "focused": true, "title": "Long", "markdown": markdown}}),
+    );
+    draw(&mut a, 120, 40);
+    let max = a.ui.manager.card.as_ref().unwrap().max_scroll.get();
+    assert!(max > 0, "long body is scrollable");
+    assert!(text(&mut a).contains("line 0"));
+    press(&mut a, &["pagedown"]);
+    assert!(a.ui.manager.card.as_ref().unwrap().scroll > 0);
+    press(&mut a, &["end"]);
+    assert_eq!(a.ui.manager.card.as_ref().unwrap().scroll, max);
+    press(&mut a, &["home"]);
+    assert_eq!(a.ui.manager.card.as_ref().unwrap().scroll, 0);
 }

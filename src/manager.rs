@@ -1,12 +1,11 @@
 //! The Manager in the TUI (docs/manager.md section 10): state and behaviour.
 //!
 //! The Manager is a voice agent above all sessions. Here it is two layers
-//! painted over the app and nothing more: a braille indicator in the header and
-//! a notification dropdown below it, holding the caption, typed field and at
-//! most one card. This module is the model of those layers and every way into
-//! them: the `manager.*` events, the keys taken only while engaged, the voice
-//! flow (microphone, transcription, speech), navigation, and the calls to Core.
-//! Drawing is `indicator.rs` (the header field) and `stage.rs` (the dropdown).
+//! painted over the app and nothing more: a braille dot matrix in the header
+//! and at most one card modal. This module is the model of those layers and
+//! every way into them: the `manager.*` events, the keys taken while a card
+//! modal is open, the voice flow, navigation, and the calls to Core. Drawing is
+//! `stage.rs` (the header dot matrix, the modal and the menu).
 //!
 //! At rest, with no call, nothing here runs: no key is taken but the Manager's
 //! own shortcuts, no tick does work and no frame is requested.
@@ -28,14 +27,6 @@ use crate::ui::{Level, Target};
 /// Capture generations of the Manager start here, clear of dictation's own.
 pub const CAPTURE_BASE: u64 = 1 << 48;
 
-/// A caption fades this long after the exchange goes quiet.
-pub const CAPTION_QUIET: Duration = Duration::from_secs(5);
-/// And takes this long to go.
-pub const CAPTION_FADE: Duration = Duration::from_millis(300);
-/// An unfocused card nobody engages collapses to its caption after this.
-pub const UNFOCUSED_CARD: Duration = Duration::from_secs(12);
-/// The card fades in and rises a few cells over this.
-pub const CARD_ENTER: Duration = Duration::from_millis(220);
 /// Thinking this long earns a soft cue, so silence never reads as a dropped call.
 const THINKING_CUE: Duration = Duration::from_secs(1);
 /// A `say` that Core has not answered with a phase change yet still reads as thinking.
@@ -44,7 +35,7 @@ pub const VOICE_UNAVAILABLE: &str =
     "Voice isn't set up. Type instead, or set it up in Settings \u{203a} Dictation.";
 pub const MANAGER_OFF: &str = "Manager is off. Turn it on in Settings \u{203a} Manager.";
 pub const ROW_GONE: &str = "That session no longer exists.";
-pub const PLACEHOLDER: &str = "Tell the Manager\u{2026}";
+pub const CARD_STALE: &str = "That card has changed";
 
 /// What the header dot grid is showing; the control keeps one footprint in every state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -136,24 +127,18 @@ pub struct Failure {
     pub fix: String,
 }
 
-/// The words above the indicator: what the user said (dim) and the Manager's current sentence.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Caption {
-    pub user: Option<String>,
-    pub manager: Option<String>,
-    pub since: Instant,
-}
-
 #[derive(Debug, Clone)]
 pub struct CardState {
     pub id: String,
     pub value: Value,
     pub focused: bool,
     pub shown: Instant,
-    /// An unfocused card that nobody engaged has gone back to its caption.
-    pub collapsed: bool,
     /// First visible line of a long body.
     pub scroll: usize,
+    /// The selected choices option (arrows); 0 before the user moves it.
+    pub choice: usize,
+    /// The most the body can scroll, set by the renderer.
+    pub max_scroll: Cell<usize>,
 }
 
 /// The privacy notice Core wants acknowledged (`409 consent_required`).
@@ -186,20 +171,16 @@ pub struct View {
 pub struct ManagerUi {
     pub call: Option<Call>,
     pub starting: bool,
-    pub dropdown_open: bool,
-    /// The Manager control's right-click menu is open (Wake word, Open Manager panel, View all sessions).
+    /// The Manager control's right-click menu is open.
     pub menu_open: bool,
-    /// The keyboard-selected item of that menu, 0..3.
+    /// The keyboard-selected item of that menu.
     pub menu_index: usize,
-    pub dropdown_interactive: bool,
     pub audio_requested: bool,
     pub voice_enabled: bool,
     pub debug_session: Option<String>,
     debug_refreshed: Option<Instant>,
     debug_dirty: bool,
     start_epoch: u64,
-    pub details_scroll: usize,
-    pub details_max: Cell<usize>,
     talk_after_start: bool,
     say_after_start: Option<String>,
     early: Vec<Event>,
@@ -242,13 +223,15 @@ pub struct ManagerUi {
     /// The microphone is muted for the live voice; the connection stays open. Cleared on disconnect.
     pub mic_muted: bool,
     pub speaking: bool,
-    pub caption: Option<Caption>,
-    pub field: Option<Composer>,
     pub card: Option<CardState>,
-    /// The call is open but out of the way: the header keeps its indicator and the
-    /// app has its keys back. `/manager` starts this way; the palette action
-    /// `manager.minimise` does it on demand. Esc always ends the call.
-    pub minimised: bool,
+    /// The most recently dismissed card, from `GET /api/manager` or a local dismiss.
+    pub last_card: Option<Value>,
+    /// A notice shown in the modal (for example a stale choices card).
+    pub card_notice: Option<String>,
+    closed_by_client: Option<String>,
+    /// Whether the user's microphone lane was active on the previous frame.
+    user_talking: bool,
+    last_user_said: Option<String>,
     /// The privacy notice waiting to be accepted before a call can start.
     pub consent: Option<Consent>,
     /// The debugging modal opened by the header's Manager button.
@@ -267,8 +250,6 @@ pub struct ManagerUi {
     thinking_since: Option<Instant>,
     cued: bool,
     anim_until: Option<Instant>,
-    /// Where the typed field's cursor was drawn last, for the terminal cursor.
-    pub cursor: Cell<Option<(u16, u16)>>,
 }
 
 impl Default for ManagerUi {
@@ -276,18 +257,14 @@ impl Default for ManagerUi {
         Self {
             call: None,
             starting: false,
-            dropdown_open: false,
             menu_open: false,
             menu_index: 0,
-            dropdown_interactive: false,
             audio_requested: false,
             voice_enabled: true,
             debug_session: None,
             debug_refreshed: None,
             debug_dirty: false,
             start_epoch: 0,
-            details_scroll: 0,
-            details_max: Cell::new(0),
             talk_after_start: false,
             say_after_start: None,
             early: Vec::new(),
@@ -318,10 +295,12 @@ impl Default for ManagerUi {
             live_call: false,
             mic_muted: false,
             speaking: false,
-            caption: None,
-            field: None,
             card: None,
-            minimised: false,
+            last_card: None,
+            card_notice: None,
+            closed_by_client: None,
+            user_talking: false,
+            last_user_said: None,
             consent: None,
             context: None,
             preview: None,
@@ -333,28 +312,19 @@ impl Default for ManagerUi {
             thinking_since: None,
             cued: false,
             anim_until: None,
-            cursor: Cell::new(None),
         }
     }
 }
 
 impl ManagerUi {
-    /// The dropdown owns the screen: it dims the app and takes the call's keys.
-    pub fn focused_call(&self) -> bool {
-        self.dropdown_open && self.dropdown_interactive
+    /// A card modal is open: it owns the screen over the scrim and takes the keys.
+    pub fn modal_open(&self) -> bool {
+        self.card.is_some()
     }
 
-    /// A call that is open but out of the way; the app keeps its keys.
-    pub fn minimised_call(&self) -> bool {
-        (self.call.is_some() || self.starting) && self.minimised
-    }
-
+    /// The card modal is the focused card (always true while it is open).
     pub fn focused_card(&self) -> bool {
-        !self.minimised
-            && self
-                .card
-                .as_ref()
-                .is_some_and(|c| c.focused && !c.collapsed)
+        self.card.is_some()
     }
 
     /// The voice shows as connected: Disconnect is offered, not Connect.
@@ -364,11 +334,9 @@ impl ManagerUi {
 
     /// Something of the Manager is on screen or about to be.
     pub fn live(&self) -> bool {
-        self.dropdown_open
-            || self.menu_open
+        self.menu_open
             || self.call.is_some()
             || self.starting
-            || self.caption.is_some()
             || self.card.is_some()
             || self.consent.is_some()
             || self.indicator.visible()
@@ -388,40 +356,8 @@ impl ManagerUi {
         }
     }
 
-    /// The exchange is still going on: the indicator stays and the caption stays.
-    fn exchange(&self, now: Instant) -> bool {
-        self.speaking
-            || self.phase != CallPhase::Idle
-            || self
-                .awaiting
-                .is_some_and(|at| now.saturating_duration_since(at) < AWAITING)
-            || self.field.is_some()
-            || self.focused_card()
-    }
-
     fn touch(&mut self, now: Instant) {
-        self.anim_until = Some(now + CARD_ENTER.max(CAPTION_FADE) + Duration::from_millis(60));
-    }
-
-    fn set_caption(&mut self, now: Instant, user: Option<String>, manager: Option<String>) {
-        self.caption = Some(Caption {
-            user,
-            manager,
-            since: now,
-        });
-        self.touch(now);
-    }
-
-    /// What was said and what was answered, both lines kept apart.
-    fn caption_mut(&mut self, now: Instant) -> &mut Caption {
-        self.touch(now);
-        let caption = self.caption.get_or_insert(Caption {
-            user: None,
-            manager: None,
-            since: now,
-        });
-        caption.since = now;
-        caption
+        self.anim_until = Some(now + Duration::from_millis(80));
     }
 }
 
@@ -472,29 +408,25 @@ impl App {
         let m = &self.ui.manager;
         match name {
             "manager.in_call" => m.call.is_some() || m.starting,
-            "manager.focused" => m.focused_call(),
-            "manager.minimised" => m.minimised_call(),
             "manager.listening" => false,
             "manager.speaking" => m.speaking,
             "manager.voice" => m.live_call,
-            "manager.field" => m.field.is_some(),
-            "manager.card_focused" => m.focused_card(),
-            "manager.engaged" => m.focused_call() || m.consent.is_some(),
+            "manager.card_focused" => m.card.is_some(),
+            "manager.last_card" => m.last_card.is_some(),
             _ => false,
         }
     }
 
-    /// A key before the app sees it. True when the Manager took it. With no
-    /// call only the Manager's own shortcuts are taken; every other key, `esc`
-    /// included, goes on to the app as if the Manager were not there. A focused
-    /// call takes every key but quit/suspend; a minimised call leaves bare keys
-    /// to the app except Esc, which ends the call. The manifest also keeps Esc
-    /// off the session interrupt while any call is open.
+    /// A key before the app sees it. True when the Manager took it. The header
+    /// menu and an open card modal take the keys; otherwise only the Manager's
+    /// own shortcuts are taken and the rest goes to the app.
     pub fn manager_key(&mut self, ev: &KeyEvent, name: &str) -> bool {
         if self.blocking().is_some() {
             return false;
         }
         if self.ui.manager.menu_open {
+            let items = self.manager_menu_items();
+            let len = items.len().max(1);
             match name {
                 "esc" => {
                     self.ui.manager.menu_open = false;
@@ -502,15 +434,16 @@ impl App {
                     return true;
                 }
                 "up" => {
-                    self.ui.manager.menu_index = (self.ui.manager.menu_index + 2) % 3;
+                    self.ui.manager.menu_index =
+                        (self.ui.manager.menu_index + len - 1) % len;
                     return true;
                 }
                 "down" => {
-                    self.ui.manager.menu_index = (self.ui.manager.menu_index + 1) % 3;
+                    self.ui.manager.menu_index = (self.ui.manager.menu_index + 1) % len;
                     return true;
                 }
                 "enter" => {
-                    let item = crate::ui::ManagerMenuItem::ALL[self.ui.manager.menu_index.min(2)];
+                    let item = items[self.ui.manager.menu_index.min(len - 1)];
                     self.manager_menu_activate(item);
                     return true;
                 }
@@ -566,92 +499,111 @@ impl App {
             self.run_command("manager.talk");
             return true;
         }
-        if name == "esc" && self.ui.manager.dropdown_open {
-            self.ui.manager.dropdown_open = false;
-            self.ui.manager.dropdown_interactive = false;
-            return true;
-        }
-        if !self.ui.manager.focused_call() {
-            return false;
-        }
-        // The four call actions stay distinct: silent speech, a cancelled turn,
-        // a dismissed card, and the call ending. Esc does none of them.
-        if name == "alt+s" {
+        if name == "alt+s" && self.ui.manager.call.is_some() {
             self.run_command("manager.speech_stop");
             return true;
         }
-        if name == "alt+c" {
+        if name == "alt+c" && self.ui.manager.call.is_some() {
             self.run_command("manager.turn_cancel");
             return true;
         }
-        if alt_shift('d') {
+        if alt_shift('d') && self.ui.manager.card.is_some() {
             self.run_command("manager.card_dismiss");
             return true;
         }
-        if name == "pageup" || name == "pagedown" {
-            self.manager_execute(if name == "pageup" {
-                "manager.details_up"
-            } else {
-                "manager.details_down"
-            });
-            return true;
-        }
-        if self.ui.manager.field.is_some() {
-            if name == "enter" {
-                self.execute("manager.field_send");
-            } else if let Some(field) = self.ui.manager.field.as_mut() {
-                crate::app::edit_buffer(field, ev, name, true);
-            }
-            return true;
-        }
-        // Global modifier shortcuts (palette, settings, leader) stay the app's,
-        // as they are in NSH. Bare keys remain the call's; Esc is handled above.
+        let Some(card) = self.ui.manager.card.as_ref() else {
+            return false;
+        };
+        let kind = card.value["type"].as_str().unwrap_or("").to_owned();
+        let options = card.value["options"]
+            .as_array()
+            .map_or(0, Vec::len);
+        // Global modifier shortcuts (palette, settings, leader) stay the app's.
         if ev
             .modifiers
             .intersects(KeyModifiers::CONTROL | KeyModifiers::SUPER)
         {
             return false;
         }
-        if name == "space" {
-            self.run_command("manager.talk");
-            return true;
-        }
-        if self.ui.manager.focused_card() {
-            if let Some(c) = crate::keys::printable(ev) {
-                if let Some(n) = c.to_digit(10).filter(|n| *n >= 1) {
-                    if self.card_max_n() > 0 {
-                        self.pick_row(n as usize);
-                        return true;
-                    }
-                }
-                self.open_field(Some(c));
+        match name {
+            "esc" => {
+                self.dismiss_card();
                 return true;
             }
-        } else if let Some(c) = crate::keys::printable(ev) {
-            self.open_field(Some(c));
-            return true;
+            "space" => {
+                self.run_command("manager.talk");
+                return true;
+            }
+            "pageup" => {
+                self.scroll_card(-10);
+                return true;
+            }
+            "pagedown" => {
+                self.scroll_card(10);
+                return true;
+            }
+            "home" => {
+                self.scroll_card_to(0);
+                return true;
+            }
+            "end" => {
+                self.scroll_card_to(usize::MAX);
+                return true;
+            }
+            "up" | "left" if kind == "choices" => {
+                self.move_choice(-1);
+                return true;
+            }
+            "down" | "right" if kind == "choices" => {
+                self.move_choice(1);
+                return true;
+            }
+            "enter" if kind == "choices" => {
+                self.choose_choice_at(None);
+                return true;
+            }
+            "up" => {
+                self.scroll_card(-1);
+                return true;
+            }
+            "down" => {
+                self.scroll_card(1);
+                return true;
+            }
+            _ => {}
         }
-        // A focused call takes everything else, so a keystroke never lands in a
-        // session behind it.
+        if let Some(c) = crate::keys::printable(ev) {
+            if let Some(n) = c.to_digit(10).filter(|n| *n >= 1) {
+                let n = n as usize;
+                if kind == "choices" && n <= options && n <= 6 {
+                    self.choose_choice_at(Some(n - 1));
+                    return true;
+                }
+                if self.card_max_n() >= n {
+                    self.pick_row(n);
+                    return true;
+                }
+            }
+        }
+        // The modal owns every other key while it is open.
         true
     }
 
     /// A mouse press on one of the Manager's own targets.
     pub fn manager_mouse(&mut self, ev: &MouseEvent) -> bool {
-        if self.ui.manager.dropdown_open
+        if self.ui.manager.card.is_some()
             && self.ui.manager.context.is_none()
+            && self.ui.manager.consent.is_none()
             && matches!(
                 ev.kind,
                 MouseEventKind::ScrollUp | MouseEventKind::ScrollDown
             )
         {
-            if self.hits.at(ev.column, ev.row) == Some(&Target::ManagerDetails) {
-                self.manager_scroll_details(if ev.kind == MouseEventKind::ScrollUp {
-                    -3
-                } else {
-                    3
-                });
-            }
+            self.scroll_card(if ev.kind == MouseEventKind::ScrollUp {
+                -3
+            } else {
+                3
+            });
             return true;
         }
         if matches!(ev.kind, MouseEventKind::Down(MouseButton::Right)) {
@@ -690,43 +642,14 @@ impl App {
             }
             return true;
         }
-        if self.ui.manager.dropdown_open
-            && !matches!(
-                target,
-                Target::ManagerSession
-                    | Target::ManagerIndicator
-                    | Target::ManagerVoice
-                    | Target::ManagerMute
-                    | Target::ManagerDebugSession
-                    | Target::ManagerAllSessions
-                    | Target::ManagerInput
-                    | Target::ManagerDetails
-                    | Target::ManagerRow(_)
-                    | Target::ManagerCard
-                    | Target::ManagerMenuItem(_)
-                    | Target::Swallow
-            )
-        {
-            self.ui.manager.dropdown_open = false;
-            self.ui.manager.dropdown_interactive = false;
-            return true;
-        }
         match target {
             // The header's Manager control: a quiet start with voice when there is no call,
             // and the end of the call when one is active.
             Target::ManagerIndicator | Target::ManagerSession => self.manager_control_click(),
-            Target::ManagerVoice => self.run_command("manager.audio_toggle"),
-            Target::ManagerMute => self.run_command("manager.mute_toggle"),
-            Target::ManagerDebugSession => self.run_command("manager.open_session"),
-            Target::ManagerAllSessions => self.run_command("manager.all_sessions"),
-            Target::ManagerInput => {
-                self.ui.manager.dropdown_interactive = true;
-                self.ui.manager.field.get_or_insert_with(Composer::new);
-            }
-            Target::ManagerScrim => self.execute("manager.card_dismiss"),
-            Target::ManagerEnd => self.run_command("manager.stop"),
+            Target::ManagerScrim => self.dismiss_card(),
             Target::ManagerRow(n) => self.pick_row(n),
-            Target::ManagerCard => self.focus_card(),
+            Target::ManagerChoice(i) => self.choose_choice_at(Some(i)),
+            Target::ManagerCard | Target::Swallow => {}
             _ => return false,
         }
         true
@@ -736,8 +659,6 @@ impl App {
 
     pub fn manager_execute(&mut self, id: &str) {
         match id {
-            "manager.details_up" => self.manager_scroll_details(-10),
-            "manager.details_down" => self.manager_scroll_details(10),
             "manager.talk" => self.talk(),
             "manager.start" => self.start_call(false),
             "manager.header" => self.open_manager_menu(),
@@ -747,13 +668,10 @@ impl App {
             "manager.open_session" => self.open_manager_session(),
             "manager.all_sessions" => self.show_all_manager_sessions(),
             "manager.stop" => self.stop_call(),
-            "manager.minimise" => self.minimise(),
-            "manager.field_send" => self.send_field(),
             "manager.speech_stop" => self.stop_speech(),
             "manager.turn_cancel" => self.cancel_turn(),
-            "manager.field_close" => self.close_field(),
             "manager.card_dismiss" => self.dismiss_card(),
-            "manager.field_open" => self.open_field(None),
+            "manager.reopen_card" => self.reopen_last_card(),
             _ => {}
         }
     }
@@ -868,11 +786,9 @@ impl App {
             })));
     }
 
-    /// The dropdown's View all sessions: close it and list every Manager session in the
+    /// The header menu's View all sessions: list every Manager session in the
     /// sessions sidebar (the General list).
     fn show_all_manager_sessions(&mut self) {
-        self.ui.manager.dropdown_open = false;
-        self.ui.manager.dropdown_interactive = false;
         self.show_general();
     }
 
@@ -910,26 +826,13 @@ impl App {
     }
 
     fn talk(&mut self) {
-        self.ui.manager.dropdown_open = true;
-        self.ui.manager.dropdown_interactive = true;
         self.ui.manager.audio_requested = true;
         self.ui.manager.voice_enabled = true;
         let now = self.clock;
         if self.ui.manager.call.is_none() {
             return self.start_call(true);
         }
-        // Talking brings a minimised call back to the stage.
-        self.ui.manager.minimised = false;
         self.ui.manager.touch(now);
-        if self
-            .ui
-            .manager
-            .card
-            .as_ref()
-            .is_some_and(|c| !c.focused || c.collapsed)
-        {
-            return self.focus_card();
-        }
         if self.ui.manager.call.as_ref().is_some_and(|c| c.live) {
             if !self.ui.manager.live_call {
                 self.start_call(true);
@@ -944,21 +847,6 @@ impl App {
         self.ui.manager.touch(now);
     }
 
-    /// `manager.minimise`: out of the way, not ended. A recording is dropped and
-    /// the typed field closes, so nothing of the call keeps the app's input.
-    fn minimise(&mut self) {
-        if self.ui.manager.call.is_none() || self.ui.manager.consent.is_some() {
-            return;
-        }
-        self.close_field();
-        let now = self.clock;
-        let m = &mut self.ui.manager;
-        m.minimised = true;
-        m.dropdown_open = false;
-        m.dropdown_interactive = false;
-        m.touch(now);
-    }
-
     fn start_call(&mut self, talk: bool) {
         self.start_call_via(talk, "/api/manager/start");
     }
@@ -969,11 +857,19 @@ impl App {
         self.ui.manager.menu_index = 0;
     }
 
-    /// Open or close the former Manager dropdown (the menu's Open Manager panel item).
-    pub fn open_manager_panel(&mut self) {
-        self.ui.manager.menu_open = false;
-        self.ui.manager.menu_index = 0;
-        self.toggle_manager_dropdown();
+    pub fn manager_menu_items(&self) -> Vec<crate::ui::ManagerMenuItem> {
+        use crate::ui::ManagerMenuItem as I;
+        let m = &self.ui.manager;
+        let mut items = vec![I::WakeWord];
+        if m.call.is_some() || m.starting {
+            items.push(I::Mute);
+        }
+        if m.last_card.is_some() {
+            items.push(I::ReopenCard);
+        }
+        items.push(I::OpenSession);
+        items.push(I::AllSessions);
+        items
     }
 
     pub(crate) fn manager_menu_activate(&mut self, item: crate::ui::ManagerMenuItem) {
@@ -981,7 +877,11 @@ impl App {
         self.ui.manager.menu_index = 0;
         match item {
             crate::ui::ManagerMenuItem::WakeWord => self.toggle_wake(),
-            crate::ui::ManagerMenuItem::OpenPanel => self.open_manager_panel(),
+            crate::ui::ManagerMenuItem::Mute => self.toggle_manager_mute(),
+            crate::ui::ManagerMenuItem::ReopenCard => self.reopen_last_card(),
+            crate::ui::ManagerMenuItem::OpenSession => {
+                self.manager_execute("manager.open_session")
+            }
             crate::ui::ManagerMenuItem::AllSessions => {
                 self.manager_execute("manager.all_sessions");
             }
@@ -999,8 +899,6 @@ impl App {
             return;
         }
         let m = &mut self.ui.manager;
-        m.dropdown_open = false;
-        m.dropdown_interactive = false;
         m.menu_open = false;
         m.menu_index = 0;
         m.voice_enabled = true;
@@ -1009,15 +907,13 @@ impl App {
     }
 
     /// The wake word always starts the Manager: Core enables it if needed and starts a call in its mode.
-    /// It starts the call the same way as the header control, without opening the dropdown.
+    /// It starts the call the same way as the header control.
     pub(crate) fn wake_start_manager(&mut self) {
         if !self.writable() {
             self.toast(Level::Warning, crate::app::READ_ONLY);
             return;
         }
         let m = &mut self.ui.manager;
-        m.dropdown_open = false;
-        m.dropdown_interactive = false;
         m.menu_open = false;
         m.audio_requested = true;
         m.voice_enabled = true;
@@ -1036,7 +932,6 @@ impl App {
         }
         m.starting = true;
         m.indicator.pin(IndicatorState::Thinking, 0.3);
-        m.minimised = !talk && m.say_after_start.is_none();
         m.start_epoch += 1;
         let epoch = m.start_epoch;
         m.touch(self.clock);
@@ -1086,12 +981,8 @@ impl App {
             m.header_end_pending = true;
         }
         m.call = None;
-        m.dropdown_open = false;
-        m.dropdown_interactive = false;
         m.menu_open = false;
         m.start_epoch += 1;
-        m.details_scroll = 0;
-        m.details_max.set(0);
         m.starting = false;
         m.audio_requested = false;
         m.talk_after_start = false;
@@ -1109,10 +1000,11 @@ impl App {
         m.wave_mgr = 0.0;
         m.wave_last = None;
         m.speaking = false;
-        m.caption = None;
-        m.field = None;
         m.card = None;
-        m.minimised = false;
+        m.card_notice = None;
+        m.closed_by_client = None;
+        m.user_talking = false;
+        m.last_user_said = None;
         m.context = None;
         m.preview = None;
         m.back.clear();
@@ -1124,33 +1016,29 @@ impl App {
 
     /// The reply to opening the shared live audio route.
     pub fn manager_done(&mut self, done: ActionDone) {
-        match done.call {
-            ApiCall::ManagerLive { .. } => {
-                if !self.ui.manager.live_call {
-                    crate::live::close();
-                    return;
-                }
-                if done.result.is_ok() {
-                    self.ui.manager.error = None;
-                    if self.ui.manager.mic_muted {
-                        crate::live::set_muted(true);
-                    }
-                    if self.ui.sound && !self.ui.manager.silent {
-                        self.effects.push(Effect::Sound(Sound::LiveConnected));
-                    }
-                } else if let Err(message) = done.result {
-                    // The call stays open for typing; say why the voice did not start.
-                    self.ui.manager.live_call = false;
-                    self.ui.manager.error = Some(Failure {
-                        code: "live_failed".into(),
-                        message,
-                        fix:
-                            "The call is still open for typing; start it again to retry the voice."
-                                .into(),
-                    });
-                }
+        if let ApiCall::ManagerLive { .. } = done.call {
+            if !self.ui.manager.live_call {
+                crate::live::close();
+                return;
             }
-            _ => {}
+            if done.result.is_ok() {
+                self.ui.manager.error = None;
+                if self.ui.manager.mic_muted {
+                    crate::live::set_muted(true);
+                }
+                if self.ui.sound && !self.ui.manager.silent {
+                    self.effects.push(Effect::Sound(Sound::LiveConnected));
+                }
+            } else if let Err(message) = done.result {
+                // The call stays open for typing; say why the voice did not start.
+                self.ui.manager.live_call = false;
+                self.ui.manager.error = Some(Failure {
+                    code: "live_failed".into(),
+                    message,
+                    fix: "The call is still open for typing; start it again to retry the voice."
+                        .into(),
+                });
+            }
         }
         self.sync_activity();
     }
@@ -1159,9 +1047,10 @@ impl App {
 
     fn say(&mut self, text: String, source: &str, now: Instant) {
         let m = &mut self.ui.manager;
-        m.minimised = false;
-        m.set_caption(now, Some(text.clone()), None);
         m.awaiting = Some(now);
+        if source == "typed" || source == "speech" {
+            m.last_user_said = Some(text.clone());
+        }
         self.call_core(
             "say",
             "/api/manager/say",
@@ -1216,57 +1105,26 @@ impl App {
         self.call_core("cancel", "/api/manager/cancel", json!({}));
     }
 
-    // ---- field --------------------------------------------------------------------------
-
-    fn open_field(&mut self, first: Option<char>) {
-        self.ui.manager.dropdown_open = true;
-        self.ui.manager.dropdown_interactive = true;
-        let now = self.clock;
-        let m = &mut self.ui.manager;
-        m.minimised = false;
-        let mut field = Composer::new();
-        if let Some(c) = first {
-            field.insert_char(c);
-        }
-        m.field = Some(field);
-        m.touch(now);
-    }
-
-    fn send_field(&mut self) {
-        let Some(field) = self.ui.manager.field.as_ref() else {
-            return;
-        };
-        let text = field.text().trim().to_owned();
-        self.ui.manager.field = Some(Composer::new());
-        if text.is_empty() {
-            return;
-        }
-        if self.ui.manager.call.is_none() {
-            self.ui.manager.say_after_start = Some(text);
-            self.start_call(false);
-        } else {
-            self.say(text, "typed", self.clock);
-        }
-    }
-
-    fn close_field(&mut self) {
-        let now = self.clock;
-        let m = &mut self.ui.manager;
-        m.field = None;
-        m.touch(now);
-    }
-
     // ---- cards ------------------------------------------------------------------------------
 
-    fn focus_card(&mut self) {
+    /// Show a card in the modal; a new card replaces the open one and clears
+    /// the remembered last card.
+    fn show_card(&mut self, value: Value) {
         let now = self.clock;
-        self.ui.manager.minimised = false;
-        if let Some(card) = self.ui.manager.card.as_mut() {
-            card.focused = true;
-            card.collapsed = false;
-            card.shown = now;
-        }
-        self.ui.manager.touch(now);
+        let m = &mut self.ui.manager;
+        m.card = Some(CardState {
+            id: value["id"].as_str().unwrap_or("").to_owned(),
+            focused: value["focused"].as_bool().unwrap_or(true),
+            value,
+            shown: now,
+            scroll: 0,
+            choice: 0,
+            max_scroll: Cell::new(0),
+        });
+        m.last_card = None;
+        m.card_notice = None;
+        m.closed_by_client = None;
+        m.touch(now);
     }
 
     fn dismiss_card(&mut self) {
@@ -1274,6 +1132,9 @@ impl App {
         let Some(card) = self.ui.manager.card.take() else {
             return;
         };
+        self.ui.manager.last_card = Some(card.value.clone());
+        self.ui.manager.closed_by_client = Some(card.id.clone());
+        self.ui.manager.card_notice = None;
         self.ui.manager.touch(now);
         self.call_core(
             "dismiss",
@@ -1282,7 +1143,77 @@ impl App {
         );
     }
 
-    /// The highest row number on the card on the stage, 0 when it has none.
+    fn reopen_last_card(&mut self) {
+        let Some(value) = self.ui.manager.last_card.clone() else {
+            return;
+        };
+        let now = self.clock;
+        let card = CardState {
+            id: value["id"].as_str().unwrap_or("").to_owned(),
+            focused: value["focused"].as_bool().unwrap_or(true),
+            value,
+            shown: now,
+            scroll: 0,
+            choice: 0,
+            max_scroll: Cell::new(0),
+        };
+        let m = &mut self.ui.manager;
+        m.card = Some(card);
+        m.card_notice = None;
+        m.closed_by_client = None;
+        m.touch(now);
+    }
+
+    fn scroll_card(&mut self, delta: isize) {
+        if let Some(card) = self.ui.manager.card.as_mut() {
+            let max = card.max_scroll.get();
+            card.scroll = (card.scroll as isize + delta).clamp(0, max as isize) as usize;
+        }
+    }
+
+    fn scroll_card_to(&mut self, top: usize) {
+        if let Some(card) = self.ui.manager.card.as_mut() {
+            card.scroll = top.min(card.max_scroll.get());
+        }
+    }
+
+    fn move_choice(&mut self, delta: isize) {
+        if let Some(card) = self.ui.manager.card.as_mut() {
+            let len = card.value["options"].as_array().map_or(0, Vec::len);
+            if len == 0 {
+                return;
+            }
+            card.choice = (card.choice as isize + delta).rem_euclid(len as isize) as usize;
+        }
+    }
+
+    fn choose_choice_at(&mut self, index: Option<usize>) {
+        let Some(card) = self.ui.manager.card.as_ref() else {
+            return;
+        };
+        if card.value["type"].as_str() != Some("choices") {
+            return;
+        }
+        let at = index.unwrap_or(card.choice);
+        let Some(option) = card
+            .value["options"]
+            .as_array()
+            .and_then(|opts| opts.get(at))
+            .and_then(Value::as_str)
+        else {
+            return;
+        };
+        let id = card.id.clone();
+        let option = option.to_owned();
+        self.ui.manager.touch(self.clock);
+        self.call_core(
+            &format!("choose:{id}"),
+            "/api/manager/card/choose",
+            json!({ "card_id": id, "option": option }),
+        );
+    }
+
+    /// The highest row number on the card modal, 0 when it has none.
     pub fn card_max_n(&self) -> usize {
         self.ui.manager.card.as_ref().map_or(0, |c| {
             self.card_rows(&c.value)
@@ -1361,7 +1292,6 @@ impl App {
 
     /// Open row `n` of the card as a click would, or say it is gone.
     fn pick_row(&mut self, n: usize) {
-        let now = self.clock;
         let Some(card) = self.ui.manager.card.as_ref() else {
             return;
         };
@@ -1370,9 +1300,7 @@ impl App {
             return;
         };
         if !self.state.model.sessions.contains_key(&row.session_id) {
-            self.ui
-                .manager
-                .set_caption(now, None, Some(ROW_GONE.to_owned()));
+            self.toast(Level::Info, ROW_GONE);
             return;
         }
         self.open_session(&row.session_id);
@@ -1426,11 +1354,9 @@ impl App {
     }
 
     fn moved_to(&mut self, holder: String) {
-        let now = self.clock;
         self.clear_all();
-        self.ui
-            .manager
-            .set_caption(now, None, Some(format!("Moved to {holder}")));
+        self.ui.manager.last_card = None;
+        self.toast(Level::Info, format!("Moved to {holder}"));
     }
 
     fn apply_manager_event(&mut self, event: &Event) {
@@ -1439,7 +1365,9 @@ impl App {
         match event.kind.as_str() {
             "manager.state" => {
                 if d["active"].as_bool() == Some(false) {
-                    return self.clear_all();
+                    self.clear_all();
+                    self.ui.manager.last_card = None;
+                    return;
                 }
                 let m = &mut self.ui.manager;
                 m.awaiting = None;
@@ -1488,35 +1416,24 @@ impl App {
                     self.stop_call();
                     return;
                 }
-                let caption = self.ui.manager.caption_mut(now);
                 if role == "user" {
-                    caption.user = Some(text);
-                    caption.manager = None;
-                } else {
-                    caption.manager = Some(text);
+                    self.ui.manager.last_user_said = Some(text);
                 }
             }
             "manager.card" => {
-                if d["card"].is_object() {
-                    self.ui.manager.dropdown_open = true;
-                }
-
-                let m = &mut self.ui.manager;
-                m.touch(now);
                 match d["card"].as_object() {
-                    None => m.card = None,
+                    None => {
+                        let m = &mut self.ui.manager;
+                        let ours = m.closed_by_client.take().is_some();
+                        if !ours {
+                            m.last_card = None;
+                        }
+                        m.card = None;
+                        m.card_notice = None;
+                        m.touch(now);
+                    }
                     Some(_) => {
-                        let value = d["card"].clone();
-                        m.card = Some(CardState {
-                            id: value["id"].as_str().unwrap_or("").to_owned(),
-                            focused: value["focused"].as_bool().unwrap_or(true),
-                            value,
-                            shown: now,
-                            collapsed: false,
-                            scroll: 0,
-                        });
-                        // A new card closes the field: the moment has moved on.
-                        m.field = None;
+                        self.show_card(d["card"].clone());
                     }
                 }
             }
@@ -1560,6 +1477,7 @@ impl App {
         }
         // Navigation closes any open card.
         self.ui.manager.card = None;
+        self.ui.manager.card_notice = None;
         self.ui.manager.touch(now);
         let body = match &result {
             Ok(()) => json!({ "request_id": request, "ok": true }),
@@ -1601,6 +1519,7 @@ impl App {
 
     /// The answer to a call made through the supervisor.
     pub fn manager_reply(&mut self, tag: &str, result: Result<Value, ManagerError>) {
+        let choice = tag.strip_prefix("choose:").map(str::to_owned);
         let tag = if let Some(epoch) = tag.strip_prefix("start:") {
             if epoch.parse::<u64>().ok() != Some(self.ui.manager.start_epoch) {
                 if result.is_ok() && !self.ui.manager.starting && self.ui.manager.call.is_none() {
@@ -1613,6 +1532,8 @@ impl App {
                 return;
             }
             "start"
+        } else if choice.is_some() {
+            "choose"
         } else {
             tag
         };
@@ -1631,9 +1552,8 @@ impl App {
                             holder: body["holder"].as_str().unwrap_or("").to_owned(),
                             live: voice,
                         });
-                        // `/manager` opens quietly in the corner; a talk or a
-                        // typed line takes the stage.
-                        self.ui.manager.minimised = !self.ui.manager.dropdown_open;
+                        // Core clears its last_card when a new call starts.
+                        self.ui.manager.last_card = None;
                         self.ui.manager.preview =
                             body.get("preview").filter(|p| p.is_object()).cloned();
                         for event in std::mem::take(&mut self.ui.manager.early) {
@@ -1675,23 +1595,37 @@ impl App {
             "say" => {
                 if let Err(e) = &result {
                     if e.code.as_deref() == Some("consent_required") {
-                        let text = self
-                            .ui
-                            .manager
-                            .caption
-                            .as_ref()
-                            .and_then(|c| c.user.clone());
+                        let text = self.ui.manager.last_user_said.clone();
                         self.ask_consent(&e.body, false, text);
                         self.ui.manager.awaiting = None;
                         return;
                     }
                 }
                 if let Err(e) = result {
-                    let m = &mut self.ui.manager;
-                    m.awaiting = None;
-                    m.set_caption(now, None, Some(e.message));
+                    self.ui.manager.awaiting = None;
+                    self.toast(Level::Error, format!("Manager: {}", e.message));
                 }
             }
+            "choose" => match result {
+                Ok(_) => {
+                    if let Some(card_id) = choice {
+                        let m = &mut self.ui.manager;
+                        if m.card.as_ref().is_some_and(|c| c.id == card_id) {
+                            m.card = None;
+                            m.last_card = None;
+                            m.card_notice = None;
+                            m.closed_by_client = None;
+                            m.touch(now);
+                        }
+                    }
+                }
+                Err(e) if e.status == 409 || e.code.as_deref() == Some("card_stale") => {
+                    self.ui.manager.card_notice = Some(CARD_STALE.to_owned());
+                    self.toast(Level::Warning, CARD_STALE);
+                    self.manager_restore();
+                }
+                Err(e) => self.toast(Level::Error, format!("Manager: {}", e.message)),
+            },
             "debug_session" | "debug_refresh" => {
                 let Ok(body) = result else {
                     self.toast(Level::Error, "Could not open the Manager session");
@@ -1706,11 +1640,7 @@ impl App {
                 let id = session.id.clone();
                 self.state.model.sessions.insert(id.clone(), session);
                 self.ui.manager.debug_session = Some(id.clone());
-                if tag == "debug_session" {
-                    self.ui.manager.dropdown_open = false;
-                    self.ui.manager.dropdown_interactive = false;
-                    self.open_session(&id);
-                } else if self.viewed_id() != Some(id.as_str()) {
+                if tag == "debug_session" || self.viewed_id() != Some(id.as_str()) {
                     self.open_session(&id);
                 } else {
                     self.effects
@@ -1747,7 +1677,8 @@ impl App {
                 let mine = self.ui.manager.call.as_ref().map(|c| c.id.clone());
                 match body["call"]["call_id"].as_str() {
                     Some(id) if mine.as_deref() == Some(id) => {
-                        self.ui.manager.preview = body["call"]
+                        let call = &body["call"];
+                        self.ui.manager.preview = call
                             .get("preview")
                             .filter(|p| p.is_object())
                             .cloned();
@@ -1755,12 +1686,35 @@ impl App {
                             .as_bool()
                             .or_else(|| body["call"].get("working").and_then(Value::as_bool))
                             .unwrap_or(false);
+                        let last = call["last_card"].as_object().cloned().map(Value::Object);
+                        match call["card"].as_object() {
+                            Some(card) => {
+                                let id = card["id"].as_str().unwrap_or("");
+                                if self.ui.manager.card.as_ref().map(|c| c.id.as_str()) != Some(id) {
+                                    self.show_card(Value::Object(card.clone()));
+                                }
+                                self.ui.manager.last_card = last;
+                            }
+                            None => {
+                                let reopened = self.ui.manager.card.as_ref().is_some_and(|c| {
+                                    last.as_ref().and_then(|v| v["id"].as_str())
+                                        == Some(c.id.as_str())
+                                });
+                                if !reopened {
+                                    self.ui.manager.card = None;
+                                }
+                                self.ui.manager.last_card = last;
+                            }
+                        }
                     }
                     Some(_) => {
                         let holder = body["call"]["holder"].as_str().unwrap_or("another client");
                         self.moved_to(holder.to_owned());
                     }
-                    None => self.clear_all(),
+                    None => {
+                        self.clear_all();
+                        self.ui.manager.last_card = None;
+                    }
                 }
             }
             _ => {
@@ -1768,6 +1722,7 @@ impl App {
                 if let Err(e) = result {
                     if e.code.as_deref() == Some("not_holder") {
                         self.clear_all();
+                        self.ui.manager.last_card = None;
                     }
                 }
             }
@@ -1806,10 +1761,7 @@ impl App {
         }
         // Waves only while the voice is connected: a disconnected voice is a still, quiet mark.
         if !m.voice_connected() {
-            return (m.call.is_some() || m.dropdown_open).then_some(IndicatorState::Still);
-        }
-        if m.call.is_none() && m.dropdown_open {
-            return Some(IndicatorState::Idle);
+            return m.call.is_some().then_some(IndicatorState::Still);
         }
         m.call.as_ref()?;
         if m.live_call {
@@ -1833,11 +1785,7 @@ impl App {
         {
             return Some(IndicatorState::Thinking);
         }
-        if m.field.is_some() || m.focused_card() {
-            return Some(IndicatorState::Idle);
-        }
-        // A call is open, so the stage is there even when the exchange is quiet:
-        // large while focused, small in the corner while minimised.
+        // A call is open, so the indicator is there even when the exchange is quiet.
         Some(IndicatorState::Idle)
     }
 
@@ -1862,7 +1810,7 @@ impl App {
             live.as_ref()
                 .map(|l| l.speech())
                 .filter(|v| *v > 0.0)
-                .unwrap_or_else(|| m.indicator.level)
+                .unwrap_or(m.indicator.level)
                 .max(m.indicator.level)
                 .clamp(0.0, 1.0)
         } else {
@@ -1913,42 +1861,33 @@ impl App {
         let talk = key("manager.talk");
         let stop_speech = key("manager.speech_stop");
         let cancel = key("manager.turn_cancel");
-        let dismiss = key("manager.card_dismiss");
         let mut parts: Vec<String> = Vec::new();
-        if m.minimised {
-            parts.push(if m.card.is_some() {
-                format!("{talk} open")
-            } else {
-                format!("{talk} talk")
-            });
-            if m.speaking {
-                parts.push(format!("{stop_speech} stop"));
-            }
-            parts.push("esc end".to_owned());
-            return parts.join(" · ");
-        }
-        if m.field.is_some() {
-            return "enter send · esc end".to_owned();
-        }
         if m.focused_card() {
-            let max = self.card_max_n();
-            if max == 1 {
-                parts.push("1 open".to_owned());
-            } else if max > 1 {
-                parts.push(format!("1-{} open", max.min(9)));
+            let choices = m
+                .card
+                .as_ref()
+                .is_some_and(|c| c.value["type"].as_str() == Some("choices"));
+            if choices {
+                parts.push("1-6 choose".to_owned());
+            } else {
+                let max = self.card_max_n();
+                if max == 1 {
+                    parts.push("1 open".to_owned());
+                } else if max > 1 {
+                    parts.push(format!("1-{} open", max.min(9)));
+                }
             }
             parts.push("space talk".to_owned());
-            parts.push(format!("{dismiss} dismiss"));
-            parts.push("esc end".to_owned());
+            parts.push("esc dismiss".to_owned());
             return parts.join(" · ");
         }
         if m.speaking {
-            return format!("space talk · {stop_speech} stop · esc end");
+            return format!("{talk} talk · {stop_speech} stop");
         }
         if m.phase != CallPhase::Idle {
-            return format!("space talk · {cancel} cancel · esc end");
+            return format!("{talk} talk · {cancel} cancel");
         }
-        "space talk · esc end".to_owned()
+        format!("{talk} talk")
     }
 
     /// Is the connection down while a call is held?
@@ -1993,21 +1932,13 @@ impl App {
             return true;
         }
         let target = self.indicator_target(now);
-        // An idle call left in the background stays still (no frame clock); the
-        // dropdown being open means the user is looking, so even idle waves travel.
-        let idle_wave = m.dropdown_open
-            && matches!(target, Some(IndicatorState::Idle))
-            && m.indicator.visible();
-        if idle_wave || m.indicator.moving(target) {
+        if m.indicator.moving(target) {
             return true;
         }
         if m.anim_until.is_some_and(|until| now < until) {
             return true;
         }
-        m.caption.as_ref().is_some_and(|c| {
-            let age = now.saturating_duration_since(c.since);
-            !m.exchange(now) && age >= CAPTION_QUIET && age < CAPTION_QUIET + CAPTION_FADE
-        })
+        false
     }
 
     /// Advance the header control's mode, animations and cross-fade.
@@ -2162,8 +2093,9 @@ impl App {
         }
         let target = self.indicator_target(now);
         let wave = self.manager_wave(now);
-        let m = &mut self.ui.manager;
-        if let Some(pin) = m.pin {
+        let pin = self.ui.manager.pin;
+        if let Some(pin) = pin {
+            let m = &mut self.ui.manager;
             match pin {
                 Some((state, level)) => {
                     m.indicator.pin(state, level);
@@ -2177,9 +2109,11 @@ impl App {
                     m.wave_mgr = 0.0;
                 }
             }
+            let talking = matches!(pin, Some((IndicatorState::Listening, level)) if level > 0.05);
+            self.maybe_auto_dismiss(talking);
             return;
         }
-        let live = if m.live_call {
+        let live = if self.ui.manager.live_call {
             crate::live::levels()
         } else {
             None
@@ -2187,10 +2121,11 @@ impl App {
         let raw = match target {
             Some(IndicatorState::Listening) => live.as_ref().map_or(0.0, |l| l.mic()),
             Some(IndicatorState::Speaking) => {
-                live.as_ref().map_or(m.indicator.level, |l| l.speech())
+                live.as_ref().map_or(self.ui.manager.indicator.level, |l| l.speech())
             }
             _ => 0.0,
         };
+        let m = &mut self.ui.manager;
         m.indicator.advance(now, target, raw, reduced);
         let (raw_user, raw_mgr) = wave;
         if reduced {
@@ -2211,6 +2146,27 @@ impl App {
             };
             m.wave_user = ease(m.wave_user, raw_user);
             m.wave_mgr = ease(m.wave_mgr, raw_mgr);
+        }
+        self.maybe_auto_dismiss(raw_user > 0.05);
+    }
+
+    /// Auto-dismiss a non-sticky card when the user's microphone lane starts
+    /// becoming active during a call. Choices, approval and question stay.
+    fn maybe_auto_dismiss(&mut self, user_talking: bool) {
+        let m = &mut self.ui.manager;
+        let started = user_talking && !m.user_talking;
+        m.user_talking = user_talking;
+        if !started || m.call.is_none() || m.card.is_none() {
+            return;
+        }
+        let sticky = m.card.as_ref().is_some_and(|c| {
+            matches!(
+                c.value["type"].as_str(),
+                Some("choices" | "approval" | "question")
+            )
+        });
+        if !sticky {
+            self.dismiss_card();
         }
     }
 
@@ -2240,34 +2196,11 @@ impl App {
             }
         }
         let m = &mut self.ui.manager;
-        // An unfocused card nobody engaged goes back to its caption.
-        if let Some(card) = m.card.as_mut() {
-            if !card.focused
-                && !card.collapsed
-                && now.saturating_duration_since(card.shown) >= UNFOCUSED_CARD
-            {
-                card.collapsed = true;
-                let line = card_caption(&card.value);
-                m.set_caption(now, None, line);
-                changed = true;
-            }
-        }
         if m.awaiting
             .is_some_and(|at| now.saturating_duration_since(at) >= AWAITING)
         {
             m.awaiting = None;
             changed = true;
-        }
-        // The exchange has gone quiet: the caption goes, after a fade.
-        if !m.exchange(now) {
-            if let Some(caption) = &m.caption {
-                if now.saturating_duration_since(caption.since) >= CAPTION_QUIET + CAPTION_FADE {
-                    m.caption = None;
-                    changed = true;
-                } else if now.saturating_duration_since(caption.since) >= CAPTION_QUIET {
-                    changed = true;
-                }
-            }
         }
         // A soft cue once thinking has gone on for a second.
         let thinking = m.phase != CallPhase::Idle && !m.speaking;
@@ -2286,22 +2219,6 @@ impl App {
         }
         self.sync_activity();
         changed
-    }
-}
-
-/// The one line a card is remembered by once it has collapsed.
-pub fn card_caption(card: &Value) -> Option<String> {
-    let handle = card["handle"].as_str().unwrap_or("A session");
-    match card["type"].as_str()? {
-        "approval" => Some(format!(
-            "{handle}: {}",
-            card["summary"].as_str().unwrap_or("needs your approval")
-        )),
-        "question" => Some(format!(
-            "{handle}: {}",
-            card["question"].as_str().unwrap_or("has a question")
-        )),
-        _ => card["title"].as_str().map(str::to_owned),
     }
 }
 
@@ -2362,23 +2279,6 @@ impl App {
             })));
     }
 
-    fn toggle_manager_dropdown(&mut self) {
-        let m = &mut self.ui.manager;
-        m.menu_open = false;
-        m.menu_index = 0;
-        m.dropdown_open = !m.dropdown_open;
-        m.dropdown_interactive = m.dropdown_open;
-        m.minimised = !m.dropdown_open;
-        if m.dropdown_open {
-            m.field.get_or_insert_with(Composer::new);
-            m.indicator.pin(IndicatorState::Idle, 0.2);
-        }
-        m.touch(self.clock);
-        if m.dropdown_open && m.voice_enabled && !m.audio_requested {
-            self.start_call(true);
-        }
-    }
-
     fn toggle_manager_audio(&mut self) {
         self.set_manager_audio(!self.ui.manager.voice_connected());
     }
@@ -2414,103 +2314,6 @@ impl App {
 
     pub fn manager_connecting(&self) -> bool {
         self.ui.manager.starting || (self.ui.manager.live_call && !crate::live::is_open())
-    }
-
-    fn manager_scroll_details(&mut self, delta: isize) {
-        let m = &mut self.ui.manager;
-        m.details_scroll = m
-            .details_scroll
-            .saturating_add_signed(delta)
-            .min(m.details_max.get());
-    }
-
-    pub fn manager_dropdown_text(&self) -> String {
-        let m = &self.ui.manager;
-        let mut lines = Vec::new();
-        if self.manager_connecting() {
-            lines.push("Connecting…".into());
-        }
-        if let Some(error) = &m.error {
-            lines.push(error.message.clone());
-        }
-        if let Some(caption) = &m.caption {
-            if let Some(text) = caption.manager.as_ref().or(caption.user.as_ref()) {
-                lines.push(text.clone());
-            }
-        }
-        if lines.is_empty() {
-            lines.push(
-                if m.speaking {
-                    "Speaking"
-                } else if m.live_call && m.mic_muted {
-                    "Muted"
-                } else if m.phase != CallPhase::Idle {
-                    "Thinking"
-                } else {
-                    "Ready"
-                }
-                .into(),
-            );
-        }
-        // The Manager's model context is not shown here: it is the debug session view (Open Manager session).
-        lines.join("\n")
-    }
-
-    pub fn manager_details_text(&self) -> String {
-        let m = &self.ui.manager;
-        let mut sections = Vec::new();
-        if self.manager_connecting() {
-            sections.push("Connecting…".to_owned());
-        }
-        if let Some(error) = &m.error {
-            sections.push(format!("{}\n{}", error.message, error.fix));
-        }
-        if let Some(c) = &m.caption {
-            if let Some(user) = &c.user {
-                sections.push(format!("You\n{user}"));
-            }
-            if let Some(text) = &c.manager {
-                sections.push(format!("Manager\n{text}"));
-            }
-        }
-        if let Some(p) = &m.preview {
-            let fallback = p["lines"]
-                .as_array()
-                .map(|v| {
-                    v.iter()
-                        .filter_map(Value::as_str)
-                        .collect::<Vec<_>>()
-                        .join("\n")
-                })
-                .unwrap_or_default();
-            let text = p["text"].as_str().unwrap_or(&fallback);
-            let clipped = if p["details_clipped"].as_bool() == Some(true) {
-                "Earlier content omitted.\n"
-            } else {
-                ""
-            };
-            sections.push(format!(
-                "Model context · {}\n{clipped}{text}",
-                p["source"].as_str().unwrap_or("Response")
-            ));
-            if let Some(tool) = p.get("tool").filter(|t| t.is_object()) {
-                sections.push(format!(
-                    "Tool · {} · {}\n{}{}",
-                    tool["name"].as_str().unwrap_or("tool"),
-                    tool["status"].as_str().unwrap_or("running"),
-                    tool["arguments"].as_str().unwrap_or(""),
-                    if tool["clipped"].as_bool() == Some(true) {
-                        "\nArguments clipped; full details in Manager context."
-                    } else {
-                        ""
-                    }
-                ));
-            }
-        }
-        if sections.is_empty() {
-            sections.push("Ready".to_owned());
-        }
-        sections.join("\n\n")
     }
 
     /// The value shown for a Manager row of Settings, from Core's config.

@@ -1320,12 +1320,10 @@ pub enum OnboardingTarget {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ManagerMenuItem {
     WakeWord,
-    OpenPanel,
+    Mute,
+    ReopenCard,
+    OpenSession,
     AllSessions,
-}
-
-impl ManagerMenuItem {
-    pub const ALL: [Self; 3] = [Self::WakeWord, Self::OpenPanel, Self::AllSessions];
 }
 
 /// Everything the mouse can hit. Registered by the renderer as it draws.
@@ -1585,25 +1583,18 @@ pub enum Target {
     ProviderDetailRow(usize),
     /// A row of an MCP server's detail modal.
     McpDetailRow(usize),
-    /// The Manager's indicator: a click talks, or stops the live voice.
+    /// The Manager's indicator: a click starts or ends the call.
     ManagerIndicator,
-    ManagerVoice,
-    ManagerMute,
-    /// The Manager's End button: a click ends the call.
-    ManagerEnd,
-    ManagerDetails,
-    ManagerInput,
-    ManagerDebugSession,
-    /// The Manager dropdown's View all sessions button.
-    ManagerAllSessions,
-    /// Outside a focused Manager card: a click dismisses it.
+    /// Outside the Manager card modal: a click dismisses the card.
     ManagerScrim,
-    /// An unfocused Manager card: a click focuses it.
+    /// The Manager card modal's body: clicks stop here.
     ManagerCard,
     /// One row of the projects overview.
     OverviewRow(usize),
-    /// Row `n` of a focused Manager card: a click opens the session.
+    /// Row `n` of a Manager card: a click opens the session.
     ManagerRow(usize),
+    /// Choices option `n` of a Manager card: a click picks it.
+    ManagerChoice(usize),
 }
 
 /// One row of the composer's completion popup.
