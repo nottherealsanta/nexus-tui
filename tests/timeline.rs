@@ -4507,3 +4507,23 @@ fn fork_confirm_sends_one_keyed_call_and_opens_the_draft_unsent() {
         "no run is started"
     );
 }
+
+#[test]
+fn y_copies_and_f_forks_on_a_focused_user_message_without_collision() {
+    use nexus_tui::app::Effect;
+    use nexus_tui::ui::Target;
+    let (mut a, user) = fork_app();
+    assert!(a.hits.rect_of(&Target::CopyBlock(user)).is_some());
+    press(&mut a, &["y"]);
+    assert!(a.ui.dialog.is_none(), "y does not ask to fork");
+    assert!(
+        a.effects.iter().any(|e| matches!(e, Effect::Copy(text) if !text.is_empty())),
+        "y copies the focused message: {:?}", a.effects
+    );
+    assert!(fork_calls(&a).is_empty());
+    a.effects.clear();
+    press(&mut a, &["f"]);
+    assert_eq!(a.ui.dialog.as_ref().map(|d| d.title.as_str()), Some("Fork from this message"));
+    assert!(a.effects.iter().all(|e| !matches!(e, Effect::Copy(_))), "f does not copy: {:?}", a.effects);
+    assert!(fork_calls(&a).is_empty(), "f only asks first");
+}
