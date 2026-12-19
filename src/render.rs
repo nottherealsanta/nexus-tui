@@ -4333,9 +4333,11 @@ fn draw_subagents_section(cx: &Cx, buf: &mut Buffer, list: Rect, hits: &mut HitM
         .iter()
         .filter(|(_, _, status)| *status != "Finished" && *status != "Failed" && *status != "Disconnected")
         .count();
-    let capacity = ((list.height as usize).saturating_sub(8) / 2).clamp(1, 6);
-    let shown = rows.len().min(capacity);
+    let shown = rows.len().min(crate::app::SUBAGENT_SECTION_ROWS);
     let height = (2 + shown * 2) as u16;
+    if list.height < height + 2 {
+        return list;
+    }
     let area = Rect::new(list.x, list.bottom() - height, list.width, height);
     let muted = cx.st(MUTED, SIDEBAR);
     clear(buf, area, cx.st(SECONDARY, SIDEBAR));
@@ -4366,9 +4368,14 @@ fn draw_subagents_section(cx: &Cx, buf: &mut Buffer, list: Rect, hits: &mut HitM
             .unwrap_or_default()
     };
     let up = if cx.t.opts.ascii { "^" } else { "↑" };
+    let entries_len = a.side_entries().len();
+    let cursor = (a.ui.focus == crate::ui::Focus::Sidebar && a.ui.tab == crate::ui::Tab::Sessions)
+        .then(|| a.cursor(crate::ui::Tab::Sessions));
     let parent = Rect::new(area.x, area.y + 1, area.width, 1);
     let on_parent = viewed == root;
+    let parent_focused = cursor == Some(entries_len);
     let bg = if on_parent { selected_fill(cx) } else { Style::default() };
+    let focus_text = if parent_focused { cx.t.fg("interactive.focus") } else { Style::default() };
     clear(buf, parent, cx.st(SECONDARY, SIDEBAR).patch(bg));
     put(buf, parent.x + 1, parent.y, up, muted.patch(bg), 1);
     put(
@@ -4376,7 +4383,7 @@ fn draw_subagents_section(cx: &Cx, buf: &mut Buffer, list: Rect, hits: &mut HitM
         parent.x + 3,
         parent.y,
         &truncate(&title_of(&root), parent.width.saturating_sub(4) as usize, cx.ell()),
-        cx.st(if on_parent { HIGHLIGHT } else { SECONDARY }, SIDEBAR).patch(bg),
+        cx.st(if on_parent { HIGHLIGHT } else { SECONDARY }, SIDEBAR).patch(bg).patch(focus_text),
         parent.width.saturating_sub(4),
     );
     hits.add(parent, Target::SubagentRow(root.clone()));
@@ -4386,10 +4393,12 @@ fn draw_subagents_section(cx: &Cx, buf: &mut Buffer, list: Rect, hits: &mut HitM
         let y = area.y + 2 + (i as u16) * 2;
         let rr = Rect::new(area.x, y, area.width, 2);
         let selected = viewed == id;
+        let focused_row = cursor == Some(entries_len + 1 + i);
         let bg = if selected { selected_fill(cx) } else { Style::default() };
+        let focus_text = if focused_row { cx.t.fg("interactive.focus") } else { Style::default() };
         clear(buf, rr, cx.st(SECONDARY, SIDEBAR).patch(bg));
         let indent = (*depth as u16 * 2).min(8);
-        let title_style = cx.st(if selected { HIGHLIGHT } else { PRIMARY }, SIDEBAR).patch(bg);
+        let title_style = cx.st(if selected { HIGHLIGHT } else { PRIMARY }, SIDEBAR).patch(bg).patch(focus_text);
         let room = rr.width.saturating_sub(4 + indent);
         put(buf, rr.x + 3 + indent, y, &truncate(&title_of(id), room as usize, cx.ell()), title_style, room);
         if rr.height > 1 {
@@ -4402,13 +4411,9 @@ fn draw_subagents_section(cx: &Cx, buf: &mut Buffer, list: Rect, hits: &mut HitM
             let age = sessions.get(id).map(|s| text::age(now, s.updated)).unwrap_or_default();
             let sep = cx.sep();
             let line = format!("{status}{sep}{age}");
-            put(buf, rr.x + 3 + indent, y + 1, &truncate(&line, room as usize, cx.ell()), cx.st(token, SIDEBAR).patch(bg), room);
+            put(buf, rr.x + 3 + indent, y + 1, &truncate(&line, room as usize, cx.ell()), cx.st(token, SIDEBAR).patch(bg).patch(focus_text), room);
         }
         hits.add(rr, Target::SubagentRow(id.clone()));
-    }
-    if rows.len() > fit {
-        let more = format!("+{} more", rows.len() - fit);
-        put(buf, area.x + 3, area.bottom() - 1, &more, muted, area.width.saturating_sub(4));
     }
     Rect::new(list.x, list.y, list.width, list.height - height)
 }

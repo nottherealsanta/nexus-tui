@@ -727,6 +727,8 @@ fn folder_unavailable_message(path: &str) -> String {
     format!("Can't reveal {path}: it is missing or not a folder")
 }
 
+pub(crate) const SUBAGENT_SECTION_ROWS: usize = 6;
+
 fn sign_in_label(method: &str) -> String {
     match method {
         "browser" => "Sign in with browser".into(),
@@ -4682,7 +4684,16 @@ impl App {
 
     fn list_len(&self, tab: Tab) -> usize {
         match tab {
-            Tab::Sessions => self.side_entries().len(),
+            Tab::Sessions => {
+                let entries = self.side_entries().len();
+                let rows = self.subagent_rows();
+                entries
+                    + if rows.is_empty() {
+                        0
+                    } else {
+                        1 + rows.len().min(SUBAGENT_SECTION_ROWS)
+                    }
+            }
             Tab::Files => self.file_rows().len(),
             Tab::Git => self.project_git_rows().len(),
         }
@@ -8858,9 +8869,22 @@ impl App {
     fn sidebar_activate(&mut self, index: usize) {
         match self.ui.tab {
             Tab::Sessions => {
-                if let Some(e) = self.side_entries().get(index) {
+                let entries = self.side_entries();
+                if let Some(e) = entries.get(index) {
                     let id = e.id.clone();
                     self.open_session(&id);
+                } else if !self.subagent_rows().is_empty() {
+                    if index == entries.len() {
+                        if let Some(root) = self.viewed_id().and_then(|id| self.root_session(id)) {
+                            self.open_session(&root);
+                        }
+                    } else if let Some(id) = self
+                        .subagent_rows()
+                        .get(index - entries.len() - 1)
+                        .map(|(id, _, _)| id.clone())
+                    {
+                        self.open_session(&id);
+                    }
                 }
             }
             Tab::Git => {

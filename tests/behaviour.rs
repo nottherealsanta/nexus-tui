@@ -6080,3 +6080,33 @@ fn subagent_status_falls_back_to_working_and_reports_disconnected() {
     }));
     assert_eq!(a.work_status("sub_wait"), "Disconnected");
 }
+
+#[test]
+fn subagents_section_is_reachable_and_openable_by_keyboard() {
+    let mut a = subagent_tree();
+    draw(&mut a, 120, 36);
+    let entries = a.side_entries().len();
+    a.ui.cursor.insert(Tab::Sessions, 0);
+    // alt+h focuses the sidebar, then Down through the session rows reaches the parent row.
+    press(&mut a, &["alt+h"]);
+    assert_eq!(a.ui.focus, Focus::Sidebar);
+    for _ in 0..entries {
+        press(&mut a, &["down"]);
+    }
+    assert_eq!(a.cursor(Tab::Sessions), entries);
+    press(&mut a, &["enter"]);
+    assert_eq!(a.viewed_id(), Some(SESSION), "the parent row returns to the parent");
+    // Opening a session puts focus in the composer; alt+h brings it back to the sidebar.
+    press(&mut a, &["alt+h", "down"]);
+    assert_eq!(a.cursor(Tab::Sessions), entries + 1);
+    press(&mut a, &["enter"]);
+    assert_eq!(a.viewed_id(), Some("sub_done"), "Enter opens the focused child row");
+    draw(&mut a, 120, 36);
+    let text = draw(&mut a, 120, 36).1.join("\n");
+    assert!(text.contains("Finished"), "{text}");
+    // Up from the first child reaches the parent row and returns to the parent.
+    press(&mut a, &["alt+h", "up"]);
+    assert_eq!(a.cursor(Tab::Sessions), entries);
+    press(&mut a, &["enter"]);
+    assert_eq!(a.viewed_id(), Some(SESSION));
+}
