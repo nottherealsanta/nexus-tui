@@ -6146,6 +6146,7 @@ fn subagent_tree() -> App {
         s.title = title.into();
         s.status = Some(status.into());
         s.updated = updated;
+        s.last_user_message_at = Some(10.0 - updated);
         a.state.model.sessions.insert(id.into(), s);
     }
     a.state.model.approvals.insert(
@@ -6153,6 +6154,15 @@ fn subagent_tree() -> App {
         serde_json::from_value(serde_json::json!({"id": "ap1", "session_id": "sub_wait", "tool": "bash"})).unwrap(),
     );
     a
+}
+
+#[test]
+fn subagents_sort_by_latest_message_not_latest_activity() {
+    let mut a = subagent_tree();
+    a.state.model.sessions.get_mut("sub_wait").unwrap().last_user_message_at = Some(20.0);
+    a.state.model.sessions.get_mut("sub_done").unwrap().updated = 100.0;
+    let ids: Vec<_> = a.subagent_rows().into_iter().map(|(id, _, _)| id).collect();
+    assert_eq!(ids, ["sub_wait", "sub_done", "sub_busy", "sub_grand"]);
 }
 
 #[test]

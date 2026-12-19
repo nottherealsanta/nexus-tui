@@ -4494,6 +4494,15 @@ fn draw_subagents_section(cx: &Cx, buf: &mut Buffer, list: Rect, hits: &mut HitM
         let focus_text = if focused_row { cx.t.fg("interactive.focus") } else { Style::default() };
         clear(buf, rr, cx.st(SECONDARY, SIDEBAR).patch(bg));
         let indent = (*depth as u16 * 2).min(8);
+        let ink = sessions.get(id).map(|s| cx.t.agent_style(&s.agent)).unwrap_or(muted);
+        let (mark, style) = match *status {
+            "Working" | "Waiting on child" => (cx.t.spinner_kind(a.frame, crate::theme::SpinnerKind::Subagent), ink),
+            "Waiting for approval" | "Waiting for answer" => (if cx.t.opts.ascii { "*" } else { "◆" }, cx.t.fg("interactive.focus")),
+            "Failed" => (cx.t.dots_full(), ink),
+            "Finished" => (cx.t.dots_full(), ink),
+            _ => (cx.t.dots_full(), muted),
+        };
+        put(buf, rr.x + 1 + indent, y, mark, style.patch(bg), 1);
         let title_style = cx.st(if selected { HIGHLIGHT } else { PRIMARY }, SIDEBAR).patch(bg).patch(focus_text);
         let room = rr.width.saturating_sub(4 + indent);
         put(buf, rr.x + 3 + indent, y, &truncate(&title_of(id), room as usize, cx.ell()), title_style, room);

@@ -10282,7 +10282,11 @@ impl App {
                 .values()
                 .filter(|s| s.parent_id.as_deref() == Some(id))
                 .collect();
-            kids.sort_by(|x, y| x.updated.total_cmp(&y.updated).then(x.id.cmp(&y.id)));
+            kids.sort_by(|x, y| {
+                y.last_user_message_at.unwrap_or(y.created)
+                    .total_cmp(&x.last_user_message_at.unwrap_or(x.created))
+                    .then(x.id.cmp(&y.id))
+            });
             for kid in kids {
                 out.push((kid.id.clone(), depth, a.work_status(&kid.id)));
                 walk(a, &kid.id, depth + 1, out);
