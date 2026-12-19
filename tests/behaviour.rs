@@ -5822,7 +5822,8 @@ fn wake_settings_default_hide_off_macos_and_persist() {
                 "dictation.wake",
                 "dictation.wake_nexus",
                 "dictation.wake_hey_nexus",
-                "dictation.wake_sensitivity"
+                "dictation.wake_sensitivity",
+                "dictation.wake_acknowledgements"
             ]
         );
     } else {
