@@ -8276,6 +8276,7 @@ fn draw_composer(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
     // Labeled, state-aware send actions (Send idle; Steer, Queue, Interrupt while busy) once there is
     // something to send. Their keys come from the manifest; a click runs the same command.
     let send_actions: Vec<(&str, &str)> = if action.is_none()
+        && !dictation_actions
         && !shell_mode
         && a.viewed_id().is_some()
         && a.writable()

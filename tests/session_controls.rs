@@ -1117,6 +1117,26 @@ fn screenshots() {
         .unwrap();
     };
 
+    let mut pending = pending_app();
+    busy(&mut pending);
+    pending.composer().set_text("next thought");
+    pending.ui.pending_selected = Some(3);
+    hover_row(&mut pending, "Second queued message");
+    shot("tui-pending-120x36-dark", &mut pending, (120, 36));
+
+    let mut light = with_turn(opts(Mode::Light, Tier::TrueColor), (120, 36));
+    light.state.inputs = pending_app().state.inputs.clone();
+    busy(&mut light);
+    light.composer().set_text("next thought");
+    light.ui.pending_selected = Some(3);
+    hover_row(&mut light, "Second queued message");
+    {
+        draw(&mut light, 120, 36);
+        let buf = nexus_tui::render::render_buffer(&mut light, 120, 36);
+        let (fg, bg) = nexus_tui::svg::page_colors(true);
+        std::fs::write(format!("{dir}/tui-pending-120x36-light.svg"), nexus_tui::svg::to_svg(&buf, fg, bg)).unwrap();
+    }
+
     let mut question = app();
     scenario_worktree(&mut question);
     let scenario: serde_json::Value = serde_json::from_str(scenario_source()).unwrap();
