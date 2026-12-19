@@ -272,13 +272,16 @@ impl AppState {
                 self.model.apply_snapshot(*snapshot);
                 self.snapshots_applied += 1;
                 self.resync_wanted = None;
-                match cause {
-                    ResyncCause::Initial | ResyncCause::Requested => {}
-                    ResyncCause::DaemonRestarted => self.banners.push(Banner::DaemonRestarted),
-                    ResyncCause::Cursor(c) => self.banners.push(Banner::Resynced(c)),
-                    ResyncCause::Overflow => self
-                        .banners
-                        .push(Banner::Resynced("event stream overflow".into())),
+                let banner = match cause {
+                    ResyncCause::Initial | ResyncCause::Requested => None,
+                    ResyncCause::DaemonRestarted => Some(Banner::DaemonRestarted),
+                    ResyncCause::Cursor(c) => Some(Banner::Resynced(c)),
+                    ResyncCause::Overflow => Some(Banner::Resynced("event stream overflow".into())),
+                };
+                if let Some(banner) = banner {
+                    // One at a time per kind, like Rune's keyed banners.
+                    self.banners.retain(|b| std::mem::discriminant(b) != std::mem::discriminant(&banner));
+                    self.banners.push(banner);
                 }
             }
             SyncMsg::History(history) => self.model.apply_history(*history),
@@ -485,6 +488,16 @@ mod tests {
         s.apply(SyncMsg::Event(sample_event(4, "log_c915bfc9b6d826c4")));
         s.apply(SyncMsg::Event(sample_event(4, "log_c915bfc9b6d826c4")));
         assert_eq!((s.events_applied, s.duplicates), (1, 1));
+    }
+
+    #[test]
+    fn resync_twice_keeps_one_banner() {
+        let mut s = AppState::new();
+        for _ in 0..2 {
+            s.apply(SyncMsg::Snapshot { snapshot: Box::new(snapshot()), cause: ResyncCause::DaemonRestarted });
+            s.apply(SyncMsg::Snapshot { snapshot: Box::new(snapshot()), cause: ResyncCause::Cursor("x".into()) });
+        }
+        assert_eq!(s.banners, [Banner::DaemonRestarted, Banner::Resynced("x".into())]);
     }
 
     fn sample_event(id: i64, generation: &str) -> crate::api::Event {
