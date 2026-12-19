@@ -11799,11 +11799,12 @@ fn draw_usage(
     use crate::usage::Row;
     let b = modal_box(area, MODAL_LARGE, (rows.len() + 6).clamp(9, 30) as u16);
     let m = modal(cx, buf, area, b, "Provider usage", hits);
-    let label_w = m.w.saturating_sub(38);
+    let label_w = m.w.saturating_sub(48);
     let bx = m.x + label_w;
     let lx = bx + 12;
     let rx = bx + 20;
-    let ex = bx + 29;
+    let ox = bx + 29;
+    let ex = bx + 39;
     let header = usize::from(matches!(rows.first(), Some(Row::Header)));
     let top = top.min(usage_scroll_max(area, rows));
     for (i, row) in rows
@@ -11822,6 +11823,7 @@ fn draw_usage(
                     (bx, "Progress", 10),
                     (lx, "  Left", 6),
                     (rx, "Reserve", 7),
+                    (ox, "Runs out", 8),
                     (ex, "Expires", 7),
                 ] {
                     let available = (m.x + m.w).saturating_sub(x).min(width);
@@ -11900,6 +11902,7 @@ fn draw_usage(
                 left,
                 reserve,
                 level,
+                runs_out,
                 expires,
                 ..
             } => {
@@ -11942,6 +11945,12 @@ fn draw_usage(
                         if left == "—" { MUTED } else { PRIMARY },
                     ),
                     (rx, format!("{reserve:>7}"), 7, reserve_tone),
+                    (
+                        ox,
+                        format!("{runs_out:<8}"),
+                        8,
+                        if runs_out == "—" { MUTED } else { PRIMARY },
+                    ),
                 ] {
                     let available = end.saturating_sub(x).min(width);
                     put(

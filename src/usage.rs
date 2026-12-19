@@ -67,6 +67,27 @@ pub fn duration(at: Option<f64>, now: f64) -> String {
     }
 }
 
+/// Seconds until the window is used up if the usage so far continues at the same rate;
+/// `None` when it would outlast the window or there is nothing to extrapolate.
+pub fn runs_out(used: Option<f64>, reset: Option<f64>, period: Option<f64>, now: f64) -> Option<f64> {
+    let (used, reset, period) = (used?, reset?, period?);
+    if !used.is_finite() || !reset.is_finite() || !period.is_finite() || period <= 0.0 || reset <= now {
+        return None;
+    }
+    let used = used.clamp(0.0, 100.0);
+    let elapsed = period - (reset - now);
+    if used <= 0.0 || elapsed <= 0.0 {
+        return None;
+    }
+    let left = (100.0 - used) * elapsed / used;
+    (now + left < reset).then_some(left)
+}
+
+/// Time until the window runs out at the current rate, or `—`.
+pub fn runs_out_text(used: Option<f64>, reset: Option<f64>, period: Option<f64>, now: f64) -> String {
+    duration(runs_out(used, reset, period, now).map(|s| now + s), now)
+}
+
 fn age(at: f64, now: f64) -> String {
     let secs = (now - at).max(0.0) as u64;
     if secs < 60 {
@@ -112,6 +133,7 @@ pub enum Row {
         left: String,
         reserve: String,
         level: Level,
+        runs_out: String,
         expires: String,
     },
     Note(String),
@@ -324,6 +346,7 @@ pub fn rows(usage: &Value, now: f64) -> Vec<Row> {
                 left: percent_left(used),
                 reserve: reserve_text(value),
                 level: reserve_level(value),
+                runs_out: runs_out_text(used, reset, w["period_seconds"].as_f64(), now),
                 expires: duration(reset, now),
             });
         }
@@ -362,6 +385,16 @@ pub fn rows(usage: &Value, now: f64) -> Vec<Row> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn runs_out_extrapolates_the_current_rate() {
+        // Half the week gone, half used: lasts exactly to the reset, so it never runs out early.
+        assert_eq!(runs_out_text(Some(50.), Some(WEEK / 2.0), Some(WEEK), 0.), "—");
+        // A quarter of the week gone, half used: runs out after another quarter (1d 18h).
+        assert_eq!(runs_out_text(Some(50.), Some(WEEK * 0.75), Some(WEEK), 0.), "1d 18h");
+        assert_eq!(runs_out_text(Some(0.), Some(WEEK / 2.0), Some(WEEK), 0.), "—");
+        assert_eq!(runs_out_text(None, Some(100.), Some(WEEK), 0.), "—");
+    }
+
     #[test]
     fn usage_gauge_and_left() {
         for (used, eighths) in [

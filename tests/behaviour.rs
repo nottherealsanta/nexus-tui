@@ -4653,6 +4653,7 @@ fn usage_ctrl_u_reads_plan_limits_into_a_table_modal() {
         "Progress",
         "Left",
         "Reserve",
+        "Runs out",
         "Expires",
         "━━━━━━━━━━",
         "━━╴───────",
