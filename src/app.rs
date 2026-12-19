@@ -4287,8 +4287,9 @@ impl App {
         }
     }
 
-    /// The viewed session's child sessions (running and done), oldest first: `(id, title, status, agent)`.
-    pub fn view_children(&self) -> Vec<(String, String, String, String)> {
+    /// The viewed session's child sessions (running and done, plus carried children), oldest first:
+    /// `(id, title, status, agent, carried)`.
+    pub fn view_children(&self) -> Vec<(String, String, String, String, bool)> {
         let Some(id) = self.viewed_id() else {
             return Vec::new();
         };
@@ -4297,7 +4298,9 @@ impl App {
             .model
             .sessions
             .values()
-            .filter(|s| s.parent_id.as_deref() == Some(id))
+            .filter(|s| {
+                s.parent_id.as_deref() == Some(id) || s.carried_to.as_deref() == Some(id)
+            })
             .collect();
         children.sort_by(|a, b| a.id.cmp(&b.id));
         children
@@ -4308,6 +4311,7 @@ impl App {
                     s.title.clone(),
                     s.status.clone().unwrap_or_else(|| "idle".to_owned()),
                     s.agent.clone(),
+                    s.carried_to.as_deref() == Some(id),
                 )
             })
             .collect()
@@ -9839,7 +9843,11 @@ impl App {
             .model
             .sessions
             .values()
-            .filter(|s| s.id != root && self.is_descendant(&s.id, root))
+            .filter(|s| {
+                s.id != root
+                    && (self.is_descendant(&s.id, root)
+                        || s.carried_to.as_deref() == Some(root))
+            })
             .map(|s| {
                 let status = if self.session_waiting(&s.id) {
                     "waiting"

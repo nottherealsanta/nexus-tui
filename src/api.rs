@@ -257,6 +257,9 @@ pub struct Session {
     /// The newest session started from this one's handoff.
     #[serde(default)]
     pub continued_to: Option<String>,
+    /// The continuation session this child was carried into across a handoff.
+    #[serde(default)]
+    pub carried_to: Option<String>,
     /// A handoff summary is being written: the session takes no new messages until the new session opens.
     #[serde(default)]
     pub handing_off: bool,
@@ -330,6 +333,20 @@ pub struct Notice {
     pub effort: Option<String>,
     #[serde(default)]
     pub duration: Option<f64>,
+    #[serde(default, deserialize_with = "string_or_null")]
+    pub from: String,
+    #[serde(default)]
+    pub turns: Option<u64>,
+    #[serde(default)]
+    pub steps: Option<u64>,
+    #[serde(default)]
+    pub partial: bool,
+    #[serde(default, deserialize_with = "string_or_null")]
+    pub omitted: String,
+    #[serde(default)]
+    pub tokens: Option<u64>,
+    #[serde(default)]
+    pub limit: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]

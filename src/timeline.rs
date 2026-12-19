@@ -1344,7 +1344,7 @@ pub(crate) fn continuation_head<'a>(
 /// own word with the first letter capitalised.
 pub fn origin_tag(origin: Option<&str>) -> Option<String> {
     let origin = origin?.trim();
-    if origin.is_empty() {
+    if origin.is_empty() || origin == "handoff_tail" {
         return None;
     }
     let mut chars = origin.chars();
@@ -2088,6 +2088,24 @@ impl Builder<'_> {
             }
             match item {
                 Item::Msg(index, m) => {
+                    if m.origin.as_deref() == Some("handoff_tail") {
+                        if let Some(n) = m.notices.iter().find(|n| {
+                            n.kind == "handoff_tail" && n.omitted.is_empty() && n.from != ""
+                        }) {
+                            let label = if n.partial {
+                                self.app.manifest.ui_text(
+                                    "handoff.tail.steps",
+                                    &[("from", &n.from), ("steps", &n.steps.unwrap_or(0).to_string())],
+                                )
+                            } else {
+                                self.app.manifest.ui_text(
+                                    "handoff.tail",
+                                    &[("from", &n.from), ("turns", &n.turns.unwrap_or(0).to_string())],
+                                )
+                            };
+                            self.carried_divider(format!("carried:{}", m.id), label);
+                        }
+                    }
                     if m.role == "user" {
                         self.activity_group(
                             &mut activity,
@@ -3623,9 +3641,36 @@ impl Builder<'_> {
         notices.clear();
     }
 
+    fn carried_divider(&mut self, key: String, label: String) {
+        self.block(key, BlockKind::Notice, self.turn, false, |b| {
+            let room = b.bw.saturating_sub(width(&label) + 4);
+            let left = room / 2;
+            let right = room.saturating_sub(left);
+            let rule = b.t.structure("rule");
+            b.line(vec![
+                Span::styled(rule.repeat(left), b.st("border.default", CANVAS)),
+                Span::styled(format!(" {label} "), b.meta()),
+                Span::styled(rule.repeat(right), b.st("border.default", CANVAS)),
+            ]);
+        });
+    }
+
     /// The first rows of a handoff summary in a user-message band, with the rest behind Enter.
     fn handoff_block(&mut self, m: &crate::api::Message, text: &str) {
         let (from_id, summary) = handoff_parts(text);
+        let omitted = m
+            .notices
+            .iter()
+            .find(|n| n.kind == "handoff_tail" && n.omitted == "oversized")
+            .map(|n| {
+                self.app.manifest.ui_text(
+                    "handoff.omitted",
+                    &[
+                        ("tokens", &n.tokens.unwrap_or(0).to_string()),
+                        ("limit", &n.limit.unwrap_or(0).to_string()),
+                    ],
+                )
+            });
         let from = self
             .app
             .viewed()
@@ -3721,6 +3766,9 @@ impl Builder<'_> {
                     ),
                 ]);
                 push(vec![Span::styled(" ", bg)]);
+                if let Some(note) = omitted.clone() {
+                    b.line(vec![Span::styled(format!("   {note}"), b.meta())]);
+                }
             },
         );
         if let Some(block) = self.blocks.last_mut() {

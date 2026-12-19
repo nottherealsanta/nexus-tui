@@ -5410,6 +5410,17 @@ fn a_child_handoff_scenario_shows_the_continuation_card_and_opens_it() {
         assert!(app.blocks().iter().any(|b| b.key == "handoff:h1"));
         assert_eq!(app.tab_ids().len(), 1);
         assert!(app.regions.back.is_some(), "continuation shows the back rail");
+        assert!(app.details_children().iter().any(|(c, _)| c.id == id("grandchild") && c.carried_to.as_deref() == Some(continuation_id.as_str())));
+        assert!(app.view_children().iter().any(|(child, .., carried)| child == &id("grandchild") && *carried));
+        if w >= 120 {
+            app.ui.right_open = true;
+            app.ui.right_subagents = true;
+            let shown = shot(&mut app, "continuation-subagents");
+            assert!(shown.contains("Check retry tests"), "carried grandchild missing from subagents:\n{shown}");
+            assert!(shown.contains("carried"), "carried marker missing:\n{shown}");
+            app.ui.right_open = false;
+            app.ui.right_subagents = false;
+        }
 
         // Back from the continuation goes to the parent (the root).
         app.ui.focus = nexus_tui::ui::Focus::Timeline;

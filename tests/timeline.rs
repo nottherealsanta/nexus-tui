@@ -775,6 +775,31 @@ fn a_tool_image_is_named_in_the_open_tool() {
 }
 
 #[test]
+fn a_handoff_tail_draws_the_divider_and_oversized_note() {
+    let mut a = app();
+    a.ui.right_open = false;
+    let messages: Vec<nexus_tui::api::Message> = serde_json::from_value(serde_json::json!([
+        {"id": "h1", "seq": 1, "role": "user", "delivery": "handoff", "created": 100.0,
+         "notices": [{"kind": "handoff_tail", "from": "ses_old", "turns": 0, "omitted": "oversized", "tokens": 30000, "limit": 20000}],
+         "parts": [{"type": "text", "text": "[Handoff from session ses_old] # Summary\n\nDid the work."}]},
+        {"id": "h2", "seq": 2, "role": "assistant", "origin": "handoff_tail", "created": 101.0,
+         "notices": [{"kind": "handoff_tail", "from": "ses_old", "turns": 2, "steps": 7}],
+         "parts": [{"type": "text", "text": "old reply"}]},
+        {"id": "h3", "seq": 3, "role": "user", "origin": "handoff_tail", "created": 102.0,
+         "parts": [{"type": "text", "text": "old prompt"}]}
+    ])).unwrap();
+    a.apply_sync(nexus_tui::sync::SyncMsg::History(Box::new(History {
+        session_id: SESSION.into(),
+        messages,
+        ..Default::default()
+    })));
+    let text = rows(&mut a).join("\n");
+    assert!(text.contains("Recent turns not carried (too large: 30000 of 20000 tokens)"), "{text}");
+    assert!(text.contains("Carried from ses_old (last 2 turns)"), "{text}");
+    assert!(!text.contains("Handoff_tail"), "{text}");
+}
+
+#[test]
 fn history_replaces_the_bounded_snapshot_view_and_keeps_live_events() {
     let mut a = app();
     let live = serde_json::json!({"id": 300, "type": "session.error", "session_id": SESSION,

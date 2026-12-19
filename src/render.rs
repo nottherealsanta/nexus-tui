@@ -4443,11 +4443,16 @@ fn draw_right(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) -> usize {
                 &child.title
             };
             let model = a.effective_model(Some(child));
-            let meta = if model.is_empty() {
+            let mut meta_parts = Vec::new();
+            if child.carried_to.as_deref() == a.viewed_id().as_deref() {
+                meta_parts.push(a.manifest.ui_text("subagent.carried", &[]));
+            }
+            meta_parts.push(if model.is_empty() {
                 child.agent.clone()
             } else {
                 format!("{} · {model}", child.agent)
-            };
+            });
+            let meta = meta_parts.join(" · ");
             let bg = if a.ui.focus == Focus::Right && a.ui.right_child == i {
                 SELECTED
             } else {
@@ -13937,7 +13942,18 @@ fn draw_resources(
             "Subagents ({})",
             children.len()
         )));
-        for (index, (_, title, status, agent)) in children.iter().enumerate() {
+        for (index, (_, title, status, agent, carried)) in children.iter().enumerate() {
+            let mut meta = vec![
+                Span::styled(" · ", quiet),
+                Span::styled(status.clone(), quiet),
+                Span::styled(format!(" · {agent}"), quiet),
+            ];
+            if *carried {
+                meta.push(Span::styled(
+                    format!(" · {}", cx.app.manifest.ui_text("subagent.carried", &[])),
+                    quiet,
+                ));
+            }
             blocks.push(ListBlock::Entry(ListEntry {
                 marker: None,
                 toggle: None,
@@ -13946,11 +13962,7 @@ fn draw_resources(
                 } else {
                     title.clone()
                 },
-                meta: vec![
-                    Span::styled(" · ", quiet),
-                    Span::styled(status.clone(), quiet),
-                    Span::styled(format!(" · {agent}"), quiet),
-                ],
+                meta,
                 description: String::new(),
                 action: None,
                 action_extra: None,
