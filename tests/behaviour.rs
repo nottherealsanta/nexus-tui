@@ -6012,3 +6012,106 @@ fn wake_word_menu_item_toggles_setting_acquire_and_release_and_persists() {
     assert_eq!(nexus_tui::prefs::load(&home).dictation.wake, Some(false));
     let _ = std::fs::remove_dir_all(home);
 }
+
+fn subagent_tree() -> App {
+    let mut a = app();
+    let base = a.state.model.sessions[SESSION].clone();
+    for (id, parent, title, status, updated) in [
+        ("sub_busy", SESSION, "Busy helper", "busy", 3.0),
+        ("sub_done", SESSION, "Finished helper", "idle", 2.0),
+        ("sub_wait", SESSION, "Approval helper", "idle", 4.0),
+        ("sub_grand", "sub_busy", "Nested helper", "busy", 5.0),
+    ] {
+        let mut s = base.clone();
+        s.id = id.into();
+        s.parent_id = Some(parent.into());
+        s.title = title.into();
+        s.status = Some(status.into());
+        s.updated = updated;
+        a.state.model.sessions.insert(id.into(), s);
+    }
+    a.state.model.approvals.insert(
+        "ap1".into(),
+        serde_json::from_value(serde_json::json!({"id": "ap1", "session_id": "sub_wait", "tool": "bash"})).unwrap(),
+    );
+    a
+}
+
+#[test]
+fn subagents_section_lists_direct_children_with_nested_grandchildren_and_statuses() {
+    let mut a = subagent_tree();
+    a.state.model.sessions.get_mut("sub_busy").unwrap().status = Some("idle".into());
+    let rows: Vec<_> = a.subagent_rows().into_iter().map(|(id, depth, status)| (id, depth, status)).collect();
+    assert_eq!(
+        rows,
+        [
+            ("sub_done".to_owned(), 0, "Finished"),
+            ("sub_busy".to_owned(), 0, "Waiting on child"),
+            ("sub_grand".to_owned(), 1, "Working"),
+            ("sub_wait".to_owned(), 0, "Waiting for approval"),
+        ]
+    );
+    assert_eq!(a.work_status("sub_busy"), "Waiting on child");
+}
+
+#[test]
+fn subagents_section_opens_a_child_in_one_click_and_the_parent_row_returns() {
+    let mut a = subagent_tree();
+    let (_, text) = draw(&mut a, 120, 36);
+    let all = text.join("\n");
+    assert!(all.contains("Subagents"), "{all}");
+    assert!(all.contains("3 active"), "{all}");
+    assert!(all.contains("Waiting for approval"), "{all}");
+    assert!(all.contains("Finished"), "{all}");
+    let rect = a.hits.rect_of(&Target::SubagentRow("sub_wait".into())).expect("child row has a hit");
+    click(&mut a, rect.x + 2, rect.y);
+    assert_eq!(a.viewed_id(), Some("sub_wait"));
+    draw(&mut a, 120, 36);
+    let parent = a.hits.rect_of(&Target::SubagentRow(SESSION.into())).expect("parent row stays");
+    click(&mut a, parent.x + 2, parent.y);
+    assert_eq!(a.viewed_id(), Some(SESSION));
+}
+
+#[test]
+fn subagent_status_falls_back_to_working_and_reports_disconnected() {
+    let mut a = subagent_tree();
+    a.state.model.approvals.clear();
+    a.state.model.sessions.get_mut("sub_wait").unwrap().status = Some("busy".into());
+    assert_eq!(a.work_status("sub_wait"), "Working");
+    a.ui.failed_sessions.insert("sub_done".into());
+    assert_eq!(a.work_status("sub_done"), "Failed");
+    a.apply_sync(SyncMsg::Connection(nexus_tui::state::ConnectionState::Offline {
+        reason: "down".into(),
+    }));
+    assert_eq!(a.work_status("sub_wait"), "Disconnected");
+}
+
+#[test]
+fn subagents_section_is_reachable_and_openable_by_keyboard() {
+    let mut a = subagent_tree();
+    draw(&mut a, 120, 36);
+    let entries = a.side_entries().len();
+    a.ui.cursor.insert(Tab::Sessions, 0);
+    // alt+h focuses the sidebar, then Down through the session rows reaches the parent row.
+    press(&mut a, &["alt+h"]);
+    assert_eq!(a.ui.focus, Focus::Sidebar);
+    for _ in 0..entries {
+        press(&mut a, &["down"]);
+    }
+    assert_eq!(a.cursor(Tab::Sessions), entries);
+    press(&mut a, &["enter"]);
+    assert_eq!(a.viewed_id(), Some(SESSION), "the parent row returns to the parent");
+    // Opening a session puts focus in the composer; alt+h brings it back to the sidebar.
+    press(&mut a, &["alt+h", "down"]);
+    assert_eq!(a.cursor(Tab::Sessions), entries + 1);
+    press(&mut a, &["enter"]);
+    assert_eq!(a.viewed_id(), Some("sub_done"), "Enter opens the focused child row");
+    draw(&mut a, 120, 36);
+    let text = draw(&mut a, 120, 36).1.join("\n");
+    assert!(text.contains("Finished"), "{text}");
+    // Up from the first child reaches the parent row and returns to the parent.
+    press(&mut a, &["alt+h", "up"]);
+    assert_eq!(a.cursor(Tab::Sessions), entries);
+    press(&mut a, &["enter"]);
+    assert_eq!(a.viewed_id(), Some(SESSION));
+}

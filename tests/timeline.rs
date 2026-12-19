@@ -104,6 +104,48 @@ fn folder_link_switches_to_files_and_selects_the_folder() {
     assert!(!a.ui.file_open);
 }
 
+#[test]
+fn folder_link_that_cannot_be_revealed_says_why_and_never_opens_as_a_file() {
+    use nexus_tui::{app::Effect, sync::{Command, SyncMsg}};
+    let mut a = message_app("[Gone](gone/) [Outside](../../etc/)", None);
+    let rect = link_rect(&mut a, "gone/");
+    click(&mut a, rect.x, rect.y);
+    let (project, session, path) = a.effects.iter().find_map(|effect| match effect {
+        Effect::Sync(Command::Files { project, session, path, file: false })
+            if path == "gone" => Some((project.clone(), session.clone(), path.clone())),
+        _ => None,
+    }).expect("directory probe");
+    a.apply_sync(SyncMsg::Files { project, session, path, file: false, data: Err("not found".into()) });
+    assert!(!a.ui.file_open, "a failed folder probe does not open a file");
+    let toasts = format!("{:?}", a.ui.alerts.toasts);
+    assert!(toasts.contains("Can't reveal gone: it is missing or not a folder"), "{toasts}");
+
+    let rect = link_rect(&mut a, "../../etc/");
+    click(&mut a, rect.x, rect.y);
+    let toasts = format!("{:?}", a.ui.alerts.toasts);
+    assert!(toasts.contains("outside the workspace"), "{toasts}");
+    assert!(!a.ui.file_open);
+}
+
+#[test]
+fn copy_path_copies_the_full_path_of_a_selected_folder_and_file() {
+    use nexus_tui::{app::Effect, sync::SyncMsg, ui::Tab};
+    let mut a = app();
+    let project = a.current_project().unwrap();
+    a.execute("sidebar.tab.files");
+    a.apply_sync(SyncMsg::Files { project, session: None, path: String::new(), file: false,
+        data: Ok(serde_json::json!({"entries": [
+            {"name": "src", "kind": "directory"}, {"name": "a.rs", "kind": "file"}]})) });
+    draw(&mut a, 120, 36);
+    a.ui.focus = nexus_tui::ui::Focus::Sidebar;
+    for (row, name) in [(0usize, "/src"), (1, "/a.rs")] {
+        a.ui.cursor.insert(Tab::Files, row);
+        a.effects.clear();
+        press(&mut a, &["y"]);
+        assert!(a.effects.iter().any(|e| matches!(e, Effect::Copy(p) if p.starts_with('/') && p.ends_with(name))), "{name}: {:?}", a.effects);
+    }
+}
+
 fn mouse_click(a: &mut nexus_tui::app::App, x: u16, y: u16, ctrl: bool) {
     use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
     for kind in [
