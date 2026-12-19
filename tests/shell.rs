@@ -2747,6 +2747,57 @@ fn add_message(app: &mut nexus_tui::app::App, n: u64, role: &str, text: &str) {
 }
 
 #[test]
+fn a_rail_dot_for_several_messages_opens_a_keyboard_list_of_exact_destinations() {
+    let mut app = with_turn(opts(Mode::Dark, Tier::TrueColor), (120, 36));
+    for n in 1..60 {
+        add_message(&mut app, n * 2, "user", &format!("question {n}"));
+        add_message(&mut app, n * 2 + 1, "assistant", "ok");
+    }
+    for n in 200..260 {
+        add_message(&mut app, n, "assistant", &format!("long reply paragraph {n}"));
+    }
+    let (buf, _) = draw(&mut app, 120, 36);
+    let r = app.regions.timeline;
+    let x = r.right() - 1;
+    let digits: Vec<u16> = (r.y..r.bottom())
+        .filter(|&y| buf[(x, y)].symbol().chars().all(|c| c.is_ascii_digit() || c == '+') && buf[(x, y)].symbol() != " ")
+        .collect();
+    assert!(!digits.is_empty(), "colliding messages share a counted dot: {:?}", (r.y..r.bottom()).map(|y| buf[(x, y)].symbol().to_owned()).collect::<String>());
+    click(&mut app, x, digits[0]);
+    assert!(app.ui.overlay.is_some(), "a multi-message dot opens a list, it does not pick one");
+    let (_, lines) = draw(&mut app, 120, 36);
+    let shown = lines.join("\n");
+    assert!(shown.contains("Messages behind this dot"), "{shown}");
+    assert!(shown.contains("question"), "{shown}");
+    let before = app.timeline_top();
+    press(&mut app, &["down", "down", "enter"]);
+    assert!(app.ui.overlay.is_none(), "enter closes the list");
+    let _ = draw(&mut app, 120, 36);
+    assert!(!app.ui.scroll.follow, "a jump from a dot leaves the live tail");
+    assert_ne!(app.timeline_top(), before, "the chosen destination is shown");
+}
+
+#[test]
+fn escape_closes_the_rail_dot_list_without_moving() {
+    let mut app = with_turn(opts(Mode::Dark, Tier::TrueColor), (120, 36));
+    for n in 1..60 {
+        add_message(&mut app, n * 2, "user", &format!("question {n}"));
+        add_message(&mut app, n * 2 + 1, "assistant", "ok");
+    }
+    let (buf, _) = draw(&mut app, 120, 36);
+    let r = app.regions.timeline;
+    let x = r.right() - 1;
+    let y = (r.y..r.bottom())
+        .find(|&y| buf[(x, y)].symbol().chars().all(|c| c.is_ascii_digit() || c == '+') && buf[(x, y)].symbol() != " ")
+        .expect("a counted dot");
+    let top = app.timeline_top();
+    click(&mut app, x, y);
+    press(&mut app, &["esc"]);
+    assert!(app.ui.overlay.is_none());
+    assert_eq!(app.timeline_top(), top);
+}
+
+#[test]
 fn the_message_rail_appears_after_two_messages_and_jumps_between_them() {
     let mut app = with_turn(opts(Mode::Dark, Tier::TrueColor), (120, 36));
     for n in 0..30 {

@@ -5917,24 +5917,51 @@ fn draw_turn_rail(
         put(buf, x, r.y + k as u16, glyph, style, 1);
     }
     hits.add(Rect::new(x, r.y, 1, r.height), Target::TurnRail(None));
+    let marks: Vec<crate::rail_groups::Mark> = turns
+        .iter()
+        .map(|(index, b)| crate::rail_groups::Mark {
+            block: *index,
+            n: b.turn.map_or(0, |t| t + 1),
+            row: row_of(b.start),
+            seen: b.start < top + h && b.end > top,
+        })
+        .collect();
     let mut hovered = None;
-    for (index, b) in &turns {
-        let y = r.y + row_of(b.start) as u16;
-        let seen = b.start < top + h && b.end > top;
-        let style = if seen {
+    for g in crate::rail_groups::group(marks, crate::rail_groups::GAP_ROWS) {
+        let y = r.y + g.row as u16;
+        let style = if g.seen {
             cx.st("interactive.accent", CANVAS)
                 .add_modifier(Modifier::BOLD)
         } else {
             cx.st("text.faint", CANVAS)
         };
-        put(buf, x, y, cx.t.structure("rail_mark"), style, 1);
+        let glyph = if g.count() > 1 {
+            g.count_glyph().to_string()
+        } else {
+            cx.t.structure("rail_mark").to_owned()
+        };
+        put(buf, x, y, &glyph, style, 1);
         let cell = Rect::new(x, y, 1, 1);
-        hits.add(cell, Target::TurnRail(Some(*index)));
+        if let [only] = g.members.as_slice() {
+            hits.add(cell, Target::TurnRail(Some(only.block)));
+        } else {
+            hits.add(
+                cell,
+                Target::TurnRailGroup(g.members.iter().map(|m| m.block).collect()),
+            );
+        }
         if cx.hovered(cell) {
-            hovered = Some((cell, *b));
+            hovered = Some((cell, g));
         }
     }
-    if let Some((cell, b)) = hovered {
+    if let Some((cell, g)) = hovered {
+        if let Some(label) = g.label() {
+            draw_tooltip(cx, buf, cell, &label, hits);
+            return true;
+        }
+        let Some(b) = g.members.first().and_then(|m| timeline.blocks.get(m.block)) else {
+            return true;
+        };
         let text: String = b
             .target
             .as_deref()
@@ -11815,6 +11842,7 @@ fn draw_palette(cx: &Cx, buf: &mut Buffer, area: Rect, p: &Palette, hits: &mut H
         PaletteMode::Export => "Export session",
         PaletteMode::LearnScope => "Install skills for",
         PaletteMode::Turns => "Go to turn",
+        PaletteMode::TurnGroup => "Messages behind this dot",
         PaletteMode::History => "Prompt history",
         PaletteMode::RowMenu => "Actions",
         PaletteMode::GroupMenu => "Group actions",
@@ -11840,6 +11868,7 @@ fn draw_palette(cx: &Cx, buf: &mut Buffer, area: Rect, p: &Palette, hits: &mut H
             PaletteMode::Export => "choose a format and scope",
             PaletteMode::LearnScope => "choose where the skills go",
             PaletteMode::Turns => "type to find a turn",
+            PaletteMode::TurnGroup => "choose the message to jump to",
             PaletteMode::History => "type to find an earlier prompt",
             PaletteMode::RowMenu | PaletteMode::GroupMenu => "choose an action",
         };
