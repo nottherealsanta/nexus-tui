@@ -341,16 +341,14 @@ fn draw_strip(
         let active = it.index == group.active;
         let bg = if active { CANVAS } else { SIDEBAR };
         let mut base = cx.st(
-            if active && focused {
+            if active {
                 PRIMARY
-            } else if active {
-                SECONDARY
             } else {
                 MUTED
             },
             bg,
         );
-        if active && focused {
+        if active {
             base = base.add_modifier(Modifier::BOLD);
         }
         let underline = if active { Modifier::UNDERLINED } else { Modifier::empty() };
@@ -369,7 +367,11 @@ fn draw_strip(
         let close = Rect::new(r.right().saturating_sub(3), strip.y, 3, 1);
         let dirty = it.tab.kind == Kind::File && a.file_dirty(&it.tab.id);
         let hot = cx.hovered(close);
-        let (mark, mstyle) = if dirty && !hot {
+        let tab_hovered = cx.hovered(r);
+        let (mark, mstyle) = if !tab_hovered && !dirty {
+            // The close cell stays reserved so a tab never changes width on hover.
+            (" ", base)
+        } else if dirty && !hot {
             (if ascii { "*" } else { "\u{25cf}" }, cx.st(ACCENT, bg))
         } else {
             (

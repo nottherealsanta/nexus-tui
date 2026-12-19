@@ -1029,8 +1029,8 @@ fn dark_frames_use_the_theme_file_surfaces() {
     assert!(
         buf.content
             .iter()
-            .any(|cell| cell.bg == Color::Rgb(0x24, 0x24, 0x24)),
-        "user block uses raised surface"
+            .any(|cell| cell.bg == panel),
+        "user block uses the panel surface"
     );
     // The chrome: header band and both sidebars share surface.sidebar, the
     // surface step is the edge, so no rule is drawn between them (D01/D02).
@@ -4910,6 +4910,30 @@ fn tabs_replace_the_title_open_close_and_switch() {
 }
 
 #[test]
+fn tab_close_shows_on_hover_without_moving_and_ctrl_w_closes_the_active_tab() {
+    let mut app = with_turn(opts(Mode::Dark, Tier::TrueColor), (120, 36));
+    let mut other = app.state.model.sessions[SESSION].clone();
+    other.id = "second".into();
+    other.title = "A very long session title that cannot fit in a single tab header".into();
+    app.state.model.sessions.insert(other.id.clone(), other);
+    app.open_session("second");
+    app.mouse = Some((0, 35));
+    let (_, rows) = draw(&mut app, 120, 36);
+    let g = app.groups().focused;
+    let strip = app.ui.groups.rects[0].1.y as usize;
+    let tab = app.hits.rect_of(&Target::GroupTab(g, 1)).expect("second tab");
+    let close = app.hits.rect_of(&Target::GroupTabClose(g, 1)).expect("close reserved");
+    assert!(!rows[strip].contains('\u{d7}'), "no close mark before hover: {}", rows[strip]);
+    app.mouse = Some((tab.x + 2, tab.y));
+    let (_, rows) = draw(&mut app, 120, 36);
+    assert!(rows[strip].contains('\u{d7}'), "hover shows close: {}", rows[strip]);
+    assert_eq!(app.hits.rect_of(&Target::GroupTab(g, 1)), Some(tab), "tab width is unchanged");
+    assert_eq!(app.hits.rect_of(&Target::GroupTabClose(g, 1)), Some(close), "close does not move");
+    press(&mut app, &["ctrl+w"]);
+    assert_eq!(app.tab_ids(), vec![SESSION.to_owned()]);
+}
+
+#[test]
 fn group_tabs_follow_the_chrome_band_styles() {
     // D02: the focused group's active tab is bold primary on the page surface,
     // joined to the page; other tabs are muted on the band; `+` ends the strip.
@@ -7502,10 +7526,18 @@ fn the_narrow_header_keeps_the_toggles_without_a_session_title() {
     let head = &rows[0];
     assert!(!head.contains("cannot fit the header"), "{head:?}");
     assert!(!head.contains("An exceedingly"), "{head:?}");
-    // the wide layout has the tab in the group's strip, not the header
+    // the wide layout has the tab in the group's strip, not the header;
+    // the close control stays reserved and appears on hover
     app.set_size(120, 36);
+    app.mouse = Some((0, 35));
     let (_, rows) = draw(&mut app, 120, 36);
     let strip = app.ui.groups.rects[0].1.y as usize;
+    assert!(!rows[strip].contains('\u{d7}'), "{:?}", rows[strip]);
+    assert!(!rows[0].contains('\u{d7}'), "{:?}", rows[0]);
+    let g = app.groups().focused;
+    let tab = app.hits.rect_of(&Target::GroupTab(g, 0)).expect("tab");
+    app.mouse = Some((tab.x + 2, tab.y));
+    let (_, rows) = draw(&mut app, 120, 36);
     assert!(rows[strip].contains('\u{d7}'), "{:?}", rows[strip]);
     assert!(!rows[0].contains('\u{d7}'), "{:?}", rows[0]);
 }
