@@ -1083,6 +1083,10 @@ pub struct Toast {
     pub level: Level,
     pub text: String,
     pub born: Instant,
+    /// Repeats of the same notice (shown as `×N`).
+    pub count: u32,
+    /// Carries an action or reports a blocked state: stays until handled or dismissed.
+    pub sticky: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1092,6 +1096,8 @@ pub struct Notice {
     pub text: String,
     pub session: Option<String>,
     pub read: bool,
+    pub count: u32,
+    pub last: Option<Instant>,
 }
 
 /// Toasts drawn at once; the rest wait behind `+N more`.
@@ -1114,6 +1120,13 @@ pub fn split_title(text: &str) -> (String, String) {
     }
 }
 
+/// An identical notice within this many seconds refreshes the earlier one.
+const DEDUP_SECS: u64 = 10;
+
+fn normalize(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
+}
+
 /// Toasts expire; every one is also kept as a notice (the notifications drawer).
 #[derive(Debug, Default, Clone)]
 pub struct Alerts {
@@ -1127,6 +1140,11 @@ impl Alerts {
         self.push_for(level, text, None, now)
     }
 
+    /// A notice that blocks something or carries an action: no timed expiry.
+    pub fn push_sticky(&mut self, level: Level, text: impl Into<String>, now: Instant) {
+        self.push_with(level, text, None, now, true)
+    }
+
     pub fn push_for(
         &mut self,
         level: Level,
@@ -1134,7 +1152,39 @@ impl Alerts {
         session: Option<String>,
         now: Instant,
     ) {
+        self.push_with(level, text, session, now, false)
+    }
+
+    fn push_with(
+        &mut self,
+        level: Level,
+        text: impl Into<String>,
+        session: Option<String>,
+        now: Instant,
+        sticky: bool,
+    ) {
         let text = text.into();
+        let norm = normalize(&text);
+        let found = self.history.iter().position(|n| {
+            n.level == level
+                && n.session == session
+                && normalize(&n.text) == norm
+                && (self.toasts.iter().any(|t| t.id == n.id)
+                    || n.last.is_some_and(|l| now.duration_since(l).as_secs() < DEDUP_SECS))
+        });
+        if let Some(h) = found {
+            let mut n = self.history.remove(h);
+            n.count += 1;
+            n.read = false;
+            n.last = Some(now);
+            if let Some(t) = self.toasts.iter_mut().find(|t| t.id == n.id) {
+                t.count = n.count;
+                t.born = now;
+                t.sticky |= sticky;
+            }
+            self.history.insert(0, n);
+            return;
+        }
         self.next += 1;
         let id = self.next;
         self.history.insert(
@@ -1145,6 +1195,8 @@ impl Alerts {
                 text: text.clone(),
                 session,
                 read: false,
+                count: 1,
+                last: Some(now),
             },
         );
         self.history.truncate(100);
@@ -1153,6 +1205,8 @@ impl Alerts {
             level,
             text,
             born: now,
+            count: 1,
+            sticky,
         });
         // Three are drawn, the rest queue behind `+N more`; the oldest goes
         // past `QUEUE` (it stays in the history).
@@ -1176,7 +1230,7 @@ impl Alerts {
             t.born = now;
         }
         self.toasts
-            .retain(|t| held == Some(t.id) || now.duration_since(t.born) < Self::lifetime(t.level));
+            .retain(|t| t.sticky || held == Some(t.id) || now.duration_since(t.born) < Self::lifetime(t.level));
     }
 
     /// The full text and level of the alert `id`, toast or history entry.
@@ -1553,4 +1607,46 @@ pub struct CompletionRow {
     pub help: String,
     /// `Some` for a command that is off right now.
     pub reason: Option<String>,
+}
+
+#[cfg(test)]
+mod notice_tests {
+    use super::*;
+
+    #[test]
+    fn repeated_identical_notice_is_one_entry_with_a_count() {
+        let t0 = Instant::now();
+        let mut a = Alerts::default();
+        a.push(Level::Info, "Saved  file", t0);
+        a.push(Level::Info, "saved file", t0 + Duration::from_secs(2));
+        a.push(Level::Info, "Saved file", t0 + Duration::from_secs(4));
+        assert_eq!((a.toasts.len(), a.history.len(), a.history[0].count), (1, 1, 3));
+        a.expire(t0 + Duration::from_secs(60), None);
+        a.push(Level::Info, "Saved file", t0 + Duration::from_secs(60));
+        assert_eq!(a.history.len(), 2);
+    }
+
+    #[test]
+    fn actionable_notice_outlives_the_toast_expiry() {
+        let t0 = Instant::now();
+        let mut a = Alerts::default();
+        a.push_sticky(Level::Error, "Core restart failed: x", t0);
+        a.push(Level::Info, "quiet", t0);
+        a.expire(t0 + Duration::from_secs(60), None);
+        assert_eq!(a.toasts.len(), 1);
+        let id = a.toasts[0].id;
+        a.dismiss(id);
+        assert!(a.toasts.is_empty());
+    }
+
+    #[test]
+    fn badge_counts_unread_and_mark_all_read_keeps_history() {
+        let t0 = Instant::now();
+        let mut a = Alerts::default();
+        a.push(Level::Info, "one", t0);
+        a.push(Level::Info, "two", t0);
+        assert_eq!(a.unread(), 2);
+        a.mark_all_read();
+        assert_eq!((a.unread(), a.history.len()), (0, 2));
+    }
 }

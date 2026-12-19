@@ -697,7 +697,7 @@ fn stale_core_banner_offers_restart_and_asks_before_interrupting_turns() {
     let banner = app.regions.banner;
     assert_eq!(banner.height, 1);
     let row = &rows[banner.y as usize];
-    let notice = "Core is running old code";
+    let notice = "Nexus Core update ready";
     let start = (0..banner.right())
         .find(|x| {
             x + notice.len() as u16 <= banner.right()
@@ -753,5 +753,96 @@ fn stale_core_banner_offers_restart_and_asks_before_interrupting_turns() {
     // A fresh Core clears the notice.
     app.apply_sync(SyncMsg::CoreStale { stale: false });
     let (_, rows) = draw(&mut app, 120, 36);
-    assert!(!joined(&rows).contains("Core is running old code"));
+    assert!(!joined(&rows).contains("Nexus Core update ready"));
+}
+
+#[test]
+fn core_update_banner_names_service_action_and_consequence() {
+    use nexus_tui::sync::SyncMsg;
+    let mut app = empty(opts(Mode::Dark, Tier::TrueColor), (120, 36));
+    app.apply_sync(SyncMsg::Connection(
+        nexus_tui::state::ConnectionState::Live,
+    ));
+    app.state.stale = true;
+    let banners = app.banners();
+    let b = banners
+        .iter()
+        .find(|b| b.text.starts_with("Nexus Core update ready"))
+        .expect("core update banner");
+    assert!(b.text.contains("Nexus Core update ready"));
+    assert!(b.text.contains(
+        "Nexus Core is running older code than is on disk. Restart Core to load it; \
+         running turns are interrupted and are not resumed automatically."
+    ));
+    assert_eq!(
+        b.action.as_ref().map(|(_, label, cmd)| (label.as_str(), cmd.as_str())),
+        Some(("Restart Core", "app.restart_core"))
+    );
+}
+
+#[test]
+fn badge_counts_unread_drawer_entries_and_mark_all_read_keeps_history() {
+    use nexus_tui::ui::OverlayKind;
+    let mut app = empty(opts(Mode::Dark, Tier::TrueColor), (120, 36));
+    app.toast(Level::Info, "one");
+    app.toast(Level::Info, "two");
+    assert_eq!(app.ui.alerts.unread(), app.ui.alerts.history.len());
+    assert_eq!(app.ui.alerts.unread(), 2);
+    app.run_command("notifications.open");
+    assert!(matches!(
+        app.ui.overlay.as_ref().map(|o| &o.kind),
+        Some(OverlayKind::Notifications { .. })
+    ));
+    assert_eq!(app.ui.alerts.unread(), 2);
+    assert_eq!(app.ui.alerts.history.len(), 2);
+    app.run_command("notifications.mark_all_read");
+    assert_eq!(app.ui.alerts.unread(), 0);
+    assert_eq!(app.ui.alerts.history.len(), 2);
+}
+
+#[test]
+fn reconnect_and_resync_do_not_repeat_notices_or_move_focus() {
+    use nexus_tui::state::ConnectionState;
+    use nexus_tui::sync::{ResyncCause, SyncMsg};
+    let mut app = empty(opts(Mode::Dark, Tier::TrueColor), (120, 36));
+    app.ui.focus = Focus::Sidebar;
+    app.toast(Level::Info, "one");
+    let before = (
+        app.ui.focus,
+        app.ui.alerts.toasts.len(),
+        app.ui.alerts.history.len(),
+    );
+    for _ in 0..2 {
+        app.apply_sync(SyncMsg::Connection(ConnectionState::Reconnecting {
+            attempt: 1,
+            retry_in: std::time::Duration::from_secs(1),
+            reason: "x".into(),
+        }));
+        app.apply_sync(SyncMsg::Connection(ConnectionState::Live));
+        app.apply_sync(SyncMsg::Snapshot {
+            snapshot: Box::new(snapshot()),
+            cause: ResyncCause::DaemonRestarted,
+        });
+        app.apply_sync(SyncMsg::Snapshot {
+            snapshot: Box::new(snapshot()),
+            cause: ResyncCause::Cursor("x".into()),
+        });
+    }
+    assert_eq!(
+        (
+            app.ui.focus,
+            app.ui.alerts.toasts.len(),
+            app.ui.alerts.history.len(),
+        ),
+        before
+    );
+    let banners = app.banners();
+    assert_eq!(
+        banners
+            .iter()
+            .filter(|b| b.text.contains("Core restarted") || b.text.contains("Resynced"))
+            .count(),
+        2,
+        "one restart banner and one resync banner"
+    );
 }

@@ -117,6 +117,11 @@ impl Notify {
 
 /// Commands this shell implements against an existing Core API. Everything
 /// else is shown disabled with a reason, never as a control that appears to work.
+/// Core update notice wording, identical in Rune.
+pub const CORE_UPDATE_TITLE: &str = "Nexus Core update ready";
+pub const CORE_UPDATE_BODY: &str = "Nexus Core is running older code than is on disk. Restart Core to load it; running turns are interrupted and are not resumed automatically.";
+pub const CORE_UPDATE_ACTION: &str = "Restart Core";
+
 pub const WIRED: &[&str] = &[
     "tools.configure",
     "skills.configure",
@@ -4851,7 +4856,7 @@ impl App {
                 self.state.stale && matches!(self.state.connection, ConnectionState::Live)
             }
             "provider.signed_in" => false,
-            "has_notifications" => !self.ui.alerts.history.is_empty(),
+            "has_notifications" => self.ui.alerts.unread() > 0,
             "text_edit.active" => self.ui.edit.is_some(),
             n if n.starts_with("manager.") => self.manager_term(n),
             "recorder.active" => self.recorder_active(),
@@ -4952,8 +4957,8 @@ impl App {
             v.push(BannerItem {
                 level: Level::Warning,
                 loading: false,
-                text: "Core is running old code · restart to load the changes on disk".into(),
-                action: Some(("".into(), "Restart".into(), "app.restart_core".into())),
+                text: format!("{CORE_UPDATE_TITLE} · {CORE_UPDATE_BODY}"),
+                action: Some(("".into(), CORE_UPDATE_ACTION.into(), "app.restart_core".into())),
                 hide: None,
             });
         }
@@ -9131,7 +9136,6 @@ impl App {
             "app.reload_window" => self.reload_window(),
             "app.restart_core" => self.ask_restart_core(),
             "notifications.open" => {
-                self.ui.alerts.mark_all_read();
                 self.open_overlay(OverlayKind::Notifications { selected: 0 });
             }
             "notifications.mark_all_read" => self.ui.alerts.mark_all_read(),
@@ -13045,7 +13049,12 @@ impl App {
                         .splice(0..0, images.clone())
                         .for_each(drop);
                 }
-                self.toast(Level::Error, format!("{name}: {e}"));
+                if matches!(done.call, ApiCall::RestartCore { .. }) {
+                    let now = self.clock;
+                    self.ui.alerts.push_sticky(Level::Error, format!("{name}: {e}"), now);
+                } else {
+                    self.toast(Level::Error, format!("{name}: {e}"));
+                }
             }
         }
     }

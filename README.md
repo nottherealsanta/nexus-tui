@@ -1313,5 +1313,13 @@ follows its disk revision, while unsaved edits remain intact with a changed-on-d
 notice. Native watcher failure shows **Polling every 3 seconds**. These global
 resource events never enter a session's model context.
 
-
 A user message band sits on the neutral `surface.panel` fill (role `user_text`) with its rail, so it reads in light and dark. A successful copy (message, code block, table, turn) swaps only the activated control's label for `✓` for about 1.4 s and keeps it visible while the pointer is elsewhere; a failed terminal write never shows it.
+
+## Notices
+
+An identical notice (same level, session and normalized text) pushed while visible or within 10 s refreshes the
+existing toast and history row and shows `×N`. Resync and restart banners replace each other by kind. Notices that
+carry an action or report a blocked state (a failed Core restart) stay until dismissed; informational toasts expire
+as before. The header badge counts unread drawer entries; **Mark all read** marks them read and keeps the history. The Core update banner reads "Nexus Core update ready · Nexus Core is running older code
+than is on disk. Restart Core to load it; running turns are interrupted and are not resumed automatically."
+with a **Restart Core** action (same text in Rune).

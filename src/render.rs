@@ -1684,7 +1684,13 @@ fn draw_toasts(cx: &Cx, buf: &mut Buffer, g: &Regions, hits: &mut HitMap) {
     let parts: Vec<(String, String)> = toasts
         .iter()
         .take(crate::ui::SHOWN)
-        .map(|t| crate::ui::split_title(&t.text))
+        .map(|t| {
+            let (mut title, mut body) = crate::ui::split_title(&t.text);
+            if t.count > 1 {
+                if body.is_empty() { title = format!("{title} ×{}", t.count) } else { body = format!("{body} ×{}", t.count) }
+            }
+            (title, body)
+        })
         .collect();
     let longest = parts
         .iter()
@@ -13166,7 +13172,8 @@ fn draw_notifications(cx: &Cx, buf: &mut Buffer, area: Rect, selected: usize, hi
     }
     let mut y = m.body.y;
     for (i, n) in hist.iter().enumerate() {
-        let rows = text::wrap(&n.text, m.w.saturating_sub(3) as usize);
+        let shown_text = if n.count > 1 { format!("{} ×{}", n.text, n.count) } else { n.text.clone() };
+        let rows = text::wrap(&shown_text, m.w.saturating_sub(3) as usize);
         let h = rows.len().min(2) as u16;
         if y + h > m.body.bottom() {
             break;
