@@ -103,6 +103,10 @@ separately, with coverage ("n of m requests reported usage"), the hit-rate
 denominator and a per-model breakdown; cache writes say unknown. `omitted` and
 notes (what was left out and why) show below it. Esc closes without changing the
 session or draft. All keys are the `inspector.*` commands in `manifest.toml` (nexus-interface).
+**Toggle inspector panel** (`alt+i`, `inspector.toggle_panel`) opens the right sidebar's **Inspector** section: model,
+context and input tokens, cache hit, turn time, the current or last request and the recent steps; Up/Down and Enter
+(or a click) open the modal on that step. Its open state and section are remembered in `tui.json`
+(`right_section`); it folds away, keeping the saved state, when the window leaves the conversation under 60 cells.
 See [the inspector guide](https://github.com/nottherealsanta/nexus/blob/main/docs/inspector.md).
 
 A new session's first message appears immediately below its context preview in a
@@ -999,7 +1003,7 @@ shapes from the docs.
 Anchors (INTERFACE_PLAN.md): left sidebar toggle at the header's leading edge,
 title and breadcrumbs centred, notification count and right toggle trailing;
 the toggles stay when a sidebar is closed. Left tabs Sessions, Files
-with Settings fixed at the bottom; right sidebar Context and Subagents
+with Settings fixed at the bottom; right sidebar Context, Subagents and Inspector
 (Git lives in the left sidebar's Git tab only). Below 100 columns the sidebars become drawers
 opened from the same toggles. The waiting card sits directly above the composer
 (DESIGN_PLAN D14): a heavy accent rail, `Allow bash?`, `waiting on you · 0:42`, the

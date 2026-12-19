@@ -1354,6 +1354,9 @@ pub enum Target {
     /// The add-project control on the rail.
     AddProject,
     RightSection(bool),
+    /// The right sidebar's Inspector tab, and one of its step rows (by lane id).
+    RightInspector,
+    RightStep(String),
     RightChild(String),
     Timeline,
     ContextSection(String),

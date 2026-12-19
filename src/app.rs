@@ -164,6 +164,7 @@ pub const WIRED: &[&str] = &[
     "sidebar.step_back",
     "sidebar.left.toggle",
     "sidebar.right.toggle",
+    "inspector.toggle_panel",
     "sidebar.tab.sessions",
     "sidebar.tab.files",
     "copy.file_path",
@@ -1214,6 +1215,10 @@ pub struct Ui {
     pub rail_top: Option<usize>,
     pub right_open: bool,
     pub right_subagents: bool,
+    /// The right sidebar shows its Inspector section (`inspector.toggle_panel`).
+    pub right_inspector: bool,
+    /// The docked Inspector's Timing page and the session it belongs to.
+    pub inspector_panel: Option<(String, Value)>,
     pub right_top: usize,
     pub right_child: usize,
     pub right_scroll_limit: usize,
@@ -1979,6 +1984,8 @@ impl App {
                 right_open: false,
                 right_chosen: false,
                 right_subagents: false,
+                right_inspector: false,
+                inspector_panel: None,
                 right_top: 0,
                 right_child: 0,
                 right_scroll_limit: 0,
@@ -5125,7 +5132,7 @@ impl App {
         if !covered && self.ui.view == View::Session {
             v.push(Focus::Composer);
         }
-        if self.ui.right_open && !self.narrow() && !covered {
+        if self.right_docked() && !self.narrow() && !covered {
             v.push(Focus::Right);
         }
         v.push(Focus::ToggleRight);
@@ -9136,6 +9143,7 @@ impl App {
             }
             "sidebar.left.toggle" => self.toggle_side(Side::Left),
             "sidebar.right.toggle" => self.toggle_side(Side::Right),
+            "inspector.toggle_panel" => self.toggle_inspector_panel(),
             "sidebar.tab.sessions" => self.set_tab(Tab::Sessions),
             "sidebar.tab.files" => self.set_tab(Tab::Files),
             "sidebar.tab.git" => self.set_tab(Tab::Git),
@@ -9535,8 +9543,18 @@ impl App {
                     }
                 }
             }
-            "app.open_inspector" | "session.open_inspector" | "tool.open_inspector" => {
-                self.open_inspector()
+            "app.open_inspector" | "session.open_inspector" => self.open_inspector(),
+            "tool.open_inspector" => {
+                let call = self
+                    .ui
+                    .timeline_sel
+                    .and_then(|i| self.ui.timeline_blocks.get(i))
+                    .and_then(|b| b.key.strip_prefix("tool:"))
+                    .map(str::to_owned);
+                match (call, self.viewed_id().map(str::to_owned)) {
+                    (Some(call), Some(sid)) => self.open_inspector_at(Some(format!("{sid}:tool:{call}"))),
+                    _ => self.open_inspector(),
+                }
             }
             "copy.final_message"
             | "copy.tool_output" => self.copy_selected(),
@@ -9835,17 +9853,75 @@ impl App {
         }
     }
 
+    /// The right sidebar is drawn docked. The Inspector section folds away, without touching the
+    /// remembered `right_open`, when the conversation column would fall under
+    /// `layout::CONVERSATION_MIN` cells.
+    pub fn right_docked(&self) -> bool {
+        self.ui.right_open
+            && !(self.ui.right_inspector
+                && crate::layout::inspector_collapsed(self.size.0, self.ui.left_open, self.ui.left_width))
+    }
+
+    /// `inspector.toggle_panel`: open the right sidebar on its Inspector section, or close it from there.
+    fn toggle_inspector_panel(&mut self) {
+        if self.details_visible() && self.ui.right_inspector {
+            self.toggle_side(Side::Right);
+            return;
+        }
+        self.open_inspector_panel();
+    }
+
+    fn open_inspector_panel(&mut self) {
+        if self.narrow() {
+            self.ui.drawer = Some(Side::Right);
+        } else {
+            self.ui.right_open = true;
+            self.ui.right_chosen = true;
+        }
+        self.ui.focus = Focus::Right;
+        self.ui.right_inspector = true;
+        self.ui.right_top = 0;
+        self.ui.right_child = 0;
+        self.refresh_details();
+    }
+
+    /// The rows of the docked Inspector: tool and model lanes, newest first.
+    pub fn inspector_panel_steps(&self) -> Vec<Value> {
+        let Some((id, data)) = &self.ui.inspector_panel else {
+            return Vec::new();
+        };
+        if self.viewed_id() != Some(id.as_str()) {
+            return Vec::new();
+        }
+        let mut steps: Vec<Value> = data["lanes"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|l| matches!(l["kind"].as_str(), Some("tool" | "model")))
+            .cloned()
+            .collect();
+        steps.reverse();
+        steps
+    }
+
     fn details_visible(&self) -> bool {
         if self.narrow() {
             self.ui.drawer == Some(Side::Right)
         } else {
-            self.ui.right_open
+            self.right_docked()
         }
     }
 
     fn refresh_details(&mut self) {
         if self.details_visible() {
             if let Some(id) = self.viewed_id() {
+                if self.ui.right_inspector {
+                    let call = ApiCall::InspectorPanel {
+                        session: id.to_owned(),
+                    };
+                    self.api(call);
+                    return;
+                }
                 let command = if self.ui.right_subagents {
                     SyncCommand::SubagentUsage(id.to_owned())
                 } else {
@@ -9857,6 +9933,7 @@ impl App {
     }
 
     fn open_details(&mut self, subagents: bool) {
+        self.ui.right_inspector = false;
         if self.narrow() {
             self.ui.drawer = Some(Side::Right);
         } else {
@@ -12422,6 +12499,12 @@ impl App {
                     self.ui.groups.close_after_save = None;
                     self.toast(Level::Error, format!("Save failed: {error}"))
                 }
+            }
+            return;
+        }
+        if let ApiCall::InspectorPanel { session } = &done.call {
+            if let Ok(r) = done.result {
+                self.ui.inspector_panel = Some((session.clone(), r.inspection.unwrap_or_default()));
             }
             return;
         }
@@ -16632,6 +16715,12 @@ impl App {
     }
 
     fn open_inspector(&mut self) {
+        self.open_inspector_at(None);
+    }
+
+    /// Open the inspector on the viewed session; `row` selects and expands a Timing lane (a docked
+    /// Inspector row, or the focused tool's call).
+    fn open_inspector_at(&mut self, row: Option<String>) {
         let Some(sid) = self
             .viewed_id()
             .map(str::to_owned)
@@ -16640,9 +16729,13 @@ impl App {
             self.toast(Level::Info, "Select a session to inspect");
             return;
         };
-        self.open_overlay(OverlayKind::Inspector(crate::inspector::Inspector::new(
-            sid,
-        )));
+        let mut inspector = crate::inspector::Inspector::new(sid);
+        if let Some(row) = row {
+            let page = inspector.page_mut();
+            page.selected = Some(row.clone());
+            page.expanded.insert(row);
+        }
+        self.open_overlay(OverlayKind::Inspector(inspector));
         self.refresh_inspector();
     }
 
@@ -17176,6 +17269,22 @@ impl App {
         match name {
             "left" => self.open_details(false),
             "right" => self.open_details(true),
+            "up" | "down" if self.ui.right_inspector => {
+                let count = self.inspector_panel_steps().len();
+                self.ui.right_child = self
+                    .ui
+                    .right_child
+                    .saturating_add_signed(if name == "up" { -1 } else { 1 })
+                    .min(count.saturating_sub(1));
+                self.ui.right_top = self.ui.right_child;
+            }
+            "enter" if self.ui.right_inspector => {
+                let id = self
+                    .inspector_panel_steps()
+                    .get(self.ui.right_child)
+                    .and_then(|l| l["id"].as_str().map(str::to_owned));
+                self.open_inspector_at(id);
+            }
             "up" | "down" if self.ui.right_subagents => {
                 let count = self.details_children().len();
                 let next = self
@@ -19877,7 +19986,7 @@ impl App {
 
     // ---- preferences ----------------------------------------------------------------------------
 
-    fn prefs_now(&self) -> crate::prefs::Prefs {
+    pub fn prefs_now(&self) -> crate::prefs::Prefs {
         use crate::prefs::{DictationPrefs, NotificationsPrefs, Prefs, ThemePrefs, UiPrefs};
         Prefs {
             ui: UiPrefs {
@@ -19885,6 +19994,16 @@ impl App {
                 left_rail: None,
                 left_open: Some(self.ui.left_open),
                 right_open: Some(self.ui.right_open),
+                right_section: Some(
+                    if self.ui.right_inspector {
+                        "inspector"
+                    } else if self.ui.right_subagents {
+                        "subagents"
+                    } else {
+                        "context"
+                    }
+                    .into(),
+                ),
                 scrollbar: Some(self.ui.scrollbar),
                 turn_rail: Some(self.ui.turn_rail),
                 detail: Some(self.ui.detail.label().to_owned()),
@@ -19940,6 +20059,11 @@ impl App {
         if let Some(v) = prefs.ui.right_open {
             self.ui.right_chosen = true;
             self.ui.right_open = v;
+        }
+        match prefs.ui.right_section.as_deref() {
+            Some("inspector") => self.ui.right_inspector = true,
+            Some("subagents") => self.ui.right_subagents = true,
+            _ => {}
         }
         if let Some(v) = prefs.ui.scrollbar {
             self.ui.scrollbar = v;
@@ -20451,7 +20575,11 @@ impl App {
                 if let Some(t) = self.hits.at(ev.column, ev.row).cloned() {
                     let details = matches!(
                         t,
-                        Target::ContextMore | Target::RightSection(_) | Target::ComposerSubagents
+                        Target::ContextMore
+                            | Target::RightSection(_)
+                            | Target::RightInspector
+                            | Target::RightStep(_)
+                            | Target::ComposerSubagents
                     );
                     // Ctrl+click on a session, file or changed-file row opens it to the side.
                     let side = ev.modifiers.contains(KeyModifiers::CONTROL)
@@ -21137,6 +21265,8 @@ impl App {
             Target::NewSession => self.run_command("session.new"),
             Target::AddProject => self.run_command("project.add"),
             Target::RightSection(subagents) => self.open_details(subagents),
+            Target::RightInspector => self.open_inspector_panel(),
+            Target::RightStep(id) => self.open_inspector_at(Some(id)),
             Target::RightChild(id) => self.open_session(&id),
             Target::ContextMore => {
                 self.close_overlay();
@@ -22288,6 +22418,7 @@ impl ActionDone {
             ApiCall::SendScheduledNow { .. } => "Could not send the scheduled message",
             ApiCall::Inspector { .. }
             | ApiCall::InspectorHead { .. }
+            | ApiCall::InspectorPanel { .. }
             | ApiCall::InspectorRecord { .. } => "Inspector failed to load",
             ApiCall::SaveFile { .. } => "Save failed",
             ApiCall::Shell { .. } => "Shell command failed",
