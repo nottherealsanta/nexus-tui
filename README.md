@@ -1295,3 +1295,13 @@ visible and release it on close. Disk changes refresh the file tree; clean text
 follows its disk revision, while unsaved edits remain intact with a changed-on-disk
 notice. Native watcher failure shows **Polling every 3 seconds**. These global
 resource events never enter a session's model context.
+
+## Notices
+
+An identical notice (same level, session and normalized text) pushed while visible or within 10 s refreshes the
+existing toast and history row and shows `×N`. Resync and restart banners replace each other by kind. Notices that
+carry an action or report a blocked state (a failed Core restart) stay until dismissed; informational toasts expire
+as before. The header badge counts unread drawer entries; opening the drawer or **Mark all read** marks them read
+and keeps the history. The Core update banner reads "Nexus Core update ready · Nexus Core is running older code
+than is on disk. Restart Core to load it; running turns stop as interrupted and do not resume by themselves."
+with a **Restart Core** action (same text in Rune).
