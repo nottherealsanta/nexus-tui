@@ -4695,7 +4695,7 @@ fn draw_inspector_panel(
         let cache = &d["cache"];
         rows.push((
             "Input tokens".into(),
-            cache["input"].as_u64().map_or_else(unknown, text::count),
+            cache["input"].as_u64().map_or_else(unknown, context_count),
             false,
         ));
         rows.push((
@@ -4727,7 +4727,7 @@ fn draw_inspector_panel(
         rows.push((
             request.map_or("No requests yet.".to_owned(), |l| {
                 format!(
-                    "{} {}",
+                    "{} · {}",
                     l["label"].as_str().unwrap_or("request"),
                     l["summary"].as_str().unwrap_or("")
                 )
