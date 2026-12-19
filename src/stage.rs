@@ -26,7 +26,7 @@ const MUTED: &str = "text.muted";
 /// The scrim under a focused card is far lighter than a normal modal's.
 pub const SCRIM_PERCENT: u8 = 25;
 /// The card modal dims everything outside it.
-pub const CARD_SCRIM_PERCENT: u8 = 40;
+pub const CARD_SCRIM_PERCENT: u8 = 55;
 
 type Line = Vec<Span<'static>>;
 
@@ -1013,6 +1013,31 @@ fn wave_style(theme: &Theme, mix: f32, alpha: f32) -> Style {
     }
 }
 
+/// An empty cell under active waves: no grey idle grid shows through.
+fn empty_wave_cell(ascii: bool, style: Style) -> DotCell {
+    DotCell {
+        symbol: if ascii { ' ' } else { '\u{2800}' },
+        style,
+    }
+}
+
+/// Wake-armed dots: the theme's blue darkened into a quiet navy, brightened by the blink.
+fn wake_style(theme: &Theme, strength: f32) -> Style {
+    let base = theme.style("agent.blue", SIDEBAR_BG);
+    if theme.opts.tier == Tier::TrueColor {
+        if let Some(blue) = rgb(theme, "agent.blue") {
+            let navy = [blue[0] * 0.55, blue[1] * 0.55, blue[2] * 0.55];
+            let lift = 0.62 + 0.38 * strength.clamp(0.0, 1.0);
+            return base.fg(color_of([
+                navy[0] * lift,
+                navy[1] * lift,
+                navy[2] * lift,
+            ]));
+        }
+    }
+    base.add_modifier(Modifier::DIM)
+}
+
 #[derive(Clone, Copy)]
 struct DotCell {
     symbol: char,
@@ -1089,9 +1114,9 @@ fn row_weight(row: usize) -> f32 {
     }
 }
 
-/// The working field: an aurora/plasma of three interfering travelling waves,
-/// per-dot shimmer and a slow bright comet sweep, in agent.green. During the
-/// handoff (`handoff` 0..1) energy sweeps in from the edges and turns green.
+/// The working field: sharp travelling green crests over breathing near-off
+/// troughs, with a bright comet sweeping across. During the handoff
+/// (`handoff` 0..1) energy sweeps in from the edges and turns green.
 fn working_cells(
     theme: &Theme,
     t: f32,
@@ -1100,13 +1125,16 @@ fn working_cells(
     fade: f32,
     handoff: f32,
 ) -> Vec<DotCell> {
-    let unlit = dot_style(theme, "text.muted", 0.20);
+    // Troughs are near-off green dots, never the grey idle grid.
+    let unlit = dot_style(theme, "agent.green", (0.18 * fade).clamp(0.0, 0.18));
     let cols = f32::from(width) * 2.0;
     let cx = cols / 2.0;
     let truecolor = theme.opts.tier == Tier::TrueColor;
     let green = rgb(theme, "agent.green");
     let blue = rgb(theme, "agent.blue");
     let bg = rgb(theme, SIDEBAR_BG);
+    let breathe = 0.72 + 0.28 * (t * 1.15).sin();
+    let sweep_pos = ((t * 0.27).rem_euclid(1.0)) * (cols + 12.0) - 6.0;
     let mut out = Vec::with_capacity(usize::from(width));
     for index in 0..usize::from(width) {
         let mut bits = 0u8;
@@ -1121,18 +1149,12 @@ fn working_cells(
                 if edge <= 0.0 {
                     continue;
                 }
-                let w1 = (x * 0.34 + t * 1.7 + (yn * 2.6).sin() * 0.9).sin();
-                let w2 = (x * 0.19 - t * 1.15 + yn * 2.9 + 1.3).sin();
-                let w3 = ((((x - cx) * (x - cx)) * 0.021 + yn * yn * 1.1).sqrt() * 1.5 - t * 2.1)
-                    .sin();
-                let plasma = (w1 + w2 + 0.7 * w3) / 2.7;
-                let mut energy = (0.5 + 0.5 * plasma).powf(1.25);
-                let shimmer =
-                    0.76 + 0.24 * ((x * 1.7 + y * 2.3 + t * 4.6) + (t * 0.7).sin() * 1.4).sin();
-                energy *= shimmer;
-                let sweep_pos = ((t * 0.23).rem_euclid(1.0)) * (cols + 16.0) - 8.0;
-                let comet = (-((x - sweep_pos) / 4.2).powi(2)).exp() * 0.55;
-                energy = (energy * 0.82 + comet).clamp(0.0, 1.0);
+                let w1 = (x * 0.31 - t * 2.25 + yn * 2.6).sin();
+                let w2 = (x * 0.18 + t * 1.35 + yn * 3.1 + 1.4).sin();
+                let crest = (0.5 + 0.5 * w1).powf(2.4) * 0.85
+                    + (0.5 + 0.5 * w2).powf(2.8) * 0.35;
+                let comet = (-((x - sweep_pos) / 3.4).powi(2)).exp() * 0.95;
+                let energy = ((crest.min(1.0) + comet).min(1.0) * breathe).clamp(0.0, 1.0);
                 let d_edge = (x.min(cols - x) / cx).clamp(0.0, 1.0);
                 let vis = if handoff >= 1.0 {
                     1.0
@@ -1141,7 +1163,7 @@ fn working_cells(
                 };
                 let turn = ((handoff * 1.3 - d_edge) / 0.3).clamp(0.0, 1.0);
                 let intensity = energy * edge * row_weight(row) * vis;
-                if intensity > 0.16 {
+                if intensity > 0.14 {
                     bits |= row_bits[col];
                     if intensity > best_energy {
                         best_energy = intensity;
@@ -1156,7 +1178,7 @@ fn working_cells(
                 style: unlit,
             }
         } else {
-            let alpha = ((0.22 + 0.78 * best_energy).min(1.0) * fade).clamp(0.0, 1.0);
+            let alpha = ((0.16 + 0.84 * best_energy).min(1.0) * fade).clamp(0.0, 1.0);
             let style = if truecolor {
                 if let (Some(g), Some(b), Some(bg)) = (green, blue, bg) {
                     let base = mix_rgb(b, g, best_turn);
@@ -1200,9 +1222,9 @@ fn wake_cells(theme: &Theme, t: f32, width: u16, ascii: bool, reduced: bool) -> 
                 if edge <= 0.02 {
                     continue;
                 }
-                let (active, alpha) = if reduced {
-                    (dot_rand(seed ^ 0x51ed_270b) < 0.05, 0.17)
-                } else if dot_rand(seed ^ 0x51ed_270b) >= 0.06 {
+                let (active, strength) = if reduced {
+                    (dot_rand(seed ^ 0x51ed_270b) < 0.04, 0.70)
+                } else if dot_rand(seed ^ 0x51ed_270b) >= 0.045 {
                     (false, 0.0)
                 } else {
                     let period = 0.6 + 0.6 * dot_rand(seed ^ 0x9e37_79b9);
@@ -1211,16 +1233,16 @@ fn wake_cells(theme: &Theme, t: f32, width: u16, ascii: bool, reduced: bool) -> 
                     let env = (std::f32::consts::PI * p).sin().max(0.0);
                     let env = env * env;
                     if env > 0.06 {
-                        (true, env * 0.24)
+                        (true, env)
                     } else {
                         (false, 0.0)
                     }
                 };
                 if active {
-                    let alpha = alpha * edge;
-                    if alpha > 0.02 {
+                    let lit = strength * edge;
+                    if lit > 0.02 {
                         bits |= row_bits[col];
-                        best = best.max(alpha);
+                        best = best.max(lit);
                     }
                 }
             }
@@ -1237,7 +1259,7 @@ fn wake_cells(theme: &Theme, t: f32, width: u16, ascii: bool, reduced: bool) -> 
                 } else {
                     char::from_u32(0x2800 + u32::from(bits)).unwrap_or(' ')
                 },
-                style: dot_style(theme, "agent.blue", best),
+                style: wake_style(theme, best),
             }
         };
         out.push(cell);
@@ -1270,7 +1292,7 @@ fn speaking_cells(
     working: Option<WorkingFrame>,
 ) -> Vec<DotCell> {
     let unlit = dot_style(theme, "text.muted", 0.20);
-    let base = working.map(|w| working_cells(theme, w.t, width, ascii, 0.35 * fade, w.handoff));
+    let base = working.map(|w| working_cells(theme, w.t, width, ascii, 0.30 * fade, w.handoff));
     let mut out = Vec::with_capacity(usize::from(width));
     for index in 0..usize::from(width) {
         let edge = cell_edge_fade(index, width);
@@ -1281,10 +1303,7 @@ fn speaking_cells(
             if let Some(cell) = base.as_ref().map(|cells| cells[index]) {
                 out.push(cell);
             } else {
-                out.push(DotCell {
-                    symbol: if ascii { '.' } else { '\u{28ff}' },
-                    style: unlit,
-                });
+                out.push(empty_wave_cell(ascii, unlit));
             }
             continue;
         }
@@ -1307,10 +1326,7 @@ fn speaking_cells(
             if let Some(cell) = base.as_ref().map(|cells| cells[index]) {
                 cell
             } else {
-                DotCell {
-                    symbol: if ascii { '.' } else { '\u{28ff}' },
-                    style: unlit,
-                }
+                empty_wave_cell(ascii, unlit)
             }
         } else {
             DotCell {

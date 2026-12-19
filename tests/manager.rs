@@ -803,7 +803,7 @@ fn hovering_the_live_voice_indicator_offers_stop_and_clicking_it_ends_the_call()
 fn an_open_card_modal_dims_the_rest_of_the_screen() {
     let f: Value =
         serde_json::from_str(nexus_interface::scenarios::get("manager-modal").unwrap()).unwrap();
-    assert_eq!(f["scrim_percent"], 40);
+    assert_eq!(f["scrim_percent"], 55);
     assert_eq!(f["modal_opaque"], true);
     let mut a = app();
     start(&mut a);
@@ -2250,4 +2250,101 @@ fn modal_scrolls_long_bodies_and_clamps_to_the_built_lines() {
     assert_eq!(a.ui.manager.card.as_ref().unwrap().scroll, max);
     press(&mut a, &["home"]);
     assert_eq!(a.ui.manager.card.as_ref().unwrap().scroll, 0);
+}
+
+#[test]
+fn reviewed_rune_header_dots_are_navy_structured_and_never_grey_under_activity() {
+    use nexus_tui::manager::HeaderMode as H;
+    for mode in [Mode::Dark, Mode::Light] {
+        let mut a = with_turn(opts(mode, Tier::TrueColor), (120, 40));
+        a.ui.manager.silent = true;
+        a.state.config = Some(json!({"values": {"manager": {"enabled": true}}}));
+        let (_, _, off_cells) = header_grid(&mut a);
+        let off_fg = off_cells[0].1;
+
+        // Wake armed: sparse dark-navy dots, clearly not the idle grey.
+        a.ui.wake = true;
+        a.ui.manager.header_pin = Some(H::IdleOn);
+        a.ui.manager.header_time_pin = Some(0.3);
+        let (_, _, wake_cells) = header_grid(&mut a);
+        let lit: Vec<_> = wake_cells
+            .iter()
+            .filter(|(c, _)| *c != '\u{28ff}')
+            .collect();
+        let lit_dots: usize = lit
+            .iter()
+            .map(|(c, _)| {
+                let b = *c as u32 - 0x2800;
+                (0..8).filter(|bit| (b >> bit) & 1 == 1).count()
+            })
+            .sum();
+        let total_dots = wake_cells.len() * 8;
+        assert!(
+            lit_dots > 0 && lit_dots * 100 >= total_dots * 2 && lit_dots * 100 <= total_dots * 7,
+            "{mode:?}: wake dots stay sparse: {lit_dots}/{total_dots}"
+        );
+        let blue = a.theme.color("agent.blue").unwrap();
+        let blue_sum = match blue {
+            ratatui::style::Color::Rgb(r, g, b) => u32::from(r) + u32::from(g) + u32::from(b),
+            _ => 0,
+        };
+        for (_, fg) in &lit {
+            assert_ne!(*fg, off_fg, "{mode:?}: wake is distinct from the idle grey");
+            if let ratatui::style::Color::Rgb(r, g, b) = *fg {
+                assert!(b > g && g > r, "{mode:?}: wake is navy blue: {r},{g},{b}");
+                assert!(
+                    (u32::from(r) + u32::from(g) + u32::from(b)) * 100 < blue_sum * 80,
+                    "{mode:?}: wake is agent.blue darkened"
+                );
+            }
+        }
+
+        // Working alone: green crests and near-off green troughs, no grey grid.
+        a.ui.wake = false;
+        a.ui.manager.header_pin = Some(H::Thinking);
+        a.ui.manager.header_time_pin = Some(0.7);
+        let (_, _, work) = header_grid(&mut a);
+        let mut greens: Vec<u8> = Vec::new();
+        for (_, fg) in &work {
+            assert_ne!(*fg, off_fg, "{mode:?}: no grey idle grid under working");
+            if let ratatui::style::Color::Rgb(r, g, b) = *fg {
+                assert!(g > r && g > b, "{mode:?}: working field is green: {r},{g},{b}");
+                greens.push(g);
+            }
+        }
+        let lo = *greens.iter().min().unwrap();
+        let hi = *greens.iter().max().unwrap();
+        assert!(
+            hi.saturating_sub(lo) >= 20,
+            "{mode:?}: working field has bright crests and near-off troughs: {lo}..{hi}"
+        );
+
+        // Speech without working leaves no grey idle grid, only the waves.
+        a.ui.manager.working = false;
+        a.ui.manager.header_pin = Some(H::UserSpeaking);
+        a.ui.manager.wave_user = 0.8;
+        a.ui.manager.wave_mgr = 0.0;
+        a.ui.manager.header_time_pin = Some(2.4);
+        let (_, _, speech) = header_grid(&mut a);
+        assert!(speech.iter().any(|(c, _)| *c == '\u{2800}'));
+        for (c, fg) in &speech {
+            if *c != '\u{2800}' {
+                assert_ne!(*fg, off_fg, "{mode:?}: no grey idle grid under active waves");
+            }
+        }
+
+        // Speech over working keeps no grey grid and leaves the faded green under the wave.
+        a.ui.manager.working = true;
+        let (_, _, over) = header_grid(&mut a);
+        for (_, fg) in &over {
+            assert_ne!(*fg, off_fg, "{mode:?}: no grey idle grid under speech+working");
+        }
+        assert!(
+            over.iter().any(|(_, fg)| match fg {
+                ratatui::style::Color::Rgb(r, g, b) => g > r && g > b,
+                _ => false,
+            }),
+            "{mode:?}: green remains under the speech wave"
+        );
+    }
 }
