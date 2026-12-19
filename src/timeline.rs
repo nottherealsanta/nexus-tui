@@ -1318,6 +1318,27 @@ pub(crate) fn handoff_parts(text: &str) -> (String, String) {
     }
 }
 
+/// The newest session in the handoff chain starting at `id`, and how many continuations it is from `id`.
+pub(crate) fn continuation_head<'a>(
+    sessions: &'a std::collections::BTreeMap<String, crate::api::Session>,
+    id: &str,
+) -> Option<(&'a crate::api::Session, usize)> {
+    let mut head = sessions.get(id)?;
+    let mut count = 0;
+    for _ in 0..64 {
+        let Some(next) = head
+            .continued_to
+            .as_deref()
+            .and_then(|next| sessions.get(next))
+        else {
+            break;
+        };
+        head = next;
+        count += 1;
+    }
+    Some((head, count))
+}
+
 /// Who sent a message that the user did not type, as a `via <Origin>` tag. `manager` and `automation`
 /// are Core's named origins; `browser` is an extension point-and-comment; an unknown origin keeps its
 /// own word with the first letter capitalised.
@@ -4590,22 +4611,26 @@ impl Builder<'_> {
             .map(str::to_owned)
             .or_else(|| a["prompt"].as_str().map(first_line))
             .unwrap_or_default();
-        let child = if follow {
-            a["session"]
-                .as_str()
-                .and_then(|id| self.app.state.model.sessions.get(id))
-                .cloned()
+        let base_id = if follow {
+            a["session"].as_str().map(str::to_owned)
         } else {
-            self.app
-                .viewed_id()
-                .and_then(|parent| {
-                    self.app.state.model.sessions.values().find(|s| {
+            self.app.viewed_id().and_then(|parent| {
+                self.app
+                    .state
+                    .model
+                    .sessions
+                    .values()
+                    .find(|s| {
                         s.parent_id.as_deref() == Some(parent)
                             && s.parent_call_id.as_deref() == Some(call_id)
                     })
-                })
-                .cloned()
+                    .map(|s| s.id.clone())
+            })
         };
+        let (child, continued) = base_id
+            .as_deref()
+            .and_then(|id| continuation_head(&self.app.state.model.sessions, id))
+            .map_or((None, 0), |(head, count)| (Some(head.clone()), count));
         let agent = child.as_ref().map_or(agent, |c| c.agent.clone());
         // A fork is labelled (and coloured as) `fork`, not the parent's agent
         // it runs as.
@@ -4616,8 +4641,12 @@ impl Builder<'_> {
         };
         // A card is stale once a later `message_session` call shows the child
         // again lower down: it greys out and stops animating.
-        let stale = child.as_ref().is_some_and(|c| {
-            let latest = self.followups.get(&c.id).map(String::as_str);
+        let stale = base_id.as_ref().is_some_and(|id| {
+            let latest = self
+                .followups
+                .get(id)
+                .or_else(|| child.as_ref().and_then(|c| self.followups.get(&c.id)))
+                .map(String::as_str);
             if follow {
                 latest != Some(call_id)
             } else {
@@ -4684,6 +4713,14 @@ impl Builder<'_> {
                 if duration >= 0.05 {
                     bits.push(fmt_duration(duration));
                 }
+            }
+            if continued > 0 {
+                let count = continued.to_string();
+                bits.push(
+                    self.app
+                        .manifest
+                        .ui_text("subagent.continued", &[("count", &count)]),
+                );
             }
             bits.join(&sep)
         });
