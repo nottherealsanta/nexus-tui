@@ -119,7 +119,7 @@ impl Notify {
 /// else is shown disabled with a reason, never as a control that appears to work.
 /// Core update notice wording, identical in Rune.
 pub const CORE_UPDATE_TITLE: &str = "Nexus Core update ready";
-pub const CORE_UPDATE_BODY: &str = "Nexus Core is running older code than is on disk. Restart Core to load it; running turns stop as interrupted and do not resume by themselves.";
+pub const CORE_UPDATE_BODY: &str = "Nexus Core is running older code than is on disk. Restart Core to load it; running turns are interrupted and are not resumed automatically.";
 pub const CORE_UPDATE_ACTION: &str = "Restart Core";
 
 pub const WIRED: &[&str] = &[
@@ -9096,7 +9096,6 @@ impl App {
             "app.reload_window" => self.reload_window(),
             "app.restart_core" => self.ask_restart_core(),
             "notifications.open" => {
-                self.ui.alerts.mark_all_read();
                 self.open_overlay(OverlayKind::Notifications { selected: 0 });
             }
             "notifications.mark_all_read" => self.ui.alerts.mark_all_read(),
