@@ -205,7 +205,7 @@ fn render_frame(frame: &mut Frame, app: &mut App) {
     let mut right_scroll_limit = 0;
     let flags = Flags {
         left_open: app.ui.left_open,
-        right_open: app.ui.right_open,
+        right_open: app.right_docked(),
         drawer: app.ui.drawer,
         left_width: app.ui.left_width,
         session_child: app.viewed().is_some_and(|s| s.parent_id.is_some())
@@ -4432,12 +4432,17 @@ fn draw_right(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) -> usize {
     let y = r.y + 1;
     let mut x = r.x + 1;
     for section in &a.manifest.navigation.right_sidebar.section {
-        let subagents = match section.id.as_str() {
-            "context" => false,
-            "subagents" => true,
+        let (subagents, inspector) = match section.id.as_str() {
+            "context" => (false, false),
+            "subagents" => (true, false),
+            "inspector" => (false, true),
             _ => continue,
         };
-        let selected = a.ui.right_subagents == subagents;
+        let selected = if inspector {
+            a.ui.right_inspector
+        } else {
+            !a.ui.right_inspector && a.ui.right_subagents == subagents
+        };
         let label = format!(" {} ", section.label);
         let w = (width(&label) as u16).min(r.right().saturating_sub(x));
         if w == 0 {
@@ -4452,11 +4457,21 @@ fn draw_right(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) -> usize {
             cx.st(MUTED, SIDEBAR)
         };
         put(buf, x, y, &label, style, w);
-        hits.add(head, Target::RightSection(subagents));
+        hits.add(
+            head,
+            if inspector {
+                Target::RightInspector
+            } else {
+                Target::RightSection(subagents)
+            },
+        );
         x += w + 1;
     }
     let start = y + 2;
     let page = r.bottom().saturating_sub(start) as usize;
+    if a.ui.right_inspector {
+        return draw_inspector_panel(cx, buf, r, start, page, hits);
+    }
     if a.ui.right_subagents {
         let children = a.details_children();
         let active = children
@@ -4616,6 +4631,145 @@ fn draw_right(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) -> usize {
         .enumerate()
     {
         draw_context_row(cx, buf, r, start + i as u16, row, SIDEBAR);
+    }
+    max
+}
+
+/// `0.4s`, `12s`, `1m 05s`, `1h 02m` (Rune's `fmt::duration`).
+fn step_duration(s: f64) -> String {
+    let s = if s.is_finite() && s >= 0.0 { s } else { 0.0 };
+    if s < 9.95 {
+        return format!("{s:.1}s");
+    }
+    let whole = s.round() as u64;
+    if s < 59.5 {
+        format!("{whole}s")
+    } else if s < 3599.5 {
+        format!("{}m {:02}s", whole / 60, whole % 60)
+    } else {
+        format!("{}h {:02}m", whole / 3600, (whole % 3600) / 60)
+    }
+}
+
+/// The docked Inspector section: model, token and timing stats, the current or last request and the
+/// recent steps. Each step row opens the full inspector at that record.
+fn draw_inspector_panel(
+    cx: &Cx,
+    buf: &mut Buffer,
+    r: Rect,
+    start: u16,
+    page: usize,
+    hits: &mut HitMap,
+) -> usize {
+    let a = cx.app;
+    let Some(id) = a.viewed_id() else {
+        put(buf, r.x + 1, start, "Open a session to inspect it.", cx.st(MUTED, SIDEBAR), r.width - 2);
+        return 0;
+    };
+    let unknown = || "Not reported".to_owned();
+    let data = a
+        .ui
+        .inspector_panel
+        .as_ref()
+        .filter(|(sid, _)| sid == id)
+        .map(|(_, d)| d);
+    let model = a
+        .viewed()
+        .map(|s| a.effective_model(Some(s)))
+        .filter(|m| !m.is_empty())
+        .unwrap_or_else(unknown);
+    let mut rows: Vec<ContextRow> = vec![
+        ("Model".into(), model, false),
+        (
+            "Context".into(),
+            a.state
+                .context
+                .get(id)
+                .and_then(|v| v["used"].as_u64())
+                .map_or_else(unknown, context_count),
+            false,
+        ),
+    ];
+    let steps = a.inspector_panel_steps();
+    if let Some(d) = data {
+        let cache = &d["cache"];
+        rows.push((
+            "Input tokens".into(),
+            cache["input"].as_u64().map_or_else(unknown, context_count),
+            false,
+        ));
+        rows.push((
+            "Cache hit".into(),
+            cache["hit_percent"]
+                .as_f64()
+                .map_or_else(unknown, |p| format!("{p:.0}%")),
+            false,
+        ));
+        let secs: f64 = d["lanes"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|l| l["kind"] == "turn")
+            .map(|l| l["end"].as_f64().unwrap_or(0.0) - l["start"].as_f64().unwrap_or(0.0))
+            .sum();
+        rows.push(("Turn time".into(), step_duration(secs), false));
+        let request = steps.iter().find(|l| l["kind"] == "model");
+        rows.push((
+            if request.is_some_and(|l| l["running"] == true) {
+                "Current request"
+            } else {
+                "Last request"
+            }
+            .into(),
+            String::new(),
+            true,
+        ));
+        rows.push((
+            request.map_or("No requests yet.".to_owned(), |l| {
+                format!(
+                    "{} · {}",
+                    l["label"].as_str().unwrap_or("request"),
+                    l["summary"].as_str().unwrap_or("")
+                )
+            }),
+            String::new(),
+            false,
+        ));
+        rows.push(("Recent steps".into(), String::new(), true));
+    } else {
+        rows.push((format!("Loading{}", cx.ell()), String::new(), false));
+    }
+    let fixed = rows.len();
+    for (i, row) in rows.iter().take(page).enumerate() {
+        draw_context_row(cx, buf, r, start + i as u16, row, SIDEBAR);
+    }
+    if data.is_some() && steps.is_empty() && fixed < page {
+        put(buf, r.x + 1, start + fixed as u16, "No steps yet.", cx.st(MUTED, SIDEBAR), r.width - 2);
+    }
+    let slots = page.saturating_sub(fixed);
+    let max = steps.len().saturating_sub(slots);
+    let top = a.ui.right_top.min(max);
+    for (i, l) in steps.iter().enumerate().skip(top).take(slots) {
+        let y = start + (fixed + i - top) as u16;
+        let bg = if a.ui.focus == Focus::Right && a.ui.right_child == i {
+            SELECTED
+        } else {
+            SIDEBAR
+        };
+        let line = Rect::new(r.x + 1, y, r.width - 2, 1);
+        clear(buf, line, cx.st(PRIMARY, bg));
+        put(
+            buf,
+            line.x,
+            y,
+            &truncate(l["summary"].as_str().unwrap_or("step"), line.width as usize, cx.ell()),
+            cx.st(PRIMARY, bg),
+            line.width,
+        );
+        hits.add(
+            line,
+            Target::RightStep(l["id"].as_str().unwrap_or_default().to_owned()),
+        );
     }
     max
 }

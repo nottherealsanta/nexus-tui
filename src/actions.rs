@@ -466,6 +466,10 @@ pub enum ApiCall {
         query: Vec<(String, String)>,
         generation: u64,
     },
+    /// The docked Inspector section's Timing page (`GET …/inspect`, newest first).
+    InspectorPanel {
+        session: String,
+    },
     /// The cheap change check (`GET …/inspect/head`).
     InspectorHead {
         session: String,
@@ -647,6 +651,7 @@ impl ApiCall {
             | ApiCall::UsagePreview
             | ApiCall::Inspector { .. }
             | ApiCall::InspectorHead { .. }
+            | ApiCall::InspectorPanel { .. }
             | ApiCall::InspectorRecord { .. }
             | ApiCall::RefreshUsage
             | ApiCall::RestartCore { .. } => "",
@@ -1260,6 +1265,17 @@ async fn execute(api: &CoreApi, call: &ApiCall) -> Result<Done, String> {
                             .iter()
                             .map(|(k, v)| (k.as_str(), v.clone()))
                             .collect::<Vec<_>>(),
+                    )
+                    .await
+                    .map_err(e)?,
+            );
+        }
+        ApiCall::InspectorPanel { session } => {
+            done.inspection = Some(
+                api.http
+                    .get(
+                        &format!("/api/session/{session}/inspect"),
+                        &[("view", "Timing".to_owned()), ("limit", "50".to_owned())],
                     )
                     .await
                     .map_err(e)?,

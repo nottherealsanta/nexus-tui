@@ -19,6 +19,9 @@ pub const RIGHT_OPEN_FROM: u16 = 120;
 /// centred (D17); below it they are 28 / 30.
 pub const WIDE_FROM: u16 = 160;
 pub const MIN_CENTRE: u16 = 40;
+/// The conversation column the docked Inspector section must leave (half of the 120-cell reading
+/// column); under it the section folds away without changing the remembered open state.
+pub const CONVERSATION_MIN: u16 = 60;
 /// The project rail, always left of the sidebar: initials per project.
 /// Cells of the header's Manager control: one fixed dot-grid footprint in every state.
 pub const MANAGER_GRID: u16 = 18;
@@ -61,6 +64,22 @@ pub fn left_width(total: u16, flags: Flags) -> u16 {
         flags.left_width
     };
     want.clamp(LEFT_MIN, LEFT_MAX.min(room))
+}
+
+/// Whether the Inspector section would leave the conversation under `CONVERSATION_MIN` cells.
+pub fn inspector_collapsed(total: u16, left_open: bool, left_stored: u16) -> bool {
+    if Regions::is_narrow(total) {
+        return false;
+    }
+    let flags = Flags {
+        left_open,
+        right_open: true,
+        left_width: left_stored,
+        ..Flags::default()
+    };
+    let rail = if total >= RAIL_FROM { RAIL_WIDTH } else { 0 };
+    let left = if left_open { left_width(total, flags) } else { 0 };
+    total.saturating_sub(rail + left + right_width(total)) < CONVERSATION_MIN
 }
 
 /// Heights the centre column needs, given its width.
