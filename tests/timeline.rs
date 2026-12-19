@@ -49,6 +49,14 @@ fn markdown_links_open_web_and_file_targets() {
         .effects
         .contains(&Effect::OpenUrl("https://example.test".into())));
     click(&mut a, file, y as u16);
+    let (project, session, path) = a.effects.iter().find_map(|effect| match effect {
+        Effect::Sync(nexus_tui::sync::Command::Files { project, session, path, file: false })
+            if path == "src/main.rs" => Some((project.clone(), session.clone(), path.clone())),
+        _ => None,
+    }).expect("directory probe before opening a file");
+    a.apply_sync(nexus_tui::sync::SyncMsg::Files {
+        project, session, path, file: false, data: Err("Not a directory".into()),
+    });
     assert!(a.ui.file_open);
 }
 
@@ -73,6 +81,27 @@ fn link_rect(a: &mut nexus_tui::app::App, target: &str) -> ratatui::layout::Rect
     a.hits
         .rect_of(&nexus_tui::ui::Target::MarkdownLink(target.into()))
         .unwrap_or_else(|| panic!("no MarkdownLink hit for {target}"))
+}
+
+#[test]
+fn folder_link_switches_to_files_and_selects_the_folder() {
+    use nexus_tui::{app::Effect, sync::{Command, SyncMsg}, ui::Tab};
+    let mut a = message_app("[Source folder](src/)", None);
+    let rect = link_rect(&mut a, "src/");
+    click(&mut a, rect.x, rect.y);
+    let (project, session, path) = a.effects.iter().find_map(|effect| match effect {
+        Effect::Sync(Command::Files { project, session, path, file: false })
+            if path == "src" => Some((project.clone(), session.clone(), path.clone())),
+        _ => None,
+    }).expect("directory probe");
+    a.apply_sync(SyncMsg::Files { project: project.clone(), session: session.clone(), path, file: false,
+        data: Ok(serde_json::json!({"entries": []})) });
+    a.apply_sync(SyncMsg::Files { project, session, path: String::new(), file: false,
+        data: Ok(serde_json::json!({"entries": [{"name": "aaa", "kind": "file"}, {"name": "src", "kind": "directory"}]})) });
+    assert_eq!(a.ui.tab, Tab::Files);
+    assert!(a.ui.files_expanded.contains("src"));
+    assert_eq!(a.file_rows()[a.ui.cursor[&Tab::Files]].path, "src");
+    assert!(!a.ui.file_open);
 }
 
 fn mouse_click(a: &mut nexus_tui::app::App, x: u16, y: u16, ctrl: bool) {
@@ -481,7 +510,7 @@ fn a_turn_has_a_header_content_and_a_footer() {
 
 #[test]
 fn footer_copy_actions_and_table_copy_preserve_the_turn() {
-    use nexus_tui::app::Effect;
+    use nexus_tui::app::{CopyControl, Effect};
     use nexus_tui::timeline::BlockKind;
     let mut a = app();
     for v in [
@@ -510,7 +539,7 @@ fn footer_copy_actions_and_table_copy_preserve_the_turn() {
         .effects
         .iter()
         .find_map(|e| match e {
-            Effect::Copy(s) => Some(s),
+            Effect::CopyControl { text: s, control: CopyControl::Turn(_, true) } => Some(s),
             _ => None,
         })
         .unwrap();
@@ -519,10 +548,9 @@ fn footer_copy_actions_and_table_copy_preserve_the_turn() {
     rows(&mut a);
     let x = row[..row.find("copy").unwrap()].chars().count() as u16;
     click(&mut a, x, y as u16);
-    assert!(a.effects.contains(&Effect::Copy(
-        "**Done**\n\n| **Name** | Value |\n| --- | --- |\n| [Link](https://example.test) | `x` |"
-            .into()
-    )));
+    assert!(a.effects.iter().any(|effect| matches!(effect,
+        Effect::CopyControl { text, control: CopyControl::Turn(_, false) }
+        if text == "**Done**\n\n| **Name** | Value |\n| --- | --- |\n| [Link](https://example.test) | `x` |")));
     a.effects.clear();
     a.mouse = None;
     a.ui.focus = Focus::Timeline;
@@ -539,9 +567,9 @@ fn footer_copy_actions_and_table_copy_preserve_the_turn() {
         row[..row.find("copy").unwrap()].chars().count() as u16,
         y as u16,
     );
-    assert!(a
-        .effects
-        .contains(&Effect::Copy("Name\tValue\nLink\tx".into())));
+    assert!(a.effects.iter().any(|effect| matches!(effect,
+        Effect::CopyControl { text, control: CopyControl::Block(_) }
+        if text == "Name\tValue\nLink\tx")));
     if let Ok(path) = std::env::var("NEUTRAL_PANEL_SHOT") {
         a.theme = nexus_tui::theme::Theme::new(opts(Mode::Light, Tier::TrueColor));
         let (buffer, _) = draw(&mut a, 120, 36);
@@ -596,14 +624,14 @@ fn narrow_footer_and_table_keep_copy_controls_on_separate_rows() {
     assert!(a
         .effects
         .iter()
-        .any(|e| matches!(e, Effect::Copy(s) if s.contains("## User"))));
+        .any(|e| matches!(e, Effect::CopyControl { text: s, control: nexus_tui::app::CopyControl::Turn(i, true) } if s.contains("## User") && *i == footer)));
     a.effects.clear();
     draw(&mut a, 36, 45);
     click(&mut a, copy.x, copy.y);
     assert!(a
         .effects
         .iter()
-        .any(|e| matches!(e, Effect::Copy(s) if s.contains("**Long header name**"))));
+        .any(|e| matches!(e, Effect::CopyControl { text: s, control: nexus_tui::app::CopyControl::Turn(i, false) } if s.contains("**Long header name**") && *i == footer)));
 
     a.effects.clear();
     a.mouse = None;
@@ -627,9 +655,9 @@ fn narrow_footer_and_table_keep_copy_controls_on_separate_rows() {
         screen.join("\n")
     );
     click(&mut a, copy.x, copy.y);
-    assert!(a
-        .effects
-        .contains(&Effect::Copy("Long header name\tValue\nLink\tx".into())));
+    assert!(a.effects.iter().any(|e| matches!(e,
+        Effect::CopyControl { text, control: nexus_tui::app::CopyControl::Block(i) }
+        if text == "Long header name\tValue\nLink\tx" && *i == table)));
 }
 
 #[test]
@@ -926,7 +954,7 @@ fn user_band_is_full_width_with_a_rail_and_padding() {
 }
 
 #[test]
-fn user_band_rail_is_muted_and_takes_the_focus_colour_when_focused() {
+fn user_band_rail_is_neutral_and_takes_the_focus_colour_when_focused() {
     use nexus_tui::timeline::{build, BlockKind};
     let mut app = with_turn(opts(Mode::Dark, Tier::TrueColor), (120, 36));
     let rail = |app: &nexus_tui::app::App| {
@@ -934,7 +962,7 @@ fn user_band_rail_is_muted_and_takes_the_focus_colour_when_focused() {
         let b = t.blocks.iter().find(|b| b.kind == BlockKind::Turn).unwrap();
         t.lines[b.start + 1].rail.unwrap().fg
     };
-    assert_eq!(rail(&app), app.theme.fg("text.muted").fg);
+    assert_eq!(rail(&app), app.theme.fg("text.secondary").fg);
     let turn = {
         let t = build(&app, &app.theme, 0, 64);
         t.blocks
@@ -945,6 +973,51 @@ fn user_band_rail_is_muted_and_takes_the_focus_colour_when_focused() {
     app.ui.focus = Focus::Timeline;
     app.ui.timeline_sel = Some(turn);
     assert_eq!(rail(&app), app.theme.fg("interactive.focus").fg);
+}
+
+#[test]
+fn timeline_copy_confirmation_is_per_control_temporary_and_success_only() {
+    use std::time::{Duration, Instant};
+    use nexus_tui::app::{CopyControl, Effect};
+    use nexus_tui::timeline::BlockKind;
+    use nexus_tui::ui::Target;
+
+    let mut a = app();
+    rows(&mut a);
+    let user = a
+        .blocks()
+        .iter()
+        .position(|b| b.kind == BlockKind::Turn)
+        .unwrap();
+    a.ui.focus = Focus::Timeline;
+    a.ui.timeline_sel = Some(user);
+    a.ui.timeline_sel_key = Some(a.blocks()[user].key.clone());
+    let control = CopyControl::Block(user);
+    let block_rect = a.hits.rect_of(&Target::Block(user)).unwrap();
+    a.mouse = Some((block_rect.right() - 2, block_rect.y));
+    rows(&mut a);
+    let original_rect = a.hits.rect_of(&Target::CopyBlock(user)).expect("hover reveals copy");
+    click(&mut a, original_rect.x, original_rect.y);
+    assert!(a.effects.iter().any(|effect| matches!(effect,
+        Effect::CopyControl { text, control: active } if text == "hi" && *active == control)));
+
+    let now = Instant::now();
+    a.tick(now);
+    a.confirm_copy_control(control, now, false);
+    assert!(!a.copy_control_confirmed(control));
+    assert!(!rows(&mut a).join("\n").contains('✓'));
+
+    a.confirm_copy_control(control, now, true);
+    assert!(a.copy_control_confirmed(control));
+    assert!(!a.copy_control_confirmed(CopyControl::Turn(user, false)));
+    let shown = rows(&mut a).join("\n");
+    assert!(shown.contains('✓'));
+    assert_eq!(a.hits.rect_of(&Target::CopyBlock(user)), Some(original_rect));
+
+    a.tick(now + Duration::from_millis(1400));
+    assert!(!a.copy_control_confirmed(control));
+    assert!(rows(&mut a).join("\n").contains("copy"));
+    assert_eq!(a.hits.rect_of(&Target::CopyBlock(user)), Some(original_rect));
 }
 
 #[test]
@@ -972,7 +1045,7 @@ fn hovering_user_block_reveals_copy_and_copies_that_message() {
     assert!(a
         .effects
         .iter()
-        .any(|e| matches!(e, Effect::Copy(text) if text == "hi")));
+        .any(|e| matches!(e, Effect::CopyControl { text, control: nexus_tui::app::CopyControl::Block(i) } if text == "hi" && *i == user)));
 }
 
 #[test]
@@ -1398,10 +1471,9 @@ fn large_user_message_preview_expands_without_changing_context_or_turn_key() {
     a.ui.timeline_sel = Some(i);
     a.effects.clear();
     a.execute("copy.user_message");
-    assert!(a
-        .effects
-        .iter()
-        .any(|e| matches!(e, Effect::Copy(text) if text == &original)));
+    assert!(a.effects.iter().any(|e| matches!(e,
+        Effect::CopyControl { text, control: nexus_tui::app::CopyControl::Block(_) }
+        if text == &original)));
 }
 
 #[test]
@@ -1434,7 +1506,9 @@ fn assistant_and_individual_fence_copy_keep_full_source() {
     assert!(a
         .effects
         .iter()
-        .any(|effect| matches!(effect, Effect::Copy(text) if text == "print(42)")));
+        .any(|effect| matches!(effect,
+            Effect::CopyControl { text, control: nexus_tui::app::CopyControl::Block(_) }
+            if text == "print(42)")));
     a.ui.timeline_sel = a
         .blocks()
         .iter()
@@ -1452,11 +1526,15 @@ fn assistant_and_individual_fence_copy_keep_full_source() {
     assert!(a
         .effects
         .iter()
-        .any(|effect| matches!(effect, Effect::Copy(text) if text == "echo second")));
+        .any(|effect| matches!(effect,
+            Effect::CopyControl { text, control: nexus_tui::app::CopyControl::Block(_) }
+            if text == "echo second")));
     a.ui.timeline_sel = assistant;
     a.effects.clear();
     a.run_command("copy.assistant_block");
-    assert!(a.effects.iter().any(|effect| matches!(effect, Effect::Copy(text) if text.contains("Example:") && text.contains("print(42)"))));
+    assert!(a.effects.iter().any(|effect| matches!(effect,
+        Effect::CopyControl { text, control: nexus_tui::app::CopyControl::Block(_) }
+        if text.contains("Example:") && text.contains("print(42)"))));
 }
 
 #[test]

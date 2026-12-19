@@ -875,8 +875,8 @@ fn hover_row(app: &mut App, text: &str) -> usize {
         .unwrap_or_else(|| panic!("{text} is not on screen: {rows:#?}"));
     let x = app.regions.composer.x + 6;
     app.mouse = Some((x, y as u16));
-    let rows = draw(app, 120, 36).1;
-    rows.iter().position(|row| row.contains(text)).unwrap()
+    draw(app, 120, 36);
+    y
 }
 
 fn action_rect(app: &App, index: usize, action: PendingAction) -> Option<ratatui::layout::Rect> {
@@ -891,27 +891,22 @@ fn input_call(app: &App) -> Option<&ApiCall> {
 }
 
 #[test]
-fn only_queued_rows_show_the_four_actions_in_order() {
+fn queue_rows_offer_promotion_and_steer_rows_offer_edit() {
     let mut app = pending_app();
     hover_row(&mut app, "Second queued message");
     let edit = action_rect(&app, 1, PendingAction::Edit).expect("edit");
     let up = action_rect(&app, 1, PendingAction::Up).expect("up");
     let down = action_rect(&app, 1, PendingAction::Down).expect("down");
+    let promote = action_rect(&app, 1, PendingAction::Steer).expect("promote");
     let remove = action_rect(&app, 1, PendingAction::Remove).expect("remove");
-    assert!(edit.x < up.x && up.x < down.x && down.x < remove.x);
+    assert!(edit.x < up.x && up.x < down.x && down.x < promote.x && promote.x < remove.x);
 
     app.ui.pending_selected = Some(3);
     hover_row(&mut app, "Pending steer message");
-    for action in [
-        PendingAction::Edit,
-        PendingAction::Up,
-        PendingAction::Down,
-        PendingAction::Remove,
-    ] {
-        assert!(
-            action_rect(&app, 3, action).is_none(),
-            "steer rows have no action icons"
-        );
+    assert!(action_rect(&app, 3, PendingAction::Edit).is_some());
+    assert!(action_rect(&app, 3, PendingAction::Remove).is_some());
+    for action in [PendingAction::Up, PendingAction::Down, PendingAction::Steer] {
+        assert!(action_rect(&app, 3, action).is_none());
     }
 }
 

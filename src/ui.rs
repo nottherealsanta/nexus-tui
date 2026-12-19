@@ -1221,10 +1221,11 @@ pub enum WaitButton {
     Submit,
 }
 
-/// The four actions on a queued message row.
+/// Actions exposed on pending input rows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PendingAction {
     Edit,
+    Steer,
     Up,
     Down,
     Remove,

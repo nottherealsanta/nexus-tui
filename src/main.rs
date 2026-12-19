@@ -450,6 +450,21 @@ impl Interactive {
                     let _ = write!(out, "\x1b]52;c;{}\x07", base64(text.as_bytes()));
                     let _ = out.flush();
                 }
+                Effect::CopyControl { text, control } => {
+                    // OSC 52 has no acknowledgement, so successful output and
+                    // flush are the strongest confirmation available here.
+                    use std::io::Write;
+                    let mut out = std::io::stdout();
+                    let payload = format!("\x1b]52;c;{}\x07", base64(text.as_bytes()));
+                    let success = out
+                        .write_all(payload.as_bytes())
+                        .and_then(|_| out.flush())
+                        .is_ok();
+                    let now = Instant::now();
+                    self.app.clock = now;
+                    self.app.confirm_copy_control(control, now, success);
+                    dirty |= success;
+                }
                 Effect::Notify(text) => term::notify(&text),
                 Effect::Sound(sound) => {
                     nexus_tui::dictation::play_notification_cue(match sound {

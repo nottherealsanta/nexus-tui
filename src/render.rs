@@ -85,6 +85,14 @@ fn put(buf: &mut Buffer, x: u16, y: u16, s: &str, style: Style, max_w: u16) -> u
     nx
 }
 
+fn copy_label(app: &App, control: crate::app::CopyControl, label: &str) -> String {
+    if !app.copy_control_confirmed(control) {
+        return label.to_owned();
+    }
+    let mark = "✓";
+    format!("{mark}{}", " ".repeat(width(label).saturating_sub(width(mark))))
+}
+
 fn json_str(v: &Value) -> String {
     match v {
         Value::String(s) => s.clone(),
@@ -3794,11 +3802,37 @@ fn short_path(path: &str, max: usize, ell: &str) -> String {
 enum SRow {
     Project(usize),
     Tree(usize),
+    DateHeader(&'static str),
     Title(usize),
     Detail(usize),
     Spacer,
     /// The rule between the active sessions and the archived ones.
     Rule,
+}
+
+fn session_date_group(
+    date: Option<(i32, u32, u32)>,
+    today: Option<(i32, u32, u32)>,
+    yesterday: Option<(i32, u32, u32)>,
+) -> &'static str {
+    if date.is_some() && date == today { "Today" }
+    else if date.is_some() && date == yesterday { "Yesterday" }
+    else { "Earlier" }
+}
+
+#[cfg(test)]
+mod sidebar_date_group_tests {
+    use super::session_date_group;
+
+    #[test]
+    fn session_dates_use_today_yesterday_and_earlier_buckets() {
+        let today = (2026, 12, 19);
+        let yesterday = (2026, 12, 18);
+        assert_eq!(session_date_group(Some(today), Some(today), Some(yesterday)), "Today");
+        assert_eq!(session_date_group(Some(yesterday), Some(today), Some(yesterday)), "Yesterday");
+        assert_eq!(session_date_group(Some((2026, 12, 17)), Some(today), Some(yesterday)), "Earlier");
+        assert_eq!(session_date_group(None, Some(today), Some(yesterday)), "Earlier");
+    }
 }
 
 /// The title of a session row: the shimmer while it runs, an ellipsis when it
@@ -4022,15 +4056,28 @@ fn draw_sessions(cx: &Cx, buf: &mut Buffer, r: Rect, focused: bool, hits: &mut H
             .get(&entries[i].id)
             .is_some_and(|s| s.archived)
     };
+    let now = now_secs().max(0.0) as u64;
+    let today = crate::app::schedule::local_ymd(now);
+    let yesterday = crate::app::schedule::local_ymd(now.saturating_sub(36 * 60 * 60));
+    let mut previous_date_group = None;
     for (i, e) in entries.iter().enumerate() {
         if i > 0 && archived_at(i) && !archived_at(i - 1) {
             rows.push(SRow::Rule);
+            previous_date_group = None;
         }
         if e.project.is_some() {
             rows.push(SRow::Project(i));
+            previous_date_group = None;
         }
         if e.tree.is_some() {
             rows.push(SRow::Tree(i));
+        }
+        let session = &a.state.model.sessions[&e.id];
+        let at = session.last_user_message_at.unwrap_or(session.created).max(0.0) as u64;
+        let group = session_date_group(crate::app::schedule::local_ymd(at), today, yesterday);
+        if previous_date_group != Some(group) {
+            rows.push(SRow::DateHeader(group));
+            previous_date_group = Some(group);
         }
         rows.extend([SRow::Title(i), SRow::Detail(i), SRow::Spacer]);
     }
@@ -4049,6 +4096,16 @@ fn draw_sessions(cx: &Cx, buf: &mut Buffer, r: Rect, focused: bool, hits: &mut H
         let rr = Rect::new(list.x, y, list.width, 1);
         match *v {
             SRow::Spacer => {}
+            SRow::DateHeader(label) => {
+                put(
+                    buf,
+                    rr.x + 2,
+                    y,
+                    label,
+                    muted.add_modifier(Modifier::BOLD),
+                    rr.width.saturating_sub(3),
+                );
+            }
             SRow::Rule => {
                 put(
                     buf,
@@ -5623,14 +5680,8 @@ fn draw_timeline(
             let button = Rect::new(x, y0, 5, 1);
             let empty = (button.x..button.right()).all(|x| buf[(x, y0)].symbol() == " ");
             if empty {
-                put(
-                    buf,
-                    button.x,
-                    button.y,
-                    "copy",
-                    cx.st(MUTED, PANEL),
-                    button.width,
-                );
+                let label = copy_label(a, crate::app::CopyControl::Block(bi), "copy");
+                put(buf, button.x, button.y, &label, cx.st(MUTED, PANEL), button.width);
                 hits.add(button, Target::CopyBlock(bi));
             }
         }
@@ -5652,12 +5703,18 @@ fn draw_timeline(
             if (first.x..first.right()).all(|x| buf[(x, y)].symbol() == " ")
                 && (second.x..second.right()).all(|x| buf[(x, second.y)].symbol() == " ")
             {
-                put(buf, first.x, y, "copy", cx.st(MUTED, CANVAS), first.width);
+                let first_label = copy_label(a, crate::app::CopyControl::Turn(bi, false), "copy");
+                put(buf, first.x, y, &first_label, cx.st(MUTED, CANVAS), first.width);
+                let all_label = copy_label(
+                    a,
+                    crate::app::CopyControl::Turn(bi, true),
+                    "copy all",
+                );
                 put(
                     buf,
                     second.x,
                     second.y,
-                    "copy all",
+                    &all_label,
                     cx.st(MUTED, CANVAS),
                     second.width,
                 );
@@ -5676,14 +5733,13 @@ fn draw_timeline(
             let row = b.start;
             if row >= top && row < top + h {
                 let y = r.y + (row - top) as u16;
-                let label = "copy";
-                let button =
-                    Rect::new(inner.right() - label.len() as u16, y, label.len() as u16, 1);
+                let label = copy_label(a, crate::app::CopyControl::Block(bi), "copy");
+                let button = Rect::new(inner.right() - 4, y, 4, 1);
                 put(
                     buf,
                     button.x,
                     button.y,
-                    label,
+                    &label,
                     cx.st(MUTED, RAISED),
                     button.width,
                 );
@@ -7727,12 +7783,9 @@ fn draw_composer(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
             .filter(|(_, item)| item["mode"] == "queue")
             .map(|(i, _)| i)
             .collect();
-        let edit_glyph = if cx.t.opts.ascii { "e" } else { "✎" };
         let up_glyph = cx.t.control("up");
         let down_glyph = if cx.t.opts.ascii { "v" } else { "↓" };
         let remove_glyph = cx.t.structure("close");
-        let icons_w =
-            width(edit_glyph) + width(up_glyph) + width(down_glyph) + width(remove_glyph) + 3;
         for (line, (idx, item)) in inputs
             .iter()
             .enumerate()
@@ -7762,7 +7815,7 @@ fn draw_composer(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
             let y = r.y + 1 + line as u16;
             let row_rect = Rect::new(mark_x, y, end.saturating_sub(mark_x), 1);
             let hot = cx.hovered(row_rect);
-            let show_actions = queued_row && (selected || hot);
+            let show_actions = selected || hot;
             put(buf, mark_x, y, mode, cx.st(PRIMARY, PANEL), 1);
             let held_suffix = if held { " held" } else { "" };
             let hint = if !selected {
@@ -7776,7 +7829,21 @@ fn draw_composer(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
             } else {
                 "  enter edit · backspace remove · shift+↑/↓ move"
             };
-            let reserved = width(held_suffix) + if show_actions { icons_w + 2 } else { 0 };
+            let action_items: Vec<(&str, PendingAction, bool)> = if queued_row {
+                let position = queued.iter().position(|i| *i == idx).unwrap_or(0);
+                vec![
+                    ("Edit", PendingAction::Edit, true),
+                    (up_glyph, PendingAction::Up, position > 0),
+                    (down_glyph, PendingAction::Down, position + 1 < queued.len()),
+                    ("Promote to steer", PendingAction::Steer, true),
+                    (remove_glyph, PendingAction::Remove, true),
+                ]
+            } else {
+                vec![("Edit", PendingAction::Edit, true), (remove_glyph, PendingAction::Remove, true)]
+            };
+            let actions_w: usize = action_items.iter().map(|(label, _, _)| width(label)).sum::<usize>()
+                + action_items.len().saturating_sub(1);
+            let reserved = width(held_suffix) + if show_actions { actions_w + 2 } else { 0 };
             let text_end = end.saturating_sub(reserved as u16).max(input_x);
             let mut x = put(
                 buf,
@@ -7795,7 +7862,7 @@ fn draw_composer(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
                 text_end.saturating_sub(x),
             );
             let hint_end = if show_actions {
-                end.saturating_sub(icons_w as u16 + 1)
+                end.saturating_sub(actions_w as u16 + 1)
             } else {
                 end
             };
@@ -7808,19 +7875,10 @@ fn draw_composer(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
                 hint_end.saturating_sub(x),
             );
             if show_actions {
-                let Some(position) = queued.iter().position(|i| *i == idx) else {
-                    continue;
-                };
-                let actions = [
-                    (edit_glyph, PendingAction::Edit, true),
-                    (up_glyph, PendingAction::Up, position > 0),
-                    (down_glyph, PendingAction::Down, position + 1 < queued.len()),
-                    (remove_glyph, PendingAction::Remove, true),
-                ];
-                let mut ax = end.saturating_sub(icons_w as u16);
-                for (glyph, action, enabled) in actions {
-                    let gw = width(glyph).max(1) as u16;
-                    let rect = Rect::new(ax, y, gw, 1);
+                let mut ax = end.saturating_sub(actions_w as u16);
+                for (label, action, enabled) in action_items {
+                    let label_w = width(label).max(1) as u16;
+                    let rect = Rect::new(ax, y, label_w, 1);
                     let icon_hot = enabled && cx.hovered(rect);
                     let style = if !enabled {
                         cx.st(MUTED, PANEL).add_modifier(Modifier::DIM)
@@ -7829,11 +7887,11 @@ fn draw_composer(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
                     } else {
                         cx.st(SECONDARY, PANEL)
                     };
-                    put(buf, ax, y, glyph, style, gw);
+                    put(buf, ax, y, label, style, label_w);
                     if enabled {
                         hits.add(rect, Target::PendingAction(idx, action));
                     }
-                    ax += gw + 1;
+                    ax += label_w + 1;
                 }
             }
         }

@@ -777,7 +777,7 @@ fn local_offset_minutes(_at: u64) -> Option<i64> {
     None
 }
 
-fn local_ymd(at: u64) -> Option<(i32, u32, u32)> {
+pub(crate) fn local_ymd(at: u64) -> Option<(i32, u32, u32)> {
     let tm = local_tm(at)?;
     Some((
         1900 + tm.tm_year,
