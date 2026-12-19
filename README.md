@@ -545,7 +545,8 @@ arrows and Enter choose a row. The composer draft is retained.
 A card with `grantable: false` offers no allow-for-session row, and its key is refused.
 Choosing a model or agent for an existing session first asks `…/switch-cost` and confirms when
 the cache would be lost. `/usage` or Ctrl+U shows provider usage (`GET /api/usage`): every connected provider, with plan
-windows where it reports them, in a table of ten-cell used gauge, percent left, reserve and expiry. Reserve is
+windows where it reports them, in a table of ten-cell used gauge, percent left, reserve, runs out (time until the window is used up if usage continues
+at the same rate, `—` when it would outlast the window) and expiry. Reserve is
 available for windows of at least seven days with a future reset. Granted early resets show as `2 resets · expires in 3d`
 (singular `1 reset`) and link to the provider's usage page. The modal hides Codex limit-reached and xAI
 per-product notes, window details, xAI prepaid credits and Copilot chat, completions and AI-credit details.
