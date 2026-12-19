@@ -223,7 +223,7 @@ one cell width for every tab, so a long title ellipsises, and a gap-free strip s
 an empty workspace can still show the composer without a tab. A group that is not focused still shows its session's own timeline, read-only (its view is pinned and watched
 while drawn); only the focused group has the composer. Session tabs show their status mark, files a `●` when they hold unsaved text, terminals a status dot and diffs
 `±`. A parent remains working in the sidebar, tab and composer activity bar while any subagent runs, even after its own turn ends.
-A group's active tab is bold on the page surface when the group is focused (secondary when not); the others
+The close cell of every tab is reserved: `×` appears on pointer hover (`ctrl+w` / `alt+x` close the active tab) without changing the tab's width. A group's active tab is bold, underlined primary text on the page surface; the others
 are muted on the band. Below the strip the session page keeps exactly one heading row: a root session leaves it blank (the full title is already its tab), while a viewed subagent shows its title on the left and right-aligned `agent · model · provider · effort` metadata, shifted right by a full-height four-cell muted-grey back strip at the far left of the centre. The strip runs from the heading through the composer, centres its `←` both vertically and horizontally, and the whole strip is clickable; it and Left outside the composer, text fields, the editor and overlays return straight to the root. Esc still returns to the immediate parent, and a root session has no strip. There is no second subagent-tab row; child cards remain the navigation path to a subagent. The viewed tab is bold on the page surface, the others muted on the band. `alt+d`
 (or Settings → Timeline detail) cycles the timeline between low (one line per
 activity group), medium (each tool on a collapsed line, the default) and high
@@ -1295,3 +1295,6 @@ visible and release it on close. Disk changes refresh the file tree; clean text
 follows its disk revision, while unsaved edits remain intact with a changed-on-disk
 notice. Native watcher failure shows **Polling every 3 seconds**. These global
 resource events never enter a session's model context.
+
+
+A user message band sits on the neutral `surface.panel` fill (role `user_text`) with its rail, so it reads in light and dark. A successful copy (message, code block, table, turn) swaps only the activated control's label for `✓` for about 1.4 s and keeps it visible while the pointer is elsewhere; a failed terminal write never shows it.

@@ -5289,7 +5289,7 @@ fn draw_timeline(
                         inner.x,
                         row,
                         cx.t.structure("rail"),
-                        cx.st(MUTED, "surface.raised"),
+                        cx.st(MUTED, PANEL),
                         1,
                     );
                 }
@@ -5303,7 +5303,7 @@ fn draw_timeline(
                         inner.x + 3,
                         y + 1 + i as u16,
                         line,
-                        cx.st(MUTED, "surface.raised"),
+                        cx.st(MUTED, PANEL),
                         inner.width.saturating_sub(3),
                     );
                 }
@@ -5655,6 +5655,7 @@ fn draw_timeline(
         ) && b.start >= top
             && inner.width >= 8
             && (cx.hovered(rect)
+                || a.copy_control_confirmed(crate::app::CopyControl::Block(bi))
                 || (a.ui.focus == Focus::Timeline && a.ui.timeline_sel == Some(bi)))
         {
             let row = &lines[b.start];
@@ -5689,6 +5690,8 @@ fn draw_timeline(
             && b.start >= top
             && inner.width >= 8
             && (cx.hovered(rect)
+                || a.copy_control_confirmed(crate::app::CopyControl::Turn(bi, false))
+                || a.copy_control_confirmed(crate::app::CopyControl::Turn(bi, true))
                 || (a.ui.focus == Focus::Timeline && a.ui.timeline_sel == Some(bi)))
         {
             let y = r.y + (b.start - top) as u16;
@@ -5727,7 +5730,9 @@ fn draw_timeline(
         let focused = a.ui.focus == Focus::Timeline && a.ui.timeline_sel == Some(bi);
         if b.kind == crate::timeline::BlockKind::Turn
             && b.end - b.start >= 3
-            && (cx.hovered(rect) || focused)
+            && (cx.hovered(rect)
+                || focused
+                || a.copy_control_confirmed(crate::app::CopyControl::Block(bi)))
             && inner.width >= 8
         {
             let row = b.start;
@@ -5740,7 +5745,7 @@ fn draw_timeline(
                     button.x,
                     button.y,
                     &label,
-                    cx.st(MUTED, RAISED),
+                    cx.st(MUTED, PANEL),
                     button.width,
                 );
                 hits.add(button, Target::CopyBlock(bi));

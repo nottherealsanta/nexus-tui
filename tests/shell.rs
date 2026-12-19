@@ -4910,6 +4910,30 @@ fn tabs_replace_the_title_open_close_and_switch() {
 }
 
 #[test]
+fn tab_close_shows_on_hover_without_moving_and_ctrl_w_closes_the_active_tab() {
+    let mut app = with_turn(opts(Mode::Dark, Tier::TrueColor), (120, 36));
+    let mut other = app.state.model.sessions[SESSION].clone();
+    other.id = "second".into();
+    other.title = "A very long session title that cannot fit in a single tab header".into();
+    app.state.model.sessions.insert(other.id.clone(), other);
+    app.open_session("second");
+    app.mouse = Some((0, 35));
+    let (_, rows) = draw(&mut app, 120, 36);
+    let g = app.groups().focused;
+    let strip = app.ui.groups.rects[0].1.y as usize;
+    let tab = app.hits.rect_of(&Target::GroupTab(g, 1)).expect("second tab");
+    let close = app.hits.rect_of(&Target::GroupTabClose(g, 1)).expect("close reserved");
+    assert!(!rows[strip].contains('\u{d7}'), "no close mark before hover: {}", rows[strip]);
+    app.mouse = Some((tab.x + 2, tab.y));
+    let (_, rows) = draw(&mut app, 120, 36);
+    assert!(rows[strip].contains('\u{d7}'), "hover shows close: {}", rows[strip]);
+    assert_eq!(app.hits.rect_of(&Target::GroupTab(g, 1)), Some(tab), "tab width is unchanged");
+    assert_eq!(app.hits.rect_of(&Target::GroupTabClose(g, 1)), Some(close), "close does not move");
+    press(&mut app, &["ctrl+w"]);
+    assert_eq!(app.tab_ids(), vec![SESSION.to_owned()]);
+}
+
+#[test]
 fn group_tabs_follow_the_chrome_band_styles() {
     // D02: the focused group's active tab is bold primary on the page surface,
     // joined to the page; other tabs are muted on the band; `+` ends the strip.

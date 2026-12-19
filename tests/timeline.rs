@@ -1014,6 +1014,9 @@ fn timeline_copy_confirmation_is_per_control_temporary_and_success_only() {
     assert!(shown.contains('✓'));
     assert_eq!(a.hits.rect_of(&Target::CopyBlock(user)), Some(original_rect));
 
+    a.mouse = Some((0, 0));
+    assert!(rows(&mut a).join("\n").contains('✓'), "the check stays when the pointer leaves");
+    a.mouse = Some((block_rect.right() - 2, block_rect.y));
     a.tick(now + Duration::from_millis(1400));
     assert!(!a.copy_control_confirmed(control));
     assert!(rows(&mut a).join("\n").contains("copy"));

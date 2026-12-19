@@ -853,7 +853,7 @@ pub fn build(app: &App, t: &Theme, frame: usize, width: usize) -> Timeline {
     {
         for row in rows {
             let bg = t.role_style("user_text");
-            let muted = b.st(MUTED, "surface.raised");
+            let muted = b.st(MUTED, "surface.panel");
             let mut lines = vec![String::new()];
             lines.extend(row.images.iter().map(|image| format!("[{}]", image.name)));
             lines.extend(text::wrap(&row.text, b.bw.saturating_sub(3).max(1)));
@@ -2940,7 +2940,7 @@ impl Builder<'_> {
         self.first_user_row.get_or_insert(self.out.len());
         let meta = turns.get(n).cloned().unwrap_or_default();
         let bg = self.t.role_style("user_text");
-        let raised = "surface.raised";
+        let raised = "surface.panel";
         let gutter = self.st(MUTED, raised);
         // Use a neutral rail with enough contrast to separate the user band.
         let rail = if self.selected() {
@@ -3130,7 +3130,7 @@ impl Builder<'_> {
                             Span::styled(" ", bg),
                             Span::styled(" ", gutter),
                             Span::styled(" ", bg),
-                            Span::styled(paste.marker.clone(), b.st(ACCENT, raised)),
+                            Span::styled(paste.marker.clone(), b.st(ACCENT, "surface.raised")),
                         ],
                         bg: Some(bg),
                         rail: Some(rail),
@@ -3205,7 +3205,7 @@ impl Builder<'_> {
                                 .add_modifier(Modifier::BOLD)
                         } else if chip.label.is_none() {
                             // A collapsed paste is plain accent text, not a chip.
-                            b.st(ACCENT, raised)
+                            b.st(ACCENT, "surface.raised")
                         } else {
                             b.st(PRIMARY, "surface.panel")
                         };
@@ -3677,7 +3677,7 @@ impl Builder<'_> {
             .and_then(|s| s.continued_from.as_ref())
             .and_then(|id| self.app.state.model.sessions.get(id))
             .map_or(from_id, |s| format!("“{}”", s.title));
-        let raised = "surface.raised";
+        let raised = "surface.panel";
         let bg = self.t.role_style("user_text");
         let gutter = self.st(MUTED, raised);
         let rail = if self.selected() {
