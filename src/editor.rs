@@ -165,6 +165,14 @@ impl Editor {
         self.pastes.push((marker, text.to_string()));
     }
 
+    /// Insert text that already holds paste markers, registering each one's content.
+    pub fn insert_text_with_pastes(&mut self, text: &str, pastes: &[(&str, &str)]) {
+        self.insert(text);
+        for (marker, content) in pastes {
+            self.pastes.push(((*marker).to_owned(), (*content).to_owned()));
+        }
+    }
+
     /// The draft with every paste marker replaced by its full content.
     pub fn expanded(&self) -> String {
         let mut unused = self.pastes.clone();

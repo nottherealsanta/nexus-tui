@@ -916,6 +916,13 @@ pub enum Confirmed {
         mode: Option<String>,
     },
     Unarchive(String),
+    /// Fork a new session from a user message; the key is kept for every retry.
+    ForkMessage {
+        session: String,
+        message_id: String,
+        preview: String,
+        key: crate::api::RequestId,
+    },
     /// Read the file again and drop the unsaved text.
     ReloadEdit,
     /// A model or agent switch that would make the next request start cold (K9).
@@ -1372,6 +1379,8 @@ pub enum Target {
     /// The left edge of a user band: fold or unfold it.
     BandToggle(usize),
     CopyBlock(usize),
+    /// The `fork` control beside `copy` on a user band: asks to fork from that message.
+    ForkBlock(usize),
     CopyTurn(usize, bool),
     /// The pinned copy of a user band (sticky header): scrolls back to the band, by block index.
     StickyUser(usize),
