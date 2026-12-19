@@ -5182,6 +5182,139 @@ fn left_still_edits_the_composer_while_a_subagent_is_viewed() {
 }
 
 #[test]
+fn a_grandchild_scenario_renders_root_child_and_grandchild_and_navigates_by_enter() {
+    use nexus_tui::api::{History, Message};
+    use nexus_tui::sync::SyncMsg;
+    use serde_json::Value;
+
+    let scenario: Value =
+        serde_json::from_str(nexus_interface::scenarios::get("grandchild-subagent").unwrap())
+            .unwrap();
+    let id = |key: &str| scenario[key].as_str().unwrap().to_owned();
+    let facts = |key: &str| -> Vec<String> {
+        scenario[key]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect()
+    };
+    let shots = std::env::var("NEXUS_GRANDCHILD_SHOTS").ok();
+    let sessions: Vec<nexus_tui::api::Session> = scenario["sessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|value| serde_json::from_value(value.clone()).unwrap())
+        .collect();
+    let load = |app: &mut App, session: &str, key: &str| {
+        let messages: Vec<Message> = serde_json::from_value::<Vec<Value>>(scenario[key].clone())
+            .unwrap()
+            .into_iter()
+            .map(|mut m| {
+                m["session_id"] = session.into();
+                serde_json::from_value(m).unwrap()
+            })
+            .collect();
+        app.open_session(session);
+        app.effects.clear();
+        app.apply_sync(SyncMsg::History(Box::new(History {
+            session_id: session.into(),
+            messages,
+            ..Default::default()
+        })));
+    };
+    let select = |app: &mut App, key: &str| {
+        let index = app
+            .blocks()
+            .iter()
+            .position(|b| b.key == key)
+            .unwrap_or_else(|| panic!("no {key} block in {:?}", app.blocks().iter().map(|b| &b.key).collect::<Vec<_>>()));
+        app.ui.timeline_sel = Some(index);
+        app.ui.timeline_sel_key = Some(key.into());
+        app.ui.focus = nexus_tui::ui::Focus::Timeline;
+    };
+
+    for (w, h) in [(200u16, 50u16), (120, 36), (80, 24)] {
+        let mut app = empty(opts(Mode::Light, Tier::TrueColor), (w, h));
+        app.ui.right_open = false;
+        app.state.model.sessions.clear();
+        for session in &sessions {
+            app.state.model.sessions.insert(session.id.clone(), session.clone());
+        }
+        let shot = |app: &mut App, name: &str| {
+            let (buffer, rows) = draw(app, w, h);
+            if let Some(dir) = &shots {
+                std::fs::create_dir_all(dir).unwrap();
+                let (fg, bg) = nexus_tui::svg::page_colors(true);
+                std::fs::write(
+                    format!("{dir}/{name}-{w}x{h}.svg"),
+                    nexus_tui::svg::to_svg(&buffer, fg, bg),
+                )
+                .unwrap();
+            }
+            rows.join("\n")
+        };
+
+        // Root timeline: the build child card, working in the background.
+        load(&mut app, &id("root"), "messages");
+        let shown = shot(&mut app, "root");
+        for fact in facts("expect") {
+            assert!(shown.contains(&fact), "root missing {fact:?} in:\n{shown}");
+        }
+        assert!(app.regions.back.is_none(), "root has no back rail");
+        assert!(app.blocks().iter().any(|b| b.key == "child:call_build"));
+
+        // Enter on the child card opens the build child in the same tab.
+        select(&mut app, "child:call_build");
+        press(&mut app, &["enter"]);
+        assert_eq!(app.viewed_id().as_deref(), Some(id("child").as_str()));
+        load(&mut app, &id("child"), "child_messages");
+        let shown = shot(&mut app, "child");
+        for fact in facts("expect_child") {
+            assert!(shown.contains(&fact), "child missing {fact:?} in:\n{shown}");
+        }
+        assert_eq!(app.tab_ids().len(), 1);
+        assert!(app.regions.back.is_some(), "child shows the back rail");
+        assert!(app.blocks().iter().any(|b| b.key == "child:call_quick"));
+        assert!(app.blocks().iter().any(|b| b.key == "notice:c4"));
+
+        // The delivered grandchild notice opens the Subagent done modal with the subtree size footer.
+        select(&mut app, "notice:c4");
+        press(&mut app, &["enter"]);
+        let shown = shot(&mut app, "child-notice");
+        if w >= 120 {
+            for fact in facts("expect_notice") {
+                assert!(shown.contains(&fact), "notice missing {fact:?} in:\n{shown}");
+            }
+        }
+        press(&mut app, &["esc"]);
+        draw(&mut app, w, h);
+
+        // Enter on the grandchild card opens the quick grandchild; one tab, back rail still there.
+        select(&mut app, "child:call_quick");
+        press(&mut app, &["enter"]);
+        assert_eq!(app.viewed_id().as_deref(), Some(id("grandchild").as_str()));
+        load(&mut app, &id("grandchild"), "grandchild_messages");
+        let shown = shot(&mut app, "grandchild");
+        if w >= 120 {
+            for fact in facts("expect_grandchild") {
+                assert!(shown.contains(&fact), "grandchild missing {fact:?} in:\n{shown}");
+            }
+        }
+        assert_eq!(app.tab_ids().len(), 1);
+        assert!(app.regions.back.is_some(), "grandchild shows the back rail");
+
+        // Left from the timeline jumps straight back to the root.
+        app.ui.focus = nexus_tui::ui::Focus::Timeline;
+        press(&mut app, &["left"]);
+        assert_eq!(app.viewed_id().as_deref(), Some(id("root").as_str()));
+        draw(&mut app, w, h);
+        assert!(app.regions.back.is_none(), "back to the root without a rail");
+    }
+}
+
+#[test]
 fn a_viewed_fork_reads_fork_in_the_heading_metadata() {
     let mut app = with_turn(opts(Mode::Dark, Tier::TrueColor), (160, 40));
     let mut parent = app.state.model.sessions[SESSION].clone();
