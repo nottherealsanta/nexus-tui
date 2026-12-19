@@ -711,6 +711,22 @@ pub struct AgentEffortPick {
 }
 
 /// The row that starts one provider sign-in method.
+/// A link that names a folder by its trailing slash; such a link is never opened as a file.
+fn link_is_folder(url: &str) -> bool {
+    let page = url.split(['#', '?']).next().unwrap_or(url);
+    page.len() > 1 && page.ends_with('/')
+}
+
+/// Why a path link cannot be revealed: it resolves outside the workspace.
+fn link_outside_message(url: &str) -> String {
+    format!("Can't reveal {url}: it is outside the workspace")
+}
+
+/// Why a folder link cannot be revealed: the Core's listing refused it.
+fn folder_unavailable_message(path: &str) -> String {
+    format!("Can't reveal {path}: it is missing or not a folder")
+}
+
 fn sign_in_label(method: &str) -> String {
     match method {
         "browser" => "Sign in with browser".into(),
@@ -1461,7 +1477,7 @@ pub struct App {
     pub file_watch_status: String,
     /// A line (zero-based) to scroll to once the requested file arrives.
     pending_file_line: Option<(String, usize)>,
-    pending_link_directory: Option<(String, Option<String>, String)>,
+    pending_link_directory: Option<(String, Option<String>, String, bool)>,
     pending_link_selection: Option<String>,
     /// A timeline file link handed to the system app, kept for a fallback to the file view.
     pending_system_open: Option<(String, Option<usize>)>,
@@ -4183,7 +4199,7 @@ impl App {
         v.messages.last().is_some_and(|m| m.role != "assistant")
     }
 
-    fn root_session(&self, id: &str) -> Option<String> {
+    pub(crate) fn root_session(&self, id: &str) -> Option<String> {
         let mut current = self.state.model.sessions.get(id)?;
         for _ in 0..self.state.model.sessions.len() {
             match current.parent_id.as_deref() {
@@ -5718,6 +5734,7 @@ impl App {
             Some(path.to_string_lossy().into_owned())
         };
         relative
+            .filter(|p| !p.split('/').any(|part| part == ".."))
             .map(|p| p.trim_end_matches('/').to_owned())
             .filter(|p| !p.is_empty())
             .map(|p| (p, line.map(|line| line.saturating_sub(1))))
@@ -9870,6 +9887,53 @@ impl App {
         self.refresh_details();
     }
 
+    /// The sidebar status word for a session from the evidence held: `Waiting for approval`, `Waiting for answer`,
+    /// `Failed`, `Disconnected` (work seen running while Core is unreachable), `Waiting on child`, `Working`, `Finished`.
+    pub fn work_status(&self, id: &str) -> &'static str {
+        let m = &self.state.model;
+        let offline = !self.state.connection.is_live();
+        if m.approvals.values().any(|a| a.session_id == id) {
+            "Waiting for approval"
+        } else if m.questions.values().any(|q| q.session_id == id) {
+            "Waiting for answer"
+        } else if self.ui.failed_sessions.contains(id) {
+            "Failed"
+        } else if self.directly_busy(id) {
+            if offline { "Disconnected" } else { "Working" }
+        } else if self.is_busy(id) {
+            if offline { "Disconnected" } else { "Waiting on child" }
+        } else {
+            "Finished"
+        }
+    }
+
+    /// The Subagents section's rows for the viewed session tree: its direct children with their own children nested
+    /// below, as `(id, depth, status)`.
+    pub fn subagent_rows(&self) -> Vec<(String, usize, &'static str)> {
+        fn walk(a: &App, id: &str, depth: usize, out: &mut Vec<(String, usize, &'static str)>) {
+            if depth > 6 {
+                return;
+            }
+            let mut kids: Vec<&Session> = a
+                .state
+                .model
+                .sessions
+                .values()
+                .filter(|s| s.parent_id.as_deref() == Some(id))
+                .collect();
+            kids.sort_by(|x, y| x.updated.total_cmp(&y.updated).then(x.id.cmp(&y.id)));
+            for kid in kids {
+                out.push((kid.id.clone(), depth, a.work_status(&kid.id)));
+                walk(a, &kid.id, depth + 1, out);
+            }
+        }
+        let mut out = Vec::new();
+        if let Some(root) = self.viewed_id().and_then(|id| self.root_session(id)) {
+            walk(self, &root, 0, &mut out);
+        }
+        out
+    }
+
     pub fn details_children(&self) -> Vec<(&Session, &'static str)> {
         let Some(root) = self.viewed_id() else {
             return Vec::new();
@@ -11275,15 +11339,17 @@ impl App {
             self.ui.pending_turns.retain(|_, p| !p.accepted || p.queued);
         }
         let link_probe = match (&msg, &self.pending_link_directory) {
-            (SyncMsg::Files { project, session, path, data, file: false }, Some((p, s, target)))
+            (SyncMsg::Files { project, session, path, data, file: false }, Some((p, s, target, _)))
                 if (project, session, path) == (p, s, target) => Some((path.clone(), data.is_ok())),
             _ => None,
         };
         if let Some((path, directory)) = link_probe {
-            let (project, session, _) = self.pending_link_directory.take().expect("matched probe");
+            let (project, session, _, folder_link) = self.pending_link_directory.take().expect("matched probe");
             if self.current_project().as_ref() == Some(&project) && self.files_session() == session {
                 if directory {
                     self.reveal_link_folder(path);
+                } else if folder_link {
+                    self.toast(Level::Error, folder_unavailable_message(&path));
                 } else {
                     self.open_project_file_at(path, None);
                 }
@@ -21125,6 +21191,10 @@ impl App {
                 self.ui.cursor.insert(self.ui.tab, i);
                 self.sidebar_activate(i);
             }
+            Target::SubagentRow(id) => {
+                self.ui.focus = Focus::Sidebar;
+                self.open_session(&id);
+            }
             Target::RailProject(i) => self.rail_activate(i),
             Target::SidebarEdge => self.ui.left_drag = true,
             Target::RailSearch => self.run_command("session.switch"),
@@ -21300,13 +21370,17 @@ impl App {
                 } else if (!target.contains("://") || target.starts_with("file://"))
                     && !target.starts_with('#')
                 {
-                    if let Some((path, line)) = self.markdown_file_target(&target) {
+                    let Some((path, line)) = self.markdown_file_target(&target) else {
+                        self.toast(Level::Error, link_outside_message(&target));
+                        return;
+                    };
+                    {
                         if ctrl {
                             self.open_project_file_with_system(path, line);
                         } else if line.is_none() && !self.state.file_dirs.contains_key(&path) {
                             if let Some(project) = self.current_project() {
                                 let session = self.files_session();
-                                self.pending_link_directory = Some((project.clone(), session.clone(), path.clone()));
+                                self.pending_link_directory = Some((project.clone(), session.clone(), path.clone(), link_is_folder(&target)));
                                 self.effects.push(Effect::Sync(SyncCommand::Files { project, session, path, file: false }));
                             } else {
                                 self.open_project_file_at(path, line);

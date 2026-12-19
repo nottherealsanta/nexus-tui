@@ -3810,28 +3810,47 @@ enum SRow {
     Rule,
 }
 
-fn session_date_group(
-    date: Option<(i32, u32, u32)>,
-    today: Option<(i32, u32, u32)>,
-    yesterday: Option<(i32, u32, u32)>,
-) -> &'static str {
-    if date.is_some() && date == today { "Today" }
-    else if date.is_some() && date == yesterday { "Yesterday" }
+/// Today / Yesterday / Earlier by local calendar date: yesterday is the previous calendar day, not now minus a fixed span.
+fn session_date_group(date: Option<(i32, u32, u32)>, today: Option<(i32, u32, u32)>) -> &'static str {
+    let (Some(date), Some(today)) = (date, today) else { return "Earlier" };
+    if date == today { "Today" }
+    else if date == previous_day(today) { "Yesterday" }
     else { "Earlier" }
+}
+
+fn previous_day((y, m, d): (i32, u32, u32)) -> (i32, u32, u32) {
+    if d > 1 { return (y, m, d - 1); }
+    let (py, pm) = if m > 1 { (y, m - 1) } else { (y - 1, 12) };
+    let leap = (py % 4 == 0 && py % 100 != 0) || py % 400 == 0;
+    let days = match pm { 2 => if leap { 29 } else { 28 }, 4 | 6 | 9 | 11 => 30, _ => 31 };
+    (py, pm, days)
 }
 
 #[cfg(test)]
 mod sidebar_date_group_tests {
-    use super::session_date_group;
+    use super::session_date_group as g;
 
     #[test]
     fn session_dates_use_today_yesterday_and_earlier_buckets() {
-        let today = (2026, 12, 19);
-        let yesterday = (2026, 12, 18);
-        assert_eq!(session_date_group(Some(today), Some(today), Some(yesterday)), "Today");
-        assert_eq!(session_date_group(Some(yesterday), Some(today), Some(yesterday)), "Yesterday");
-        assert_eq!(session_date_group(Some((2026, 12, 17)), Some(today), Some(yesterday)), "Earlier");
-        assert_eq!(session_date_group(None, Some(today), Some(yesterday)), "Earlier");
+        let today = Some((2026, 12, 19));
+        assert_eq!(g(today, today), "Today");
+        assert_eq!(g(Some((2026, 12, 18)), today), "Yesterday");
+        assert_eq!(g(Some((2026, 12, 17)), today), "Earlier");
+        assert_eq!(g(None, today), "Earlier");
+    }
+
+    #[test]
+    fn yesterday_is_the_previous_calendar_date_at_boundaries() {
+        assert_eq!(g(Some((2026, 12, 31)), Some((2027, 1, 1))), "Yesterday");
+        assert_eq!(g(Some((2028, 2, 29)), Some((2028, 3, 1))), "Yesterday");
+        assert_eq!(g(Some((2027, 2, 28)), Some((2027, 3, 1))), "Yesterday");
+        assert_eq!(g(Some((2026, 4, 30)), Some((2026, 5, 1))), "Yesterday");
+    }
+
+    #[test]
+    fn a_dst_length_day_still_buckets_by_date() {
+        assert_eq!(g(Some((2026, 3, 28)), Some((2026, 3, 29))), "Yesterday");
+        assert_eq!(g(Some((2026, 10, 24)), Some((2026, 10, 25))), "Yesterday");
     }
 }
 
@@ -4020,6 +4039,7 @@ fn draw_sessions(cx: &Cx, buf: &mut Buffer, r: Rect, focused: bool, hits: &mut H
     );
     let mut list = Rect::new(r.x, r.y + 3, r.width, r.height - 5);
     list = draw_scheduled_group(cx, buf, list, hits);
+    list = draw_subagents_section(cx, buf, list, hits);
     let entries = a.side_entries();
     if entries.is_empty() {
         let msg = if a.ui.general {
@@ -4058,7 +4078,6 @@ fn draw_sessions(cx: &Cx, buf: &mut Buffer, r: Rect, focused: bool, hits: &mut H
     };
     let now = now_secs().max(0.0) as u64;
     let today = crate::app::schedule::local_ymd(now);
-    let yesterday = crate::app::schedule::local_ymd(now.saturating_sub(36 * 60 * 60));
     let mut previous_date_group = None;
     for (i, e) in entries.iter().enumerate() {
         if i > 0 && archived_at(i) && !archived_at(i - 1) {
@@ -4074,7 +4093,7 @@ fn draw_sessions(cx: &Cx, buf: &mut Buffer, r: Rect, focused: bool, hits: &mut H
         }
         let session = &a.state.model.sessions[&e.id];
         let at = session.last_user_message_at.unwrap_or(session.created).max(0.0) as u64;
-        let group = session_date_group(crate::app::schedule::local_ymd(at), today, yesterday);
+        let group = session_date_group(crate::app::schedule::local_ymd(at), today);
         if previous_date_group != Some(group) {
             rows.push(SRow::DateHeader(group));
             previous_date_group = Some(group);
@@ -4295,6 +4314,103 @@ fn draw_sessions(cx: &Cx, buf: &mut Buffer, r: Rect, focused: bool, hits: &mut H
             }
         }
     }
+}
+
+/// The Subagents section at the foot of the session list: the viewed tree's direct children (their own children
+/// indented below), each one line of title and one of status · age, one press to open. The parent row returns to it.
+/// Returns the area left for sessions.
+fn draw_subagents_section(cx: &Cx, buf: &mut Buffer, list: Rect, hits: &mut HitMap) -> Rect {
+    let a = cx.app;
+    let rows = a.subagent_rows();
+    // Keep room for a few session rows above.
+    if rows.is_empty() || list.height < 14 {
+        return list;
+    }
+    let (Some(viewed), Some(root)) = (a.viewed_id(), a.viewed_id().and_then(|id| a.root_session(id))) else {
+        return list;
+    };
+    let active = rows
+        .iter()
+        .filter(|(_, _, status)| *status != "Finished" && *status != "Failed" && *status != "Disconnected")
+        .count();
+    let capacity = ((list.height as usize).saturating_sub(8) / 2).clamp(1, 6);
+    let shown = rows.len().min(capacity);
+    let height = (2 + shown * 2) as u16;
+    let area = Rect::new(list.x, list.bottom() - height, list.width, height);
+    let muted = cx.st(MUTED, SIDEBAR);
+    clear(buf, area, cx.st(SECONDARY, SIDEBAR));
+    put(
+        buf,
+        area.x,
+        area.y,
+        &cx.t.structure("rule").repeat(area.width as usize),
+        cx.st("border.default", SIDEBAR),
+        area.width,
+    );
+    let count = format!("{active} active");
+    put(
+        buf,
+        area.x + 2,
+        area.y,
+        " Subagents ",
+        muted.add_modifier(Modifier::BOLD),
+        area.width.saturating_sub(3),
+    );
+    let cw = width(&count) as u16;
+    put(buf, area.right().saturating_sub(cw + 2), area.y, &count, muted, cw);
+    let sessions = &a.state.model.sessions;
+    let title_of = |id: &str| {
+        sessions
+            .get(id)
+            .map(|s| if s.title.trim().is_empty() { "Untitled".to_owned() } else { s.title.clone() })
+            .unwrap_or_default()
+    };
+    let up = if cx.t.opts.ascii { "^" } else { "↑" };
+    let parent = Rect::new(area.x, area.y + 1, area.width, 1);
+    let on_parent = viewed == root;
+    let bg = if on_parent { selected_fill(cx) } else { Style::default() };
+    clear(buf, parent, cx.st(SECONDARY, SIDEBAR).patch(bg));
+    put(buf, parent.x + 1, parent.y, up, muted.patch(bg), 1);
+    put(
+        buf,
+        parent.x + 3,
+        parent.y,
+        &truncate(&title_of(&root), parent.width.saturating_sub(4) as usize, cx.ell()),
+        cx.st(if on_parent { HIGHLIGHT } else { SECONDARY }, SIDEBAR).patch(bg),
+        parent.width.saturating_sub(4),
+    );
+    hits.add(parent, Target::SubagentRow(root.clone()));
+    let now = now_secs();
+    let fit = shown;
+    for (i, (id, depth, status)) in rows.iter().take(fit).enumerate() {
+        let y = area.y + 2 + (i as u16) * 2;
+        let rr = Rect::new(area.x, y, area.width, 2);
+        let selected = viewed == id;
+        let bg = if selected { selected_fill(cx) } else { Style::default() };
+        clear(buf, rr, cx.st(SECONDARY, SIDEBAR).patch(bg));
+        let indent = (*depth as u16 * 2).min(8);
+        let title_style = cx.st(if selected { HIGHLIGHT } else { PRIMARY }, SIDEBAR).patch(bg);
+        let room = rr.width.saturating_sub(4 + indent);
+        put(buf, rr.x + 3 + indent, y, &truncate(&title_of(id), room as usize, cx.ell()), title_style, room);
+        if rr.height > 1 {
+            let token = match *status {
+                "Failed" => "status.error",
+                "Waiting for approval" | "Waiting for answer" => "status.warning",
+                "Working" | "Waiting on child" => PRIMARY,
+                _ => MUTED,
+            };
+            let age = sessions.get(id).map(|s| text::age(now, s.updated)).unwrap_or_default();
+            let sep = cx.sep();
+            let line = format!("{status}{sep}{age}");
+            put(buf, rr.x + 3 + indent, y + 1, &truncate(&line, room as usize, cx.ell()), cx.st(token, SIDEBAR).patch(bg), room);
+        }
+        hits.add(rr, Target::SubagentRow(id.clone()));
+    }
+    if rows.len() > fit {
+        let more = format!("+{} more", rows.len() - fit);
+        put(buf, area.x + 3, area.bottom() - 1, &more, muted, area.width.saturating_sub(4));
+    }
+    Rect::new(list.x, list.y, list.width, list.height - height)
 }
 
 /// The Scheduled group above the session list: a header with the count and one dimmed row per
