@@ -8306,14 +8306,12 @@ fn draw_composer(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
     // In schedule mode (`/schedule`) the new-session composer says what enter does.
     let schedule_hint =
         (a.viewed_id().is_none() && a.schedule_mode().is_some()).then_some("enter schedule");
-    let hint_extra = schedule_hint.map_or(0, |hint| width(hint) + 2);
+    let hint_extra = schedule_hint.map_or(0, |hint| width(hint) + 2)
+        + if send_actions.is_empty() { 0 } else { send_actions_width + 2 };
     let mut meter_on = false;
     let base_right_width = |meter_on: bool| {
         if dictation_actions {
             return dictation_width;
-        }
-        if !send_actions.is_empty() {
-            return send_actions_width;
         }
         match action {
             Some((label, _)) => width(label),
@@ -8415,20 +8413,6 @@ fn draw_composer(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
                 hits.add(Rect::new(x, cy, w, 1), target);
             }
         }
-    } else if !send_actions.is_empty() {
-        let mut x = summary_x;
-        for (label, command) in &send_actions {
-            let w = width(label) as u16;
-            let rect = Rect::new(x, cy, w, 1);
-            let style = if cx.hovered(rect) {
-                cx.st(PRIMARY, card_bg).add_modifier(Modifier::BOLD)
-            } else {
-                cx.st(PRIMARY, card_bg)
-            };
-            put(buf, x, cy, label, style, w);
-            hits.add(rect, Target::Command((*command).to_owned()));
-            x += w + 1;
-        }
     } else if let Some((label, target)) = action {
         put(buf, summary_x, cy, label, cx.st(MUTED, card_bg), rw);
         hits.add(Rect::new(summary_x, cy, rw, 1), target);
@@ -8458,6 +8442,22 @@ fn draw_composer(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
         if usage.is_some() || a.viewed_id().is_none() {
             let rect = Rect::new(summary_x, cy, rw, 1);
             hits.add(rect, Target::ComposerContext);
+        }
+    }
+    if !send_actions.is_empty() {
+        let mut x = right_x
+            + schedule_hint.map_or(0, |hint| width(hint) + 2) as u16;
+        for (label, command) in &send_actions {
+            let w = width(label) as u16;
+            let rect = Rect::new(x, cy, w, 1);
+            let style = if cx.hovered(rect) {
+                cx.st(PRIMARY, card_bg).add_modifier(Modifier::BOLD)
+            } else {
+                cx.st(PRIMARY, card_bg)
+            };
+            put(buf, x, cy, label, style, w);
+            hits.add(rect, Target::Command((*command).to_owned()));
+            x += w + 1;
         }
     }
     let selector_end = right_x.saturating_sub(2).max(inner.x);

@@ -4186,7 +4186,12 @@ fn pending_input_is_selected_and_edited_for_restoration() {
         ]}),
     );
     press(&mut a, &["up", "enter"]);
-    assert!(a.effects.iter().any(|e| matches!(e, Effect::Api(ApiCall::Input { id, action, .. }) if id == "in_1" && action == "remove")));
+    // Edit happens in place: nothing is removed; Enter later saves with a PATCH.
+    assert!(!a.effects.iter().any(|e| matches!(e, Effect::Api(ApiCall::Input { .. }))));
+    assert_eq!(a.composer_ref().text(), "follow up");
+    assert_eq!(a.ui.editing_input, Some((SESSION.to_owned(), "in_1".to_owned())));
+    press(&mut a, &["enter"]);
+    assert!(a.effects.iter().any(|e| matches!(e, Effect::Api(ApiCall::Input { id, action, .. }) if id == "in_1" && action == "edit")));
 }
 
 #[test]
