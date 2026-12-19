@@ -82,7 +82,11 @@ pub enum WakeHeader {
 #[derive(Clone, Debug, PartialEq)]
 pub enum WakeUpdate {
     Status(WakeHeader),
-    Detected { phrase: String, score: f32 },
+    Detected {
+        phrase: String,
+        score: f32,
+        token: String,
+    },
     Error(String),
 }
 
@@ -778,6 +782,7 @@ impl WakeEngine {
                 out.update(WakeUpdate::Detected {
                     phrase: phrase.clone(),
                     score,
+                    token: token.clone(),
                 });
                 out.effects.push(Effect::Detect {
                     token,
@@ -2007,6 +2012,7 @@ mod tests {
             WakeUpdate::Detected {
                 phrase: "hey_nexus".into(),
                 score: 0.97,
+                token: "tok-1".into(),
             }
         );
     }
@@ -2037,6 +2043,7 @@ mod tests {
             WakeUpdate::Detected {
                 phrase: "nexus".into(),
                 score: 0.81,
+                token: "tok-1".into(),
             }
         );
         wait_until(|| h.core.detections().len() == 1).await;

@@ -167,6 +167,101 @@ async fn run(
     }
 }
 
+/// Play Core's spoken wake acknowledgement. 204 (disabled or no TTS) is a silent no-op.
+/// Microphone frames stay held from the request until 150 ms after playback ends.
+pub async fn acknowledge(http: &Http, token: Option<&str>) -> Result<(), String> {
+    crate::live::set_ack_hold(true);
+    let result = acknowledge_inner(http, token).await;
+    crate::live::set_ack_hold(false);
+    result
+}
+
+async fn acknowledge_inner(http: &Http, token: Option<&str>) -> Result<(), String> {
+    let request = match token {
+        Some(token) => json!({ "token": token }),
+        None => json!({}),
+    };
+    let resp = http
+        .post_stream("/api/wake/acknowledge", &request)
+        .await
+        .map_err(|e| e.to_string())?;
+    let status = resp.status().as_u16();
+    if status == 204 {
+        return Ok(());
+    }
+    if status != 200 {
+        return Err(format!("Core answered {status} for the wake acknowledgement"));
+    }
+    let text = resp
+        .headers()
+        .get("x-nexus-ack-text")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_owned();
+    let mut body = resp.bytes_stream();
+    let mut header: Vec<u8> = Vec::new();
+    let mut pcm = Pcm::default();
+    let stop = Arc::new(AtomicBool::new(false));
+    let mut player: Option<Player> = None;
+    let mut failure = None;
+    loop {
+        let next = tokio::select! {
+            n = body.next() => n,
+            _ = tokio::time::sleep(Duration::from_millis(100)) => continue,
+        };
+        let Some(chunk) = next else { break };
+        let chunk = match chunk {
+            Ok(c) => c,
+            Err(e) => {
+                failure = Some(e.to_string());
+                break;
+            }
+        };
+        let mut rest: &[u8] = &chunk;
+        if player.is_none() {
+            let take = (WAV_HEADER - header.len()).min(rest.len());
+            header.extend_from_slice(&rest[..take]);
+            rest = &rest[take..];
+            if header.len() < WAV_HEADER {
+                continue;
+            }
+            let Some(rate) = header_rate(&header) else {
+                failure = Some("Core sent audio that is not a WAV".into());
+                break;
+            };
+            eprintln!("nexus-tui: wake ack 200 {text:?}: playback started at {rate} Hz");
+            player = Some(start_player(rate, stop.clone()));
+        }
+        if let Some((tx, _)) = &player {
+            let samples = pcm.samples(rest);
+            if !samples.is_empty() && tx.send(samples).is_err() {
+                break;
+            }
+        }
+    }
+    let played = match player {
+        Some((tx, handle)) => {
+            drop(tx);
+            match tokio::task::spawn_blocking(move || {
+                handle.join().unwrap_or(Err("audio thread failed".into()))
+            })
+            .await
+            {
+                Ok(result) => result,
+                Err(error) => Err(error.to_string()),
+            }
+        }
+        None => Ok(()),
+    };
+    if played.is_ok() {
+        tokio::time::sleep(Duration::from_millis(150)).await;
+    }
+    match failure {
+        Some(f) => Err(f),
+        None => played,
+    }
+}
+
 /// Audio output lives on its own thread: the device handle is not `Send`.
 fn start_player(
     rate: u32,
@@ -222,6 +317,30 @@ mod tests {
         assert_eq!(out, vec![0.5, -0.5]);
     }
 
+    #[tokio::test]
+    async fn acknowledgement_sends_the_lease_token_and_treats_204_as_silence() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut bytes = vec![0; 8192];
+            let len = socket.read(&mut bytes).await.unwrap();
+            let request = String::from_utf8_lossy(&bytes[..len]).into_owned();
+            socket
+                .write_all(b"HTTP/1.1 204 No Content\r\ncontent-length: 0\r\nconnection: close\r\n\r\n")
+                .await
+                .unwrap();
+            request
+        });
+        let http = Http::new(&url, "tok").unwrap();
+        acknowledge(&http, Some("tok-wake")).await.unwrap();
+        let request = server.await.unwrap();
+        assert!(request.starts_with("POST /api/wake/acknowledge HTTP/1.1"), "{request}");
+        assert!(request.to_ascii_lowercase().contains("authorization: bearer tok"), "{request}");
+        assert!(request.contains(r#"{"token":"tok-wake"}"#), "{request}");
+    }
+
     #[test]
     fn header_rate_reads_a_wav_and_refuses_others() {
         let mut h = vec![0u8; 44];
@@ -238,6 +357,19 @@ mod tests {
 mod live {
     /// Plays through the real audio device: `NEXUS_SPEAK_URL`, `_TOKEN` and `_SESSION`
     /// name a Core whose session has a completed answer.
+    /// Plays a real wake acknowledgement: `NEXUS_ACK_URL` and `NEXUS_ACK_TOKEN`
+    /// name a scratch Core with `wake.acknowledgements` set.
+    #[tokio::test]
+    #[ignore]
+    async fn plays_a_real_wake_acknowledgement() {
+        let (url, token) = (
+            std::env::var("NEXUS_ACK_URL").unwrap(),
+            std::env::var("NEXUS_ACK_TOKEN").unwrap(),
+        );
+        let http = crate::transport::Http::new(&url, &token).unwrap();
+        super::acknowledge(&http, None).await.unwrap();
+    }
+
     #[tokio::test]
     #[ignore]
     async fn speaks_a_real_answer() {

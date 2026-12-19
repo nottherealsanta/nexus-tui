@@ -67,6 +67,10 @@ pub enum Effect {
     Notify(String),
     /// A notification cue: a session finished or needs the user.
     Sound(Sound),
+    /// Play Core's spoken wake acknowledgement, holding the live mic until it ends.
+    WakeAck {
+        token: Option<String>,
+    },
 }
 
 /// Identity of a persistent timeline copy control. Kept separate per action so
@@ -2431,7 +2435,7 @@ impl App {
     pub fn wake_update(&mut self, update: crate::wake::WakeUpdate) {
         match update {
             crate::wake::WakeUpdate::Status(status) => self.ui.wake_status = status,
-            crate::wake::WakeUpdate::Detected { .. } => self.wake_start_manager(),
+            crate::wake::WakeUpdate::Detected { token, .. } => self.wake_start_manager(token),
             crate::wake::WakeUpdate::Error(message) => {
                 let text = self.mic_busy_text(&message).unwrap_or(message);
                 self.toast(Level::Error, text);
@@ -15465,6 +15469,23 @@ impl App {
                     }
                     return;
                 }
+                if let EditTarget::WakeAcknowledgements { revision } = &target {
+                    let refs: Vec<&str> = title
+                        .split(',')
+                        .map(str::trim)
+                        .filter(|r| !r.is_empty())
+                        .collect();
+                    if !self.writable() {
+                        self.toast(Level::Warning, READ_ONLY);
+                    } else {
+                        self.effects.push(Effect::Sync(SyncCommand::PatchConfig {
+                            revision: revision.clone(),
+                            path: "wake.acknowledgements".into(),
+                            value: json!(refs),
+                        }));
+                    }
+                    return;
+                }
                 if let EditTarget::TitleModels { revision } = &target {
                     let refs: Vec<&str> = title
                         .split(',')
@@ -15551,6 +15572,7 @@ impl App {
                         key: Some(crate::actions::Secret(title)),
                     }),
                     EditTarget::TitleModels { .. }
+                    | EditTarget::WakeAcknowledgements { .. }
                     | EditTarget::BrowserSetting { .. }
                     | EditTarget::ManagerModel { .. }
                     | EditTarget::ManagerDuplexUrl { .. }
@@ -18267,6 +18289,7 @@ impl App {
                 | "context.handoff_percent"
                 | "context.usage_refresh_minutes"
                 | "context.title_models"
+                | "dictation.wake_acknowledgements"
                 | "manager.enabled"
                 | "manager.mode"
                 | "manager.duplex_url"
@@ -19016,6 +19039,35 @@ impl App {
         });
     }
 
+    /// The wake reply-phrase list as one editable, comma-separated line.
+    fn edit_wake_acknowledgements(&mut self) {
+        let Some(config) = &self.state.config else {
+            self.toast(Level::Warning, "Configuration is not loaded");
+            return;
+        };
+        let Some(revision) = config["revision"].as_str().map(str::to_owned) else {
+            return;
+        };
+        let current = config["values"]["wake"]["acknowledgements"]
+            .as_array()
+            .map(|list| {
+                list.iter()
+                    .filter_map(|v| v.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            })
+            .unwrap_or_default();
+        let mut buf = Composer::new();
+        buf.set_text(&current);
+        let restore = self.restore_point();
+        self.ui.edit = Some(TextEdit {
+            label: "wake reply phrases (comma-separated)".into(),
+            target: EditTarget::WakeAcknowledgements { revision },
+            buf,
+            restore,
+        });
+    }
+
     fn settings_activate(&mut self, index: usize) {
         let Some(row) = self.settings_row_at(index) else {
             return;
@@ -19058,6 +19110,7 @@ impl App {
             | "context.handoff_percent"
             | "context.usage_refresh_minutes" => self.settings_change_row(row, 1),
             "context.title_models" => self.edit_title_models(),
+            "dictation.wake_acknowledgements" => self.edit_wake_acknowledgements(),
             "browser.user_browser" => self.settings_change_row(row, 1),
             "browser.user_browser_path" | "browser.user_browser_profile" => {
                 if let Some(config) = &self.state.config {

@@ -908,11 +908,12 @@ impl App {
 
     /// The wake word always starts the Manager: Core enables it if needed and starts a call in its mode.
     /// It starts the call the same way as the header control.
-    pub(crate) fn wake_start_manager(&mut self) {
+    pub(crate) fn wake_start_manager(&mut self, token: String) {
         if !self.writable() {
             self.toast(Level::Warning, crate::app::READ_ONLY);
             return;
         }
+        self.effects.push(crate::app::Effect::WakeAck { token: Some(token) });
         let m = &mut self.ui.manager;
         m.menu_open = false;
         m.audio_requested = true;

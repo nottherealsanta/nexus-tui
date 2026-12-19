@@ -317,6 +317,9 @@ pub fn from_pcm16(bytes: &[u8]) -> Vec<f32> {
 
 static CALL: std::sync::Mutex<Option<LiveAudio>> = std::sync::Mutex::new(None);
 static LOST: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+/// Set while the wake acknowledgement is playing so the live call keeps
+/// sending keepalive frames instead of the microphone hearing the reply.
+static ACK_HOLD: AtomicBool = AtomicBool::new(false);
 
 /// Open the running call's audio for this stream: Core opens its own call first, then the socket and devices here.
 /// Errors are fit for a toast. Half-duplex unless `NEXUS_LIVE_HEADPHONES=1`.
@@ -369,6 +372,15 @@ pub fn levels() -> Option<Levels> {
     CALL.lock()
         .ok()
         .and_then(|c| c.as_ref().map(|a| a.levels.clone()))
+}
+
+/// Hold the live microphone while the wake acknowledgement plays.
+pub fn set_ack_hold(hold: bool) {
+    ACK_HOLD.store(hold, Ordering::SeqCst);
+}
+
+fn ack_hold() -> bool {
+    ACK_HOLD.load(Ordering::SeqCst)
 }
 
 /// Mute or unmute the microphone for the running call (the socket stays open).
@@ -640,7 +652,7 @@ fn devices(
                 }
                 while pending.len() >= 480 {
                     let frame: Vec<f32> = pending.drain(..480).collect();
-                    if !muted.load(Ordering::SeqCst) {
+                    if !muted.load(Ordering::SeqCst) && !ack_hold() {
                         let _ = mic_tx.send(to_pcm16(&frame));
                     } else {
                         let _ = mic_tx.send(Vec::new());

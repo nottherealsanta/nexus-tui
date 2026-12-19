@@ -1048,10 +1048,19 @@ fn the_wake_word_starts_the_manager_through_core_instead_of_dictation() {
     a.wake_update(WakeUpdate::Detected {
         phrase: "nexus".into(),
         score: 0.9,
+        token: "tok-1".into(),
     });
     let calls = manager_calls(&a);
     assert_eq!(calls.len(), 1, "{calls:?}");
     assert_eq!(calls[0].0, "/api/manager/wake");
+    assert!(
+        a.effects.iter().any(|e| matches!(
+            e,
+            Effect::WakeAck { token: Some(token) } if token == "tok-1"
+        )),
+        "the spoken acknowledgement is fired alongside the wake call: {:?}",
+        a.effects
+    );
     assert_eq!(calls[0].1.as_ref().unwrap()["client_id"], "TUI");
     assert_eq!(calls[0].1.as_ref().unwrap()["audio"], true);
     assert!(a.ui.manager.starting && a.ui.manager.audio_requested);

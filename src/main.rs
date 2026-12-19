@@ -475,6 +475,18 @@ impl Interactive {
                         Sound::LiveConnected => "live_connected",
                     });
                 }
+                Effect::WakeAck { token } => {
+                    let api = actions::api_for(&self.home);
+                    tokio::spawn(async move {
+                        if let Some(api) = api {
+                            if let Err(error) =
+                                nexus_tui::speech::acknowledge(&api.http, token.as_deref()).await
+                            {
+                                eprintln!("nexus-tui: wake acknowledgement failed: {error}");
+                            }
+                        }
+                    });
+                }
                 Effect::OpenUrl(url) => {
                     let (cmd, args): (&str, &[&str]) = if cfg!(target_os = "macos") {
                         ("open", &[])
@@ -1280,6 +1292,15 @@ async fn pump(
             match effect {
                 Effect::Sync(c) => {
                     let _ = handle.commands.send(c);
+                }
+                Effect::WakeAck { token } => {
+                    let api = actions::api_for(home);
+                    tokio::spawn(async move {
+                        if let Some(api) = api {
+                            let _ =
+                                nexus_tui::speech::acknowledge(&api.http, token.as_deref()).await;
+                        }
+                    });
                 }
                 Effect::Api(call) => {
                     let api = actions::api_for(home);

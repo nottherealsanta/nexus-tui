@@ -1050,6 +1050,10 @@ pub enum EditTarget {
     TitleModels {
         revision: String,
     },
+    /// `[wake] acknowledgements`, comma separated; empty turns the reply off.
+    WakeAcknowledgements {
+        revision: String,
+    },
     BrowserSetting {
         revision: String,
         path: String,
