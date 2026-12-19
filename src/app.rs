@@ -17908,7 +17908,7 @@ impl App {
                 self.manager_setting_value("manager.enabled")?.to_owned(),
             ),
             "manager.mode" => pair(
-                &["duplex", "live"],
+                &["duplex", "live", "cascade"],
                 self.manager_setting_value("manager.mode")?.to_owned(),
             ),
             "manager.live_warm" => pair(

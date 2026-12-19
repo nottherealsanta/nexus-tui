@@ -108,7 +108,7 @@ pub enum CallPhase {
 pub struct Call {
     pub id: String,
     pub holder: String,
-    /// Both supported modes (duplex and live) carry voice over the live audio route.
+    /// Voice modes (duplex, live and cascade) carry voice over the live audio route.
     pub live: bool,
 }
 
@@ -769,7 +769,7 @@ impl App {
         self.call_core(tag, path, body);
     }
 
-    /// Both voice modes (duplex and live): Core opens its call, then this client carries the
+    /// Voice modes (duplex, live and cascade): Core opens its call, then this client carries the
     /// microphone and speaker over the same 24 kHz live audio route.
     fn start_live(&mut self) {
         self.ui.manager.live_call = true;
@@ -1586,7 +1586,7 @@ impl App {
                 match result {
                     Ok(body) => {
                         let mode = body["mode"].as_str().unwrap_or("duplex");
-                        let voice = matches!(mode, "duplex" | "live");
+                        let voice = matches!(mode, "duplex" | "live" | "cascade");
                         self.ui.manager.call = Some(Call {
                             id: body["call_id"].as_str().unwrap_or("").to_owned(),
                             holder: body["holder"].as_str().unwrap_or("").to_owned(),
@@ -2426,10 +2426,10 @@ impl App {
                 .into(),
             ),
             "manager.mode" => Some(
-                if values["mode"].as_str() == Some("live") {
-                    "live"
-                } else {
-                    "duplex"
+                match values["mode"].as_str() {
+                    Some("live") => "live",
+                    Some("cascade") => "cascade",
+                    _ => "duplex",
                 }
                 .into(),
             ),
@@ -2493,7 +2493,7 @@ impl App {
             }
             "manager.mode" | "manager.effort" => {
                 let choices: &[&str] = if id == "manager.mode" {
-                    &["duplex", "live"]
+                    &["duplex", "live", "cascade"]
                 } else {
                     &["low", "medium", "high", "xhigh"]
                 };

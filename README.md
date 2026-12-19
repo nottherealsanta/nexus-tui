@@ -1250,7 +1250,7 @@ ends the control call. The debug button reuses the current persistent Manager se
 it shows canonical context inside Nexus with its composer disabled. The palette's Manager context view and the raw
 inspector remain available. See [Manager](https://github.com/nottherealsanta/nexus/blob/main/docs/manager.md).
 
-Choose `duplex` (Nexus Full Duplex, the default) or `live` (GPT-Live) in Settings → Manager. Set **Nexus Full Duplex URL** to the independent service's WebSocket endpoint; the default is `ws://127.0.0.1:8765/voice`. A connection failure does not switch providers. Neither backend requires Dictation setup. The header indicator appears immediately with
+Choose `duplex` (Nexus Full Duplex, the default), `live` (GPT-Live) or `cascade` (local Cascade, same client audio as duplex) in Settings → Manager. Set **Nexus Full Duplex URL** to the independent service's WebSocket endpoint; the default is `ws://127.0.0.1:8765/voice`. A connection failure does not switch providers. None of the backends requires Dictation setup. The header indicator appears immediately with
 **Connecting…** in the dropdown. Playback uses an adaptive jitter buffer (120 ms, growing by 60 ms per mid-speech underrun up to 300 ms for that call) and the speaking state holds through
 350 ms pauses. Both clients draw the same braille field; real audio quality and talk-over interruption still need listening checks.
 
@@ -1262,7 +1262,7 @@ neutral gray highlight (`interactive.row_selected`) across the entire row, inclu
 ←/→ move the focused segment; Tab returns focus to the section heading without
 changing the setting. Shift+Right steps a value backward; Right advances it.
 
-Live starts the microphone before reporting audio ready. Its echo guard follows audible playback and a short echo tail; continuous silent output does not mute capture. Expected speaker shutdown is quiet.
+Live starts the microphone before reporting audio ready. Its echo guard follows audible playback and a short echo tail; continuous silent output does not mute capture. Without headphones the microphone is held while the model's audio plays (half duplex); speech above the barge-in threshold and the talk key still interrupt. Expected speaker shutdown is quiet.
 
 Running responses use request-local streaming checkpoints: after subscribing,
 the client reads `/turn`, seeds the running partial, and merges newer deltas by

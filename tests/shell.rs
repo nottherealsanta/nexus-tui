@@ -8850,7 +8850,7 @@ fn settings_manager_voice_rows_show_and_patch_live() {
     app.ui.settings_page = None;
     let all = joined(&draw(&mut app, 120, 50).1);
     for want in [
-        "duplex  live",
+        "duplex  live  cascade",
         "Nexus Full Duplex URL",
         "ws://127.0.0.1:8765/voice",
         "Keep Codex voice warm",
@@ -8875,6 +8875,20 @@ fn settings_manager_voice_rows_show_and_patch_live() {
     assert_eq!(
         patched(&mut app, 1, true),
         Some(("manager.mode".into(), serde_json::json!("live")))
+    );
+    if let Some(values) = app
+        .state
+        .config
+        .as_mut()
+        .and_then(|c| c["values"].as_object_mut())
+        .and_then(|v| v.get_mut("manager"))
+        .and_then(|m| m.as_object_mut())
+    {
+        values.insert("mode".into(), serde_json::json!("live"));
+    }
+    assert_eq!(
+        patched(&mut app, 1, true),
+        Some(("manager.mode".into(), serde_json::json!("cascade")))
     );
     app.effects.clear();
     press(&mut app, &["down", "down", "enter"]);

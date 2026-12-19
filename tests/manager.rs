@@ -409,6 +409,31 @@ fn duplex_mode_uses_the_live_audio_route_without_codex_consent() {
 }
 
 #[test]
+fn cascade_mode_uses_the_live_audio_route_and_the_talk_key_barges_in() {
+    use nexus_tui::actions::ApiCall;
+    let mut a = app();
+    a.manager_execute("manager.talk");
+    a.effects.clear();
+    a.manager_reply(
+        "start",
+        Ok(json!({"call_id": "call_1", "holder": "TUI", "mode": "cascade"})),
+    );
+    assert!(a.ui.manager.call.as_ref().unwrap().live);
+    assert!(a
+        .effects
+        .iter()
+        .any(|e| matches!(e, Effect::Api(ApiCall::ManagerLive { .. }))));
+    assert!(a.ui.manager.consent.is_none());
+    a.ui.manager.live_call = true;
+    a.effects.clear();
+    a.manager_execute("manager.talk");
+    assert!(manager_calls(&a)
+        .iter()
+        .any(|(path, _)| path == "/api/manager/cancel"));
+    assert!(a.ui.manager.call.is_some());
+}
+
+#[test]
 fn live_mode_failure_keeps_the_call_open_and_says_why() {
     let scenario: Value =
         serde_json::from_str(nexus_interface::scenarios::get("manager-live-failure").unwrap())
