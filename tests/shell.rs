@@ -4471,7 +4471,12 @@ fn settings_effort_controls_are_read_only_offline() {
     // The arrows are the other effort control on the row, and they are read-only too.
     press(&mut app, &["right"]);
     assert_eq!(config_patch(&app), None);
-    assert!(toasts(&app) > 1, "Right says why it is read-only");
+    // Identical notices are deduplicated into one toast with a repeat count (plan 90 slice 6).
+    assert_eq!(toasts(&app), 1, "one toast, not a stack of repeats");
+    assert!(
+        app.ui.alerts.toasts.iter().any(|t| t.text.contains("Read-only until Core is connected again.") && t.count > 1),
+        "Right says why it is read-only again (×2)"
+    );
 }
 
 #[test]

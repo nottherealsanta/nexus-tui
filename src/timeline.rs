@@ -3130,7 +3130,7 @@ impl Builder<'_> {
                             Span::styled(" ", bg),
                             Span::styled(" ", gutter),
                             Span::styled(" ", bg),
-                            Span::styled(paste.marker.clone(), b.st(ACCENT, "surface.raised")),
+                            Span::styled(paste.marker.clone(), b.st(ACCENT, raised)),
                         ],
                         bg: Some(bg),
                         rail: Some(rail),
@@ -3205,7 +3205,7 @@ impl Builder<'_> {
                                 .add_modifier(Modifier::BOLD)
                         } else if chip.label.is_none() {
                             // A collapsed paste is plain accent text, not a chip.
-                            b.st(ACCENT, "surface.raised")
+                            b.st(ACCENT, raised)
                         } else {
                             b.st(PRIMARY, "surface.panel")
                         };

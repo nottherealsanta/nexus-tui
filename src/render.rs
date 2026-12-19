@@ -4110,12 +4110,14 @@ fn draw_sessions(cx: &Cx, buf: &mut Buffer, r: Rect, focused: bool, hits: &mut H
         if e.tree.is_some() {
             rows.push(SRow::Tree(i));
         }
-        let session = &a.state.model.sessions[&e.id];
-        let at = session.last_user_message_at.unwrap_or(session.created).max(0.0) as u64;
-        let group = session_date_group(crate::app::schedule::local_ymd(at), today);
-        if previous_date_group != Some(group) {
-            rows.push(SRow::DateHeader(group));
-            previous_date_group = Some(group);
+        // An entry the model doesn't hold yet (e.g. a just-created row) keeps the current group.
+        if let Some(session) = a.state.model.sessions.get(&e.id) {
+            let at = session.last_user_message_at.unwrap_or(session.created).max(0.0) as u64;
+            let group = session_date_group(crate::app::schedule::local_ymd(at), today);
+            if previous_date_group != Some(group) {
+                rows.push(SRow::DateHeader(group));
+                previous_date_group = Some(group);
+            }
         }
         rows.extend([SRow::Title(i), SRow::Detail(i), SRow::Spacer]);
     }
