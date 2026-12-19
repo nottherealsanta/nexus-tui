@@ -52,6 +52,13 @@ Persistent timeline **Copy** controls briefly show a checkmark after the OSC 52
 clipboard request is written and flushed. OSC 52 has no acknowledgement, so this
 confirms the terminal write, not that the terminal or operating system accepted it.
 
+**Fork from a message.** A user message has a **Fork** control beside **Copy** (TUI: `fork` beside `copy` on the hovered or
+focused band; key `f` on a focused user message, `message.fork`). It asks first (`Fork from this message`: the source
+message, the destination a new session, parent unchanged, draft unsent), and Cancel sends nothing. Confirm posts once to
+`POST /api/session/{id}/fork` with one `Idempotency-Key` that a retry after a failure reuses, then opens the new idle
+session with the message's text, collapsed pastes and images in its composer. Nothing runs. Not a Git snapshot and not
+the read-only agent fork. Unavailable while the session is busy.
+
 **Terminal** in the command palette, and ``Ctrl+` `` from anywhere (including while
 the terminal screen owns the keys), focus the most recent terminal tab, or open a new
 terminal in a split below the focused group when there is none. ``Ctrl+Shift+` `` /

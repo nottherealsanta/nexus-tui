@@ -5744,6 +5744,11 @@ fn draw_timeline(
                     button.width,
                 );
                 hits.add(button, Target::CopyBlock(bi));
+                if inner.width >= 14 {
+                    let fork = Rect::new(inner.right() - 9, y, 4, 1);
+                    put(buf, fork.x, fork.y, "fork", cx.st(MUTED, RAISED), fork.width);
+                    hits.add(fork, Target::ForkBlock(bi));
+                }
             }
         }
     }

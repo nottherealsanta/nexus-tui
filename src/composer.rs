@@ -107,6 +107,12 @@ impl Composer {
         self.editor.insert(&clean(text));
         self.refresh();
     }
+    /// Load a draft whose collapsed pastes keep their markers; the full content is sent on expand.
+    pub fn set_text_with_pastes(&mut self, text: &str, pastes: &[(&str, &str)]) {
+        self.editor.clear();
+        self.editor.insert_text_with_pastes(&clean(text), pastes);
+        self.refresh();
+    }
     pub fn cursor(&self) -> (usize, usize) {
         let before = &self.editor.text[..self.editor.cursor];
         let row = before.bytes().filter(|c| *c == b'\n').count();

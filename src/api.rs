@@ -1325,6 +1325,24 @@ impl CoreApi {
         .await
     }
 
+    /// `POST /api/session/{id}/fork`: a new idle session before a user message; the answer holds the
+    /// message as `draft.compose`.
+    pub async fn fork_message(
+        &self,
+        id: &str,
+        message_id: &str,
+        key: &RequestId,
+    ) -> Result<Outcome<Value>, Error> {
+        self.mutate(
+            Method::POST,
+            &format!("/api/session/{id}/fork"),
+            Some(json!({ "message_id": message_id })),
+            key,
+            None,
+        )
+        .await
+    }
+
     pub async fn interrupt(&self, id: &str, key: &RequestId) -> Result<Outcome<()>, Error> {
         Ok(self
             .mutate(

@@ -4412,3 +4412,98 @@ fn a_read_preview_hangs_wrapped_lines_under_the_code_indent() {
         "the continuation hangs under the code indent: {cont:?}"
     );
 }
+
+fn fork_app() -> (nexus_tui::app::App, usize) {
+    use nexus_tui::timeline::BlockKind;
+    let mut a = app();
+    rows(&mut a);
+    let user = a
+        .blocks()
+        .iter()
+        .position(|b| b.kind == BlockKind::Turn)
+        .unwrap();
+    a.ui.focus = Focus::Timeline;
+    a.ui.timeline_sel = Some(user);
+    rows(&mut a);
+    a.effects.clear();
+    (a, user)
+}
+
+fn fork_calls(a: &nexus_tui::app::App) -> Vec<nexus_tui::actions::ApiCall> {
+    a.effects
+        .iter()
+        .filter_map(|e| match e {
+            nexus_tui::app::Effect::Api(c @ nexus_tui::actions::ApiCall::ForkMessage { .. }) => {
+                Some(c.clone())
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn fork_asks_first_and_cancel_sends_nothing() {
+    let (mut a, _) = fork_app();
+    press(&mut a, &["f"]);
+    let d = a.ui.dialog.clone().expect("the f key asks first");
+    assert_eq!(d.title, "Fork from this message");
+    let body = d.body.join(" ");
+    assert!(body.contains("Message: “hi”"), "{body}");
+    assert!(body.contains("a new session") && body.contains("stays unchanged"), "{body}");
+    assert_eq!(d.button, 0, "Cancel is focused");
+    assert!(fork_calls(&a).is_empty(), "nothing sent before Confirm");
+    press(&mut a, &["enter"]);
+    assert!(a.ui.dialog.is_none() && fork_calls(&a).is_empty(), "cancel makes no request");
+}
+
+#[test]
+fn fork_control_sits_beside_copy_on_a_hovered_user_band() {
+    use nexus_tui::ui::Target;
+    let (mut a, user) = fork_app();
+    let rect = a.hits.rect_of(&Target::Block(user)).unwrap();
+    a.mouse = Some((rect.right() - 2, rect.y));
+    rows(&mut a);
+    let copy = a.hits.rect_of(&Target::CopyBlock(user)).expect("copy");
+    let fork = a.hits.rect_of(&Target::ForkBlock(user)).expect("fork beside copy");
+    assert_eq!(fork.y, copy.y);
+    assert!(fork.right() < copy.x + 1);
+    click(&mut a, fork.x, fork.y);
+    assert!(a.ui.dialog.is_some() && fork_calls(&a).is_empty());
+}
+
+#[test]
+fn fork_confirm_sends_one_keyed_call_and_opens_the_draft_unsent() {
+    use nexus_tui::actions::{ActionDone, ApiCall, Done};
+    let (mut a, _) = fork_app();
+    press(&mut a, &["f", "right", "enter"]);
+    let calls = fork_calls(&a);
+    assert_eq!(calls.len(), 1, "exactly one request");
+    let ApiCall::ForkMessage { session, key, .. } = calls[0].clone() else { unreachable!() };
+    assert_eq!(session, SESSION);
+    // A failed attempt leaves the dialog; the retry carries the same key.
+    a.effects.clear();
+    a.apply_done(ActionDone { call: calls[0].clone(), result: Err("Core unreachable".into()) });
+    assert!(a.ui.dialog.as_ref().is_some_and(|d| d.error.is_some()));
+    press(&mut a, &["enter"]);
+    let retry = fork_calls(&a);
+    assert!(
+        matches!(retry.as_slice(), [ApiCall::ForkMessage { key: k, .. }] if *k == key),
+        "retry reuses the Idempotency-Key: {retry:?}"
+    );
+    a.effects.clear();
+    let compose = serde_json::json!({"text": "look [Pasted ~4 tokens]", "pastes": [{"marker": "[Pasted ~4 tokens]", "text": "full body"}],
+        "images": [{"name": "shot.png", "data_url": "data:image/png;base64,AA=="}]});
+    a.apply_done(ActionDone {
+        call: retry[0].clone(),
+        result: Ok(Done { open: Some("forked".into()), fork_draft: Some(compose), ..Done::default() }),
+    });
+    assert!(a.ui.dialog.is_none());
+    let draft = a.ui.drafts.get("forked").expect("draft loaded into the new session");
+    assert_eq!(draft.text(), "look [Pasted ~4 tokens] [Image A] ");
+    assert_eq!(draft.expanded_text(), "look full body [Image A] ");
+    assert_eq!(draft.images.len(), 1);
+    assert!(
+        !a.effects.iter().any(|e| matches!(e, nexus_tui::app::Effect::Api(ApiCall::Prompt { .. } | ApiCall::Continue { .. }))),
+        "no run is started"
+    );
+}

@@ -238,6 +238,12 @@ pub enum ApiCall {
         /// The composer as it was before the send, to put back whole if it fails.
         draft: Option<Box<crate::composer::Composer>>,
     },
+    /// Fork a new session from a user message (`message.fork`); `key` is reused on every retry.
+    ForkMessage {
+        session: String,
+        message_id: String,
+        key: RequestId,
+    },
     Continue {
         session: String,
         /// The one idempotency key for this `/continue`, reused when it is resent (plan 37).
@@ -551,6 +557,7 @@ impl ApiCall {
             ApiCall::Provider { .. } => "Sign-in started",
             ApiCall::RememberModel { .. } => "",
             ApiCall::Prompt { .. } | ApiCall::NewAndPrompt { .. } => "Sent",
+            ApiCall::ForkMessage { .. } => "Forked from message",
             ApiCall::Continue { .. } => "Continuing",
             ApiCall::Speak { .. } => "Finished speaking",
             ApiCall::Handoff { .. } => "Handed off to a new session",
@@ -683,6 +690,8 @@ pub struct Done {
     pub terminal_busy: Option<bool>,
     /// A session the app should open (new sessions).
     pub open: Option<String>,
+    /// A message fork's `draft.compose` for the new session's composer.
+    pub fork_draft: Option<Value>,
     /// The created session itself, so its tab can render before its event arrives.
     pub session: Option<crate::api::Session>,
     /// Set when the write lost a revision race; the app reports it.
@@ -1471,6 +1480,20 @@ async fn execute(api: &CoreApi, call: &ApiCall) -> Result<Done, String> {
             .ok_or("no session returned")?;
             done.open = Some(s.id.clone());
             done.session = Some(s.clone());
+        }
+        ApiCall::ForkMessage {
+            session,
+            message_id,
+            key,
+        } => {
+            let body = conflict(api.fork_message(session, message_id, key).await.map_err(e)?)?
+                .ok_or("no fork returned")?;
+            let id = body["session"]["id"].as_str().ok_or("Core returned an incomplete message fork response")?;
+            if !body["draft"]["compose"].is_object() {
+                return Err("Core returned an incomplete message fork response".into());
+            }
+            done.open = Some(id.to_owned());
+            done.fork_draft = Some(body["draft"]["compose"].clone());
         }
         ApiCall::Continue { session, key } => {
             conflict(api.continue_turn(session, key).await.map_err(e)?)?;

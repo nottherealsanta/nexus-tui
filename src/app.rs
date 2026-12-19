@@ -311,6 +311,7 @@ pub const WIRED: &[&str] = &[
     "copy.code_block",
     "copy.tool_output",
     "copy.user_message",
+    "message.fork",
     "turn.load_older",
     "editor.save",
     "editor.reload",
@@ -5046,6 +5047,35 @@ impl App {
 
     /// Put a sent draft back exactly: a collapsed paste keeps its marker and
     /// preview instead of coming back as the whole pasted text.
+    /// A message fork's `draft.compose`: the new session's composer holds the text, collapsed
+    /// pastes and images, unsent.
+    fn load_fork_draft(&mut self, session: &str, compose: &serde_json::Value) {
+        let mut c = Composer::new();
+        let text = compose["text"].as_str().unwrap_or_default();
+        let pastes: Vec<(&str, &str)> = compose["pastes"]
+            .as_array()
+            .map(|list| {
+                list.iter()
+                    .filter_map(|p| Some((p["marker"].as_str()?, p["text"].as_str()?)))
+                    .collect()
+            })
+            .unwrap_or_default();
+        c.set_text_with_pastes(text, &pastes);
+        for (n, image) in compose["images"].as_array().into_iter().flatten().enumerate() {
+            let Some(data_url) = image["data_url"].as_str().filter(|d| !d.is_empty()) else {
+                continue;
+            };
+            let name = format!("Image {}", (b'A' + (n % 26) as u8) as char);
+            c.insert_image_marker(&format!("[{name}]"));
+            c.images.push(crate::images::Image {
+                name,
+                data_url: data_url.to_owned(),
+            });
+        }
+        self.ui.drafts.insert(session.to_owned(), c);
+        self.ui.focus = Focus::Composer;
+    }
+
     fn restore_composer(&mut self, session: Option<&str>, saved: &crate::composer::Composer) {
         let c = self
             .ui
@@ -9544,6 +9574,7 @@ impl App {
                 let control = self.ui.timeline_sel.map(CopyControl::Block);
                 self.copy_selected_with_control(control);
             }
+            "message.fork" => self.ask_fork_message(),
             "copy.file_path" => {
                 let Some(row) = self.selected_file().filter(|row| row.kind != "error") else {
                     self.toast(Level::Info, "Select a file or folder first");
@@ -10004,6 +10035,62 @@ impl App {
         ));
     }
 
+    /// `message.fork`: confirm, then ask Core for a new idle session before the selected user
+    /// message. One idempotency key belongs to the dialog, so a retry after a failure reuses it.
+    fn ask_fork_message(&mut self) {
+        let Some(b) = self
+            .ui
+            .timeline_sel
+            .and_then(|i| self.ui.timeline_blocks.get(i))
+            .filter(|b| b.kind == crate::timeline::BlockKind::Turn)
+            .cloned()
+        else {
+            self.toast(Level::Info, "Focus a user message first");
+            return;
+        };
+        let (Some(session), Some(message_id)) = (self.viewed_id().map(str::to_owned), b.target)
+        else {
+            return;
+        };
+        let Some(message) = self.message_by_prefix(&message_id) else {
+            return;
+        };
+        let preview: String = message_text(&message)
+            .trim()
+            .lines()
+            .next()
+            .unwrap_or_default()
+            .chars()
+            .take(80)
+            .collect();
+        let title = self
+            .viewed()
+            .map(|s| s.title.clone())
+            .unwrap_or_default();
+        let restore = self.restore_point();
+        self.ui.dialog = Some(Dialog::new(
+            self.manifest.ui_text("fork.confirm.title", &[]),
+            vec![
+                self.manifest
+                    .ui_text("fork.confirm.source", &[("message", &format!("“{preview}”"))]),
+                self.manifest
+                    .ui_text("fork.confirm.destination", &[("title", &title)]),
+                self.manifest.ui_text("fork.confirm.draft", &[]),
+            ],
+            "Cancel",
+            self.manifest.ui_text("fork.confirm.action", &[]),
+            false,
+            Confirmed::ForkMessage {
+                session,
+                message_id,
+                preview,
+                key: crate::api::RequestId::new(),
+            },
+            0,
+            restore,
+        ));
+    }
+
     fn ask_delete(&mut self) {
         let Some(s) = self.viewed() else { return };
         let n = self.descendants(&s.id);
@@ -10349,6 +10436,26 @@ impl App {
             Confirmed::ReloadEdit => {
                 self.apply_restore(restore);
                 self.reload_file();
+            }
+            Confirmed::ForkMessage {
+                session,
+                message_id,
+                key,
+                ..
+            } => {
+                if self.writable() {
+                    self.start_confirm_api(
+                        d,
+                        ApiCall::ForkMessage {
+                            session,
+                            message_id,
+                            key,
+                        },
+                    );
+                } else {
+                    self.apply_restore(restore);
+                    self.toast(Level::Warning, READ_ONLY);
+                }
             }
             Confirmed::DeleteSession(id) => {
                 if self.writable() {
@@ -12264,6 +12371,7 @@ impl App {
         if matches!(
             &done.call,
             ApiCall::Delete { .. }
+                | ApiCall::ForkMessage { .. }
                 | ApiCall::DeleteProject { .. }
                 | ApiCall::BrowserClear
                 | ApiCall::SetModel { .. }
@@ -12686,6 +12794,9 @@ impl App {
                     }
                 }
                 if let Some(id) = r.open {
+                    if let Some(compose) = r.fork_draft.as_ref() {
+                        self.load_fork_draft(&id, compose);
+                    }
                     // events for the new session may not have arrived yet
                     if let ApiCall::NewAndPrompt {
                         project,
@@ -21236,6 +21347,10 @@ impl App {
                 self.select_block(i);
                 self.copy_selected_with_control(Some(CopyControl::Block(i)));
             }
+            Target::ForkBlock(i) => {
+                self.select_block(i);
+                self.ask_fork_message();
+            }
             Target::CopyTurn(i, all) => {
                 if let Some(n) = self.ui.timeline_blocks.get(i).and_then(|b| b.turn) {
                     let (last, whole) = copy_turn(self.messages(), n);
@@ -22220,6 +22335,7 @@ impl ActionDone {
             ApiCall::Provider { .. } => "Provider sign-in failed",
             ApiCall::RememberModel { .. } => "Model selection could not be saved",
             ApiCall::Prompt { .. } | ApiCall::NewAndPrompt { .. } => "Send failed",
+            ApiCall::ForkMessage { .. } => "Fork failed",
             ApiCall::Continue { .. } => "Continue failed",
             ApiCall::Speak { .. } => "Speak failed",
             ApiCall::Handoff { .. } => "Handoff failed",
