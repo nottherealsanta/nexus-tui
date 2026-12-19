@@ -1414,6 +1414,11 @@ pub struct Ui {
     pub turn_rail: bool,
     /// The rail's track is being dragged.
     pub turn_rail_scrub: bool,
+    /// The block indexes behind the rail dot whose list is open.
+    pub rail_group: Vec<usize>,
+    /// While scrolled back, the block and offset inside it that were at the top before
+    /// a viewport resize, so the next draw can keep the reader on the same message.
+    pub pending_timeline_anchor: Option<(String, usize)>,
     pub drafts: HashMap<String, Composer>,
     pub image_pasting: HashSet<String>,
     /// The `/learn` source waiting for its project-or-global answer.
@@ -2123,6 +2128,8 @@ impl App {
                 scroll_mark: None,
                 turn_rail: true,
                 turn_rail_scrub: false,
+                rail_group: Vec::new(),
+                pending_timeline_anchor: None,
                 completion: CompletionState::default(),
                 inline_own: None,
                 inline_hidden: None,
@@ -6337,6 +6344,33 @@ impl App {
                     }
                 }
             }
+            PaletteMode::TurnGroup => {
+                for (rank, i) in self.ui.rail_group.iter().enumerate() {
+                    let Some(b) = self.ui.timeline_blocks.get(*i) else { continue };
+                    let n = b.turn.map_or(0, |t| t + 1);
+                    let first = b
+                        .target
+                        .as_deref()
+                        .and_then(|id| self.messages().iter().find(|m| m.id == id))
+                        .map(message_text)
+                        .unwrap_or_default();
+                    let first = first.lines().find(|l| !l.trim().is_empty()).unwrap_or("").trim().to_owned();
+                    let label = format!("#{n} \u{b7} {first}");
+                    if let Some(score) = fuzzy(&q, &label) {
+                        scored.push((
+                            score,
+                            rank,
+                            PaletteItem {
+                                kind: PaletteKind::RailJump(*i),
+                                label,
+                                hint: String::new(),
+                                category: "turn".into(),
+                                reason: None,
+                            },
+                        ));
+                    }
+                }
+            }
             PaletteMode::History => {
                 let entries = self.composer_ref().history_entries();
                 let mut seen = std::collections::HashSet::new();
@@ -6785,6 +6819,7 @@ impl App {
             choice @ PaletteKind::Model { .. } => self.apply_choice(choice),
             choice @ PaletteKind::Agent(_) => self.apply_choice(choice),
             PaletteKind::Block(i) => self.select_block(i),
+            PaletteKind::RailJump(i) => self.rail_jump(i),
             PaletteKind::History(text) => {
                 if self.question_pending() {
                     self.toast(Level::Info, QUESTION_LOCK);
@@ -14050,6 +14085,12 @@ impl App {
     }
 
     pub fn set_size(&mut self, w: u16, h: u16) {
+        if (w, h) != self.size && !self.ui.scroll.follow && self.ui.pending_timeline_anchor.is_none() {
+            let top = self.timeline_top();
+            if let Some(b) = self.ui.timeline_blocks.iter().find(|b| b.start <= top && top < b.end) {
+                self.ui.pending_timeline_anchor = Some((b.key.clone(), top - b.start));
+            }
+        }
         self.size = (w, h);
         // The first real size picks the right sidebar's default (D17).
         self.ui.sized = true;
@@ -17410,6 +17451,7 @@ impl App {
     }
 
     pub fn scroll_timeline(&mut self, delta: isize) {
+        self.ui.pending_timeline_anchor = None;
         let max_top = self
             .ui
             .timeline_total
@@ -21686,6 +21728,10 @@ impl App {
             }
             Target::StickyUser(i) => self.select_block(i),
             Target::TurnRail(Some(i)) => self.rail_jump(i),
+            Target::TurnRailGroup(members) => {
+                self.ui.rail_group = members;
+                self.open_palette(PaletteMode::TurnGroup);
+            }
             Target::TurnRail(None) => {
                 self.ui.turn_rail_scrub = true;
                 if let Some((_, y)) = self.mouse {

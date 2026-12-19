@@ -625,7 +625,7 @@ The latest control appears only when timeline content extends below the viewport
 **Message rail.** Once a session has two of your messages, the timeline's right edge becomes a rail of the
 whole conversation: every message is a mark where it falls (accent while it is on screen, muted otherwise),
 the viewport is the band, and hovering a mark shows `#n · first line`. Clicking a mark jumps to its message
-at the top of the timeline, and clicking or dragging the track scrolls there. It replaces the scroll bar
+at the top of the timeline, and clicking or dragging the track scrolls there. Marks that land on the same rail row share one dot: it shows a count (`2`–`9`, then `+`), hovering says `3 messages · #4–#6`, and activating it opens a keyboard-selectable list of those messages (↑↓ move, enter jumps and leaves the live tail, esc closes) instead of picking one. Keyboard users can also reach an exact turn with **Go to turn** (`turn.go_to`, from the command palette), which leaves the live tail too. A jump from the rail leaves the live tail; **Jump to latest** resumes following. It replaces the scroll bar
 while it shows, takes no content space and is not drawn in a peer timeline. `[` / `]` in the TUI (and
 `cmd+[` / `cmd+]` in NSH), with `alt+up` / `alt+down` as the alias in both, select the previous or next
 message and scroll only as far as needed. Settings → Appearance → Message rail (default on) turns it off.

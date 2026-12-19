@@ -50,6 +50,7 @@ pub mod recorder_export;
 pub mod recorder_player;
 pub mod recorder_spool;
 pub mod recorder_view;
+pub mod rail_groups;
 pub mod reduce;
 pub mod render;
 pub mod selection;
