@@ -21925,7 +21925,7 @@ impl App {
                 }
                 levels
                     .into_iter()
-                    .map(|level| (level.clone(), level, "reasoning effort"))
+                    .map(|level| (level.clone(), level, ""))
                     .chain([(
                         String::new(),
                         "(default)".to_owned(),

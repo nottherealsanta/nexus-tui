@@ -1157,30 +1157,47 @@ fn speaking_cells(
     out
 }
 
-fn thinking_cells(theme: &Theme, t: f32, width: u16, ascii: bool, fade: f32) -> Vec<DotCell> {
+const THINK_PERIOD: f32 = 1.4;
+/// Pulse half-width and soft falloff as fractions of the header grid's half-width.
+const THINK_PULSE_HALF: f32 = 5.0 / 26.0;
+const THINK_SOFT: f32 = 2.0 / 26.0;
+
+fn thinking_cells(
+    theme: &Theme,
+    t: f32,
+    width: u16,
+    ascii: bool,
+    fade: f32,
+    reduced: bool,
+) -> Vec<DotCell> {
     let unlit = dot_style(theme, "text.muted", 0.20);
     let cols = f32::from(width) * 2.0;
-    let segment = 10.0_f32.min(cols * 0.75);
-    let half = segment / 2.0;
-    let phase = (t / 1.4).rem_euclid(2.0);
-    let p = if phase < 1.0 { phase } else { 2.0 - phase };
+    let half_cols = cols / 2.0;
+    let p = if reduced {
+        1.0
+    } else {
+        (t / THINK_PERIOD).rem_euclid(1.0)
+    };
     let eased = p * p * (3.0 - 2.0 * p);
-    let centre = half + eased * (cols - segment).max(0.0);
-    let soft = 2.0_f32;
+    let offset = (1.0 - eased) * (1.0 - THINK_PULSE_HALF);
+    let pulse = |v: f32, centre: f32| {
+        let d = (v - centre).abs();
+        if d <= THINK_PULSE_HALF {
+            1.0
+        } else if d <= THINK_PULSE_HALF + THINK_SOFT {
+            0.55 * ((THINK_PULSE_HALF + THINK_SOFT - d) / THINK_SOFT)
+        } else {
+            0.0
+        }
+    };
     let mut out = Vec::with_capacity(usize::from(width));
     for index in 0..usize::from(width) {
         let mut bits = 0u8;
         let mut brightness = 0.0_f32;
         for col in 0..2 {
             let dx = (index * 2 + col) as f32 + 0.5;
-            let ad = (dx - centre).abs();
-            let b = if ad <= half {
-                1.0
-            } else if ad <= half + soft {
-                0.55 * ((half + soft - ad) / soft)
-            } else {
-                0.0
-            };
+            let v = (dx - half_cols) / half_cols;
+            let b = pulse(v, -offset).max(pulse(v, offset));
             if b > 0.04 {
                 brightness = brightness.max(b);
                 bits |= if col == 0 { 0x02 | 0x04 } else { 0x10 | 0x20 };
@@ -1199,7 +1216,7 @@ fn thinking_cells(theme: &Theme, t: f32, width: u16, ascii: bool, fade: f32) -> 
                 } else {
                     char::from_u32(0x2800 + u32::from(bits)).unwrap_or(' ')
                 },
-                style: wave_style(theme, 1.0, alpha),
+                style: dot_style(theme, "agent.teal", alpha),
             }
         };
         out.push(cell);
@@ -1277,6 +1294,7 @@ fn mode_cells(
     user: f32,
     mgr: f32,
     wave_t: f32,
+    reduced: bool,
 ) -> Vec<DotCell> {
     use crate::manager::HeaderMode as M;
     match mode {
@@ -1291,7 +1309,7 @@ fn mode_cells(
         M::UserSpeaking | M::ManagerSpeaking => {
             speaking_cells(theme, user, mgr, wave_t, width, ascii, 1.0)
         }
-        M::Thinking => thinking_cells(theme, t, width, ascii, 1.0),
+        M::Thinking => thinking_cells(theme, t, width, ascii, 1.0, reduced),
         M::Interrupt => interrupt_cells(theme, user, mgr, wave_t, t, width, ascii),
         M::Ending => full_cells(width, dot_style(theme, "text.muted", 0.20), ascii),
     }
@@ -1306,6 +1324,7 @@ fn ending_cells(
     user: f32,
     mgr: f32,
     wave_t: f32,
+    reduced: bool,
 ) -> Vec<DotCell> {
     use crate::manager::HeaderMode as M;
     let progress = (t / 0.4).clamp(0.0, 1.0);
@@ -1314,9 +1333,9 @@ fn ending_cells(
         M::UserSpeaking | M::ManagerSpeaking => {
             speaking_cells(theme, user, mgr, wave_t, width, ascii, fade)
         }
-        M::Thinking => thinking_cells(theme, 0.55, width, ascii, fade),
+        M::Thinking => thinking_cells(theme, 0.55, width, ascii, fade, reduced),
         _ => {
-            let cells = mode_cells(theme, from, 0.55, width, ascii, user, mgr, wave_t);
+            let cells = mode_cells(theme, from, 0.55, width, ascii, user, mgr, wave_t, reduced);
             cells
                 .into_iter()
                 .map(|cell| DotCell {
@@ -1343,6 +1362,7 @@ pub(crate) fn draw_manager_dots(app: &App, buf: &mut Buffer, rect: Rect) {
     } else {
         m.indicator.t
     };
+    let reduced = theme.opts.reduced_motion && m.header_time_pin.is_none();
     let current = if m.header_mode == crate::manager::HeaderMode::Ending {
         ending_cells(
             theme,
@@ -1353,6 +1373,7 @@ pub(crate) fn draw_manager_dots(app: &App, buf: &mut Buffer, rect: Rect) {
             user,
             mgr,
             wave_t,
+            reduced,
         )
     } else {
         mode_cells(
@@ -1364,6 +1385,7 @@ pub(crate) fn draw_manager_dots(app: &App, buf: &mut Buffer, rect: Rect) {
             user,
             mgr,
             wave_t,
+            reduced,
         )
     };
     let cells = if m.header_mix < 1.0 && m.header_prev != m.header_mode {
@@ -1377,6 +1399,7 @@ pub(crate) fn draw_manager_dots(app: &App, buf: &mut Buffer, rect: Rect) {
                 user,
                 mgr,
                 wave_t,
+                reduced,
             )
         } else {
             mode_cells(
@@ -1388,6 +1411,7 @@ pub(crate) fn draw_manager_dots(app: &App, buf: &mut Buffer, rect: Rect) {
                 user,
                 mgr,
                 wave_t,
+                reduced,
             )
         };
         current

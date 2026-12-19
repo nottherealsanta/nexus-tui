@@ -1582,7 +1582,7 @@ fn reduced_motion_keeps_a_static_representative_frame_for_animated_header_modes(
         );
         assert!(!a.manager_animating(t0 + Duration::from_secs(2)));
     }
-    // Thinking keeps its violet state colour at reduced opacity, without blue.
+    // Thinking holds a static, centred teal mark with reduced motion.
     a.ui.manager.call = Some(nexus_tui::manager::Call {
         id: "call_1".into(),
         holder: "TUI".into(),
@@ -1611,20 +1611,33 @@ fn reduced_motion_keeps_a_static_representative_frame_for_animated_header_modes(
         .find(|(c, _)| *c == '\u{28ff}')
         .map(|(_, fg)| *fg)
         .expect("unlit dots stay grey");
-    let lit: Vec<_> = cells.iter().filter(|(c, _)| *c != '\u{28ff}').collect();
-    assert!(!lit.is_empty(), "the thinking line is drawn");
+    let lit: Vec<_> = cells
+        .iter()
+        .enumerate()
+        .filter(|(_, (c, _))| *c != '\u{28ff}')
+        .collect();
+    assert!(!lit.is_empty(), "the thinking mark is drawn");
     assert!(lit
         .iter()
-        .all(|(_, fg)| *fg != unlit && *fg != blue && *fg != violet));
-    assert!(lit.iter().any(|(_, fg)| match fg {
-        ratatui::style::Color::Rgb(r, g, b) => *b > *r && *b > *g,
+        .all(|(_, (_, fg))| *fg != unlit && *fg != blue && *fg != violet));
+    let colours: Vec<_> = lit.iter().map(|(_, (_, fg))| *fg).collect();
+    assert!(colours.iter().all(|fg| match fg {
+        ratatui::style::Color::Rgb(r, g, b) => *g > *r && *g > *b,
         _ => true,
-    }));
-    let _ = violet;
+    }), "the centred mark is teal: {colours:?}");
+    let width = cells.len();
+    for (index, _) in &lit {
+        assert!(
+            lit.iter().any(|(other, _)| *other == width - 1 - index),
+            "the static mark is centred and symmetric: {lit:?}"
+        );
+    }
+    assert!(lit.iter().any(|(index, _)| *index == width / 2 || *index + 1 == width / 2),
+        "the static mark sits at the centre");
 }
 
 #[test]
-fn thinking_renders_a_contiguous_moving_segment_of_dots() {
+fn thinking_renders_two_symmetric_teal_pulses_that_converge_on_the_centre() {
     use nexus_tui::manager::HeaderMode as H;
     let mut a = app();
     a.ui.manager.call = Some(nexus_tui::manager::Call {
@@ -1633,7 +1646,7 @@ fn thinking_renders_a_contiguous_moving_segment_of_dots() {
         live: true,
     });
     a.ui.manager.minimised = true;
-    let measure = |a: &mut App, t: f32| -> (Vec<usize>, usize, usize) {
+    let measure = |a: &mut App, t: f32| -> (Vec<usize>, Vec<ratatui::style::Color>, usize) {
         a.ui.manager.header_pin = Some(H::Thinking);
         a.ui.manager.header_time_pin = Some(t);
         let (_, _, cells) = header_grid(a);
@@ -1643,32 +1656,54 @@ fn thinking_renders_a_contiguous_moving_segment_of_dots() {
             .filter(|(_, (c, _))| *c != '\u{28ff}')
             .map(|(i, _)| i)
             .collect();
-        let dot_cols: usize = cells
+        let colours = cells
             .iter()
-            .map(|(c, _)| {
-                let b = *c as u32;
-                if (0x2800..=0x28ff).contains(&b) && *c != '\u{28ff}' {
-                    ((b - 0x2800) & 0x36).count_ones() as usize / 2
-                } else {
-                    0
-                }
-            })
-            .sum();
+            .filter(|(c, _)| *c != '\u{28ff}')
+            .map(|(_, fg)| *fg)
+            .collect();
         let solid_cells = cells.iter().filter(|(c, _)| *c == '\u{2836}').count();
-        (lit, dot_cols, solid_cells)
+        (lit, colours, solid_cells)
     };
-    let (left, _, _) = measure(&mut a, 0.2);
-    let (mid, mid_cols, mid_solid) = measure(&mut a, 0.7);
-    let (right, _, _) = measure(&mut a, 1.4);
-    assert!(!left.is_empty() && !mid.is_empty() && !right.is_empty());
-    for lit in [&left, &mid, &right] {
-        assert!(
-            lit.windows(2).all(|w| w[1] == w[0] + 1),
-            "lit cells are contiguous: {lit:?}"
-        );
+    let runs = |cols: &[usize]| {
+        let mut out: Vec<Vec<usize>> = Vec::new();
+        for &col in cols {
+            match out.last_mut() {
+                Some(run) if run.last().is_some_and(|last| *last + 1 == col) => run.push(col),
+                _ => out.push(vec![col]),
+            }
+        }
+        out
+    };
+    let (early, early_colours, _) = measure(&mut a, 0.2);
+    let (mid, mid_colours, mid_solid) = measure(&mut a, 0.7);
+    let (late, late_colours, _) = measure(&mut a, 1.2);
+    assert!(!early.is_empty() && !mid.is_empty() && !late.is_empty());
+    for colours in [&early_colours, &mid_colours, &late_colours] {
+        assert!(colours.iter().all(|fg| match fg {
+            ratatui::style::Color::Rgb(r, g, b) => *g > *r && *g > *b,
+            _ => true,
+        }), "thinking pulses are teal: {colours:?}");
     }
-    assert_eq!(mid_cols, 14, "10 solid + 2 softer dots at each end");
-    assert!(mid_solid >= 3, "solid violet segment across cells");
-    assert!(mid[0] > left[0], "segment moves right");
-    assert!(right[0] > mid[0], "segment reaches the right edge");
+    let early_runs = runs(&early);
+    let mid_runs = runs(&mid);
+    let late_runs = runs(&late);
+    assert_eq!(early_runs.len(), 2, "two pulses at the start: {early_runs:?}");
+    assert_eq!(mid_runs.len(), 2, "two pulses halfway: {mid_runs:?}");
+    assert_eq!(late_runs.len(), 1, "pulses merge at the centre: {late_runs:?}");
+    let early_gap = early_runs[1][0] - *early_runs[0].last().unwrap();
+    let mid_gap = mid_runs[1][0] - *mid_runs[0].last().unwrap();
+    assert!(mid_gap < early_gap, "the pulses converge: {early_gap} -> {mid_gap}");
+    assert!(mid_solid >= 2, "solid teal pulse cells");
+    let width = nexus_tui::layout::MANAGER_GRID as usize;
+    for cols in [&early, &mid, &late] {
+        for &index in cols {
+            assert!(
+                cols.contains(&(width - 1 - index)),
+                "pulses are symmetric about the centre: {cols:?}"
+            );
+        }
+    }
+    let centre = width / 2;
+    assert!(late_runs[0].iter().any(|i| *i == centre - 1 || *i == centre),
+        "the merged pulse sits at the centre: {late_runs:?}");
 }

@@ -7690,7 +7690,7 @@ fn draw_composer(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
         clear(buf, card, cx.st(MUTED, PANEL));
         // The `Q`/`S` marker sits one cell in from the card edge, one cell of air before the text.
         let mark_x = composer_inner_with(composer, cx.app.composer_ref().images.len()).x - 1;
-        let input_x = mark_x + 2;
+        let input_x = mark_x + 1;
         let end = card.right().saturating_sub(2);
         if held && card.width >= 15 {
             let label = "Send next";

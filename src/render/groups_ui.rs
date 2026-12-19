@@ -353,9 +353,11 @@ fn draw_strip(
         if active && focused {
             base = base.add_modifier(Modifier::BOLD);
         }
+        let underline = if active { Modifier::UNDERLINED } else { Modifier::empty() };
+        base = base.add_modifier(underline);
         clear(buf, r, base);
         let (glyph, gs) = tab_glyph(cx, it.tab, bg);
-        put(buf, x + 1, strip.y, &glyph, gs, 1);
+        put(buf, x + 1, strip.y, &glyph, gs.add_modifier(underline), 1);
         put(
             buf,
             x + 3,
@@ -379,7 +381,7 @@ fn draw_strip(
                 },
             )
         };
-        put(buf, close.x + 1, strip.y, mark, mstyle, 1);
+        put(buf, close.x + 1, strip.y, mark, mstyle.add_modifier(underline), 1);
         hits.add(
             Rect::new(r.x, r.y, r.width.saturating_sub(3), 1),
             Target::GroupTab(id, it.index),
