@@ -4588,6 +4588,24 @@ fn a_model_without_catalog_efforts_has_no_picker_unless_a_stale_override_can_be_
 }
 
 #[test]
+fn the_settings_modal_reflows_at_a_narrow_width() {
+    let mut app = with_turn(opts(Mode::Dark, Tier::TrueColor), (80, 24));
+    app.execute("app.settings");
+    app.ui.settings_section = "appearance".into();
+    app.ui.settings_nav_focus = false;
+    app.ui.settings_page = None;
+    let rows = draw(&mut app, 80, 24).1;
+    let all = joined(&rows);
+    assert!(all.contains("\u{2039} Appearance"), "{all}");
+    assert!(!all.contains("AGENTS & MODELS"), "the rail collapses: {all}");
+    assert!(
+        all.contains("meaning. TUI only;"),
+        "descriptions wrap fully: {all}"
+    );
+    assert!(all.contains("\u{2503}"), "the scrolling pane shows an indicator: {all}");
+}
+
+#[test]
 fn the_settings_effort_second_line_fits_at_a_narrow_width() {
     let mut app = settings_agent_models(Some("medium"), &["low", "medium", "high"], None);
     let rows = draw(&mut app, 80, 24).1;

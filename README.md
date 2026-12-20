@@ -356,11 +356,14 @@ scroll bar in its last column when the text overflows.
 
 Settings is that modal, 120 cells wide and up to 90% of the terminal's height (other modals keep
 the 70% cap), with a grouped section rail (a blank line between groups) and the actual selected page
-on the right. The page opens with the section's title and its note; each row is a block with the label
-and its value on one line, the row's note always shown beneath in muted text, and a blank line between
-rows. The selection covers the whole block, and the footer shows only extra detail (status, disabled
-reasons), never the note again. ↑/↓ moves within the focused pane, Enter or → focuses the settings, Tab swaps
-panes and Esc steps back to the rail and then closes. Press `/` to search settings by name,
+on the right. At narrow widths the rail collapses to a `‹ Section ›` selector row above the pane, long
+values stack under their note, descriptions wrap within two cells of the right edge, and the scrolling
+pane draws a quiet scroll bar in its last column. The page opens with the section's title and its note;
+each row is a block with the label and its value on one line, the row's note always shown beneath in
+muted text, and a blank line between rows. The selection covers the whole block, and the footer shows
+only extra detail (status, disabled reasons), never the note again. ↑/↓ moves within the focused pane,
+Enter or → focuses the settings, Tab swaps panes and Esc steps back to the rail and then closes.
+Press `/` to search settings by name,
 description or available value. ↑/↓ selects a result; Enter jumps to its row without changing it,
 and Esc or **Clear** returns to the prior browse position. Choice and switch rows retain the
 same segmented controls as NSH.
@@ -924,11 +927,13 @@ and Core answers before the container is ready, so the TUI polls
 `GET /api/search/service` every two seconds while Settings is open, following
 `starting` to running or to the last error, which the status row shows.
 
-Settings → **Voice and speech** reads both model statuses from Core, including
-the state, Hugging Face repository, human-readable size, cache path and any
-error. Downloads require an explicit confirmation showing the repository and
-approximate size; it says the files come from Hugging Face and go into the
-standard cache. `voice.progress` updates the relevant row while downloading.
+Settings → **Voice and speech** reads both model statuses from Core and shows
+each as Rune does: one compact `repo · state · size` status line (stacked under
+the note at narrow widths), with the assistant voice choice shown as a
+capitalised name such as `Default`. Downloads require an explicit confirmation
+showing the repository and approximate size; it says the files come from Hugging
+Face and go into the standard cache. `voice.progress` updates the relevant row
+while downloading.
 Remove confirms that only that repository will be removed from the Hugging Face
 cache. The modal refreshes its status when opened and after each download/remove
 action; it never reads the cache directly.

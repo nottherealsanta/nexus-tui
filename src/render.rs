@@ -9842,14 +9842,13 @@ fn settings_value(cx: &Cx, row: &crate::manifest::Row) -> (String, bool) {
             .as_ref()
             .and_then(|c| c["values"]["browser"]["always_allow_user"].as_bool())
             .map(on_off),
-        "dictation.tts_voice" => Some(
+        "dictation.tts_voice" => Some(crate::text::capitalize(
             a.state
                 .config
                 .as_ref()
                 .and_then(|c| c["values"]["speech"]["voice"].as_str())
-                .unwrap_or("default")
-                .to_owned(),
-        ),
+                .unwrap_or("default"),
+        )),
         "browser.engine"
         | "browser.user_browser"
         | "browser.user_browser_path"
@@ -10135,9 +10134,22 @@ fn draw_settings(cx: &Cx, buf: &mut Buffer, area: Rect, hits: &mut HitMap) {
     }
 
     let main_top = sy + 2;
-    let nav_w = 22u16.min(m.w.saturating_sub(24));
-    let content_x = m.x + nav_w + 2;
-    let content_w = m.w.saturating_sub(nav_w + 2);
+    // At narrow widths the rail would leave too little room for descriptions
+    // and values, so it collapses to a single section selector row above the pane.
+    let narrow = m.w < 90;
+    let nav_w = if narrow {
+        0
+    } else {
+        22u16.min(m.w.saturating_sub(24))
+    };
+    let content_x = if narrow { m.x } else { m.x + nav_w + 2 };
+    let content_w = if narrow {
+        m.w
+    } else {
+        m.w.saturating_sub(nav_w + 2)
+    };
+    let pad = 2u16;
+    let usable = content_w.saturating_sub(pad * 2);
     let page_lines = page.as_deref().map(|_| a.settings_page_lines());
     let page_items = page.as_deref().map(|_| a.settings_page_items());
 
@@ -10170,104 +10182,159 @@ fn draw_settings(cx: &Cx, buf: &mut Buffer, area: Rect, hits: &mut HitMap) {
         }
     }
     .into_iter()
-    .flat_map(|line| text::wrap(&line, content_w as usize))
+    .flat_map(|line| text::wrap(&line, usable as usize))
     .collect::<Vec<_>>();
     let mut details = details;
-    // Voice status and a long note can run past the space above the hints;
-    // keep every line up to a readable bound and say how many were left out.
-    if details.len() > 8 {
-        let hidden = details.len() - 7;
-        details.truncate(7);
-        details.push(format!("\u{2026} {hidden} more lines"));
+    let list_top = if narrow { main_top + 1 } else { main_top };
+    let available = m.hint_y.saturating_sub(list_top) as usize;
+    // Keep status details above the footer and leave the scrolling pane room.
+    let max_details = available.saturating_sub(4).min(8);
+    if details.len() > max_details {
+        if max_details >= 2 {
+            let hidden = details.len() - (max_details - 1);
+            details.truncate(max_details - 1);
+            details.push(format!("\u{2026} {hidden} more lines"));
+        } else {
+            details.clear();
+        }
     }
-    let detail_count = details.len().max(1);
-    let detail_start = m.hint_y.saturating_sub(detail_count as u16);
-    let list = Rect::new(m.x, main_top, m.w, detail_start.saturating_sub(main_top));
+    let details_h = details.len() as u16;
+    let detail_start = m.hint_y.saturating_sub(details_h);
+    // One blank row keeps the pane from touching the details or the footer.
+    let list_bottom = detail_start.saturating_sub(1).max(list_top);
+    let list = Rect::new(m.x, list_top, m.w, list_bottom.saturating_sub(list_top));
     let list_h = list.height as usize;
 
-    // Left: group headings are visual only; hit targets keep the section index.
     let sections = a.settings_sections();
     let nav_sel = a.settings_section_index();
-    let mut rail = Vec::new();
-    for group in &a.manifest.settings.rail {
-        let members: Vec<_> = sections
-            .iter()
-            .enumerate()
-            .filter(|(_, s)| group.sections.contains(&s.id))
-            .collect();
-        if members.is_empty() {
-            continue;
-        }
-        if !rail.is_empty() {
-            rail.push((None, String::new()));
-        }
-        if !group.label.is_empty() {
-            rail.push((None, group.label.to_uppercase()));
-        }
-        rail.extend(members.into_iter().map(|(i, s)| (Some(i), s.label.clone())));
-    }
-    let selected_line = rail
-        .iter()
-        .position(|(i, _)| *i == Some(nav_sel))
-        .unwrap_or(0);
-    let nav_top = (selected_line + 1).saturating_sub(list_h);
-    for (line, (index, label)) in rail.iter().enumerate().skip(nav_top).take(list_h) {
-        let y = list.y + (line - nav_top) as u16;
-        let rect = Rect::new(x, y, nav_w, 1);
-        let (indent, style) = match index {
-            Some(i) if *i == nav_sel && a.ui.settings_nav_focus => {
-                (2, row_band(cx, buf, rect, PRIMARY, true))
-            }
-            Some(i) if *i == nav_sel => (2, cx.st(PRIMARY, RAISED).add_modifier(Modifier::BOLD)),
-            Some(_) => (2, cx.st(SECONDARY, RAISED)),
-            None => (1, cx.st(MUTED, RAISED).add_modifier(Modifier::BOLD)),
+    if narrow {
+        // Phone-style compact section selector instead of the left rail.
+        let label = a
+            .settings_section()
+            .map_or("Settings".to_owned(), |s| s.label);
+        let rect = Rect::new(content_x, main_top, content_w, 1);
+        let style = if a.ui.settings_nav_focus {
+            row_band(cx, buf, rect, PRIMARY, true)
+        } else {
+            cx.st(PRIMARY, RAISED).add_modifier(Modifier::BOLD)
         };
-        let room = nav_w.saturating_sub(indent + 1);
+        let left = if cx.t.opts.ascii { "<" } else { "\u{2039}" };
+        let right = if cx.t.opts.ascii { ">" } else { "\u{203a}" };
+        let room = content_w.saturating_sub(pad * 2);
+        let arrow_w = 2u16;
+        let label_room = room.saturating_sub(arrow_w * 2 + 2);
+        put(buf, content_x + pad, main_top, left, cx.st(MUTED, RAISED), 1);
         put(
             buf,
-            x + indent,
-            y,
-            &truncate(label, room as usize, cx.ell()),
+            content_x + pad + arrow_w,
+            main_top,
+            &truncate(&label, label_room as usize, cx.ell()),
             style,
-            room,
+            label_room,
         );
-        if let Some(i) = index {
-            hits.add(rect, Target::SettingsSection(*i));
-        }
-    }
-    // A rule between the rail and the pane.
-    let border = cx.t.border_set();
-    for y in main_top..m.hint_y.saturating_sub(1) {
         put(
             buf,
-            m.x + nav_w,
-            y,
-            border.vertical_left,
-            cx.st("border.default", RAISED),
+            content_x + content_w - pad - 1,
+            main_top,
+            right,
+            cx.st(MUTED, RAISED),
             1,
         );
+        hits.add(rect, Target::SettingsSection(nav_sel));
+        let total = sections.len();
+        if total > 1 {
+            hits.add(
+                Rect::new(content_x + pad, main_top, arrow_w, 1),
+                Target::SettingsSection((nav_sel + total - 1) % total),
+            );
+            hits.add(
+                Rect::new(content_x + content_w - pad - 1, main_top, 1, 1),
+                Target::SettingsSection((nav_sel + 1) % total),
+            );
+        }
+    } else {
+        // Left: group headings are visual only; hit targets keep the section index.
+        let mut rail = Vec::new();
+        for group in &a.manifest.settings.rail {
+            let members: Vec<_> = sections
+                .iter()
+                .enumerate()
+                .filter(|(_, s)| group.sections.contains(&s.id))
+                .collect();
+            if members.is_empty() {
+                continue;
+            }
+            if !rail.is_empty() {
+                rail.push((None, String::new()));
+            }
+            if !group.label.is_empty() {
+                rail.push((None, group.label.to_uppercase()));
+            }
+            rail.extend(members.into_iter().map(|(i, s)| (Some(i), s.label.clone())));
+        }
+        let selected_line = rail
+            .iter()
+            .position(|(i, _)| *i == Some(nav_sel))
+            .unwrap_or(0);
+        let nav_top = (selected_line + 1).saturating_sub(list_h);
+        for (line, (index, label)) in rail.iter().enumerate().skip(nav_top).take(list_h) {
+            let y = list.y + (line - nav_top) as u16;
+            let rect = Rect::new(x, y, nav_w, 1);
+            let (indent, style) = match index {
+                Some(i) if *i == nav_sel && a.ui.settings_nav_focus => {
+                    (2, row_band(cx, buf, rect, PRIMARY, true))
+                }
+                Some(i) if *i == nav_sel => (2, cx.st(PRIMARY, RAISED).add_modifier(Modifier::BOLD)),
+                Some(_) => (2, cx.st(SECONDARY, RAISED)),
+                None => (1, cx.st(MUTED, RAISED).add_modifier(Modifier::BOLD)),
+            };
+            let room = nav_w.saturating_sub(indent + 1);
+            put(
+                buf,
+                x + indent,
+                y,
+                &truncate(label, room as usize, cx.ell()),
+                style,
+                room,
+            );
+            if let Some(i) = index {
+                hits.add(rect, Target::SettingsSection(*i));
+            }
+        }
+        // A rule between the rail and the pane.
+        let border = cx.t.border_set();
+        for y in main_top..m.hint_y.saturating_sub(1) {
+            put(
+                buf,
+                m.x + nav_w,
+                y,
+                border.vertical_left,
+                cx.st("border.default", RAISED),
+                1,
+            );
+        }
     }
 
     if let Some(edit) = a.ui.manager_edit.as_ref() {
         let note = a.manager_editor_note(edit.kind);
         let (note_lines, buffer_area, status_y) =
-            manager_editor_parts(&m, main_top, content_x, content_w, &note);
+            manager_editor_parts(&m, list_top, content_x, usable, &note);
         put(
             buf,
             content_x,
-            main_top,
-            &truncate(edit.kind.title(), content_w as usize, cx.ell()),
+            list_top,
+            &truncate(edit.kind.title(), usable as usize, cx.ell()),
             cx.st(PRIMARY, RAISED).add_modifier(Modifier::BOLD),
-            content_w,
+            usable,
         );
         for (n, line) in note_lines.iter().enumerate() {
             put(
                 buf,
                 content_x,
-                main_top + 1 + n as u16,
-                &truncate(line, content_w as usize, cx.ell()),
+                list_top + 1 + n as u16,
+                &truncate(line, usable as usize, cx.ell()),
                 cx.st(MUTED, RAISED),
-                content_w,
+                usable,
             );
         }
         edit.buf.render(buf, buffer_area, cx.t);
@@ -10306,12 +10373,16 @@ fn draw_settings(cx: &Cx, buf: &mut Buffer, area: Rect, hits: &mut HitMap) {
     let section = a.settings_section();
     let mut header: Vec<(String, &str, bool)> = Vec::new();
     if let Some(section) = section.as_ref() {
-        header.push((section.label.clone(), PRIMARY, true));
+        if !narrow {
+            header.push((section.label.clone(), PRIMARY, true));
+        }
         if !section.note.trim().is_empty() {
-            let wrapped = text::wrap(section.note.trim(), content_w as usize);
+            let wrapped = text::wrap(section.note.trim(), usable as usize);
             header.extend(wrapped.into_iter().take(3).map(|l| (l, MUTED, false)));
         }
-        header.push((String::new(), MUTED, false));
+        if !header.is_empty() {
+            header.push((String::new(), MUTED, false));
+        }
     }
     let header_h = (header.len() as u16).min(list.height.saturating_sub(3));
     for (n, (line, token, bold)) in header.iter().take(header_h as usize).enumerate() {
@@ -10323,9 +10394,9 @@ fn draw_settings(cx: &Cx, buf: &mut Buffer, area: Rect, hits: &mut HitMap) {
             buf,
             content_x,
             list.y + n as u16,
-            &truncate(line, content_w as usize, cx.ell()),
+            &truncate(line, usable as usize, cx.ell()),
             style,
-            content_w,
+            usable,
         );
     }
     let list = Rect::new(
@@ -10373,9 +10444,9 @@ fn draw_settings(cx: &Cx, buf: &mut Buffer, area: Rect, hits: &mut HitMap) {
                         buf,
                         content_x,
                         y,
-                        &truncate(&label.to_uppercase(), content_w as usize, cx.ell()),
+                        &truncate(&label.to_uppercase(), usable as usize, cx.ell()),
                         cx.st(MUTED, RAISED).add_modifier(Modifier::BOLD),
-                        content_w,
+                        usable,
                     );
                 }
                 PageLine::Title(label, detail) => {
@@ -10383,14 +10454,14 @@ fn draw_settings(cx: &Cx, buf: &mut Buffer, area: Rect, hits: &mut HitMap) {
                         buf,
                         content_x,
                         y,
-                        &truncate(&label.to_uppercase(), content_w as usize, cx.ell()),
+                        &truncate(&label.to_uppercase(), usable as usize, cx.ell()),
                         cx.st(MUTED, RAISED).add_modifier(Modifier::BOLD),
-                        content_w,
+                        usable,
                     );
-                    let dw = (width(detail) as u16).min(content_w / 2);
+                    let dw = (width(detail) as u16).min(usable / 2);
                     put(
                         buf,
-                        content_x + content_w - dw,
+                        content_x + content_w - pad - dw,
                         y,
                         &truncate(detail, dw as usize, cx.ell()),
                         cx.st(MUTED, RAISED),
@@ -10402,9 +10473,9 @@ fn draw_settings(cx: &Cx, buf: &mut Buffer, area: Rect, hits: &mut HitMap) {
                         buf,
                         content_x,
                         y,
-                        &truncate(text, content_w as usize, cx.ell()),
+                        &truncate(text, usable as usize, cx.ell()),
                         cx.st(tone(*t), RAISED),
-                        content_w,
+                        usable,
                     );
                 }
                 PageLine::Sub(text) => {
@@ -10426,10 +10497,10 @@ fn draw_settings(cx: &Cx, buf: &mut Buffer, area: Rect, hits: &mut HitMap) {
                     if selected {
                         clear(buf, Rect::new(content_x, y, content_w, 1), style);
                     }
-                    let sw = (width(text) as u16).min(content_w);
+                    let sw = (width(text) as u16).min(usable);
                     put(
                         buf,
-                        content_x + content_w - sw,
+                        content_x + content_w - pad - sw,
                         y,
                         &truncate(text, sw as usize, cx.ell()),
                         style,
@@ -10454,7 +10525,7 @@ fn draw_settings(cx: &Cx, buf: &mut Buffer, area: Rect, hits: &mut HitMap) {
                         crate::app::PageAction::Setting(row) => {
                             let reason = a.settings_reason(row, None);
                             let shown = if reason.is_some() {
-                                "unavailable".to_owned()
+                                String::new()
                             } else {
                                 settings_value(cx, row).0
                             };
@@ -10492,24 +10563,26 @@ fn draw_settings(cx: &Cx, buf: &mut Buffer, area: Rect, hits: &mut HitMap) {
                     if selected {
                         vstyle = vstyle.add_modifier(Modifier::BOLD);
                     }
-                    let lw = content_w.saturating_sub(2);
+                    let lw = usable;
                     let vw = (width(&value) as u16).min(lw.saturating_sub(12));
                     put(
                         buf,
-                        content_x + 2,
+                        content_x + pad,
                         y,
                         &truncate(label, (lw - vw).saturating_sub(2) as usize, cx.ell()),
                         style,
                         (lw - vw).saturating_sub(2),
                     );
-                    put(
-                        buf,
-                        content_x + content_w - vw,
-                        y,
-                        &truncate(&value, vw as usize, cx.ell()),
-                        vstyle,
-                        vw,
-                    );
+                    if vw > 0 {
+                        put(
+                            buf,
+                            content_x + content_w - pad - vw,
+                            y,
+                            &truncate(&value, vw as usize, cx.ell()),
+                            vstyle,
+                            vw,
+                        );
+                    }
                     hits.add(
                         Rect::new(content_x, y, content_w, 1),
                         Target::SettingsPageRow(position),
@@ -10517,27 +10590,39 @@ fn draw_settings(cx: &Cx, buf: &mut Buffer, area: Rect, hits: &mut HitMap) {
                 }
             }
         }
+        draw_modal_scroll_bar(
+            cx,
+            buf,
+            Rect::new(content_x + content_w.saturating_sub(1), list.y, 1, list.height),
+            top,
+            display.len(),
+        );
     } else {
         let items = a.settings_items();
         let rows = a.settings_rows();
         let sel = a.ui.settings_row.min(rows.len().saturating_sub(1));
         let sel_item = rows.get(sel).copied();
         let section_label = section.as_ref().map(|s| s.label.as_str());
-        let note_w = content_w.saturating_sub(2) as usize;
+        let note_w = usable as usize;
         // Lay every item out as a block of lines first, so scrolling can keep
         // the whole selected block (label + note) visible.
         let mut blocks: Vec<(usize, usize, usize)> = Vec::new(); // (item, top, height)
         let mut notes: Vec<Vec<String>> = Vec::new();
+        let mut stacked: Vec<Option<String>> = Vec::new();
         let mut at = 0usize;
         for (i, item) in items.iter().enumerate() {
             let (lines, gap) = match item {
                 SettingsItem::Heading(label) if Some(label.as_str()) == section_label => {
                     notes.push(Vec::new());
+                    stacked.push(None);
                     continue;
                 }
                 SettingsItem::Heading(_) => (1, 1),
                 SettingsItem::Note(_) => (1, 0),
-                SettingsItem::Row { row, .. } => {
+                SettingsItem::Row {
+                    row,
+                    section_reason,
+                } => {
                     let mut wrapped = if row.note.trim().is_empty() {
                         Vec::new()
                     } else {
@@ -10566,14 +10651,25 @@ fn draw_settings(cx: &Cx, buf: &mut Buffer, area: Rect, hits: &mut HitMap) {
                             wrapped.push("Enter copies the URL".into());
                         }
                     }
-                    let n = 1 + wrapped.len();
+                    // At narrow widths a long status (repo · state · size) gets its
+                    // own line under the note, as Rune's wide rows do.
+                    let (value, _wired) = settings_value(cx, row);
+                    let disabled = a.settings_reason(row, section_reason.as_deref()).is_some();
+                    let shown = if disabled { String::new() } else { value };
+                    let fits_inline = shown.is_empty()
+                        || (!disabled && segment_view(cx, row, usable).is_some())
+                        || (width(&row.label) as u16 + width(&shown) as u16 + 4 <= usable);
+                    let stacked_value = (narrow && !fits_inline).then_some(shown);
+                    let n = 1 + wrapped.len() + usize::from(stacked_value.is_some());
                     notes.push(wrapped);
+                    stacked.push(stacked_value);
                     blocks.push((i, at, n));
                     at += n + 1;
                     continue;
                 }
             };
             notes.push(Vec::new());
+            stacked.push(None);
             blocks.push((i, at, lines));
             at += lines + gap;
         }
@@ -10610,9 +10706,9 @@ fn draw_settings(cx: &Cx, buf: &mut Buffer, area: Rect, hits: &mut HitMap) {
                             buf,
                             content_x,
                             y,
-                            &truncate(label, content_w as usize, cx.ell()),
+                            &truncate(label, usable as usize, cx.ell()),
                             cx.st(PRIMARY, RAISED).add_modifier(Modifier::BOLD),
-                            content_w,
+                            usable,
                         );
                     }
                 }
@@ -10622,9 +10718,9 @@ fn draw_settings(cx: &Cx, buf: &mut Buffer, area: Rect, hits: &mut HitMap) {
                             buf,
                             content_x,
                             y,
-                            &truncate(text, content_w as usize, cx.ell()),
+                            &truncate(text, usable as usize, cx.ell()),
                             cx.st("status.warning", RAISED),
-                            content_w,
+                            usable,
                         );
                     }
                 }
@@ -10660,7 +10756,7 @@ fn draw_settings(cx: &Cx, buf: &mut Buffer, area: Rect, hits: &mut HitMap) {
                         if let Some(y) = line_y(n + 1) {
                             put(
                                 buf,
-                                content_x + 2,
+                                content_x + pad,
                                 y,
                                 &truncate(line, note_w, cx.ell()),
                                 cx.st(if selected { SECONDARY } else { MUTED }, bg),
@@ -10669,7 +10765,7 @@ fn draw_settings(cx: &Cx, buf: &mut Buffer, area: Rect, hits: &mut HitMap) {
                         }
                     }
                     let Some(y) = line_y(0) else { continue };
-                    let lw = content_w.saturating_sub(2);
+                    let lw = usable;
                     let segments = if disabled {
                         None
                     } else {
@@ -10679,7 +10775,7 @@ fn draw_settings(cx: &Cx, buf: &mut Buffer, area: Rect, hits: &mut HitMap) {
                         let label_room = lw.saturating_sub(seg.total + 2);
                         put(
                             buf,
-                            content_x + 2,
+                            content_x + pad,
                             y,
                             &truncate(&row.label, label_room as usize, cx.ell()),
                             style,
@@ -10688,7 +10784,7 @@ fn draw_settings(cx: &Cx, buf: &mut Buffer, area: Rect, hits: &mut HitMap) {
                         draw_segments(
                             cx,
                             buf,
-                            content_x + content_w - seg.total,
+                            content_x + content_w - pad - seg.total,
                             y,
                             &seg,
                             position,
@@ -10713,42 +10809,70 @@ fn draw_settings(cx: &Cx, buf: &mut Buffer, area: Rect, hits: &mut HitMap) {
                         if selected {
                             vstyle = vstyle.add_modifier(Modifier::BOLD);
                         }
-                        let value = if disabled {
-                            "unavailable".to_owned()
+                        if let Some(value) = stacked.get(i).cloned().flatten() {
+                            put(
+                                buf,
+                                content_x + pad,
+                                y,
+                                &truncate(&row.label, lw as usize, cx.ell()),
+                                style,
+                                lw,
+                            );
+                            let value_line = 1 + notes[i].len();
+                            if let Some(vy) = line_y(value_line) {
+                                let vw = (width(&value) as u16).min(lw);
+                                put(
+                                    buf,
+                                    content_x + pad,
+                                    vy,
+                                    &truncate(&value, vw as usize, cx.ell()),
+                                    vstyle,
+                                    vw,
+                                );
+                            }
                         } else {
-                            value
-                        };
-                        let vw = (width(&value) as u16).min(lw.saturating_sub(12));
-                        put(
-                            buf,
-                            content_x + 2,
-                            y,
-                            &truncate(&row.label, (lw - vw).saturating_sub(2) as usize, cx.ell()),
-                            style,
-                            (lw - vw).saturating_sub(2),
-                        );
-                        put(
-                            buf,
-                            content_x + content_w - vw,
-                            y,
-                            &truncate(&value, vw as usize, cx.ell()),
-                            vstyle,
-                            vw,
-                        );
+                            let value = if disabled { String::new() } else { value };
+                            let vw = (width(&value) as u16).min(lw.saturating_sub(12));
+                            put(
+                                buf,
+                                content_x + pad,
+                                y,
+                                &truncate(&row.label, (lw - vw).saturating_sub(2) as usize, cx.ell()),
+                                style,
+                                (lw - vw).saturating_sub(2),
+                            );
+                            if vw > 0 {
+                                put(
+                                    buf,
+                                    content_x + content_w - pad - vw,
+                                    y,
+                                    &truncate(&value, vw as usize, cx.ell()),
+                                    vstyle,
+                                    vw,
+                                );
+                            }
+                        }
                     }
                 }
             }
         }
+        draw_modal_scroll_bar(
+            cx,
+            buf,
+            Rect::new(content_x + content_w.saturating_sub(1), list.y, 1, list.height),
+            top,
+            blocks.last().map_or(0, |(_, t, h)| t + h),
+        );
     }
 
-    for (offset, line) in details.iter().take(detail_count).enumerate() {
+    for (offset, line) in details.iter().enumerate() {
         put(
             buf,
             content_x,
             detail_start + offset as u16,
-            &truncate(line, content_w as usize, cx.ell()),
+            &truncate(line, usable as usize, cx.ell()),
             cx.st(MUTED, RAISED),
-            content_w,
+            usable,
         );
     }
     let arrows = if cx.t.opts.ascii { ">" } else { "\u{2192}" };

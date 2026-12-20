@@ -1587,9 +1587,11 @@ fn voice_settings_refresh_consent_remove_and_track_progress() {
     a.ui.settings_row = position(&a, "dictation.stt_model");
     let (_, rows) = draw(&mut a, 120, 36);
     let frame = rows.join("\n");
-    assert!(frame.contains("State: absent"), "{frame}");
-    assert!(frame.contains("moondream/parakeet-redux"), "{frame}");
-    assert!(frame.contains("179 MB"), "{frame}");
+    assert!(
+        frame.contains("moondream/parakeet-redux \u{b7} Absent \u{b7} 179.0MB"),
+        "{frame}"
+    );
+    assert!(!frame.contains("State:") && !frame.contains("Cache path:"), "{frame}");
 
     let remove_row = a
         .settings_items()
@@ -1666,12 +1668,14 @@ fn voice_settings_refresh_consent_remove_and_track_progress() {
     a.ui.settings_row = position(&a, "dictation.tts_model");
     let (_, rows) = draw(&mut a, 120, 36);
     let frame = rows.join("\n");
-    assert!(frame.contains("65 MB"), "{frame}");
     assert!(
-        frame.contains("/cache/models--gradium--phonon-31m-en"),
+        frame.contains("gradium/phonon-31m-en \u{b7} Runtime_missing \u{b7} 65.0MB"),
         "{frame}"
     );
-    assert!(frame.contains("nexus voice init"), "{frame}");
+    assert!(
+        !frame.contains("/cache/models--gradium--phonon-31m-en") && !frame.contains("State:"),
+        "{frame}"
+    );
 
     a.ui.voice_status.as_mut().unwrap()["tts"]["state"] = "ready".into();
     a.ui.voice_status.as_mut().unwrap()["tts"]["error"] = serde_json::Value::Null;
