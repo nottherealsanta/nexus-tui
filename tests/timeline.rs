@@ -1448,8 +1448,8 @@ fn activity_groups_respect_text_and_child_boundaries_and_preserve_details() {
         text.contains("1 read")
             && text.contains("1 thought")
             && text.contains("1 command")
-            && text.contains("\u{2715} 1 failed"),
-        "{text}"
+            && !text.contains("failed"),
+        "no failed-count badge on the group header: {text}"
     );
     assert!(timeline.blocks.iter().any(|b| b.kind == BlockKind::Child));
     assert!(timeline
@@ -1711,7 +1711,7 @@ fn denied_approval_is_labelled_separately_from_failure() {
 }
 
 #[test]
-fn failed_tools_are_counted_in_the_group_summary_and_stay_visible_collapsed() {
+fn failed_tools_stay_visible_collapsed_without_a_header_badge() {
     use nexus_tui::timeline::{build, BlockKind};
     let mut a = app();
     let view = a.state.model.selected.as_mut().unwrap();
@@ -1732,16 +1732,8 @@ fn failed_tools_are_counted_in_the_group_summary_and_stay_visible_collapsed() {
         .map(|s| s.content.as_ref())
         .collect();
     assert!(
-        header.contains("1 read") && header.contains("\u{2715} 1 failed"),
-        "{header}"
-    );
-    let error = a.theme.fg("status.error").fg;
-    assert!(
-        t.lines[group.start]
-            .spans
-            .iter()
-            .any(|s| s.content.contains("1 failed") && s.style.fg == error),
-        "{header}"
+        header.contains("1 read") && !header.contains("failed") && !header.contains("\u{2715}"),
+        "the group header has no failed badge: {header}"
     );
     let tool = t
         .blocks
@@ -2972,7 +2964,7 @@ fn a_user_interruption_is_not_drawn_in_the_error_colour() {
 }
 
 #[test]
-fn a_folded_group_counts_failures_and_keeps_failed_members_visible() {
+fn a_folded_group_keeps_failed_members_visible_without_a_failed_badge() {
     let mut a = app(); // low detail: groups folded
     a.state.model.selected.as_mut().unwrap().messages = serde_json::from_value(serde_json::json!([
         {"id":"u", "session_id":SESSION, "seq":1, "created":1.0, "role":"user", "parts":[{"type":"text","text":"go"}]},
@@ -3003,8 +2995,8 @@ fn a_folded_group_counts_failures_and_keeps_failed_members_visible() {
         "edit counts of the successful edit: {text}"
     );
     assert!(
-        text.contains("\u{2715} 2 failed"),
-        "failures are counted: {text}"
+        !text.contains("2 failed") && !text.contains("\u{2715} 2"),
+        "the group header has no failed badge: {text}"
     );
     assert!(
         text.contains("old text not found") && text.contains("boom"),

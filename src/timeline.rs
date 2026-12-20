@@ -4065,17 +4065,6 @@ impl Builder<'_> {
                     b.meta(),
                 ));
             }
-            if failed_count > 0 {
-                tail.push(Span::styled(
-                    format!(
-                        "{}{} {} failed",
-                        b.sep(),
-                        b.t.status("error").0,
-                        failed_count
-                    ),
-                    b.st("status.error", CANVAS),
-                ));
-            }
             let fixed: usize = [&marker]
                 .into_iter()
                 .chain(tail.iter())

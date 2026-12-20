@@ -6002,6 +6002,21 @@ fn draw_timeline(
             ));
         }
     }
+    // The rail's dot column is the last cell of `inner`; keep the exclusive band
+    // controls clear of it when the rail is drawn.
+    let rail_column = a.ui.turn_rail
+        && r.height >= 3
+        && timeline
+            .blocks
+            .iter()
+            .filter(|b| b.kind == crate::timeline::BlockKind::Turn)
+            .count()
+            >= 2;
+    let band_right = if rail_column {
+        inner.right().saturating_sub(1)
+    } else {
+        inner.right()
+    };
     // Every visible block is clickable; a click selects it and (except for a
     // user band's body) toggles it.
     for (bi, b) in timeline.blocks.iter().enumerate() {
@@ -6161,7 +6176,7 @@ fn draw_timeline(
             if row >= top && row < top + h {
                 let y = r.y + (row - top) as u16;
                 let label = copy_label(a, crate::app::CopyControl::Block(bi), "copy");
-                let button = Rect::new(inner.right() - 4, y, 4, 1);
+                let button = Rect::new(band_right.saturating_sub(4).max(inner.x), y, 4, 1);
                 put(
                     buf,
                     button.x,
@@ -6172,7 +6187,7 @@ fn draw_timeline(
                 );
                 hits.add(button, Target::CopyBlock(bi));
                 if inner.width >= 14 {
-                    let fork = Rect::new(inner.right() - 9, y, 4, 1);
+                    let fork = Rect::new(band_right.saturating_sub(9).max(inner.x), y, 4, 1);
                     put(
                         buf,
                         fork.x,
@@ -6262,9 +6277,8 @@ fn draw_timeline(
             1,
         );
     }
-    if !draw_turn_rail(cx, buf, r, hits, timeline, top, total, h) {
-        draw_scroll_bar(cx, buf, r, top, total, h);
-    }
+    draw_turn_rail(cx, buf, r, hits, timeline, top, total, h);
+    draw_scroll_bar(cx, buf, r, hits, top, total, h);
     // Blocks wholly below the viewport count for the jump pill, which is
     // drawn on the composer's live row, never over the timeline.
     let behind = (!easing && top < max_top).then(|| {
@@ -6277,44 +6291,50 @@ fn draw_timeline(
     (total, h, behind, released)
 }
 
-/// The timeline's scroll bar: one quiet cell in the right gutter, shown only
-/// while the reader scrolls and then fading out. It never takes a column from
-/// the content or a click from the page.
-fn draw_scroll_bar(cx: &Cx, buf: &mut Buffer, r: Rect, top: usize, total: usize, h: usize) {
+/// The hover-only scroll bar: a thin line in the right gutter with a heavier
+/// thumb, drawn only while the mouse is over that column or while dragging.
+/// It never takes a column from the content or a click from the page.
+fn draw_scroll_bar(
+    cx: &Cx,
+    buf: &mut Buffer,
+    r: Rect,
+    hits: &mut HitMap,
+    top: usize,
+    total: usize,
+    h: usize,
+) {
     let a = cx.app;
     if !a.ui.scrollbar || total <= h || r.width == 0 || r.height == 0 {
         return;
     }
-    let Some(fading) = a.scrollbar_phase(a.clock) else {
+    let x = r.right() - 1;
+    let gutter = Rect::new(x, r.y, 1, r.height);
+    if !(cx.hovered(gutter) || a.ui.turn_rail_scrub) {
         return;
-    };
+    }
+    hits.add(gutter, Target::TurnRail(None));
     let track = h as u32;
     let thumb = (track * track).div_ceil(total as u32).max(1).min(track) as u16;
     let max_top = (total - h).max(1) as u32;
     let travel = track.saturating_sub(thumb as u32);
     let offset = ((top as u32) * travel / max_top) as u16;
-    let mut style = cx.st("interactive.scrollbar", CANVAS);
-    if fading {
-        style = style.add_modifier(Modifier::DIM);
+    let line = cx.t.structure("rail");
+    let line_style = cx.st("border.default", CANVAS);
+    for y in r.y..r.bottom() {
+        put(buf, x, y, line, line_style, 1);
     }
+    let thumb_style = cx.st("interactive.scrollbar", CANVAS);
     for y in r.y + offset..r.y + offset + thumb {
-        put(
-            buf,
-            r.right() - 1,
-            y,
-            cx.t.structure("rail_heavy"),
-            style,
-            1,
-        );
+        put(buf, x, y, cx.t.structure("rail_heavy"), thumb_style, 1);
     }
 }
 
-/// The message rail (`appearance.turn_rail`): once the session has two user
-/// messages, the right gutter becomes a track of the whole conversation. Each
-/// message is a mark where it falls (accent while on screen), the viewport is
-/// the heavy band, and hovering a mark shows `#n · first line`. A mark jumps to
-/// its message; the track scrolls (and drags) to where it is pressed. It
-/// replaces the fading scroll bar and takes no column from the content.
+/// The turn rail (`appearance.turn_rail`): once the session has two user-side
+/// inputs, a column of dots one cell left of the scroll bar gives one dot per
+/// turn, centred vertically. The turn in view is the largest, strongest dot;
+/// neighbours step down, and hovering a dot highlights it and shows the
+/// message excerpt only. A dot jumps to its turn. It takes no column from the
+/// content.
 #[allow(clippy::too_many_arguments)]
 fn draw_turn_rail(
     cx: &Cx,
@@ -6323,12 +6343,12 @@ fn draw_turn_rail(
     hits: &mut HitMap,
     timeline: &crate::timeline::Timeline,
     top: usize,
-    total: usize,
+    _total: usize,
     h: usize,
-) -> bool {
+) {
     let a = cx.app;
-    if !a.ui.turn_rail || r.width < 8 || r.height < 3 {
-        return false;
+    if !a.ui.turn_rail || r.width < 4 || r.height < 3 {
+        return;
     }
     let turns: Vec<(usize, &crate::timeline::Block)> = timeline
         .blocks
@@ -6337,94 +6357,82 @@ fn draw_turn_rail(
         .filter(|(_, b)| b.kind == crate::timeline::BlockKind::Turn)
         .collect();
     if turns.len() < 2 {
-        return false;
+        return;
     }
-    let x = r.right() - 1;
-    let rows = r.height as usize;
-    let span = total.max(h).max(1);
-    let row_of = |line: usize| (line * rows / span).min(rows - 1);
-    let band_top = row_of(top);
-    let band_end = row_of((top + h).saturating_sub(1)).max(band_top);
-    let track = cx.st("border.default", CANVAS);
-    let band = cx.st("interactive.scrollbar", CANVAS);
-    for k in 0..rows {
-        let (glyph, style) = if (band_top..=band_end).contains(&k) {
-            (cx.t.structure("rail_heavy"), band)
-        } else {
-            (cx.t.structure("rail"), track)
-        };
-        put(buf, x, r.y + k as u16, glyph, style, 1);
-    }
-    hits.add(Rect::new(x, r.y, 1, r.height), Target::TurnRail(None));
-    let marks: Vec<crate::rail_groups::Mark> = turns
+    let x = r.right() - 2;
+    let center_line = top + h / 2;
+    let current = turns
         .iter()
-        .map(|(index, b)| crate::rail_groups::Mark {
-            block: *index,
-            n: b.turn.map_or(0, |t| t + 1),
-            row: row_of(b.start),
-            seen: b.start < top + h && b.end > top,
-        })
-        .collect();
-    let mut hovered = None;
-    for g in crate::rail_groups::group(marks, crate::rail_groups::GAP_ROWS) {
-        let y = r.y + g.row as u16;
-        let style = if g.seen {
+        .rposition(|(_, b)| b.start <= center_line)
+        .unwrap_or(0);
+    let (start, end) = crate::rail_groups::window(turns.len(), current, r.height);
+    let ys = crate::rail_groups::rows(start, end, r.y, r.height);
+    let windowed = end - start < turns.len();
+    let ascii = cx.t.opts.ascii;
+    for (k, &y) in ys.iter().enumerate() {
+        let idx = start + k;
+        let Some(&(block_index, b)) = turns.get(idx) else {
+            continue;
+        };
+        let cell = Rect::new(x, y, 1, 1);
+        let hovered = cx.hovered(cell);
+        let is_current = idx == current;
+        let adjacent = idx.abs_diff(current) == 1;
+        let faded = windowed && !is_current && (idx == start || idx == end - 1);
+        let glyph = if hovered || is_current {
+            if ascii {
+                "O"
+            } else {
+                "\u{25cf}"
+            }
+        } else if adjacent {
+            if ascii {
+                "o"
+            } else {
+                "\u{2022}"
+            }
+        } else if ascii {
+            "."
+        } else {
+            "\u{b7}"
+        };
+        let style = if hovered {
             cx.st("interactive.accent", CANVAS)
                 .add_modifier(Modifier::BOLD)
+        } else if is_current {
+            cx.st("text.highlight", CANVAS)
+        } else if faded {
+            cx.st("text.faint", CANVAS).add_modifier(Modifier::DIM)
+        } else if adjacent {
+            cx.st("text.secondary", CANVAS)
         } else {
-            cx.st("text.faint", CANVAS)
+            cx.st("text.muted", CANVAS)
         };
-        let glyph = if g.count() > 1 {
-            g.count_glyph().to_string()
-        } else {
-            cx.t.structure("rail_mark").to_owned()
-        };
-        put(buf, x, y, &glyph, style, 1);
-        let cell = Rect::new(x, y, 1, 1);
-        if let [only] = g.members.as_slice() {
-            hits.add(cell, Target::TurnRail(Some(only.block)));
-        } else {
-            hits.add(
-                cell,
-                Target::TurnRailGroup(g.members.iter().map(|m| m.block).collect()),
-            );
-        }
-        if cx.hovered(cell) {
-            hovered = Some((cell, g));
-        }
-    }
-    if let Some((cell, g)) = hovered {
-        if let Some(label) = g.label() {
+        put(buf, x, y, glyph, style, 1);
+        hits.add(cell, Target::TurnRail(Some(block_index)));
+        if hovered {
+            let text: String = b
+                .target
+                .as_deref()
+                .and_then(|id| a.messages().iter().find(|m| m.id == id))
+                .map(|m| {
+                    m.parts
+                        .iter()
+                        .filter(|p| p["type"] == "text")
+                        .filter_map(|p| p["text"].as_str())
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                })
+                .unwrap_or_default();
+            let first = text
+                .lines()
+                .find(|l| !l.trim().is_empty())
+                .unwrap_or("")
+                .trim();
+            let label = truncate(first, 48, cx.ell());
             draw_tooltip(cx, buf, cell, &label, hits);
-            return true;
         }
-        let Some(b) = g.members.first().and_then(|m| timeline.blocks.get(m.block)) else {
-            return true;
-        };
-        let text: String = b
-            .target
-            .as_deref()
-            .and_then(|id| a.messages().iter().find(|m| m.id == id))
-            .map(|m| {
-                m.parts
-                    .iter()
-                    .filter(|p| p["type"] == "text")
-                    .filter_map(|p| p["text"].as_str())
-                    .collect::<Vec<_>>()
-                    .join("\n")
-            })
-            .unwrap_or_default();
-        let first = text
-            .lines()
-            .find(|l| !l.trim().is_empty())
-            .unwrap_or("")
-            .trim();
-        let n = b.turn.map_or(0, |t| t + 1);
-        let label = format!("#{n}{}{first}", cx.sep());
-        let label = truncate(&label, 48, cx.ell());
-        draw_tooltip(cx, buf, cell, &label, hits);
     }
-    true
 }
 
 /// The jump-to-latest pill (D15): raised, right-aligned on the live row above
@@ -12957,7 +12965,6 @@ fn draw_palette(cx: &Cx, buf: &mut Buffer, area: Rect, p: &Palette, hits: &mut H
         PaletteMode::Export => "Export session",
         PaletteMode::LearnScope => "Install skills for",
         PaletteMode::Turns => "Go to turn",
-        PaletteMode::TurnGroup => "Messages behind this dot",
         PaletteMode::History => "Prompt history",
         PaletteMode::RowMenu => "Actions",
         PaletteMode::GroupMenu => "Group actions",
@@ -12983,7 +12990,6 @@ fn draw_palette(cx: &Cx, buf: &mut Buffer, area: Rect, p: &Palette, hits: &mut H
             PaletteMode::Export => "choose a format and scope",
             PaletteMode::LearnScope => "choose where the skills go",
             PaletteMode::Turns => "type to find a turn",
-            PaletteMode::TurnGroup => "choose the message to jump to",
             PaletteMode::History => "type to find an earlier prompt",
             PaletteMode::RowMenu | PaletteMode::GroupMenu => "choose an action",
         };
@@ -14380,11 +14386,7 @@ fn draw_annotate(
 }
 
 /// The stroke in progress where the terminal cannot draw it live.
-fn draw_annotate_cells(
-    annotation: &crate::annotate::Annotation,
-    shown: Rect,
-    buf: &mut Buffer,
-) {
+fn draw_annotate_cells(annotation: &crate::annotate::Annotation, shown: Rect, buf: &mut Buffer) {
     let Some(stroke) = annotation.strokes.last() else {
         return;
     };

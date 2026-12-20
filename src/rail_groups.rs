@@ -1,128 +1,73 @@
-//! Grouped dots on the message rail: marks that land on the same rail row share one dot, with a
-//! count, a label and every member kept, so activating a multi-member dot can list exact
-//! destinations. The same rules as Rune's `timeline_rail::group_marks`.
+//! The message rail is a centred column of one dot per turn, evenly spaced down the timeline's
+//! right gutter; a long conversation windows the column around the current turn and fades the
+//! ends. The same rules as Rune's `timeline_rail::layout`. Dots never group.
 
-/// Marks on the same rail row share one dot; different rows are different, hittable cells.
-pub const GAP_ROWS: usize = 1;
+/// The column's maximum share of the viewport height.
+pub const DOT_SPAN: f32 = 0.6;
 
-/// One turn's mark: its block index, its turn number (`#n`), its rail row and whether it is on screen.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Mark {
-    pub block: usize,
-    pub n: usize,
-    pub row: usize,
-    pub seen: bool,
+/// The visible dot window `start..end` for `n` turns around `current` in `h` rows. Every dot
+/// fits when the column is short enough; otherwise the window is centred on the current turn and
+/// clamped to the column's ends.
+pub fn window(n: usize, current: usize, h: u16) -> (usize, usize) {
+    if n == 0 {
+        return (0, 0);
+    }
+    let available = ((h as f32 * DOT_SPAN).floor() as usize)
+        .max(2)
+        .min(h as usize)
+        .min(n);
+    let current = current.min(n - 1);
+    if available >= n {
+        return (0, n);
+    }
+    let start = current.saturating_sub(available / 2).min(n - available);
+    (start, start + available)
 }
 
-/// One dot: the marks that collide at this row, in timeline order.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Group {
-    pub row: usize,
-    pub seen: bool,
-    pub members: Vec<Mark>,
-}
-
-impl Group {
-    pub fn count(&self) -> usize {
-        self.members.len()
+/// The screen row `r.y + h / 2` offsets for the window's dots, top to bottom, centred in the
+/// viewport. Even counts sit just below the centre.
+pub fn rows(start: usize, end: usize, r_y: u16, h: u16) -> Vec<u16> {
+    let count = end.saturating_sub(start);
+    if count == 0 {
+        return Vec::new();
     }
-
-    /// `3 messages · #4–#6` for several members; `None` for a single one (its own `#n · text` label).
-    pub fn label(&self) -> Option<String> {
-        match self.members.as_slice() {
-            [first, .., last] => Some(format!(
-                "{} messages \u{b7} #{}\u{2013}#{}",
-                self.members.len(),
-                first.n,
-                last.n
-            )),
-            _ => None,
-        }
-    }
-
-    /// The glyph for the count: the digit up to 9, then `+`.
-    pub fn count_glyph(&self) -> char {
-        match self.count() {
-            n @ 2..=9 => char::from_digit(n as u32, 10).unwrap_or('+'),
-            _ => '+',
-        }
-    }
-}
-
-/// Coalesce marks (in timeline order) whose rows are within `gap` rows of the group's first mark.
-pub fn group(marks: Vec<Mark>, gap: usize) -> Vec<Group> {
-    let mut groups: Vec<Group> = Vec::new();
-    for mark in marks {
-        match groups.last_mut() {
-            Some(g) if mark.row.saturating_sub(g.row) < gap => {
-                g.seen |= mark.seen;
-                g.members.push(mark);
-            }
-            _ => groups.push(Group {
-                row: mark.row,
-                seen: mark.seen,
-                members: vec![mark],
-            }),
-        }
-    }
-    groups
+    let center = r_y + h / 2;
+    let mid = ((count - 1) / 2) as i32;
+    (0..count)
+        .map(|k| {
+            let y = center as i32 + k as i32 - mid;
+            y.clamp(r_y as i32, (r_y + h).saturating_sub(1) as i32) as u16
+        })
+        .collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn mark(block: usize, n: usize, row: usize, seen: bool) -> Mark {
-        Mark {
-            block,
-            n,
-            row,
-            seen,
-        }
+    #[test]
+    fn a_short_column_keeps_every_turn_evenly_centred() {
+        let (start, end) = window(8, 3, 30);
+        assert_eq!((start, end), (0, 8));
+        let ys = rows(start, end, 10, 30);
+        assert_eq!(ys.len(), 8);
+        assert!(ys.windows(2).all(|w| w[1] == w[0] + 1), "{ys:?}");
+        // 8 dots centred in rows 10..40: first at 22, last at 29.
+        assert_eq!((ys[0], ys[7]), (22, 29));
     }
 
     #[test]
-    fn marks_on_one_row_share_a_dot_and_keep_every_member() {
-        let g = group(
-            vec![
-                mark(0, 1, 0, false),
-                mark(3, 2, 0, false),
-                mark(6, 3, 0, true),
-                mark(9, 4, 5, false),
-            ],
-            1,
+    fn a_long_column_windows_around_the_current_turn() {
+        let (start, end) = window(40, 30, 30);
+        // 60% of 30 rows is 18 rows.
+        assert_eq!(end - start, 18);
+        assert!(
+            start <= 30 && 30 < end,
+            "current turn stays in the window: {start}..{end}"
         );
-        assert_eq!(g.len(), 2);
-        assert_eq!(g[0].count(), 3);
-        assert_eq!(
-            g[0].members.iter().map(|m| m.block).collect::<Vec<_>>(),
-            [0, 3, 6]
-        );
-        assert!(g[0].seen, "a group is seen when any member is");
-        assert_eq!(g[1].count(), 1);
-        assert_eq!(g[1].label(), None);
-    }
-
-    #[test]
-    fn a_group_is_labelled_with_its_count_and_range() {
-        let g = group(
-            vec![
-                mark(0, 4, 2, false),
-                mark(1, 5, 2, false),
-                mark(2, 6, 2, false),
-            ],
-            1,
-        );
-        assert_eq!(
-            g[0].label().as_deref(),
-            Some("3 messages \u{b7} #4\u{2013}#6")
-        );
-        assert_eq!(g[0].count_glyph(), '3');
-    }
-
-    #[test]
-    fn the_count_glyph_caps_at_a_plus() {
-        let many: Vec<Mark> = (0..12).map(|i| mark(i, i + 1, 0, false)).collect();
-        assert_eq!(group(many, 1)[0].count_glyph(), '+');
+        assert_eq!(window(40, 0, 30), (0, 18));
+        assert_eq!(window(40, 39, 30), (22, 40));
+        let ys = rows(start, end, 10, 30);
+        assert!(ys.iter().all(|&y| (10..40).contains(&y)), "{ys:?}");
     }
 }

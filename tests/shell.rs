@@ -2697,51 +2697,42 @@ fn settings_segments_move_with_left_right_and_esc_steps_back() {
     assert!(!app.ui.left_open, "rail only");
 }
 
+fn move_mouse(app: &mut App, column: u16, row: u16) {
+    app.handle_mouse(crossterm::event::MouseEvent {
+        kind: crossterm::event::MouseEventKind::Moved,
+        column,
+        row,
+        modifiers: crossterm::event::KeyModifiers::NONE,
+    });
+}
+
 #[test]
-fn the_timeline_scroll_bar_shows_while_scrolling_then_fades_out() {
-    use std::time::Duration;
+fn the_timeline_scroll_bar_shows_only_while_the_pointer_is_over_its_gutter() {
     let mut app = with_turn(opts(Mode::Dark, Tier::TrueColor), (120, 36));
     for n in 0..40 {
-        let value = serde_json::json!({"id": 2000 + n, "type": "message.added", "session_id": SESSION,
-            "cursor": format!("log_c915bfc9b6d826c4:{}", 2000 + n),
-            "data": {"id": format!("msg_scroll_{n}"), "session_id": SESSION, "seq": 200 + n,
-                     "created": 1793113500.0 + n as f64,
-                     "role": "assistant", "parts": [{"type": "text", "text": format!("paragraph {n}")}]}});
-        if let Ok(nexus_tui::api::Frame::Event(event)) =
-            nexus_tui::api::Frame::from_value("message.added", None, &value)
-        {
-            app.apply_sync(nexus_tui::sync::SyncMsg::Event(event));
-        }
+        add_message(&mut app, 2000 + n, "assistant", &format!("paragraph {n}"));
     }
     let glyph = app.theme.structure("rail_heavy").to_owned();
-    let start = app.clock;
     let r = app.regions.timeline;
+    let has_thumb = |buf: &ratatui::buffer::Buffer| {
+        (r.y..r.bottom()).any(|y| buf[(r.right() - 1, y)].symbol() == glyph)
+    };
     let (buf, _) = draw(&mut app, 120, 36);
-    assert!(
-        (r.y..r.bottom()).all(|y| buf[(r.right() - 1, y)].symbol() != glyph),
-        "no bar before the reader scrolls"
-    );
+    assert!(!has_thumb(&buf), "hidden without hover");
     press(&mut app, &["pageup"]);
     let (buf, _) = draw(&mut app, 120, 36);
-    assert!(
-        (r.y..r.bottom()).any(|y| buf[(r.right() - 1, y)].symbol() == glyph),
-        "the bar appears while scrolling"
-    );
-    // It fades for a moment, then disappears on the shared tick.
-    assert!(app.tick(start + Duration::from_millis(1100)));
+    assert!(!has_thumb(&buf), "scrolling alone does not show it");
+    move_mouse(&mut app, r.right() - 1, r.y + r.height / 2);
     let (buf, _) = draw(&mut app, 120, 36);
-    assert!((r.y..r.bottom()).any(|y| buf[(r.right() - 1, y)].symbol() == glyph));
-    assert!(app.tick(start + Duration::from_millis(1600)));
+    assert!(has_thumb(&buf), "appears while hovering the gutter");
+    move_mouse(&mut app, r.x + 4, r.y + r.height / 2);
     let (buf, _) = draw(&mut app, 120, 36);
-    assert!(
-        (r.y..r.bottom()).all(|y| buf[(r.right() - 1, y)].symbol() != glyph),
-        "the bar hides shortly after"
-    );
-    // Turning it off in Settings keeps even a fresh scroll from showing it.
+    assert!(!has_thumb(&buf), "hidden again when the pointer leaves");
+    // Turning it off in Settings keeps the hover from showing it.
+    move_mouse(&mut app, r.right() - 1, r.y + r.height / 2);
     app.ui.scrollbar = false;
-    press(&mut app, &["pageup"]);
     let (buf, _) = draw(&mut app, 120, 36);
-    assert!((r.y..r.bottom()).all(|y| buf[(r.right() - 1, y)].symbol() != glyph));
+    assert!(!has_thumb(&buf));
 }
 
 fn add_message(app: &mut nexus_tui::app::App, n: u64, role: &str, text: &str) {
@@ -2758,7 +2749,7 @@ fn add_message(app: &mut nexus_tui::app::App, n: u64, role: &str, text: &str) {
 }
 
 #[test]
-fn a_rail_dot_for_several_messages_opens_a_keyboard_list_of_exact_destinations() {
+fn the_rail_draws_one_dot_per_turn_with_no_numbers_or_grouping() {
     let mut app = with_turn(opts(Mode::Dark, Tier::TrueColor), (120, 36));
     for n in 1..60 {
         add_message(&mut app, n * 2, "user", &format!("question {n}"));
@@ -2774,71 +2765,59 @@ fn a_rail_dot_for_several_messages_opens_a_keyboard_list_of_exact_destinations()
     }
     let (buf, _) = draw(&mut app, 120, 36);
     let r = app.regions.timeline;
-    let x = r.right() - 1;
-    let digits: Vec<u16> = (r.y..r.bottom())
-        .filter(|&y| {
-            buf[(x, y)]
-                .symbol()
-                .chars()
-                .all(|c| c.is_ascii_digit() || c == '+')
-                && buf[(x, y)].symbol() != " "
-        })
+    let x = r.right() - 2;
+    let dots: Vec<u16> = (r.y..r.bottom())
+        .filter(|&y| matches!(buf[(x, y)].symbol(), "\u{25cf}" | "\u{2022}" | "\u{b7}"))
         .collect();
+    assert!(!dots.is_empty(), "the windowed dot column is drawn");
     assert!(
-        !digits.is_empty(),
-        "colliding messages share a counted dot: {:?}",
+        (r.y..r.bottom()).all(|y| {
+            let s = buf[(x, y)].symbol();
+            s.is_empty() || s == " " || matches!(s, "\u{25cf}" | "\u{2022}" | "\u{b7}")
+        }),
+        "never a count glyph: {}",
         (r.y..r.bottom())
             .map(|y| buf[(x, y)].symbol().to_owned())
             .collect::<String>()
     );
-    click(&mut app, x, digits[0]);
+    // Dots are evenly spaced, not at proportional message positions.
+    assert!(dots.windows(2).all(|w| w[1] == w[0] + 1), "{dots:?}");
+    let top = app.timeline_top();
+    click(&mut app, x, dots[0]);
     assert!(
-        app.ui.overlay.is_some(),
-        "a multi-message dot opens a list, it does not pick one"
+        app.ui.overlay.is_none(),
+        "a dot jumps straight to its turn, never a list"
     );
-    let (_, lines) = draw(&mut app, 120, 36);
-    let shown = lines.join("\n");
-    assert!(shown.contains("Messages behind this dot"), "{shown}");
-    assert!(shown.contains("question"), "{shown}");
-    let before = app.timeline_top();
-    press(&mut app, &["down", "down", "enter"]);
-    assert!(app.ui.overlay.is_none(), "enter closes the list");
-    let _ = draw(&mut app, 120, 36);
-    assert!(
-        !app.ui.scroll.follow,
-        "a jump from a dot leaves the live tail"
-    );
-    assert_ne!(
-        app.timeline_top(),
-        before,
-        "the chosen destination is shown"
-    );
+    assert_ne!(app.timeline_top(), top, "the dot jumped");
 }
 
 #[test]
-fn escape_closes_the_rail_dot_list_without_moving() {
+fn a_hovered_user_band_keeps_copy_and_fork_clear_of_the_rail_dot_column() {
     let mut app = with_turn(opts(Mode::Dark, Tier::TrueColor), (120, 36));
-    for n in 1..60 {
-        add_message(&mut app, n * 2, "user", &format!("question {n}"));
-        add_message(&mut app, n * 2 + 1, "assistant", "ok");
-    }
-    let (buf, _) = draw(&mut app, 120, 36);
+    add_message(&mut app, 1, "user", "second question");
+    add_message(&mut app, 2, "assistant", "answer");
+    let _ = draw(&mut app, 120, 36);
+    let user = app
+        .blocks()
+        .iter()
+        .position(|b| b.kind == nexus_tui::timeline::BlockKind::Turn)
+        .expect("a user band");
+    let rect = app.hits.rect_of(&Target::Block(user)).expect("band rect");
+    move_mouse(&mut app, rect.right() - 2, rect.y);
+    let _ = draw(&mut app, 120, 36);
     let r = app.regions.timeline;
-    let x = r.right() - 1;
-    let y = (r.y..r.bottom())
-        .find(|&y| {
-            buf[(x, y)]
-                .symbol()
-                .chars()
-                .all(|c| c.is_ascii_digit() || c == '+')
-                && buf[(x, y)].symbol() != " "
-        })
-        .expect("a counted dot");
-    let top = app.timeline_top();
-    click(&mut app, x, y);
-    press(&mut app, &["esc"]);
-    assert!(app.ui.overlay.is_none());
-    assert_eq!(app.timeline_top(), top);
+    let copy = app.hits.rect_of(&Target::CopyBlock(user)).expect("copy");
+    let fork = app.hits.rect_of(&Target::ForkBlock(user)).expect("fork");
+    assert!(
+        copy.right() <= r.right() - 2,
+        "copy {copy:?} overlaps the dot column at {}",
+        r.right() - 2
+    );
+    assert!(
+        fork.right() <= r.right() - 2,
+        "fork {fork:?} overlaps the dot column"
+    );
+    assert!(fork.right() <= copy.x, "fork sits left of copy");
 }
 
 #[test]
@@ -2847,12 +2826,16 @@ fn the_message_rail_appears_after_two_messages_and_jumps_between_them() {
     for n in 0..30 {
         add_message(&mut app, n, "assistant", &format!("filler paragraph {n}"));
     }
-    let mark = app.theme.structure("rail_mark").to_owned();
     let (buf, _) = draw(&mut app, 120, 36);
     let r = app.regions.timeline;
     let marks = |buf: &ratatui::buffer::Buffer| {
         (r.y..r.bottom())
-            .filter(|&y| buf[(r.right() - 1, y)].symbol() == mark)
+            .filter(|&y| {
+                matches!(
+                    buf[(r.right() - 2, y)].symbol(),
+                    "\u{25cf}" | "\u{2022}" | "\u{b7}"
+                )
+            })
             .collect::<Vec<u16>>()
     };
     assert!(marks(&buf).is_empty(), "one message: no rail");
@@ -2862,9 +2845,9 @@ fn the_message_rail_appears_after_two_messages_and_jumps_between_them() {
     }
     let (buf, _) = draw(&mut app, 120, 36);
     let at = marks(&buf);
-    assert_eq!(at.len(), 2, "one mark per message: {at:?}");
-    // The first mark sits above the second, proportionally: it jumps to message #1.
-    click(&mut app, r.right() - 1, at[0]);
+    assert_eq!(at.len(), 2, "one dot per turn: {at:?}");
+    // The first dot sits above the second in the centred column: it jumps to that turn.
+    click(&mut app, r.right() - 2, at[0]);
     assert!(!app.ui.scroll.follow, "jumping up leaves the end");
     let first_top = app.timeline_top();
     // alt+down with the timeline focused goes to the next message.
@@ -2907,23 +2890,26 @@ fn rail_app() -> App {
     app
 }
 
-/// The rows holding the rail's message marks, top to bottom.
+/// The rows holding the rail's dots, top to bottom.
 fn rail_marks(app: &mut App, w: u16, h: u16) -> Vec<u16> {
     let r = app.regions.timeline;
-    let mark = app.theme.structure("rail_mark").to_owned();
     let (buf, _) = draw(app, w, h);
     (r.y..r.bottom())
-        .filter(|&y| buf[(r.right() - 1, y)].symbol() == mark)
+        .filter(|&y| {
+            matches!(
+                buf[(r.right() - 2, y)].symbol(),
+                "\u{25cf}" | "\u{2022}" | "\u{b7}"
+            )
+        })
         .collect()
 }
 
 #[test]
-fn the_message_rail_track_scrubs_and_drags_the_timeline() {
+fn the_scrollbar_gutter_scrubs_and_drags_the_timeline() {
     use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
     let mut app = rail_app();
-    let (buf, _) = draw(&mut app, 120, 36);
+    let _ = draw(&mut app, 120, 36);
     let r = app.regions.timeline;
-    let track = app.theme.structure("rail").to_owned();
     let mouse = |app: &mut App, kind, row| {
         app.handle_mouse(MouseEvent {
             kind,
@@ -2934,12 +2920,11 @@ fn the_message_rail_track_scrubs_and_drags_the_timeline() {
     };
     let at_end = app.timeline_top();
     assert!(app.ui.scroll.follow);
-    // The track above the band is drawn as `rail`, never a message mark.
-    let upper = (r.y..r.bottom())
-        .find(|&y| buf[(r.right() - 1, y)].symbol() == track)
-        .expect("a track row above the viewport band");
-    mouse(&mut app, MouseEventKind::Down(MouseButton::Left), upper);
-    assert!(app.ui.turn_rail_scrub, "pressing the track starts a scrub");
+    // Hovering the gutter reveals the scroll bar and its hit target.
+    mouse(&mut app, MouseEventKind::Moved, r.y + 2);
+    let _ = draw(&mut app, 120, 36);
+    mouse(&mut app, MouseEventKind::Down(MouseButton::Left), r.y + 2);
+    assert!(app.ui.turn_rail_scrub, "pressing the gutter starts a scrub");
     let pressed = app.timeline_top();
     assert!(
         pressed < at_end,
@@ -2986,22 +2971,39 @@ fn the_message_rail_tooltip_names_and_truncates_the_message() {
     let r = app.regions.timeline;
     app.handle_mouse(MouseEvent {
         kind: MouseEventKind::Moved,
-        column: r.right() - 1,
+        column: r.right() - 2,
         row: marks[1],
         modifiers: KeyModifiers::NONE,
     });
     let (_, rows) = draw(&mut app, 120, 36);
     let tooltip = rows
         .iter()
-        .find(|row| row.contains("#2 \u{b7} second question"))
+        .find(|row| row.contains("second question about the message rail that run\u{2026}"))
         .unwrap_or_else(|| panic!("no tooltip in:\n{}", rows.join("\n")));
     assert!(
-        tooltip.contains("#2 \u{b7} second question about the message rail tha\u{2026}"),
+        tooltip.contains("second question about the message rail that run\u{2026}"),
         "the tooltip names and truncates the second message: {tooltip:?}"
+    );
+    assert!(
+        !tooltip.contains("#2") && !tooltip.contains("\u{b7}"),
+        "no turn numbers in the tooltip: {tooltip:?}"
     );
     assert!(
         !tooltip.contains("runs long enough to truncate"),
         "the tooltip keeps to 48 cells: {tooltip:?}"
+    );
+    // Hovering a non-current dot highlights it as the largest, strongest glyph.
+    app.handle_mouse(MouseEvent {
+        kind: MouseEventKind::Moved,
+        column: r.right() - 2,
+        row: marks[0],
+        modifiers: KeyModifiers::NONE,
+    });
+    let (buf, _) = draw(&mut app, 120, 36);
+    assert_eq!(
+        buf[(r.right() - 2, marks[0])].symbol(),
+        "\u{25cf}",
+        "hovered dot highlighted"
     );
 }
 
@@ -3048,6 +3050,59 @@ fn queued_messages_do_not_add_message_rail_marks() {
         rail_marks(&mut app, 120, 36).len(),
         3,
         "a delivered queued message is a turn"
+    );
+}
+
+#[test]
+fn the_shared_turn_rail_scenario_gives_each_steer_manager_and_queued_input_a_dot() {
+    let scenario: serde_json::Value = serde_json::from_str(
+        nexus_interface::scenarios::get("turn-rail").expect("turn-rail scenario"),
+    )
+    .unwrap();
+    let mut app = with_turn(opts(Mode::Dark, Tier::TrueColor), (120, 130));
+    let base_users = app
+        .state
+        .model
+        .selected
+        .as_ref()
+        .unwrap()
+        .messages
+        .iter()
+        .filter(|m| m.role == "user")
+        .count();
+    let mut users = 0;
+    for (i, mut msg) in scenario["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .cloned()
+        .enumerate()
+    {
+        if msg["role"] == "user" {
+            users += 1;
+        }
+        msg["session_id"] = serde_json::json!(SESSION);
+        let value = serde_json::json!({
+            "id": 4000 + i as u64, "type": "message.added", "session_id": SESSION,
+            "cursor": format!("log_c915bfc9b6d826c4:{}", 4000 + i),
+            "data": msg,
+        });
+        if let Ok(nexus_tui::api::Frame::Event(event)) =
+            nexus_tui::api::Frame::from_value("message.added", None, &value)
+        {
+            app.apply_sync(nexus_tui::sync::SyncMsg::Event(event));
+        }
+    }
+    assert!(
+        users >= 8,
+        "the scenario has at least eight user-side inputs"
+    );
+    // Tall viewport: every turn's dot fits without windowing.
+    let marks = rail_marks(&mut app, 120, 130);
+    assert_eq!(
+        marks.len(),
+        base_users + users,
+        "one dot per user-side input, including steer, via Manager and delivered queue"
     );
 }
 

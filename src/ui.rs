@@ -157,8 +157,6 @@ pub enum PaletteMode {
     /// Where `/learn` puts the skills: this project or every project.
     LearnScope,
     Turns,
-    /// The messages behind one rail dot (`AppUi::rail_group` holds their block indexes).
-    TurnGroup,
     /// Earlier prompts of this project (`ctrl+r`): choosing one fills the composer.
     History,
     /// Actions on the focused sidebar row (the manifest's `row_menu` placement).
@@ -1549,11 +1547,9 @@ pub enum Target {
     CopyTurn(usize, bool),
     /// The pinned copy of a user band (sticky header): scrolls back to the band, by block index.
     StickyUser(usize),
-    /// The message rail at the timeline's right edge: a mark (by turn block index)
-    /// jumps to that message; the track (`None`) scrolls to where it was pressed.
+    /// The message rail at the timeline's right edge: a dot (by turn block index) jumps to
+    /// that message; the scroll bar gutter (`None`) scrolls to where it was pressed.
     TurnRail(Option<usize>),
-    /// A rail dot that stands for several messages (block indexes): opens the list of destinations.
-    TurnRailGroup(Vec<usize>),
     /// An attachment preview (timeline or composer): open its full-size modal.
     ImagePreview {
         name: String,

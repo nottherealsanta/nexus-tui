@@ -627,17 +627,20 @@ top of the viewport, with the blank gap above its band and the context header on
 anchor while the reply is shorter than the viewport; as the reply grows the spacer shrinks to nothing and the normal
 tail follows. The jump from the old top to the anchor eases in over three 125 ms ticks (instant with reduced motion).
 It applies only to a session whose first prompt was sent from this view, never to a session opened later.
-While the reader scrolls, a subdued
-`interactive.scrollbar` bar shows in the timeline's right gutter and fades out after
-about a second; Settings → Appearance → Scroll bar turns it off. It never takes
-content space or shifts the layout.
+The timeline's scroll bar is a thin `interactive.scrollbar` line with a heavier thumb in the
+right gutter, drawn only while the mouse is over that column or while dragging; Settings →
+Appearance → Scroll bar turns it off. It never takes content space or shifts the layout.
 The latest control appears only when timeline content extends below the viewport; scrolling back to the end resumes following.
 
-**Message rail.** Once a session has two of your messages, the timeline's right edge becomes a rail of the
-whole conversation: every message is a mark where it falls (accent while it is on screen, muted otherwise),
-the viewport is the band, and hovering a mark shows `#n · first line`. Clicking a mark jumps to its message
-at the top of the timeline, and clicking or dragging the track scrolls there. Marks that land on the same rail row share one dot: it shows a count (`2`–`9`, then `+`), hovering says `3 messages · #4–#6`, and activating it opens a keyboard-selectable list of those messages (↑↓ move, enter jumps and leaves the live tail, esc closes) instead of picking one. Keyboard users can also reach an exact turn with **Go to turn** (`turn.go_to`, from the command palette), which leaves the live tail too. A jump from the rail leaves the live tail; **Jump to latest** resumes following. It replaces the scroll bar
-while it shows, takes no content space and is not drawn in a peer timeline. `[` / `]` in the TUI (and
+**Message rail.** Once a session has two user-side inputs (typed messages, steers, `via Manager`
+messages and delivered queued messages), a centred column of dots one cell left of the scroll bar
+gives one dot per turn, evenly spaced down the timeline's right gutter. The turn in view is the
+largest, strongest dot (`●`); neighbours step down (`•`), the rest are muted (`·`), and a long
+column windows around the current turn with dimmed ends. Hovering a dot highlights it and shows the
+message excerpt only, never a number; clicking a dot jumps to its turn. Keyboard users can also
+reach an exact turn with **Go to turn** (`turn.go_to`, from the command palette), which leaves the
+live tail too. A jump from the rail leaves the live tail; **Jump to latest** resumes following. The
+rail takes no content space and is not drawn in a peer timeline. `[` / `]` in the TUI (and
 `cmd+[` / `cmd+]` in NSH), with `alt+up` / `alt+down` as the alias in both, select the previous or next
 message and scroll only as far as needed. Settings → Appearance → Message rail (default on) turns it off.
 Desktop and web only: a phone never draws the rail or binds its keys, and its Settings omits the row.
@@ -647,8 +650,8 @@ the right-aligned `▪ Agent · models · effort · tools · duration · tokens 
 row with no end status or continue hint: a failed turn puts its first error line
 (`✕`) above, and the usage units (`i`, `o`, `r`, `c`) are fainter than their
 counts. Durations read `0.4s`, `4.2s`, `1m 05s`, `1h 02m`. Activity groups fold to
-`3 thoughts, 50 commands, 8 tools, 9 reads` with `+N −M` and `✕ N failed`; failed members stay
-visible while the group is collapsed; a live group is
+`3 thoughts, 50 commands, 8 tools, 9 reads` with `+N −M`; failed members stay visible with their
+own `failed` mark while the group is collapsed; a live group is
 `Working` (shimmer) over its newest five members and `… N earlier`. The status line
 below the composer reads `Working · 25s · 610 tok/s` while the running request reports speed
 (the `tok/s` suffix is muted, cleared on a new request or turn end). The anchored Turn details
