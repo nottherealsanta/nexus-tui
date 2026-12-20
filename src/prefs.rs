@@ -5,7 +5,7 @@
 //! layout and appearance across runs:
 //!
 //! ```json
-//! {"ui": {"left_width": 44, "left_rail": false, "left_open": true, "right_open": true, "scrollbar": true},
+//! {"ui": {"left_width": 44, "left_rail": false, "left_open": true, "right_open": true, "scrollbar": true, "anchor_prompt": true},
 //!  "theme": {"mode": "dark", "monochrome": false, "animations": true},
 //!  "notifications": {"sound": true},
 //!  "dictation": {"option_key": true, "wake": false, "wake_nexus": true,
@@ -48,6 +48,9 @@ pub struct UiPrefs {
     /// The timeline's scroll bar, shown while scrolling and then hidden.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scrollbar: Option<bool>,
+    /// Pin a sent message to the top with room below for the reply.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub anchor_prompt: Option<bool>,
     /// The message rail at the timeline's right edge.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub turn_rail: Option<bool>,
@@ -177,6 +180,7 @@ pub fn merge_changes(stored: &mut Prefs, seen: &Prefs, now: &Prefs) {
     field!(ui.right_open);
     field!(ui.right_section);
     field!(ui.scrollbar);
+    field!(ui.anchor_prompt);
     field!(ui.turn_rail);
     field!(ui.detail);
     field!(theme.mode);
@@ -230,6 +234,7 @@ mod tests {
                 right_open: Some(false),
                 right_section: Some("inspector".into()),
                 scrollbar: Some(false),
+                anchor_prompt: Some(false),
                 turn_rail: Some(false),
                 detail: Some("high".into()),
             },

@@ -258,6 +258,8 @@ pub struct Timeline {
     /// The first row of the first user message, when the timeline has one. The
     /// first prompt's view anchors it to the top of the viewport.
     pub first_user_row: Option<usize>,
+    /// Each rendered user message's id and its opening row.
+    pub user_rows: Vec<(String, usize)>,
     /// The build baked the animation frame into a glyph (a spinner, the group
     /// shimmer or a flash), so only the same frame may reuse these lines.
     pub animated: bool,
@@ -839,6 +841,7 @@ pub fn build(app: &App, t: &Theme, frame: usize, width: usize) -> Timeline {
         blocks: Vec::new(),
         previews: Vec::new(),
         first_user_row: None,
+        user_rows: Vec::new(),
         turn: None,
         denied: HashSet::new(),
         live_groups: Vec::new(),
@@ -882,6 +885,7 @@ pub fn build(app: &App, t: &Theme, frame: usize, width: usize) -> Timeline {
         live_groups: b.live_groups,
         previews: b.previews,
         first_user_row: b.first_user_row,
+        user_rows: b.user_rows,
         animated: b.animated.get(),
         clocked: b.clocked.get(),
     }
@@ -900,6 +904,8 @@ struct Builder<'a> {
     previews: Vec<crate::images::Preview>,
     /// Set once, at the first row of the first user message.
     first_user_row: Option<usize>,
+    /// Every rendered user message's id and opening row.
+    user_rows: Vec<(String, usize)>,
     turn: Option<usize>,
     denied: HashSet<String>,
     live_groups: Vec<String>,
@@ -2938,6 +2944,7 @@ impl Builder<'_> {
         let message_key = format!("user:{}", message.id);
         // `self.out.len()` is where `block` opens the user band below.
         self.first_user_row.get_or_insert(self.out.len());
+        self.user_rows.push((message.id.clone(), self.out.len()));
         let meta = turns.get(n).cloned().unwrap_or_default();
         let bg = self.t.role_style("user_text");
         let raised = "surface.panel";

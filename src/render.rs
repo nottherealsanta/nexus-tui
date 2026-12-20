@@ -316,7 +316,7 @@ fn render_frame(frame: &mut Frame, app: &mut App) {
     let tab_rects;
     let tab_tips: Vec<(Rect, String)>;
     let mut timeline_screen = None;
-    let mut metrics = (0usize, 0usize, None::<usize>);
+    let mut metrics = (0usize, 0usize, None::<usize>, false);
     let timeline = if session_page {
         let a: &App = app;
         Some(a.timeline_for(regions.timeline.width.saturating_sub(2) as usize))
@@ -660,6 +660,11 @@ fn render_frame(frame: &mut Frame, app: &mut App) {
     app.regions = regions;
     app.ui.timeline_total = metrics.0;
     app.ui.timeline_height = metrics.1;
+    if metrics.3 {
+        if let Some(id) = app.viewed_id().map(str::to_owned) {
+            app.ui.prompt_anchors.remove(&id);
+        }
+    }
     if let Some(t) = &timeline {
         app.ui.timeline_blocks = t.blocks.clone();
         let n = app.ui.timeline_blocks.len();
@@ -5498,9 +5503,9 @@ fn draw_timeline(
     r: Rect,
     hits: &mut HitMap,
     timeline: &crate::timeline::Timeline,
-) -> (usize, usize, Option<usize>) {
+) -> (usize, usize, Option<usize>, bool) {
     if r.height == 0 || r.width < 4 {
-        return (0, 0, None);
+        return (0, 0, None, false);
     }
     let a = cx.app;
     hits.add(r, Target::Timeline);
@@ -5527,7 +5532,7 @@ fn draw_timeline(
             cx.st(SECONDARY, CANVAS),
             inner.right().saturating_sub(x),
         );
-        return (0, 0, None);
+        return (0, 0, None, false);
     }
     if a.pending_first_prompt().is_some()
         || a.viewed().is_none()
@@ -5610,7 +5615,7 @@ fn draw_timeline(
                     1,
                 );
             }
-            return (total, r.height.saturating_sub(1) as usize, None);
+            return (total, r.height.saturating_sub(1) as usize, None, false);
         }
         let wrap_w = (inner.width as usize).saturating_sub(4).max(10);
         let body: Vec<String> = empty
@@ -5694,7 +5699,7 @@ fn draw_timeline(
                 1,
             );
         }
-        return (0, r.height as usize, None);
+        return (0, r.height as usize, None, false);
     }
     let h = r.height as usize;
     let mut total = lines.len();
@@ -5717,17 +5722,21 @@ fn draw_timeline(
             .set((sid, if running { peak } else { 0 }));
         total = peak;
     }
-    // A session whose first prompt was sent here keeps that message near the
-    // top, with one row of the gap above it visible: trailing blank rows make
-    // "follow the bottom" equal exactly that anchor while the reply is shorter
-    // than the viewport. As the reply grows the spacer shrinks to nothing and
-    // the normal tail follows.
-    let anchored = a.ui.first_message_session.as_deref() == a.viewed_id();
-    let anchor = timeline
-        .first_user_row
-        .map(|start| start.saturating_sub(crate::app::ANCHOR_GAP));
-    if let (true, Some(anchor)) = (anchored, anchor) {
-        total += h.saturating_sub(total.saturating_sub(anchor));
+    // A sent message stays near the top, with one row of the gap above it
+    // visible: trailing blank rows make "follow the bottom" equal exactly that
+    // anchor while the reply is shorter than the viewport. As the reply grows
+    // the spacer shrinks to nothing and the normal tail follows.
+    let anchor_row = a.prompt_anchor_row(timeline);
+    let anchored = anchor_row.is_some();
+    let anchor = anchor_row.map(|start| start.saturating_sub(crate::app::ANCHOR_GAP));
+    let mut released = false;
+    if let Some(anchor) = anchor {
+        let spacer = h.saturating_sub(total.saturating_sub(anchor));
+        if spacer == 0 {
+            released = true;
+        } else {
+            total += spacer;
+        }
     }
     let max_top = total.saturating_sub(h);
     let mut top = if a.ui.scroll.follow {
@@ -6136,7 +6145,7 @@ fn draw_timeline(
             .filter(|b| b.start >= top + h)
             .count()
     });
-    (total, h, behind)
+    (total, h, behind, released)
 }
 
 /// The timeline's scroll bar: one quiet cell in the right gutter, shown only
@@ -9681,6 +9690,7 @@ fn settings_value(cx: &Cx, row: &crate::manifest::Row) -> (String, bool) {
         "notifications.terminal" => Some(a.ui.notify.label().into()),
         "appearance.sidebar" => Some(if a.ui.left_open { "full" } else { "rail" }.into()),
         "appearance.scrollbar" => Some(on_off(a.ui.scrollbar)),
+        "appearance.anchor_prompt" => Some(on_off(a.ui.anchor_prompt)),
         "appearance.turn_rail" => Some(on_off(a.ui.turn_rail)),
         "appearance.details" => Some(on_off(a.ui.right_open)),
         "appearance.timeline_detail" => Some(a.ui.detail.label().into()),

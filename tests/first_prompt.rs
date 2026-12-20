@@ -316,7 +316,7 @@ fn opening_an_old_session_still_follows_the_tail() {
     let (mut a, call) = sending();
     confirmed(&mut a, call);
     // A session opened later (its first prompt was not sent from this view).
-    a.ui.first_message_session = None;
+    a.ui.prompt_anchors.remove("ses_instant");
     draw(&mut a, 120, 36);
     let width = a.regions.timeline.width.saturating_sub(2) as usize;
     let content = a.timeline_for(width).lines.len();
@@ -325,4 +325,187 @@ fn opening_an_old_session_still_follows_the_tail() {
         "no trailing spacer for an opened session"
     );
     assert_eq!(a.ui.scroll.top, 0, "a short session shows from the top");
+}
+
+fn first_turn_start(a: &App) -> usize {
+    a.ui.timeline_blocks
+        .iter()
+        .find(|b| b.kind == nexus_tui::timeline::BlockKind::Turn)
+        .expect("the first turn block")
+        .start
+}
+
+fn push_reply(a: &mut App, id: &str, seq: i64, text: String) {
+    a.state.model.selected.as_mut().unwrap().messages.push(
+        serde_json::from_value(serde_json::json!({
+            "id": id, "session_id": SESSION, "seq": seq, "role": "assistant",
+            "parts": [{"type": "text", "text": text}], "created": seq
+        }))
+        .unwrap(),
+    );
+    a.timeline_revision
+        .set(a.timeline_revision.get().wrapping_add(1));
+}
+
+#[test]
+fn first_prompt_anchor_survives_switching_sessions() {
+    let (mut a, call) = sending();
+    confirmed(&mut a, call);
+    draw(&mut a, 120, 36);
+    let anchor = first_turn_start(&a).saturating_sub(nexus_tui::app::ANCHOR_GAP);
+    let total = a.ui.timeline_total;
+    assert!(a.ui.scroll.follow);
+    assert_eq!(a.timeline_top(), anchor);
+
+    a.open_session(SESSION);
+    draw(&mut a, 120, 36);
+    assert!(
+        a.ui.prompt_anchors.contains_key("ses_instant"),
+        "the anchor stays with its session"
+    );
+
+    a.open_session("ses_instant");
+    let (_, lines) = draw(&mut a, 120, 36);
+    assert!(a.ui.scroll.follow, "the anchor is still following");
+    assert_eq!(a.timeline_top(), anchor, "the anchored row is restored");
+    assert_eq!(
+        a.ui.timeline_total, total,
+        "the spacer is restored from this session's layout"
+    );
+    assert!(lines
+        .iter()
+        .any(|l| l.contains("Make the first message instant")));
+
+    let session = a.viewed_id().unwrap().to_owned();
+    push_reply(&mut a, "msg_long_switch", 9, "Reply\n\n".repeat(100));
+    draw(&mut a, 120, 36);
+    assert!(
+        !a.ui.prompt_anchors.contains_key(&session),
+        "a long reply releases the anchor"
+    );
+
+    a.open_session(SESSION);
+    draw(&mut a, 120, 36);
+    a.open_session(&session);
+    draw(&mut a, 120, 36);
+    let width = a.regions.timeline.width.saturating_sub(2) as usize;
+    let content = a.timeline_for(width).lines.len();
+    assert_eq!(
+        a.ui.timeline_total, content,
+        "a released anchor adds no spacer when returning"
+    );
+}
+
+#[test]
+fn a_later_send_at_the_bottom_anchors_its_message() {
+    let mut a = with_turn(opts(Mode::Dark, Tier::TrueColor), (120, 36));
+    draw(&mut a, 120, 36);
+    assert!(a.ui.scroll.follow);
+    let ordinal = a.messages().iter().filter(|m| m.role == "user").count();
+    a.effects.clear();
+    a.composer().set_text("a later prompt");
+    press(&mut a, &["enter"]);
+    let anchor = a
+        .ui
+        .prompt_anchors
+        .get(SESSION)
+        .expect("the send is anchored")
+        .clone();
+    assert_eq!(anchor.user_ordinal, ordinal);
+
+    // Core confirms the send: the optimistic row becomes the model's message.
+    a.ui.pending_messages.get_mut(SESSION).unwrap().clear();
+    a.ui.pending_turns.clear();
+    a.state.model.selected.as_mut().unwrap().messages.push(
+        serde_json::from_value(serde_json::json!({
+            "id": "msg_later", "session_id": SESSION, "seq": 9, "role": "user",
+            "parts": [{"type": "text", "text": "a later prompt"}], "created": 9
+        }))
+        .unwrap(),
+    );
+    a.timeline_revision
+        .set(a.timeline_revision.get().wrapping_add(1));
+    let (_, rows) = draw(&mut a, 120, 36);
+    let width = a.regions.timeline.width.saturating_sub(2) as usize;
+    let timeline = a.timeline_for(width);
+    let row = timeline
+        .user_rows
+        .iter()
+        .find(|(id, _)| id == "msg_later")
+        .expect("the confirmed message is on the timeline")
+        .1;
+    let expected = row.saturating_sub(nexus_tui::app::ANCHOR_GAP);
+    assert_eq!(a.timeline_top(), expected);
+    assert!(a.ui.scroll.follow);
+    assert!(
+        a.ui.timeline_total > timeline.lines.len(),
+        "the anchor still holds with the confirmed row"
+    );
+    assert!(rows.iter().any(|l| l.contains("a later prompt")));
+
+    push_reply(&mut a, "msg_later_long", 10, "Reply\n\n".repeat(100));
+    draw(&mut a, 120, 36);
+    assert!(a.timeline_top() > expected, "a long reply returns to the tail");
+    assert!(
+        !a.ui.prompt_anchors.contains_key(SESSION),
+        "the anchor is released once the reply fills the viewport"
+    );
+}
+
+#[test]
+fn a_later_send_while_scrolled_up_does_not_anchor() {
+    let mut a = with_turn(opts(Mode::Dark, Tier::TrueColor), (120, 36));
+    push_reply(&mut a, "msg_tall", 9, "Reply\n\n".repeat(100));
+    draw(&mut a, 120, 36);
+    assert!(a.ui.scroll.follow);
+    a.scroll_timeline(-10);
+    let top = a.ui.scroll.top;
+    assert!(!a.ui.scroll.follow);
+    assert!(!a.timeline_near_bottom());
+
+    a.composer().set_text("detached prompt");
+    a.effects.clear();
+    press(&mut a, &["enter"]);
+    assert!(
+        a.ui.prompt_anchors.get(SESSION).is_none(),
+        "a detached reader is not yanked to a new message"
+    );
+    let (_, rows) = draw(&mut a, 120, 36);
+    assert!(!a.ui.scroll.follow);
+    assert_eq!(a.ui.scroll.top, top, "the viewport stays where it was");
+    assert!(
+        !rows.iter().any(|l| l.contains("detached prompt")),
+        "the optimistic row is below the detached viewport"
+    );
+}
+
+#[test]
+fn setting_off_disables_first_and_later_anchors() {
+    let (mut a, call) = sending();
+    a.set_anchor_prompt(false);
+    confirmed(&mut a, call);
+    draw(&mut a, 120, 36);
+    assert!(!a.ui.prompt_anchors.contains_key("ses_instant"));
+    let width = a.regions.timeline.width.saturating_sub(2) as usize;
+    let content = a.timeline_for(width).lines.len();
+    assert_eq!(
+        a.ui.timeline_total, content,
+        "no spacer, and no anchor animation"
+    );
+    assert!(a.ui.anchor_scroll.is_none());
+
+    let mut a = with_turn(opts(Mode::Dark, Tier::TrueColor), (120, 36));
+    a.set_anchor_prompt(false);
+    draw(&mut a, 120, 36);
+    a.composer().set_text("no anchor please");
+    a.effects.clear();
+    press(&mut a, &["enter"]);
+    assert!(a.ui.prompt_anchors.get(SESSION).is_none());
+    draw(&mut a, 120, 36);
+    let width = a.regions.timeline.width.saturating_sub(2) as usize;
+    let content = a.timeline_for(width).lines.len();
+    assert_eq!(
+        a.ui.timeline_total, content,
+        "no spacer for a later send with the setting off"
+    );
 }

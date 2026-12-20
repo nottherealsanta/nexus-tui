@@ -1167,6 +1167,16 @@ pub struct AnchorScroll {
     pub started: Instant,
 }
 
+/// A sent user message held at the top of its session's timeline until the
+/// reply below it fills the viewport.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PromptAnchor {
+    /// The sent message's ordinal among the session's user messages.
+    pub user_ordinal: usize,
+    /// The optimistic pending row while Core has not confirmed the message.
+    pub pending_id: Option<u64>,
+}
+
 /// A turn start that is not yet visible as a running turn (plan 37, D3).
 #[derive(Debug, Clone)]
 pub struct PendingTurn {
@@ -1415,12 +1425,13 @@ pub struct Ui {
     pub alerts: Alerts,
     pub scroll: Scroll,
     pub scrolls: HashMap<String, Scroll>,
-    /// A session whose first prompt was sent from this view: its first user
-    /// message stays anchored a row below the top of the viewport until the
-    /// reply is taller than it (see `render::draw_timeline`).
-    pub first_message_session: Option<String>,
+    /// Sent messages that stay anchored a row below the top of the viewport
+    /// until the reply is taller than it (see `render::draw_timeline`).
+    pub prompt_anchors: HashMap<String, PromptAnchor>,
     /// The eased scroll still running toward that anchor, if any.
     pub anchor_scroll: Option<AnchorScroll>,
+    /// Pin a sent message to the top with room below for the reply (`appearance.anchor_prompt`).
+    pub anchor_prompt: bool,
     /// Show a subdued timeline scroll bar while the user scrolls (`appearance.scrollbar`).
     pub scrollbar: bool,
     /// When the timeline was last scrolled, for the bar's short idle timeout.
@@ -2141,8 +2152,9 @@ impl App {
                 alerts: Alerts::default(),
                 scroll: Scroll::default(),
                 scrolls: HashMap::new(),
-                first_message_session: None,
+                prompt_anchors: HashMap::new(),
                 anchor_scroll: None,
+                anchor_prompt: true,
                 scrollbar: true,
                 scroll_mark: None,
                 turn_rail: true,
@@ -11102,6 +11114,13 @@ impl App {
                     .unwrap_or(if self.is_busy(&id) { "steer" } else { "send" })
                     .to_owned();
                 debug_assert!(!self.viewing_manager_session() || mode == "send");
+                let anchor_now = self.ui.anchor_prompt && self.timeline_near_bottom();
+                let anchor_from = self.timeline_top();
+                let anchor_ordinal = self
+                    .messages()
+                    .iter()
+                    .filter(|m| m.role == "user")
+                    .count();
                 let draft = Box::new(self.composer_ref().clone());
                 let pastes = draft
                     .pastes()
@@ -11122,6 +11141,22 @@ impl App {
                         text: text.clone(),
                         images: images.clone(),
                     });
+                if anchor_now {
+                    self.ui.prompt_anchors.insert(
+                        id.clone(),
+                        PromptAnchor {
+                            user_ordinal: anchor_ordinal,
+                            pending_id: Some(pending_id),
+                        },
+                    );
+                    self.ui.scroll = Scroll::default();
+                    self.ui.anchor_scroll =
+                        (!self.theme.opts.reduced_motion).then(|| AnchorScroll {
+                            session: id.clone(),
+                            from: anchor_from,
+                            started: self.clock,
+                        });
+                }
                 self.bump_timeline();
                 if mode == "send" && !self.is_busy(&id) {
                     // The same pending row as `/continue` (plan 37, D3): until Core's events show the turn.
@@ -11238,16 +11273,24 @@ impl App {
         // bottom" mean exactly the anchor row until the reply grows past it.
         let from = self.timeline_top();
         let session = self.viewed_id().map(str::to_owned);
-        self.ui.first_message_session = session.clone();
+        let anchored = self.ui.anchor_prompt;
+        if let Some(id) = session.as_ref().filter(|_| anchored) {
+            self.ui.prompt_anchors.insert(
+                id.clone(),
+                PromptAnchor {
+                    user_ordinal: 0,
+                    pending_id: None,
+                },
+            );
+        }
         self.ui.scroll = Scroll::default();
-        self.ui.anchor_scroll =
-            session
-                .filter(|_| !self.theme.opts.reduced_motion)
-                .map(|session| AnchorScroll {
-                    session,
-                    from,
-                    started: self.clock,
-                });
+        self.ui.anchor_scroll = session
+            .filter(|_| anchored && !self.theme.opts.reduced_motion)
+            .map(|session| AnchorScroll {
+                session,
+                from,
+                started: self.clock,
+            });
         if self.ui.draft == pending.choices {
             self.ui.draft = Draft::default();
         }
@@ -12168,6 +12211,7 @@ impl App {
             self.toast(Level::Info, format!("Session {gone} was deleted"));
             self.ui.drafts.remove(&gone);
             self.ui.scrolls.remove(&gone);
+            self.ui.prompt_anchors.remove(&gone);
             self.ui.scroll = Scroll::default();
         }
         if self.state.resync_wanted.take().is_some() {
@@ -13120,6 +13164,14 @@ impl App {
                 if let Some(index) = rows.iter().position(|row| Some(row.id) == *pending_id) {
                     rows.remove(index);
                 }
+            }
+            if self
+                .ui
+                .prompt_anchors
+                .get(session)
+                .is_some_and(|anchor| anchor.pending_id == *pending_id)
+            {
+                self.ui.prompt_anchors.remove(session);
             }
             self.bump_timeline();
             if mode == "send" {
@@ -17672,6 +17724,51 @@ impl App {
         }
     }
 
+    /// Following the tail, or within two rows of the bottom.
+    pub fn timeline_near_bottom(&self) -> bool {
+        if self.ui.scroll.follow {
+            return true;
+        }
+        let max_top = self
+            .ui
+            .timeline_total
+            .saturating_sub(self.ui.timeline_height);
+        self.ui.scroll.top.saturating_add(2) >= max_top
+    }
+
+    /// The opening row of the sent message anchored in this session's timeline.
+    pub fn prompt_anchor_row(&self, timeline: &crate::timeline::Timeline) -> Option<usize> {
+        if !self.ui.anchor_prompt {
+            return None;
+        }
+        let session = self.viewed_id()?;
+        let anchor = self.ui.prompt_anchors.get(session)?;
+        if let Some(message) = self
+            .messages()
+            .iter()
+            .filter(|m| m.role == "user")
+            .nth(anchor.user_ordinal)
+        {
+            if let Some((_, row)) = timeline.user_rows.iter().find(|(id, _)| id == &message.id) {
+                return Some(*row);
+            }
+            if anchor.user_ordinal == 0 {
+                if let Some(row) = timeline.first_user_row {
+                    return Some(row);
+                }
+            }
+        }
+        None
+    }
+
+    pub fn set_anchor_prompt(&mut self, on: bool) {
+        self.ui.anchor_prompt = on;
+        if !on {
+            self.ui.prompt_anchors.clear();
+            self.ui.anchor_scroll = None;
+        }
+    }
+
     /// Show the timeline scroll bar for a moment after the user scrolls.
     pub fn note_scroll(&mut self) {
         // A hand scroll wins over the first-message anchor animation.
@@ -18446,6 +18543,7 @@ impl App {
                 | "appearance.timeline_detail"
                 | "appearance.time_format"
                 | "appearance.scrollbar"
+                | "appearance.anchor_prompt"
                 | "appearance.turn_rail"
                 | "appearance.session_scope"
                 | "appearance.show_archived"
@@ -18569,6 +18667,9 @@ impl App {
                     .to_owned(),
             ),
             "appearance.scrollbar" => pair(&["off", "on"], on_off(self.ui.scrollbar)),
+            "appearance.anchor_prompt" => {
+                pair(&["off", "on"], on_off(self.ui.anchor_prompt))
+            }
             "appearance.turn_rail" => pair(&["off", "on"], on_off(self.ui.turn_rail)),
             "notifications.sound" => pair(&["off", "on"], on_off(self.ui.sound)),
             "dictation.option_key" => pair(&["off", "on"], on_off(self.ui.option_key)),
@@ -18773,6 +18874,7 @@ impl App {
                     self.ui.scroll_mark = None;
                 }
             }
+            "appearance.anchor_prompt" => self.set_anchor_prompt(chosen == "on"),
             "appearance.turn_rail" => self.ui.turn_rail = chosen == "on",
             "notifications.sound" => self.ui.sound = chosen == "on",
             "dictation.option_key" => self.ui.option_key = chosen == "on",
@@ -19018,6 +19120,10 @@ impl App {
                 if !self.ui.scrollbar {
                     self.ui.scroll_mark = None;
                 }
+            }
+            "appearance.anchor_prompt" => {
+                let _ = step;
+                self.set_anchor_prompt(!self.ui.anchor_prompt);
             }
             "appearance.turn_rail" => self.ui.turn_rail = !self.ui.turn_rail,
             "manager.enabled" | "manager.mode" | "manager.live_warm" | "manager.effort" => {
@@ -19285,6 +19391,7 @@ impl App {
             | "appearance.timeline_detail"
             | "appearance.time_format"
             | "appearance.scrollbar"
+            | "appearance.anchor_prompt"
             | "appearance.turn_rail" => self.settings_change_row(row, 1),
             "dictation.wake"
             | "dictation.wake_nexus"
@@ -20687,6 +20794,7 @@ impl App {
                     .into(),
                 ),
                 scrollbar: Some(self.ui.scrollbar),
+                anchor_prompt: Some(self.ui.anchor_prompt),
                 turn_rail: Some(self.ui.turn_rail),
                 detail: Some(self.ui.detail.label().to_owned()),
             },
@@ -20749,6 +20857,9 @@ impl App {
         }
         if let Some(v) = prefs.ui.scrollbar {
             self.ui.scrollbar = v;
+        }
+        if let Some(v) = prefs.ui.anchor_prompt {
+            self.ui.anchor_prompt = v;
         }
         if let Some(v) = prefs.ui.turn_rail {
             self.ui.turn_rail = v;
