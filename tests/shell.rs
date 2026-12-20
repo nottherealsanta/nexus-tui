@@ -9153,12 +9153,18 @@ fn settings_manager_voice_rows_show_and_patch_live() {
         "ws://127.0.0.1:8765/voice",
         "Keep Codex voice warm",
         "low  medium  high  xhigh",
+        "Memory",
+        "Soul",
     ] {
         assert!(all.contains(want), "missing {want:?}\n{all}");
     }
     assert!(!all.contains("LFM") && !all.contains("pipeline"), "{all}");
-    assert!(!all.contains("unavailable"), "{all}");
-    // Rows: Manager on, Mode, Nexus Full Duplex URL, Keep Codex voice warm, Model, Effort.
+    assert_eq!(
+        all.matches("unavailable").count(),
+        2,
+        "only the two action rows without a handler are disabled: {all}"
+    );
+    // Rows: Manager on, Model, Effort, Mode, Nexus Full Duplex URL, Keep Codex voice warm, Memory, Soul, Privacy.
     let patched = |app: &mut nexus_tui::app::App, downs: usize, enum_row: bool| {
         app.effects.clear();
         press(app, &vec!["down"; downs]);
@@ -9171,7 +9177,7 @@ fn settings_manager_voice_rows_show_and_patch_live() {
         got
     };
     assert_eq!(
-        patched(&mut app, 1, true),
+        patched(&mut app, 3, true),
         Some(("manager.mode".into(), serde_json::json!("live")))
     );
     if let Some(values) = app
@@ -9185,11 +9191,11 @@ fn settings_manager_voice_rows_show_and_patch_live() {
         values.insert("mode".into(), serde_json::json!("live"));
     }
     assert_eq!(
-        patched(&mut app, 1, true),
+        patched(&mut app, 3, true),
         Some(("manager.mode".into(), serde_json::json!("cascade")))
     );
     app.effects.clear();
-    press(&mut app, &["down", "down", "enter"]);
+    press(&mut app, &["down", "down", "down", "down", "enter"]);
     press(&mut app, &["backspace"; 25]);
     typing(&mut app, "builder");
     press(&mut app, &["enter"]);
@@ -9199,13 +9205,24 @@ fn settings_manager_voice_rows_show_and_patch_live() {
     );
     app.ui.settings_row = 0;
     assert_eq!(
-        patched(&mut app, 3, false),
+        patched(&mut app, 5, false),
         Some(("manager.live_warm".into(), serde_json::json!(true)))
     );
     assert_eq!(
-        patched(&mut app, 5, true),
+        patched(&mut app, 2, true),
         Some(("manager.effort".into(), serde_json::json!("high")))
     );
+    // Memory and Soul actions have no handler yet: pressing Enter warns and changes nothing.
+    app.ui.settings_row = 6;
+    app.effects.clear();
+    press(&mut app, &["enter"]);
+    assert!(app.effects.is_empty());
+    assert!(app
+        .ui
+        .alerts
+        .history
+        .iter()
+        .any(|n| n.text.contains("Not available yet")));
 }
 
 #[test]

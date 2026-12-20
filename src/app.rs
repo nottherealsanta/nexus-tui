@@ -18294,14 +18294,18 @@ impl App {
             out.extend(problems.into_iter().map(SettingsItem::Note));
         }
         if let Some(section) = self.settings_section().filter(|s| !s.page) {
-            out.push(SettingsItem::Heading(section.label));
+            out.push(SettingsItem::Heading(section.label.clone()));
+            let mut last_group: Option<String> = None;
             for row in section.row {
                 if !self.settings_row_visible(&row) {
                     continue;
                 }
                 if let Some(group) = &row.group {
-                    out.push(SettingsItem::Heading(group.clone()));
+                    if group != &section.label && last_group.as_deref() != Some(group.as_str()) {
+                        out.push(SettingsItem::Heading(group.clone()));
+                    }
                 }
+                last_group = row.group.clone();
                 out.push(SettingsItem::Row {
                     row: Box::new(row),
                     section_reason: section.unavailable_reason.clone(),

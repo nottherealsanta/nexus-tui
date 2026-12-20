@@ -2786,6 +2786,47 @@ fn appearance_groups_do_not_change_setting_navigation() {
 }
 
 #[test]
+fn grouped_settings_render_one_heading_per_group_with_consecutive_rows() {
+    let mut a = app();
+    a.execute("app.settings");
+    let sections = a.manifest.settings_for_tui();
+    let mut seen_group = false;
+    for section in sections.iter().filter(|s| !s.page) {
+        a.ui.settings_section = section.id.clone();
+        let items = a.settings_items();
+        let mut expected = vec![section.label.clone()];
+        let mut last: Option<&str> = None;
+        for row in &section.row {
+            if !a.settings_row_visible(row) {
+                continue;
+            }
+            if let Some(group) = row.group.as_deref() {
+                if last != Some(group) && group != section.label {
+                    expected.push(group.to_owned());
+                }
+            }
+            last = row.group.as_deref();
+        }
+        let headings: Vec<String> = items
+            .iter()
+            .filter_map(|item| match item {
+                SettingsItem::Heading(label) => Some(label.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(headings, expected, "section {}", section.id);
+        let groups = section.row.iter().filter_map(|r| r.group.as_deref());
+        let distinct: std::collections::BTreeSet<_> = groups.clone().collect();
+        seen_group |= !distinct.is_empty();
+        // A group heading is never repeated back-to-back.
+        for pair in headings.windows(2) {
+            assert_ne!(pair[0], pair[1], "repeated heading in {}", section.id);
+        }
+    }
+    assert!(seen_group, "the manifest has grouped settings to check");
+}
+
+#[test]
 fn the_tools_grid_edits_with_enter_then_left_right_and_toggles_with_enter() {
     let mut a = app();
     a.state.config = Some(serde_json::json!({
