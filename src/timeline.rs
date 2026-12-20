@@ -846,10 +846,17 @@ struct ToolTrace {
 }
 
 pub fn build(app: &App, t: &Theme, frame: usize, width: usize) -> Timeline {
+    build_at(app, t, frame, width, crate::app::now_secs())
+}
+
+/// `build` with the wall clock (`now`) a busy child card counts up to, supplied by the caller
+/// so tests can step the clock and a once-a-second rebuild only changes the live cards.
+pub fn build_at(app: &App, t: &Theme, frame: usize, width: usize, now: f64) -> Timeline {
     let mut b = Builder {
         app,
         t,
         frame,
+        now,
         bw: width.saturating_sub(2).max(8),
         fingerprint: theme_fingerprint(t),
         out: Vec::new(),
@@ -910,6 +917,8 @@ struct Builder<'a> {
     app: &'a App,
     t: &'a Theme,
     frame: usize,
+    /// The wall clock a busy child card counts up to.
+    now: f64,
     /// Content width (one cell of breathing room on each side).
     bw: usize,
     /// Resolved theme colours and glyph mode for cache keys.
@@ -4897,16 +4906,20 @@ impl Builder<'_> {
             }
             bits.extend(model);
             // Only the current or most recently finished run shows a duration; an earlier card for
-            // a child that was continued stays quiet, and a zero-length run shows no `0.0s`.
-            if !stale && c.created > 0.0 {
+            // a child that was continued stays quiet, and a zero-length run shows no `0.0s`. A run
+            // starts at its latest prompt (`last_user_message_at`), not session creation, so a
+            // continuation counts from its own turn; a fork's inherited messages predate the
+            // session. A busy run counts up to the clock; a finished one stays at its final `updated`.
+            let start = c.created.max(c.last_user_message_at.unwrap_or(0.0));
+            if !stale && start > 0.0 {
                 let end = if busy {
                     // A busy child's elapsed time reads the clock every frame.
                     self.clocked.set(true);
-                    crate::app::now_secs()
+                    self.now
                 } else {
                     c.updated
                 };
-                let duration = end - c.created;
+                let duration = (end - start).max(0.0);
                 if duration >= 0.05 {
                     bits.push(fmt_duration(duration));
                 }

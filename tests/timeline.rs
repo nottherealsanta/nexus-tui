@@ -4290,6 +4290,7 @@ fn a_zmx_child_card_names_the_agent_and_puts_the_worker_in_metadata() {
     child.model = Some(data["model"].as_str().unwrap().into());
     child.created = data["created"].as_f64().unwrap();
     child.updated = data["updated"].as_f64().unwrap();
+    child.last_user_message_at = None;
     child.extra.insert("worker".into(), data["worker"].clone());
     a.state.model.sessions.insert(child.id.clone(), child);
     let t = build(&a, &a.theme, 0, 100);
@@ -4379,6 +4380,7 @@ fn child_cards_show_a_duration_only_on_the_latest_run() {
     child.model = Some("codex/gpt-6.1-terra".into());
     child.created = 100.0;
     child.updated = 130.0;
+    child.last_user_message_at = None;
     a.state.model.sessions.insert(child.id.clone(), child);
 
     let t = build(&a, &a.theme, 0, 100);
@@ -4395,6 +4397,103 @@ fn child_cards_show_a_duration_only_on_the_latest_run() {
     assert!(!metas[0].contains("30s"), "original card: {metas:?}");
     assert!(!metas[1].contains("30s"), "earlier message card: {metas:?}");
     assert!(metas[2].contains("30s"), "latest card: {metas:?}");
+}
+
+/// A busy child card counts up with the clock without any new event; a finished
+/// one keeps its final duration; a continued run counts from its new prompt.
+#[test]
+fn a_working_child_card_counts_up_with_the_clock_and_a_finished_one_stays_fixed() {
+    use nexus_tui::timeline::{build_at, BlockKind};
+    let mut a = app();
+    let msgs = serde_json::json!([
+        {"id":"u", "session_id":SESSION, "seq":1, "created":99.0, "role":"user", "parts":[{"type":"text","text":"start"}]},
+        {"id":"a", "session_id":SESSION, "seq":2, "created":100.0, "role":"assistant", "parts":[
+            {"type":"tool_call","id":"call_work","name":"session","arguments":"{\"agent\":\"build\",\"prompt\":\"Long sleep\",\"wait\":false}"}
+        ]},
+        {"id":"t", "session_id":SESSION, "seq":3, "created":100.1, "role":"tool", "parts":[
+            {"type":"tool_result","call_id":"call_work","output":"Started sub agent ses_child (agent build).","is_error":false}
+        ]}
+    ]);
+    let view = a.state.model.selected.as_mut().unwrap();
+    view.messages = serde_json::from_value(msgs).unwrap();
+    view.scratch.clear();
+    let mut child = a.state.model.sessions[SESSION].clone();
+    child.id = "ses_child".into();
+    child.parent_id = Some(SESSION.into());
+    child.parent_call_id = Some("call_work".into());
+    child.title = "Long sleep".into();
+    child.agent = "build".into();
+    child.model = Some("codex/gpt-6.1-terra".into());
+    child.created = 100.0;
+    child.updated = 100.0;
+    child.last_user_message_at = None;
+    child.status = Some("busy".into());
+    a.state.model.sessions.insert(child.id.clone(), child);
+
+    let meta_at = |a: &nexus_tui::app::App, now: f64| -> String {
+        let t = build_at(a, &a.theme, 0, 100, now);
+        let card = t.blocks.iter().find(|b| b.kind == BlockKind::Child).unwrap();
+        line_text(&t.lines[card.start + 1])
+    };
+    assert!(meta_at(&a, 105.0).contains("5.0s"), "{}", meta_at(&a, 105.0));
+    assert!(meta_at(&a, 108.0).contains("8.0s"), "{}", meta_at(&a, 108.0));
+    let c = a.state.model.sessions.get_mut("ses_child").unwrap();
+    c.status = Some("idle".into());
+    c.updated = 110.0;
+    assert!(meta_at(&a, 120.0).contains("10s"), "{}", meta_at(&a, 120.0));
+    assert!(meta_at(&a, 145.0).contains("10s"), "{}", meta_at(&a, 145.0));
+}
+
+#[test]
+fn a_continued_child_restarts_its_duration_from_the_new_run() {
+    use nexus_tui::timeline::{build_at, BlockKind};
+    let mut a = app();
+    let finished = "Sub agent ses_child (agent build) finished.\n\nDone.";
+    let msgs = serde_json::json!([
+        {"id":"u", "session_id":SESSION, "seq":1, "created":99.0, "role":"user", "parts":[{"type":"text","text":"start"}]},
+        {"id":"a1", "session_id":SESSION, "seq":2, "created":100.0, "role":"assistant", "parts":[
+            {"type":"tool_call","id":"call_start","name":"session","arguments":"{\"agent\":\"build\",\"prompt\":\"Continued child\"}"}
+        ]},
+        {"id":"t1", "session_id":SESSION, "seq":3, "created":110.0, "role":"tool", "parts":[
+            {"type":"tool_result","call_id":"call_start","output":finished,"is_error":false}
+        ]},
+        {"id":"a2", "session_id":SESSION, "seq":4, "created":120.0, "role":"assistant", "parts":[
+            {"type":"tool_call","id":"call_msg","name":"message_session","arguments":"{\"session\":\"ses_child\",\"message\":\"keep going\"}"}
+        ]}
+    ]);
+    let view = a.state.model.selected.as_mut().unwrap();
+    view.messages = serde_json::from_value(msgs).unwrap();
+    view.scratch.clear();
+    let mut child = a.state.model.sessions[SESSION].clone();
+    child.id = "ses_child".into();
+    child.parent_id = Some(SESSION.into());
+    child.parent_call_id = Some("call_start".into());
+    child.title = "Continued child".into();
+    child.agent = "build".into();
+    child.model = Some("codex/gpt-6.1-terra".into());
+    child.created = 100.0;
+    child.updated = 121.0;
+    child.last_user_message_at = Some(120.0);
+    child.status = Some("busy".into());
+    a.state.model.sessions.insert(child.id.clone(), child);
+
+    let metas_at = |a: &nexus_tui::app::App, now: f64| -> Vec<String> {
+        let t = build_at(a, &a.theme, 0, 100, now);
+        t.blocks
+            .iter()
+            .filter(|b| b.kind == BlockKind::Child)
+            .map(|c| line_text(&t.lines[c.start + 1]))
+            .collect()
+    };
+    let m = metas_at(&a, 123.0);
+    assert_eq!(m.len(), 2);
+    assert!(!m[0].contains("s"), "old card stays quiet: {m:?}");
+    assert!(m[1].contains("3.0s"), "new run counts from 120: {m:?}");
+    assert!(metas_at(&a, 126.0)[1].contains("6.0s"));
+    let c = a.state.model.sessions.get_mut("ses_child").unwrap();
+    c.status = Some("idle".into());
+    c.updated = 127.0;
+    assert!(metas_at(&a, 200.0)[1].contains("7.0s"));
 }
 
 #[test]
@@ -4422,6 +4521,7 @@ fn a_zero_length_child_run_shows_no_duration() {
     child.model = Some("codex/gpt-6.1-terra".into());
     child.created = 100.0;
     child.updated = 100.0;
+    child.last_user_message_at = None;
     a.state.model.sessions.insert(child.id.clone(), child);
 
     let t = build(&a, &a.theme, 0, 100);
