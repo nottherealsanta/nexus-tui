@@ -7745,66 +7745,39 @@ impl App {
         self.api(ApiCall::SearchServiceStart);
     }
 
-    /// Compact status shown on the voice model's Settings row.
+    /// Compact status shown on the voice model's Settings row, matching Rune:
+    /// `repo · Loaded · 568.3MB`.
     pub fn voice_info_value(&self, target: VoiceTarget) -> String {
         let Some(status) = self.voice_status_for(target) else {
             return if self.ui.voice_status_error.is_some() {
-                "status unavailable".into()
+                "Status unavailable".into()
             } else {
-                "loading status…".into()
+                "Loading…".into()
             };
         };
         let state = status["state"].as_str().unwrap_or("unknown");
-        let size = status["size"].as_u64().map(format_bytes);
+        let repo = status["repo"]
+            .as_str()
+            .filter(|repo| !repo.is_empty())
+            .unwrap_or("?");
+        let size = status["size"]
+            .as_u64()
+            .map_or_else(|| "?".to_owned(), |size| format!("{}B", crate::text::count(size)));
         let progress = if state == "downloading" {
             let done = status["bytes_done"].as_u64().unwrap_or(0);
             let total = status["bytes_total"]
                 .as_u64()
                 .or_else(|| status["size"].as_u64())
                 .unwrap_or(0);
-            (total > 0).then(|| format!(" · {}%", (done.saturating_mul(100) / total).min(100)))
+            (total > 0).then(|| format!(" {}%", (done.saturating_mul(100) / total).min(100)))
         } else {
             None
         };
         format!(
-            "{}{}{}",
-            state,
-            progress.unwrap_or_default(),
-            size.map_or_else(String::new, |size| format!(" · {size}")),
+            "{repo} \u{b7} {}{progress} \u{b7} {size}",
+            crate::text::capitalize(state),
+            progress = progress.unwrap_or_default(),
         )
-    }
-
-    /// Full selected-row details. The renderer wraps these onto the reserved
-    /// detail lines so repository and cache paths remain inspectable.
-    pub fn voice_info_details(&self, target: VoiceTarget) -> Vec<String> {
-        let Some(status) = self.voice_status_for(target) else {
-            return vec![self.ui.voice_status_error.as_ref().map_or_else(
-                || "Waiting for GET /api/voice…".into(),
-                |error| format!("Voice status unavailable: {error}"),
-            )];
-        };
-        let text = |key: &str| {
-            status[key]
-                .as_str()
-                .filter(|value| !value.is_empty())
-                .unwrap_or("—")
-        };
-        let size = status["size"]
-            .as_u64()
-            .map_or_else(|| "—".to_owned(), format_bytes);
-        let mut lines = vec![
-            format!("State: {}", text("state")),
-            format!("Repo: {}", text("repo")),
-            format!("Size: {size}"),
-            format!("Cache path: {}", text("cache_path")),
-        ];
-        if let Some(error) = status["error"].as_str().filter(|error| !error.is_empty()) {
-            lines.push(format!("Error: {error}"));
-        }
-        if let Some(error) = self.ui.voice_status_error.as_deref() {
-            lines.push(format!("Status refresh error: {error}"));
-        }
-        lines
     }
 
     fn ask_voice_model_download(&mut self, target: VoiceTarget) {
@@ -19475,8 +19448,6 @@ impl App {
                 "Starts the local SearXNG that web_search uses (Apple container, else Docker)."
                     .into(),
             ],
-            "dictation.stt_model" => self.voice_info_details(VoiceTarget::Stt),
-            "dictation.tts_model" => self.voice_info_details(VoiceTarget::Tts),
             "dictation.stt_download" => {
                 vec!["Review the repository and size before downloading from Hugging Face.".into()]
             }
