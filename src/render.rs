@@ -11189,21 +11189,18 @@ fn palette_box(area: Rect) -> Rect {
     modal_box(area, MODAL_MEDIUM, 22)
 }
 
-/// The `(x, width)` of a Resources popup: left edge on the clicked chip,
-/// narrowed before it would overflow the right edge.
+/// The `(x, width)` of a Resources popup: left edge on the clicked chip;
+/// if that would overflow the right edge, right edge on the chip's right edge,
+/// clamped into the screen.
 fn resources_popup_geometry(area: Rect, anchor: Rect) -> (u16, u16) {
     let base = 64.min(area.width.saturating_sub(2)).max(1);
     let max_x = area.right().saturating_sub(base).max(area.x);
-    if anchor.x <= max_x {
-        return (anchor.x.max(area.x), base);
-    }
-    let fit = area.right().saturating_sub(anchor.x);
-    if fit >= 24 {
-        (anchor.x, fit)
+    let x = if anchor.x + base <= area.right() {
+        anchor.x
     } else {
-        let x = anchor.x.clamp(area.x, max_x);
-        (x, base.min(area.right().saturating_sub(x)))
-    }
+        anchor.right().saturating_sub(base)
+    };
+    (x.clamp(area.x, max_x), base)
 }
 
 /// Content width of a Resources list: the centred modal or the chip popup.

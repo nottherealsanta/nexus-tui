@@ -485,6 +485,29 @@ fn the_strip_counts_child_sessions_and_the_list_opens_one() {
 
 #[test]
 fn a_chip_opens_a_popup_anchored_above_the_location_line() {
+    // Wide screen: the popup's left edge aligns with the clicked chip's x.
+    let mut app = with_tabs();
+    draw(&mut app, 160, 50);
+    let chip = app.hits.rect_of(&Target::ComposerShells).unwrap();
+    click(&mut app, chip.x, chip.y);
+    let (_, rows) = draw(&mut app, 160, 50);
+    let title_row = rows
+        .iter()
+        .position(|row| row.contains("Shells · 1 · 1 done"))
+        .expect("the popup title is in the border");
+    let bottom_row = rows
+        .iter()
+        .position(|row| row.contains('╰'))
+        .expect("the popup has a bottom border");
+    assert_eq!(bottom_row as u16 + 1, chip.y, "popup sits above the chip");
+    assert!(title_row < bottom_row as usize, "{title_row} {bottom_row}");
+    let left = rows[title_row].chars().position(|c| c == '╭').unwrap() as u16;
+    assert_eq!(left, chip.x, "popup left aligns with the clicked chip");
+    let shown = rows.join("\n");
+    assert!(!shown.contains("Background shells ("), "no inner heading in the popup");
+    assert!(!shown.contains("Kernels (1)"), "filtered to shells");
+
+    // 120 columns: the full-width popup end-aligns to the chip's right edge.
     let mut app = with_tabs();
     draw(&mut app, 120, 36);
     for target in [Target::ComposerShells, Target::ComposerBrowserTabs] {
@@ -499,24 +522,17 @@ fn a_chip_opens_a_popup_anchored_above_the_location_line() {
             .iter()
             .position(|row| row.contains(title))
             .expect("the popup title is in the border");
-        let bottom_row = rows
-            .iter()
-            .position(|row| row.contains('╰'))
-            .expect("the popup has a bottom border");
-        assert_eq!(bottom_row as u16 + 1, chip.y, "popup sits above the chip");
-        assert!(title_row < bottom_row as usize, "{title_row} {bottom_row}");
+        let right = rows[title_row].chars().position(|c| c == '╮').unwrap() as u16;
         let left = rows[title_row].chars().position(|c| c == '╭').unwrap() as u16;
-        let chip_x = app.hits.rect_of(&target).unwrap().x;
-        assert_eq!(left, chip_x, "popup left aligns with the clicked chip");
+        assert_eq!(right - left + 1, 64, "popup keeps its full width");
+        assert_eq!(
+            right,
+            chip.x + chip.width - 1,
+            "popup right aligns with the clicked chip"
+        );
         press(&mut app, &["esc"]);
         draw(&mut app, 120, 36);
     }
-    let chip = app.hits.rect_of(&Target::ComposerShells).unwrap();
-    click(&mut app, chip.x, chip.y);
-    let shown = draw(&mut app, 120, 36).1.join("\n");
-    assert!(shown.contains("Shells · 1 · 1 done"), "{shown}");
-    assert!(!shown.contains("Background shells ("), "no inner heading in the popup");
-    assert!(!shown.contains("Kernels (1)"), "filtered to shells");
 }
 
 #[test]
