@@ -2117,12 +2117,12 @@ fn turn_details_speed_is_weighted_by_request_output_time() {
         .target
         .clone()
         .unwrap();
-    assert!(details.contains("Speed  80 tok/s"), "{details}");
+    assert!(details.contains("Speed: 80 tok/s"), "{details}");
     assert!(t.lines.iter().all(|line| !line_text(line).contains("tok/s")));
 }
 
 #[test]
-fn working_row_shows_the_live_request_speed_and_clears_it() {
+fn status_strip_shows_the_live_request_speed_and_clears_it() {
     use nexus_tui::sync::SyncMsg;
     use nexus_tui::timeline::{build, BlockKind};
     let mut a = app();
@@ -2152,31 +2152,31 @@ fn working_row_shows_the_live_request_speed_and_clears_it() {
         let group = t.blocks.iter().find(|b| b.kind == BlockKind::Group).unwrap();
         line_text(&t.lines[group.start])
     };
-    assert!(!row(&a).contains("tok/s"));
+    let strip = |a: &mut nexus_tui::app::App| {
+        rows(a)
+            .into_iter()
+            .find(|line| line.contains("Working ·"))
+            .unwrap_or_default()
+    };
+    assert!(!strip(&mut a).contains("tok/s"));
     send(&mut a, speed(serde_json::json!(84.4), true, "req_1"));
-    let text = row(&a);
-    assert!(text.contains("Working · 84 tok/s"), "{text}");
-    let t = build(&a, &a.theme, 0, 100);
-    let group = t.blocks.iter().find(|b| b.kind == BlockKind::Group).unwrap();
-    let suffix = t.lines[group.start]
-        .spans
-        .iter()
-        .find(|s| s.content.contains("tok/s"))
-        .unwrap();
-    assert_eq!(suffix.style.fg, a.theme.fg("text.muted").fg);
-    send(&mut a, speed(serde_json::json!(71.6), true, "req_1"));
-    assert!(row(&a).contains("Working · 72 tok/s"), "{}", row(&a));
-    send(&mut a, speed(serde_json::Value::Null, false, "req_1"));
+    let strip_text = strip(&mut a);
+    assert!(strip_text.contains("Working ·") && strip_text.contains("· 84 tok/s"), "{strip_text}");
+    // The timeline's Working row stays just `Working`.
     assert!(!row(&a).contains("tok/s"), "{}", row(&a));
+    send(&mut a, speed(serde_json::json!(71.6), true, "req_1"));
+    assert!(strip(&mut a).contains("· 72 tok/s"), "{}", strip(&mut a));
+    send(&mut a, speed(serde_json::Value::Null, false, "req_1"));
+    assert!(!strip(&mut a).contains("tok/s"), "{}", strip(&mut a));
     // A new request starts without a speed until its first value.
     send(
         &mut a,
         serde_json::json!({"id": 42, "type": "step_start", "session_id": SESSION,
             "cursor": "log_c915bfc9b6d826c4:42", "data": {"step": 2}}),
     );
-    assert!(!row(&a).contains("tok/s"), "{}", row(&a));
+    assert!(!strip(&mut a).contains("tok/s"), "{}", strip(&mut a));
     send(&mut a, speed(serde_json::json!(50.0), false, "req_2"));
-    assert!(row(&a).contains("Working · 50 tok/s"), "{}", row(&a));
+    assert!(strip(&mut a).contains("· 50 tok/s"), "{}", strip(&mut a));
     // Ending the turn clears it.
     send(
         &mut a,

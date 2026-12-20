@@ -437,8 +437,9 @@ says so where they end; so does a session with over 500 turns in the loaded rang
 Live events still arrive over SSE. The running turn's events are kept as
 scratch (`SelectedView::scratch`): deltas are folded into the streaming text,
 raw wire traffic is dropped, a `wire_request` keeps only its model, and
-`request_speed` feeds the live Working row's `· N tok/s` (rounded, hidden
-until a request reports a value, cleared on a new request or turn end). A
+`request_speed` feeds the status line below the composer's `· N tok/s`
+(rounded, hidden until a request reports a value, cleared on a new request or
+turn end). A
 `turn.summary` event replaces the turn's summary (and its share of the ledger)
 and clears the scratch. After a dropped stream resumes from its cursor, the
 supervisor also re-reads `/turn?after=<newest closed turn>` (following
@@ -640,9 +641,10 @@ row with no end status or continue hint: a failed turn puts its first error line
 (`✕`) above, and the usage units (`i`, `o`, `r`, `c`) are fainter than their
 counts. Durations read `0.4s`, `4.2s`, `1m 05s`, `1h 02m`. Activity groups fold to
 `3 thoughts, 50 commands, 8 tools, 9 reads` with `+N −M` and `✕ N failed`; a live group is
-`Working` (shimmer) over its newest five members and `… N earlier`, reading `Working · N tok/s`
-while the running request reports speed (suffix muted, cleared on a new request). Expanded turn details
-add `Speed  N tok/s`, weighted across requests that report both output tokens and `output_tps`. Group markers are `⏷` open and `⏵` closed (ASCII `v` and `>`); the marker
+`Working` (shimmer) over its newest five members and `… N earlier`. The status line
+below the composer reads `Working · 25s · 610 tok/s` while the running request reports speed
+(the `tok/s` suffix is muted, cleared on a new request or turn end). Expanded turn details
+add `Speed: 83 tok/s`, weighted across requests that report both output tokens and `output_tps`. Group markers are `⏷` open and `⏵` closed (ASCII `v` and `>`); the marker
 flashes the accent for six frames when it finishes (not with reduced motion).
 A parent's `fork` call (PLAN.md section 10, F6) is a minor task run like a tool
 call, so it is a tool member, not a child card: `Fork ‹title›` in its activity

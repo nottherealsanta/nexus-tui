@@ -139,6 +139,24 @@ impl SelectedView {
             })
     }
 
+    /// The newest live request speed for the running turn; a new request
+    /// starts without one until its first value.
+    pub fn live_speed(&self) -> Option<f64> {
+        for e in self.scratch.iter().rev() {
+            match e.kind.as_str() {
+                "request_speed" => {
+                    return e.data["tokens_per_sec"]
+                        .as_f64()
+                        .filter(|t| t.is_finite() && *t >= 0.0);
+                }
+                "step_start" | "wire_request" | "retry_scheduled" | "turn_end"
+                | "session.status" | "turn.recovered" => return None,
+                _ => {}
+            }
+        }
+        None
+    }
+
     /// The model of the newest request: the running request's (live), else
     /// the newest recorded one. A `provider/model` ref or a bare model id.
     pub fn latest_request_model(&self) -> Option<String> {

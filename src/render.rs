@@ -7792,6 +7792,15 @@ fn draw_working(cx: &Cx, buf: &mut Buffer, start: u16, y: u16, end: u16) {
             crate::timeline::fmt_duration(now_secs() - started)
         ));
     }
+    if let Some(tps) = a
+        .state
+        .model
+        .selected
+        .as_ref()
+        .and_then(|view| view.live_speed())
+    {
+        tail.push_str(&format!("{}{} tok/s", cx.sep(), tps.round() as u64));
+    }
     let mut x = end
         .saturating_sub((width("Working") + width(&tail)) as u16)
         .max(start);
