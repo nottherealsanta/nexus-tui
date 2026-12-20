@@ -9772,6 +9772,17 @@ fn settings_value(cx: &Cx, row: &crate::manifest::Row) -> (String, bool) {
                 list.join(", ")
             }
         }),
+        "dictation.wake_acknowledgements" => a.state.config.as_ref().map(|c| {
+            let list: Vec<&str> = c["values"]["wake"]["acknowledgements"]
+                .as_array()
+                .map(|l| l.iter().filter_map(|v| v.as_str()).collect())
+                .unwrap_or_default();
+            if list.is_empty() {
+                "off".to_owned()
+            } else {
+                list.join(", ")
+            }
+        }),
         "context.usage_refresh_minutes" => a
             .state
             .config

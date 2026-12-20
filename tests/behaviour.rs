@@ -4519,6 +4519,41 @@ fn continued_sessions_link_back_and_title_models_are_editable() {
 }
 
 #[test]
+fn wake_reply_phrases_round_trip_comma_joined_to_a_config_patch() {
+    let mut a = app();
+    let manifest = nexus_interface::MANIFEST.replace(
+        "[[settings.section]]\nid = \"manager\"",
+        "[[settings.section.row]]\nid = \"dictation.wake_acknowledgements\"\nlabel = \"Wake reply phrases\"\nkind = \"text\"\nscope = \"core\"\nclients = \"both\"\nnote = \"Said right after the wake word, one picked at random. Empty to turn off.\"\n\n[[settings.section]]\nid = \"manager\"",
+    );
+    a.manifest = std::sync::Arc::new(nexus_tui::manifest::Manifest::parse(&manifest).unwrap());
+    a.state.config = Some(serde_json::json!({"revision": "cfg-1",
+        "values": {"wake": {"acknowledgements": ["On it", "Right away"]}}}));
+    a.execute("app.settings");
+    a.ui.settings_section = "dictation".into();
+    a.ui.settings_nav_focus = false;
+    let rows = a.settings_rows();
+    let items = a.settings_items();
+    a.ui.settings_row = rows
+        .iter()
+        .position(|at| matches!(&items[*at], SettingsItem::Row { row, .. } if row.id == "dictation.wake_acknowledgements"))
+        .expect("the wake reply phrases row is listed");
+    press(&mut a, &["enter"]);
+    let edit = a.ui.edit.as_ref().expect("an inline editor opens");
+    assert_eq!(edit.buf.text(), "On it, Right away");
+    a.ui.edit
+        .as_mut()
+        .unwrap()
+        .buf
+        .set_text(" Yes sir ,  , On it ");
+    a.effects.clear();
+    press(&mut a, &["enter"]);
+    assert!(
+        matches!(a.effects.last(), Some(Effect::Sync(nexus_tui::sync::Command::PatchConfig { path, value, .. }))
+        if path == "wake.acknowledgements" && value == &serde_json::json!(["Yes sir", "On it"]))
+    );
+}
+
+#[test]
 fn core_answers_the_starting_context_of_the_current_draft_only() {
     let mut a = nexus_tui::app::App::new(
         nexus_tui::state::AppState::new(),
@@ -5807,7 +5842,8 @@ fn wake_settings_default_hide_off_macos_and_persist() {
                 "dictation.wake",
                 "dictation.wake_nexus",
                 "dictation.wake_hey_nexus",
-                "dictation.wake_sensitivity"
+                "dictation.wake_sensitivity",
+                "dictation.wake_acknowledgements"
             ]
         );
     } else {
@@ -5905,6 +5941,8 @@ fn wake_detection_starts_the_manager_exactly_once() {
     a.apply_sync(SyncMsg::Wake(nexus_tui::wake::WakeUpdate::Detected {
         phrase: "nexus".into(),
         score: 0.91,
+        token: "tok-1".into(),
+        at: 12.0,
     }));
     // The wake word always starts the Manager; it never starts dictation.
     assert_eq!(a.ui.dictation.phase, Phase::Idle);
@@ -5912,6 +5950,8 @@ fn wake_detection_starts_the_manager_exactly_once() {
     a.apply_sync(SyncMsg::Wake(nexus_tui::wake::WakeUpdate::Detected {
         phrase: "nexus".into(),
         score: 0.95,
+        token: "tok-1".into(),
+        at: 12.0,
     }));
     assert_eq!(wakes(&a), 1, "a call already starting is not restarted");
 }

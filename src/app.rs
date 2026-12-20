@@ -67,6 +67,11 @@ pub enum Effect {
     Notify(String),
     /// A notification cue: a session finished or needs the user.
     Sound(Sound),
+    /// Play Core's spoken wake acknowledgement, holding the live mic until it ends.
+    WakeAck {
+        token: Option<String>,
+        detected_at: f64,
+    },
 }
 
 /// Identity of a persistent timeline copy control. Kept separate per action so
@@ -1528,6 +1533,8 @@ pub struct App {
     view_sent: Option<ClientView>,
     /// The last local-busy state sent to the wake listener.
     wake_local_busy: bool,
+    /// The reason accompanying the local-busy state.
+    wake_local_busy_reason: &'static str,
     /// The session `ui.scroll` belongs to, so another session's offset is never reused.
     scroll_session: Option<String>,
     pub timeline_screen: Option<ratatui::buffer::Buffer>,
@@ -2186,6 +2193,7 @@ impl App {
             mouse: None,
             view_sent: None,
             wake_local_busy: false,
+            wake_local_busy_reason: "local_busy",
             scroll_session: None,
             timeline_screen: None,
             timeline_drag: None,
@@ -2439,7 +2447,9 @@ impl App {
     pub fn wake_update(&mut self, update: crate::wake::WakeUpdate) {
         match update {
             crate::wake::WakeUpdate::Status(status) => self.ui.wake_status = status,
-            crate::wake::WakeUpdate::Detected { .. } => self.wake_start_manager(),
+            crate::wake::WakeUpdate::Detected { token, at, .. } => {
+                self.wake_start_manager(token, at)
+            }
             crate::wake::WakeUpdate::Error(message) => {
                 let text = self.mic_busy_text(&message).unwrap_or(message);
                 self.toast(Level::Error, text);
@@ -2447,10 +2457,24 @@ impl App {
         }
     }
 
+    pub fn wake_local_busy_reason(&self) -> Option<&'static str> {
+        if self.ui.dictation.phase != crate::dictation::Phase::Idle {
+            Some("voice_busy")
+        } else if self.recorder_owner_active() {
+            Some("recorder")
+        } else if self.ui.manager.starting {
+            Some("manager_connecting")
+        } else if self.ui.manager.live_call || self.ui.manager.call.is_some() {
+            Some("manager_call")
+        } else if crate::live::ack_hold() {
+            Some("wake_ack")
+        } else {
+            None
+        }
+    }
+
     pub fn wake_local_busy(&self) -> bool {
-        self.ui.dictation.phase != crate::dictation::Phase::Idle
-            || self.recorder_owner_active()
-            || self.ui.manager.live_call
+        self.wake_local_busy_reason().is_some()
     }
 
     /// Session switches in their visible order: ordinary tools, then skills,
@@ -14137,10 +14161,15 @@ impl App {
             changed = true;
         }
         let local_busy = self.wake_local_busy();
-        if local_busy != self.wake_local_busy {
+        let local_busy_reason = self.wake_local_busy_reason().unwrap_or("local_busy");
+        if local_busy != self.wake_local_busy || local_busy_reason != self.wake_local_busy_reason {
             self.wake_local_busy = local_busy;
+            self.wake_local_busy_reason = local_busy_reason;
             self.effects.push(Effect::Sync(SyncCommand::Wake(
-                crate::wake::WakeAction::LocalBusy(local_busy),
+                crate::wake::WakeAction::LocalBusy {
+                    busy: local_busy,
+                    reason: local_busy_reason,
+                },
             )));
         }
         // A tick follows every interaction closely enough, and the supervisor
@@ -15577,6 +15606,23 @@ impl App {
                     }
                     return;
                 }
+                if let EditTarget::WakeAcknowledgements { revision } = &target {
+                    let refs: Vec<&str> = title
+                        .split(',')
+                        .map(str::trim)
+                        .filter(|r| !r.is_empty())
+                        .collect();
+                    if !self.writable() {
+                        self.toast(Level::Warning, READ_ONLY);
+                    } else {
+                        self.effects.push(Effect::Sync(SyncCommand::PatchConfig {
+                            revision: revision.clone(),
+                            path: "wake.acknowledgements".into(),
+                            value: json!(refs),
+                        }));
+                    }
+                    return;
+                }
                 if let EditTarget::TitleModels { revision } = &target {
                     let refs: Vec<&str> = title
                         .split(',')
@@ -15663,6 +15709,7 @@ impl App {
                         key: Some(crate::actions::Secret(title)),
                     }),
                     EditTarget::TitleModels { .. }
+                    | EditTarget::WakeAcknowledgements { .. }
                     | EditTarget::BrowserSetting { .. }
                     | EditTarget::ManagerModel { .. }
                     | EditTarget::ManagerDuplexUrl { .. }
@@ -18382,6 +18429,7 @@ impl App {
                 | "context.handoff_percent"
                 | "context.usage_refresh_minutes"
                 | "context.title_models"
+                | "dictation.wake_acknowledgements"
                 | "manager.enabled"
                 | "manager.mode"
                 | "manager.duplex_url"
@@ -19141,6 +19189,35 @@ impl App {
         });
     }
 
+    /// The wake reply-phrase list as one editable, comma-separated line.
+    fn edit_wake_acknowledgements(&mut self) {
+        let Some(config) = &self.state.config else {
+            self.toast(Level::Warning, "Configuration is not loaded");
+            return;
+        };
+        let Some(revision) = config["revision"].as_str().map(str::to_owned) else {
+            return;
+        };
+        let current = config["values"]["wake"]["acknowledgements"]
+            .as_array()
+            .map(|list| {
+                list.iter()
+                    .filter_map(|v| v.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            })
+            .unwrap_or_default();
+        let mut buf = Composer::new();
+        buf.set_text(&current);
+        let restore = self.restore_point();
+        self.ui.edit = Some(TextEdit {
+            label: "wake reply phrases (comma-separated)".into(),
+            target: EditTarget::WakeAcknowledgements { revision },
+            buf,
+            restore,
+        });
+    }
+
     fn settings_activate(&mut self, index: usize) {
         let Some(row) = self.settings_row_at(index) else {
             return;
@@ -19184,6 +19261,7 @@ impl App {
             | "context.handoff_percent"
             | "context.usage_refresh_minutes" => self.settings_change_row(row, 1),
             "context.title_models" => self.edit_title_models(),
+            "dictation.wake_acknowledgements" => self.edit_wake_acknowledgements(),
             "browser.user_browser" => self.settings_change_row(row, 1),
             "browser.user_browser_path" | "browser.user_browser_profile" => {
                 if let Some(config) = &self.state.config {

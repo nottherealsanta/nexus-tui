@@ -174,6 +174,7 @@ async fn main() {
         }
     };
     nexus_tui::perf::init(&home);
+    nexus_tui::wake::init_log(&home);
     let mut cfg = SyncConfig::new(home.clone());
     cfg.bootstrap = std::env::var_os("NEXUS_TUI_NO_START").is_none();
     let code = if args.once {
@@ -473,6 +474,27 @@ impl Interactive {
                         Sound::Thinking => "loading",
                         Sound::ManagerStart => "manager_start",
                         Sound::LiveConnected => "live_connected",
+                    });
+                }
+                Effect::WakeAck {
+                    token,
+                    detected_at,
+                } => {
+                    let api = actions::api_for(&self.home);
+                    tokio::spawn(async move {
+                        if let Some(api) = api {
+                            if let Err(error) = nexus_tui::speech::acknowledge(
+                                &api.http,
+                                token.as_deref(),
+                                detected_at,
+                            )
+                            .await
+                            {
+                                nexus_tui::wake::wake_log(format!(
+                                    "acknowledge failed: {error}"
+                                ));
+                            }
+                        }
                     });
                 }
                 Effect::OpenUrl(url) => {
@@ -1280,6 +1302,27 @@ async fn pump(
             match effect {
                 Effect::Sync(c) => {
                     let _ = handle.commands.send(c);
+                }
+                Effect::WakeAck {
+                    token,
+                    detected_at,
+                } => {
+                    let api = actions::api_for(home);
+                    tokio::spawn(async move {
+                        if let Some(api) = api {
+                            if let Err(error) = nexus_tui::speech::acknowledge(
+                                &api.http,
+                                token.as_deref(),
+                                detected_at,
+                            )
+                            .await
+                            {
+                                nexus_tui::wake::wake_log(format!(
+                                    "acknowledge failed: {error}"
+                                ));
+                            }
+                        }
+                    });
                 }
                 Effect::Api(call) => {
                     let api = actions::api_for(home);

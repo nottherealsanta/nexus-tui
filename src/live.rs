@@ -317,6 +317,9 @@ pub fn from_pcm16(bytes: &[u8]) -> Vec<f32> {
 
 static CALL: std::sync::Mutex<Option<LiveAudio>> = std::sync::Mutex::new(None);
 static LOST: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+/// Set while the wake acknowledgement is playing so the live call keeps
+/// sending keepalive frames instead of the microphone hearing the reply.
+static ACK_HOLD: AtomicBool = AtomicBool::new(false);
 
 /// Open the running call's audio for this stream: Core opens its own call first, then the socket and devices here.
 /// Errors are fit for a toast. Half-duplex unless `NEXUS_LIVE_HEADPHONES=1`.
@@ -369,6 +372,60 @@ pub fn levels() -> Option<Levels> {
     CALL.lock()
         .ok()
         .and_then(|c| c.as_ref().map(|a| a.levels.clone()))
+}
+
+/// Hold the live microphone while the wake acknowledgement plays.
+pub fn set_ack_hold(hold: bool) {
+    ACK_HOLD.store(hold, Ordering::SeqCst);
+}
+
+pub fn ack_hold() -> bool {
+    ACK_HOLD.load(Ordering::SeqCst)
+}
+
+struct CallTiming {
+    started: Instant,
+    first_mic: AtomicBool,
+    first_sent: AtomicBool,
+    first_packet: AtomicBool,
+}
+
+impl CallTiming {
+    fn new() -> Self {
+        Self {
+            started: Instant::now(),
+            first_mic: AtomicBool::new(false),
+            first_sent: AtomicBool::new(false),
+            first_packet: AtomicBool::new(false),
+        }
+    }
+
+    fn note_mic(&self, samples: usize) {
+        if !self.first_mic.swap(true, Ordering::SeqCst) {
+            crate::wake::audio_log(format!(
+                "[manager-audio] first mic 24k t={:.3}s samples={samples}",
+                self.started.elapsed().as_secs_f32()
+            ));
+        }
+    }
+
+    fn note_sent(&self, bytes: usize) {
+        if bytes > 0 && !self.first_sent.swap(true, Ordering::SeqCst) {
+            crate::wake::audio_log(format!(
+                "[manager-audio] first audio packet sent t={:.3}s bytes={bytes}",
+                self.started.elapsed().as_secs_f32()
+            ));
+        }
+    }
+
+    fn note_packet(&self, bytes: usize) {
+        if !self.first_packet.swap(true, Ordering::SeqCst) {
+            crate::wake::audio_log(format!(
+                "[manager-audio] first server packet t={:.3}s bytes={bytes}",
+                self.started.elapsed().as_secs_f32()
+            ));
+        }
+    }
 }
 
 /// Mute or unmute the microphone for the running call (the socket stays open).
@@ -424,6 +481,8 @@ impl LiveAudio {
     /// Open the socket and both devices. `url` is the full `ws(s)://.../api/manager/live/audio?...` address.
     /// Errors are fit for a toast. `lost` gets one message if the call's audio ends on its own.
     pub async fn start(url: String, headphones: bool) -> Result<(Self, Lost), String> {
+        let timing = Arc::new(CallTiming::new());
+        crate::wake::audio_log("[manager-audio] call start url-host-redacted");
         let (ws, _) = tokio::time::timeout(
             Duration::from_secs(10),
             tokio_tungstenite::connect_async(url),
@@ -439,10 +498,11 @@ impl LiveAudio {
         let (ready_tx, ready_rx) = std_mpsc::channel::<Result<(), String>>();
         let devices_thread = {
             let (stop, muted, levels) = (stop.clone(), muted.clone(), levels.clone());
+            let timing = timing.clone();
             std::thread::Builder::new()
                 .name("nexus-live-devices".into())
                 .spawn(move || {
-                    devices(stop, muted, levels, headphones, mic_tx, speech_rx, ready_tx)
+                    devices(stop, muted, levels, timing, headphones, mic_tx, speech_rx, ready_tx)
                 })
                 .map_err(|error| format!("Could not start the live audio thread: {error}"))?
         };
@@ -469,6 +529,7 @@ impl LiveAudio {
             mic_rx,
             socket_speech,
             lost_tx,
+            timing,
         ));
         Ok((
             Self {
@@ -518,6 +579,7 @@ async fn socket(
     mut mic: mpsc::UnboundedReceiver<Vec<u8>>,
     speech: std_mpsc::Sender<Speech>,
     lost: mpsc::UnboundedSender<String>,
+    timing: Arc<CallTiming>,
 ) {
     let (mut tx, mut rx) = ws.split();
     let mut was_muted = false;
@@ -532,14 +594,21 @@ async fn socket(
                         break "The voice connection to Core closed.".to_owned();
                     }
                 }
-                if !now && tx.send(Message::binary(frame)).await.is_err() {
-                    break "The voice connection to Core closed.".to_owned();
+                if !now {
+                    let bytes = frame.len();
+                    if tx.send(Message::binary(frame)).await.is_err() {
+                        break "The voice connection to Core closed.".to_owned();
+                    }
+                    timing.note_sent(bytes);
                 }
             }
             message = rx.next() => match message {
                 Some(Ok(frame)) => {
                     if matches!(frame, Message::Close(_)) {
                         break "The voice connection to Core closed.".to_owned();
+                    }
+                    if let Message::Binary(data) = &frame {
+                        timing.note_packet(data.len());
                     }
                     if let Some(speech_msg) = speech_frame(frame) {
                         let _ = speech.send(speech_msg);
@@ -566,6 +635,7 @@ fn devices(
     stop: Arc<AtomicBool>,
     muted: Arc<AtomicBool>,
     levels: Levels,
+    timing: Arc<CallTiming>,
     headphones: bool,
     mic_tx: mpsc::UnboundedSender<Vec<u8>>,
     speech_rx: std_mpsc::Receiver<Speech>,
@@ -625,6 +695,9 @@ fn devices(
         match audio_rx.recv_timeout(Duration::from_millis(10)) {
             Ok(AudioMessage::Samples(raw)) => {
                 let mono = resampler.push(&raw);
+                if !mono.is_empty() {
+                    timing.note_mic(mono.len());
+                }
                 levels.mic.store(rms(&mono).to_bits(), Ordering::Relaxed);
                 // Without echo cancellation the microphone hears the speaker: with no headphones, hold it
                 // while speech is playing so the voice does not answer itself.
@@ -640,7 +713,7 @@ fn devices(
                 }
                 while pending.len() >= 480 {
                     let frame: Vec<f32> = pending.drain(..480).collect();
-                    if !muted.load(Ordering::SeqCst) {
+                    if !muted.load(Ordering::SeqCst) && !ack_hold() {
                         let _ = mic_tx.send(to_pcm16(&frame));
                     } else {
                         let _ = mic_tx.send(Vec::new());
@@ -699,6 +772,7 @@ mod tests {
             Arc::new(AtomicBool::new(false)),
             Arc::new(AtomicBool::new(false)),
             Levels::default(),
+            Arc::new(CallTiming::new()),
             false,
             mic_tx,
             speech_rx,
