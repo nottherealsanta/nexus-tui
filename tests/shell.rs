@@ -4072,8 +4072,9 @@ fn settings_shows_what_core_reports_and_refuses_what_it_cannot_change() {
     ];
     app.state.agents = vec![
         serde_json::json!({"name": "build", "mode": "all", "description": "Builds", "source": "builtin",
+                           "builtin": true, "customized": false,
                            "subagent": {"effective": {"model": "", "source": "parent"}}}),
-        serde_json::json!({"name": "orchestrate", "mode": "primary"}),
+        serde_json::json!({"name": "orchestrate", "mode": "primary", "builtin": true, "customized": false}),
     ];
     app.execute("app.settings");
     let (_, rows) = draw(&mut app, 120, 50);
@@ -4128,19 +4129,25 @@ fn settings_shows_what_core_reports_and_refuses_what_it_cannot_change() {
     let all = joined(&draw(&mut app, 120, 50).1);
     for needle in [
         "Default agent for new sessions",
-        "SUBAGENTS",
+        "Models, fallbacks and definitions for each agent.",
         "build",
+        "orchestrate",
         "parent's model",
+        "Built-in",
     ] {
         assert!(all.contains(needle), "missing {needle:?}: {all}");
     }
     assert!(
-        !all.contains("orchestrate"),
-        "primary agents are not listed"
+        !all.contains("BUILT-IN AGENTS"),
+        "there is one Agents list: {all}"
+    );
+    assert!(
+        !all.contains("Choose models and fallbacks for each subagent."),
+        "the old Subagents group is gone: {all}"
     );
     assert!(
         !all.contains("+ Add model"),
-        "model lists are on each subagent's own page"
+        "model lists are on each agent's own page"
     );
     press(&mut app, &["enter"]);
     let toast = app
@@ -4248,6 +4255,9 @@ fn builtin_agents_offer_customize_and_reset_and_reload_the_catalog() {
     use nexus_tui::actions::{ActionDone, Done};
     let mut app = with_turn(opts(Mode::Dark, Tier::TrueColor), (120, 50));
     let home = std::env::var("HOME").unwrap_or_default();
+    app.state.providers = vec![
+        serde_json::json!({"id": "codex", "label": "Codex", "connected": true, "methods": ["device"]}),
+    ];
     app.state.agents = vec![
         serde_json::json!({"name": "orchestrate", "mode": "primary", "source": "builtin",
             "builtin": true, "customized": false, "outdated": false, "custom_path": null}),
@@ -4260,7 +4270,10 @@ fn builtin_agents_offer_customize_and_reset_and_reload_the_catalog() {
     ];
     app.state.config = Some(serde_json::json!({"revision": "r1", "values": {
         "defaults": {"effort": "", "agent": "", "permission": "allow"},
-        "agents": {}}}));
+        "agents": {
+            "models": {"build": ["codex/a", "codex/b", "codex/c"]},
+            "fallbacks": {"build": ["codex/fallback"]},
+            "efforts": {}}}}));
     app.execute("app.settings");
     app.ui.settings_section = "agents".into();
     app.ui.settings_nav_focus = false;
@@ -4268,25 +4281,52 @@ fn builtin_agents_offer_customize_and_reset_and_reload_the_catalog() {
     app.ui.settings_page_row = 0;
     let all = joined(&draw(&mut app, 120, 50).1);
     for needle in [
-        "BUILT-IN AGENTS",
-        "Customize copies one to ~/.nexus/agents",
+        "Models, fallbacks and definitions for each agent.",
         "orchestrate",
-        "built-in \u{b7} Customize",
-        "customized \u{b7} ~/.nexus/agents/build.md \u{b7} Reset to built-in",
-        "customized \u{b7} built-in updated since your copy \u{b7} Reset to built-in",
+        "Uses the parent's model \u{b7} Built-in",
+        "3 models \u{b7} 1 fallback \u{b7} Customized",
+        "Uses the parent's model \u{b7} Customized",
     ] {
         assert!(all.contains(needle), "missing {needle:?}: {all}");
     }
-    // Items: two manifest rows, build and scout as subagents, then all three built-ins.
+    assert!(
+        !all.contains("BUILT-IN AGENTS"),
+        "there is no separate built-in list: {all}"
+    );
+    // Items: two manifest rows, then orchestrate, build and scout in one list.
     app.effects.clear();
-    app.ui.settings_page_row = 4;
+    app.ui.settings_page_row = 2;
     press(&mut app, &["enter"]);
+    assert_eq!(app.ui.settings_page.as_deref(), Some("agents/orchestrate"));
+    let all = joined(&draw(&mut app, 120, 50).1);
+    for needle in [
+        "Settings \u{203a} Agents \u{203a} orchestrate",
+        "DEFINITION",
+        "Built-in \u{2014} shipped with Nexus",
+        "Customize",
+    ] {
+        assert!(all.contains(needle), "missing {needle:?}: {all}");
+    }
+    press(&mut app, &["end", "enter"]);
     assert!(app.effects.iter().any(
         |e| matches!(e, Effect::Api(ApiCall::CustomizeAgent { name }) if name == "orchestrate")
     ));
+    press(&mut app, &["esc"]);
+    assert_eq!(app.ui.settings_page.as_deref(), Some("agents"));
+    assert_eq!(app.ui.settings_page_row, 2);
     app.effects.clear();
-    app.ui.settings_page_row = 6;
+    app.ui.settings_page_row = 4;
     press(&mut app, &["enter"]);
+    assert_eq!(app.ui.settings_page.as_deref(), Some("agents/scout"));
+    let all = joined(&draw(&mut app, 120, 50).1);
+    for needle in [
+        "DEFINITION",
+        "Customized \u{2014} ~/.nexus/agents/scout.md",
+        "Reset to built-in",
+    ] {
+        assert!(all.contains(needle), "missing {needle:?}: {all}");
+    }
+    press(&mut app, &["end", "enter"]);
     assert!(app
         .effects
         .iter()
@@ -7337,6 +7377,7 @@ fn a_skill_entry_asks_core_for_its_full_text() {
             full: None,
             markdown: true,
             fetch: Some("skill"),
+            skill: true,
         }],
         cursor: 0,
         open: None,

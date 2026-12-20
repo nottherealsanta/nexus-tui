@@ -19601,40 +19601,57 @@ impl App {
             .collect()
     }
 
-    /// Every agent Core ships, including primary-only ones such as `orchestrate`, in catalog order.
-    fn builtin_agents(&self) -> Vec<&Value> {
+    /// Every agent shown in Settings > Agents: built-ins and custom subagents, in catalog order.
+    fn listed_agents(&self) -> Vec<&Value> {
         self.state
             .agents
             .iter()
-            .filter(|a| a["builtin"].as_bool().unwrap_or(false))
+            .filter(|a| {
+                a["builtin"].as_bool().unwrap_or(false)
+                    || matches!(a["mode"].as_str(), Some("subagent" | "all"))
+            })
             .collect()
     }
 
-    /// A built-in agent's copy state and the action its row offers.
-    fn builtin_agent_row(&self, agent: &Value) -> (String, String, Tone, PageAction) {
+    /// Whether an agent is a built-in or customized, for its row badge.
+    fn agent_is_customized(&self, agent: &Value) -> bool {
+        agent["customized"].as_bool().unwrap_or(false)
+            || !agent["builtin"].as_bool().unwrap_or(false)
+    }
+
+    /// An agent's badge on the unified Agents list.
+    fn agent_badge(&self, agent: &Value) -> &'static str {
+        if self.agent_is_customized(agent) {
+            "Customized"
+        } else {
+            "Built-in"
+        }
+    }
+
+    /// The Definition row on an agent's detail page: its source and the Customize/Reset action.
+    fn agent_definition_row(&self, agent: &Value) -> (String, String, Tone, PageAction) {
         let name = agent["name"].as_str().unwrap_or_default().to_owned();
-        if agent["customized"].as_bool().unwrap_or(false) {
-            let status = if agent["outdated"].as_bool().unwrap_or(false) {
-                self.manifest.ui_text("agents.outdated_status", &[])
-            } else {
-                let path =
-                    crate::render::short_home(agent["custom_path"].as_str().unwrap_or_default());
-                self.manifest
-                    .ui_text("agents.customized_status", &[("path", &path)])
-            };
-            let action = self.manifest.ui_text("agents.reset", &[]);
+        if self.agent_is_customized(agent) {
+            let path = agent["custom_path"]
+                .as_str()
+                .filter(|p| !p.is_empty())
+                .map(crate::render::short_home)
+                .unwrap_or_else(|| format!("~/.nexus/agents/{name}.md"));
             let tone = if agent["outdated"].as_bool().unwrap_or(false) {
                 Tone::Warning
             } else {
                 Tone::Secondary
             };
-            return (status, action, tone, PageAction::ResetAgent(name));
+            return (
+                format!("Customized \u{2014} {path}"),
+                self.manifest.ui_text("agents.reset", &[]),
+                tone,
+                PageAction::ResetAgent(name),
+            );
         }
-        let status = self.manifest.ui_text("agents.builtin_status", &[]);
-        let action = self.manifest.ui_text("agents.customize", &[]);
         (
-            status,
-            action,
+            "Built-in \u{2014} shipped with Nexus".into(),
+            self.manifest.ui_text("agents.customize", &[]),
             Tone::Muted,
             PageAction::CustomizeAgent(name),
         )
@@ -20083,9 +20100,9 @@ impl App {
                 for row in &rows {
                     out.push(setting(row));
                 }
-                out.push(PageLine::Heading("Subagents".into()));
+                out.push(PageLine::Heading("Agents".into()));
                 out.push(PageLine::Text(
-                    "Choose models and fallbacks for each subagent.".into(),
+                    "Models, fallbacks and definitions for each agent.".into(),
                     Tone::Muted,
                 ));
                 for problem in &self.state.agent_problems {
@@ -20106,44 +20123,27 @@ impl App {
                         out.push(PageLine::Text(text, Tone::Warning));
                     }
                 }
-                for agent in self.subagents() {
+                for agent in self.listed_agents() {
                     let name = agent["name"].as_str().unwrap_or_default().to_owned();
-                    let (value, tone) = self.agent_summary(agent);
+                    let (summary, tone) = self.agent_summary(agent);
+                    let badge = self.agent_badge(agent);
                     out.push(PageLine::Item {
                         label: name.clone(),
-                        value,
+                        value: format!("{summary} \u{b7} {badge}"),
                         tone,
                         action: PageAction::OpenAgent(name),
-                    });
-                }
-                out.push(PageLine::Heading(
-                    self.manifest.ui_text("agents.builtin_heading", &[]),
-                ));
-                out.push(PageLine::Text(
-                    "Agent definitions shipped with Nexus.".into(),
-                    Tone::Muted,
-                ));
-                out.push(PageLine::Text("Customize copies one to ~/.nexus/agents so you can edit it; Reset restores the built-in.".into(), Tone::Muted));
-                for agent in self.builtin_agents() {
-                    let name = agent["name"].as_str().unwrap_or_default().to_owned();
-                    let (status, action_label, tone, action) = self.builtin_agent_row(agent);
-                    out.push(PageLine::Item {
-                        label: name,
-                        value: format!("{status} \u{b7} {action_label}"),
-                        tone,
-                        action,
                     });
                 }
             }
             page if page.starts_with("agents/") => {
                 let name = &page["agents/".len()..];
                 let Some(agent) = self
-                    .subagents()
+                    .listed_agents()
                     .into_iter()
                     .find(|a| a["name"].as_str() == Some(name))
                 else {
                     out.push(PageLine::Text(
-                        format!("No subagent named {name}."),
+                        format!("No agent named {name}."),
                         Tone::Error,
                     ));
                     return out;
@@ -20251,6 +20251,14 @@ impl App {
                         agent: name.to_owned(),
                         fallback: true,
                     },
+                });
+                out.push(PageLine::Title("Definition".into(), String::new()));
+                let (label, action_label, tone, action) = self.agent_definition_row(agent);
+                out.push(PageLine::Item {
+                    label,
+                    value: action_label,
+                    tone,
+                    action,
                 });
             }
             _ => {}
