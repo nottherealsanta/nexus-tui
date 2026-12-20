@@ -1383,37 +1383,30 @@ fn composer_controls_have_hit_targets() {
 }
 
 #[test]
-fn composer_uses_latest_usage_and_catalog_window() {
+fn composer_reads_context_from_core_and_labels_the_share() {
     let mut app = with_turn(opts(Mode::Dark, Tier::TrueColor), (160, 48));
     app.state.model.sessions.get_mut(SESSION).unwrap().model = Some("codex/example".into());
     app.state.models = vec![
         serde_json::json!({"ref": "codex/example", "name": "Example Model", "context": 200000}),
     ];
-    // Two requests: the newest one's input is the context in use.
-    let mut turn = fixture_summary(
-        "codex/example",
-        serde_json::json!({"input": 1000, "cached": 0, "output": 100, "reasoning": 0}),
-    );
-    let mut newest = turn["requests"][0].clone();
-    newest["id"] = "req_2".into();
-    newest["usage"] =
-        serde_json::json!({"input": 10000, "cached": 0, "output": 1000, "reasoning": 0});
-    turn["requests"].as_array_mut().unwrap().push(newest);
-    summarize(&mut app, 100, turn);
+    app.state.apply(nexus_tui::sync::SyncMsg::Context {
+        session: SESSION.into(),
+        data: serde_json::json!({"used": 10000, "window": 200000, "exact": true}),
+    });
     let (_, rows) = draw(&mut app, 160, 48);
     let all = joined(&rows);
     assert!(
         all.contains("Example Model \u{b7} codex \u{b7} default"),
         "{all}"
     );
-    assert!(all.contains("10.0K \u{b7} 5.0%"), "{all}");
-    app.state.models.clear();
+    assert!(all.contains("5%") && !all.contains("10.0K \u{b7}"), "{all}");
+    app.state.apply(nexus_tui::sync::SyncMsg::Context {
+        session: SESSION.into(),
+        data: serde_json::json!({"used": 10000, "window": null, "exact": true}),
+    });
     let (_, rows) = draw(&mut app, 160, 48);
     let all = joined(&rows);
-    assert!(
-        all.contains("example \u{b7} codex \u{b7} default") && all.contains("10.0K"),
-        "{all}"
-    );
+    assert!(all.contains("10.0K tok"), "{all}");
     assert!(!all.contains("5%"), "no window, no share: {all}");
 }
 
@@ -1435,6 +1428,10 @@ fn composer_capitalises_the_agent_and_shows_price_tier_occupancy() {
             serde_json::json!({"input": 52000, "cached": 0, "output": 0, "reasoning": 0}),
         ),
     );
+    app.state.apply(nexus_tui::sync::SyncMsg::Context {
+        session: SESSION.into(),
+        data: serde_json::json!({"used": 52000, "window": 1000000, "exact": true}),
+    });
     let (_, rows) = draw(&mut app, 160, 48);
     let row = rows
         .iter()
@@ -1442,11 +1439,8 @@ fn composer_capitalises_the_agent_and_shows_price_tier_occupancy() {
         .expect("composer control row");
     assert!(row.contains("Orchestrate"), "{row}");
     assert!(!row.contains("orchestrate"), "{row}");
-    // Used and its share of the window; the palette hint is on the project strip.
-    assert!(
-        all_contains(&rows, "52.0K \u{b7} 26.0% \u{b7} 5.2%"),
-        "{row}"
-    );
+    // The share of the known window; tiers stay in the popover.
+    assert!(row.contains("5%") && !row.contains("52.0K"), "{row}");
     assert!(!all_contains(&rows, "ctrl+p commands"));
 
     app.state.apply(nexus_tui::sync::SyncMsg::Context {
@@ -5695,6 +5689,10 @@ fn with_usage(app: &mut nexus_tui::app::App, input: u64) {
     app.state.models = vec![
         serde_json::json!({"ref": "codex/example", "name": "Example Model", "context": 200000}),
     ];
+    app.state.apply(nexus_tui::sync::SyncMsg::Context {
+        session: SESSION.into(),
+        data: serde_json::json!({"used": input, "window": 200000, "exact": true}),
+    });
     // Below `busy`'s id 40, so a test can still mark the session busy.
     summarize(
         app,
@@ -5766,10 +5764,8 @@ fn context_status_stays_visible_on_narrow_composers() {
         with_usage(&mut app, 82_000);
         let (_, rows) = draw(&mut app, w, 36);
         let line = &rows[app.regions.composer.bottom() as usize - 4];
-        assert!(
-            line.contains("82.0K") && line.contains("41.0%"),
-            "{w}: {line}"
-        );
+        assert!(line.contains("41%"), "{w}: {line}");
+        assert!(!line.contains("82.0K"), "{w}: {line}");
         assert!(!line.contains('╱'), "{line}");
     }
 }
@@ -5815,7 +5811,11 @@ fn working_strip_aligns_with_usage_and_omits_output_tokens() {
     with_usage(&mut app, 82_000);
     busy(&mut app);
     let (_, rows) = draw(&mut app, 160, 48);
-    let control = rows.iter().find(|row| row.contains("82.0K")).unwrap();
+    let control = rows
+        .iter()
+        .find(|row| row.contains("Example Model"))
+        .expect("composer control row");
+    assert!(control.contains("41%"), "{control}");
     let strip = rows.iter().find(|row| row.contains("Working ·")).unwrap();
     assert!(strip.contains("Working"), "{strip}");
     assert!(!strip.contains('↓'), "{strip}");

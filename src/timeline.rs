@@ -3932,6 +3932,7 @@ impl Builder<'_> {
         let mut order: Vec<&str> = Vec::new();
         let mut counts = std::collections::BTreeMap::<&str, usize>::new();
         let mut denied_count = 0;
+        let mut failed_count = 0;
         let mut edit_files = std::collections::BTreeSet::<String>::new();
         let (mut added, mut removed, mut edits) = (0usize, 0usize, false);
         for item in activity.iter() {
@@ -3943,7 +3944,9 @@ impl Builder<'_> {
                         || traces.get(id).is_some_and(|t| t.failed);
                     if self.denied.contains(id) {
                         denied_count += 1;
-                    } else if !failure && is_edit_tool(name) {
+                    } else if failure {
+                        failed_count += 1;
+                    } else if is_edit_tool(name) {
                         if let Some((a, r)) = diff_counts(args, results.get(id)) {
                             added += a;
                             removed += r;
@@ -4044,6 +4047,17 @@ impl Builder<'_> {
                     b.meta(),
                 ));
             }
+            if failed_count > 0 {
+                tail.push(Span::styled(
+                    format!(
+                        "{}{} {} failed",
+                        b.sep(),
+                        b.t.status("error").0,
+                        failed_count
+                    ),
+                    b.st("status.error", CANVAS),
+                ));
+            }
             let fixed: usize = [&marker]
                 .into_iter()
                 .chain(tail.iter())
@@ -4111,6 +4125,39 @@ impl Builder<'_> {
                     ),
                 }
                 self.out.pop();
+            }
+            self.blank();
+        } else if failed_count > 0 {
+            let failed: Vec<String> = activity
+                .iter()
+                .filter_map(|item| match item {
+                    Activity::Tool { id, .. }
+                        if !self.denied.contains(id)
+                            && (results.get(id).is_some_and(|d| d.is_error)
+                                || traces.get(id).is_some_and(|t| t.failed)) =>
+                    {
+                        Some(id.clone())
+                    }
+                    _ => None,
+                })
+                .collect();
+            self.out.pop();
+            for item in activity.iter() {
+                if let Activity::Tool { id, name, args } = item {
+                    if failed.contains(id) {
+                        self.tool_block(
+                            &format!("tool:{id}"),
+                            self.turn,
+                            id,
+                            name,
+                            args,
+                            results,
+                            traces,
+                            waiting,
+                        );
+                        self.out.pop();
+                    }
+                }
             }
             self.blank();
         }

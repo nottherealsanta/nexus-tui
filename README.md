@@ -598,7 +598,9 @@ view never notifies. Settings › Notifications › Notification sounds (on by
 default) plays a rising cue when a root session and all its subagents have finished, and
 a higher cue when one needs input; `NEXUS_COMPLETION_SOUNDS=off` silences both.
 
-Click the composer context meter for occupancy, remaining tokens, price tiers when known, cached-input
+The composer context meter shows the share of the known window (`23%`), or the token count when the
+window is unknown (`80 tok`), with `~` marking estimates; it reads Core's context budget.
+Click it for occupancy, remaining tokens, price tiers when known, cached-input
 percentage, and session token usage and cost. There is no hover readout. Click the **More** button or press Enter
 to open **Context** in the right sidebar for the estimated breakdown (conversation, tool calls and results,
 and tool definitions are separate), session counts and usage.
@@ -643,7 +645,8 @@ the right-aligned `▪ Agent · models · effort · tools · duration · tokens 
 row with no end status or continue hint: a failed turn puts its first error line
 (`✕`) above, and the usage units (`i`, `o`, `r`, `c`) are fainter than their
 counts. Durations read `0.4s`, `4.2s`, `1m 05s`, `1h 02m`. Activity groups fold to
-`3 thoughts, 50 commands, 8 tools, 9 reads` with `+N −M` and `✕ N failed`; a live group is
+`3 thoughts, 50 commands, 8 tools, 9 reads` with `+N −M` and `✕ N failed`; failed members stay
+visible while the group is collapsed; a live group is
 `Working` (shimmer) over its newest five members and `… N earlier`. The status line
 below the composer reads `Working · 25s · 610 tok/s` while the running request reports speed
 (the `tok/s` suffix is muted, cleared on a new request or turn end). The anchored Turn details
