@@ -278,10 +278,10 @@ impl FreeWatch {
 }
 
 /// Current owner, for status/errors. Never opens the device.
-/// Bounded handoff for a new capture that replaces a retired dictation worker.
-/// The old worker may still be releasing the device; wait only while it is
-/// dictation. Any other owner (recorder or Manager live) fails immediately.
-/// Runs on a capture/device thread, never the UI thread.
+/// Bounded handoff for a new capture that replaces a retired dictation worker,
+/// and for dictation replacing a Manager call whose live audio is still closing.
+/// Any other owner (recorder, or Manager live while acquiring anything else)
+/// fails immediately. Runs on a capture/device thread, never the UI thread.
 pub fn acquire_mic_after_dictation(
     owner: MicOwner,
     timeout: Duration,
@@ -292,13 +292,14 @@ pub fn acquire_mic_after_dictation(
         match acquire_mic(owner) {
             Ok(guard) => return Ok(guard),
             Err(error) => {
-                if current_mic_owner() != Some(MicOwner::Dictation) {
+                let current = current_mic_owner();
+                let wait = current == Some(MicOwner::Dictation)
+                    || (owner == MicOwner::Dictation && current == Some(MicOwner::Manager));
+                if !wait {
                     return Err(error);
                 }
                 if Instant::now() >= deadline {
-                    return Err(format!(
-                        "{error} The previous dictation capture is still closing."
-                    ));
+                    return Err(format!("{error} The previous capture is still closing."));
                 }
                 std::thread::sleep(step.min(deadline.saturating_duration_since(Instant::now())));
             }
@@ -843,6 +844,24 @@ mod tests {
         drop(held);
         let guard = waiter.join().unwrap().unwrap();
         assert_eq!(guard.owner(), MicOwner::Manager);
+        drop(guard);
+    }
+
+    #[test]
+    fn dictation_waits_boundedly_for_a_closing_manager_call() {
+        let _test = mic_test_guard();
+        let held = acquire_mic(MicOwner::Manager).unwrap();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(30));
+            drop(held);
+        });
+        let guard = acquire_mic_after_dictation(
+            MicOwner::Dictation,
+            Duration::from_millis(500),
+            Duration::from_millis(5),
+        )
+        .unwrap();
+        assert_eq!(guard.owner(), MicOwner::Dictation);
         drop(guard);
     }
 
