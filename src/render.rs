@@ -1772,7 +1772,14 @@ fn draw_toasts(cx: &Cx, buf: &mut Buffer, g: &Regions, hits: &mut HitMap) {
     let mut y = g.timeline.y + cx.app.sticky_rows.get();
     let mut shown = 0;
     for (t, (title, body)) in toasts.iter().zip(&parts) {
-        let h = if body.is_empty() { 1 } else { 2 };
+        let room = w.saturating_sub(8) as usize;
+        let title_lines = text::wrap(title, room);
+        let body_lines = if body.is_empty() {
+            Vec::new()
+        } else {
+            text::wrap(body, room)
+        };
+        let h = (title_lines.len() + body_lines.len()).max(1) as u16;
         if y + h > bottom {
             break;
         }
@@ -1792,24 +1799,22 @@ fn draw_toasts(cx: &Cx, buf: &mut Buffer, g: &Regions, hits: &mut HitMap) {
         }
         hits.add(r, Target::ToastOpen(t.id));
         put(buf, r.x + 2, r.y, glyph, cx.st(tok, bg), 2);
-        let room = w.saturating_sub(8) as usize;
-        put(
-            buf,
-            r.x + 4,
-            r.y,
-            &truncate(title, room, cx.ell()),
-            cx.st(PRIMARY, bg).add_modifier(Modifier::BOLD),
-            room as u16,
-        );
-        if !body.is_empty() {
+        let mut row = r.y;
+        let title_style = cx.st(PRIMARY, bg).add_modifier(Modifier::BOLD);
+        for line in &title_lines {
+            put(buf, r.x + 4, row, &truncate(line, room, cx.ell()), title_style, room as u16);
+            row += 1;
+        }
+        for line in &body_lines {
             put(
                 buf,
                 r.x + 4,
-                r.y + 1,
-                &truncate(body, room, cx.ell()),
+                row,
+                &truncate(line, room, cx.ell()),
                 cx.st(SECONDARY, bg),
                 room as u16,
             );
+            row += 1;
         }
         let close = Rect::new(r.right() - 3, r.y, 3, 1);
         hits.add(close, Target::ToastDismiss(t.id));
@@ -5099,23 +5104,21 @@ fn empty_state(cx: &Cx) -> EmptyState {
             ..plain("No projects yet", vec![])
         },
         _ => {
-            let name = a
+            let project = a
                 .current_project()
-                .and_then(|p| a.state.model.projects.get(&p).map(|p| p.name.clone()))
-                .unwrap_or_default();
+                .and_then(|p| a.state.model.projects.get(&p));
             if a.viewed().is_some() {
                 plain(
                     "No messages yet",
                     vec!["Type below to start the conversation.".into()],
                 )
-            } else {
+            } else if let Some(p) = project {
                 plain(
-                    "New session",
-                    vec![
-                        format!("Project {name}. Type a message below to start a session."),
-                        "f1 keys".into(),
-                    ],
+                    &format!("New session in {}", p.name),
+                    vec![format!("Work starts in {}.", p.path)],
                 )
+            } else {
+                plain("New session", vec!["Add a project to start.".into()])
             }
         }
     }
@@ -5644,15 +5647,39 @@ fn draw_timeline(
             } else {
                 (sent.len() + 2).min(inner.height.saturating_sub(4) as usize) as u16
             };
+            let show_heading = pending.is_none() && a.viewed().is_none();
+            if show_heading {
+                // The heading frames the starting context like Rune's new-session view.
+                let head_style = cx.st(PRIMARY, CANVAS).add_modifier(Modifier::BOLD);
+                put(
+                    buf,
+                    inner.x + 2,
+                    inner.y + 1,
+                    &truncate(&head, inner.width.saturating_sub(4) as usize, cx.ell()),
+                    head_style,
+                    inner.width.saturating_sub(4),
+                );
+                if let Some(hint) = empty.body.first() {
+                    put(
+                        buf,
+                        inner.x + 2,
+                        inner.y + 2,
+                        &truncate(hint, inner.width.saturating_sub(4) as usize, cx.ell()),
+                        cx.st(MUTED, CANVAS),
+                        inner.width.saturating_sub(4),
+                    );
+                }
+            }
+            let top = if show_heading { 4 } else { 1 };
             // D10: the context is the view's content; no centred text.
             let total = draw_new_session_context(
                 cx,
                 buf,
                 Rect::new(
                     inner.x,
-                    inner.y + 1,
+                    inner.y + top,
                     inner.width,
-                    inner.height.saturating_sub(1 + reserved),
+                    inner.height.saturating_sub(top + reserved),
                 ),
                 hits,
             );
