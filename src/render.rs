@@ -14486,18 +14486,24 @@ fn draw_annotate(
         if let Some(state) = viewer.protocol("annotate", url) {
             let resize = ratatui_image::Resize::Fit(None);
             let shown = state.size_for(resize.clone(), picture);
+            let target = Rect::new(
+                picture.x + picture.width.saturating_sub(shown.width) / 2,
+                picture.y + picture.height.saturating_sub(shown.height) / 2,
+                shown.width.min(picture.width),
+                shown.height.min(picture.height),
+            );
             annotation.canvas.set(PixelRect {
-                x: u32::from(picture.x) * cell_w,
-                y: u32::from(picture.y) * cell_h,
-                width: u32::from(shown.width) * cell_w,
-                height: u32::from(shown.height) * cell_h,
+                x: u32::from(target.x) * cell_w,
+                y: u32::from(target.y) * cell_h,
+                width: u32::from(target.width) * cell_w,
+                height: u32::from(target.height) * cell_h,
             });
             let image =
                 ratatui_image::StatefulImage::<ratatui_image::protocol::StatefulProtocol>::new()
                     .resize(resize);
-            ratatui::widgets::StatefulWidget::render(image, picture, buf, state);
+            ratatui::widgets::StatefulWidget::render(image, target, buf, state);
             if annotation.drawing {
-                draw_annotate_cells(annotation, picture, shown, buf);
+                draw_annotate_cells(annotation, target, buf);
             }
         }
     }
@@ -14519,7 +14525,6 @@ fn draw_annotate(
 /// The stroke in progress where the terminal cannot draw it live.
 fn draw_annotate_cells(
     annotation: &crate::annotate::Annotation,
-    picture: Rect,
     shown: Rect,
     buf: &mut Buffer,
 ) {
@@ -14529,8 +14534,8 @@ fn draw_annotate_cells(
     let ink = Color::Rgb(stroke.color[0], stroke.color[1], stroke.color[2]);
     let cell = |point: &[f32; 2]| {
         (
-            f32::from(picture.x) + point[0] * f32::from(shown.width.saturating_sub(1)),
-            f32::from(picture.y) + point[1] * f32::from(shown.height.saturating_sub(1)),
+            f32::from(shown.x) + point[0] * f32::from(shown.width.saturating_sub(1)),
+            f32::from(shown.y) + point[1] * f32::from(shown.height.saturating_sub(1)),
         )
     };
     let mut mark = |x: f32, y: f32| {

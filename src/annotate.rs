@@ -506,4 +506,55 @@ mod tests {
         assert_eq!(RECT.normalise(145, 140), [0.5, 0.5]);
         assert_eq!(RECT.normalise(0, 1000), [0.0, 1.0]);
     }
+
+    #[test]
+    fn fit_contain_fits_wide_tall_tiny_and_large_images() {
+        let area = PixelRect {
+            x: 40,
+            y: 70,
+            width: 668,
+            height: 460,
+        };
+        for (natural, aspect) in [
+            ((2000, 249), 2000.0 / 249.0),
+            ((249, 2000), 249.0 / 2000.0),
+            ((1, 1), 1.0),
+            ((4000, 3000), 4.0 / 3.0),
+        ] {
+            let fitted = fit(natural, area);
+            assert!(
+                fitted.x >= area.x
+                    && fitted.y >= area.y
+                    && fitted.x + fitted.width <= area.x + area.width
+                    && fitted.y + fitted.height <= area.y + area.height,
+                "{natural:?}: {fitted:?} leaves {area:?}"
+            );
+            let got = f64::from(fitted.width) / f64::from(fitted.height);
+            assert!(
+                (got - aspect).abs() <= 1.0 / f64::from(fitted.height.min(fitted.width)) + 0.02,
+                "{natural:?}: box {}x{} aspect {got} != {aspect}",
+                fitted.width,
+                fitted.height
+            );
+            let cx = area.x + (area.width - fitted.width) / 2;
+            let cy = area.y + (area.height - fitted.height) / 2;
+            assert!(fitted.x.abs_diff(cx) <= 1 && fitted.y.abs_diff(cy) <= 1, "{natural:?} not centred");
+        }
+    }
+
+    #[test]
+    fn wide_image_stroke_maps_to_natural_pixels() {
+        let natural = (2000, 249);
+        let area = PixelRect {
+            x: 40,
+            y: 70,
+            width: 668,
+            height: 460,
+        };
+        let fitted = fit(natural, area);
+        let point = fitted.normalise(fitted.x + fitted.width / 2, fitted.y + fitted.height / 2);
+        assert!((point[0] - 0.5).abs() < 0.01 && (point[1] - 0.5).abs() < 0.01);
+        assert!(((f64::from(point[0]) * f64::from(natural.0)) - 1000.0).abs() < 20.0);
+        assert!(((f64::from(point[1]) * f64::from(natural.1)) - 124.5).abs() < 5.0);
+    }
 }
