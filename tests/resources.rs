@@ -67,12 +67,12 @@ fn strip_counts_and_modal_list() {
     let (_, rows) = draw(&mut app, 160, 50);
     let shown = rows.join("\n");
     assert!(!shown.contains("Background shells ("), "{shown}");
-    assert!(shown.contains("Kernels (1)"), "{shown}");
+    assert!(shown.contains("Kernels · 1"), "{shown}");
     assert!(shown.contains("krn_1"), "{shown}");
     assert!(shown.contains("answer: int = 42"), "{shown}");
     press(&mut app, &["esc"]);
     let (_, rows) = draw(&mut app, 160, 50);
-    assert!(!rows.join("\n").contains("Kernels (1)"));
+    assert!(!rows.join("\n").contains("Kernels · 1"));
     let chip = app.hits.rect_of(&Target::ComposerShells).unwrap();
     click(&mut app, chip.x, chip.y);
     let shown = draw(&mut app, 160, 50).1.join("\n");
@@ -80,11 +80,9 @@ fn strip_counts_and_modal_list() {
         app.groups().group_count() == 1,
         "{shown}"
     );
-    assert!(!shown.contains("Kernels (1)"), "{shown}");
-    assert!(
-        shown.contains("Background shells (1 live, 2 kept)"),
-        "{shown}"
-    );
+    assert!(!shown.contains("Kernels · 1"), "{shown}");
+    assert!(shown.contains("Shells · 1"), "{shown}");
+    assert!(!shown.contains("Background shells ("), "{shown}");
     assert!(shown.contains("$ sleep 30"), "{shown}");
 }
 
@@ -124,10 +122,9 @@ fn background_shell_opens_the_jobs_list_without_a_kernel() {
     let chip = app.hits.rect_of(&Target::ComposerShells).unwrap();
     click(&mut app, chip.x, chip.y);
     assert!(!app.terminal_tab_focused());
-    assert!(draw(&mut app, 160, 50)
-        .1
-        .join("\n")
-        .contains("Background shells (1 live, 2 kept)"));
+    let shown = draw(&mut app, 160, 50).1.join("\n");
+    assert!(shown.contains("Shells · 1"), "{shown}");
+    assert!(!shown.contains("Background shells ("), "{shown}");
 }
 
 #[test]
@@ -303,7 +300,8 @@ fn the_strip_counts_this_trees_browser_tabs_and_opens_the_filtered_modal() {
         .expect("clickable");
     click(&mut app, chip.x + 1, chip.y);
     let shown = draw(&mut app, 160, 50).1.join("\n");
-    assert!(shown.contains("Browser tabs (2)"), "{shown}");
+    assert!(shown.contains("Browser tabs · 2"), "{shown}");
+    assert!(!shown.contains("Browser tabs (2)"), "{shown}");
     assert!(shown.contains("LinkedIn"), "{shown}");
     assert!(shown.contains("https://www.linkedin.com/feed/"), "{shown}");
     // A tab with no title shows its URL; another tree's tab and the kernels are not listed.
@@ -487,28 +485,38 @@ fn the_strip_counts_child_sessions_and_the_list_opens_one() {
 
 #[test]
 fn a_chip_opens_a_popup_anchored_above_the_location_line() {
-    let mut app = with_resources();
-    draw(&mut app, 160, 50);
+    let mut app = with_tabs();
+    draw(&mut app, 120, 36);
+    for target in [Target::ComposerShells, Target::ComposerBrowserTabs] {
+        let chip = app.hits.rect_of(&target).unwrap();
+        click(&mut app, chip.x, chip.y);
+        let (_, rows) = draw(&mut app, 120, 36);
+        let title = match target {
+            Target::ComposerShells => "Shells · 1",
+            _ => "Browser tabs · 2",
+        };
+        let title_row = rows
+            .iter()
+            .position(|row| row.contains(title))
+            .expect("the popup title is in the border");
+        let bottom_row = rows
+            .iter()
+            .position(|row| row.contains('╰'))
+            .expect("the popup has a bottom border");
+        assert_eq!(bottom_row as u16 + 1, chip.y, "popup sits above the chip");
+        assert!(title_row < bottom_row as usize, "{title_row} {bottom_row}");
+        let left = rows[title_row].chars().position(|c| c == '╭').unwrap() as u16;
+        let chip_x = app.hits.rect_of(&target).unwrap().x;
+        assert_eq!(left, chip_x, "popup left aligns with the clicked chip");
+        press(&mut app, &["esc"]);
+        draw(&mut app, 120, 36);
+    }
     let chip = app.hits.rect_of(&Target::ComposerShells).unwrap();
     click(&mut app, chip.x, chip.y);
-    let (_, rows) = draw(&mut app, 160, 50);
-    let title_row = rows
-        .iter()
-        .position(|row| row.contains("Shells · 2"))
-        .expect("the popup title is in the border");
-    let bottom_row = rows
-        .iter()
-        .position(|row| row.contains('╰'))
-        .expect("the popup has a bottom border");
-    assert_eq!(bottom_row as u16 + 1, chip.y, "popup sits above the chip");
-    assert!(title_row < bottom_row as usize, "{title_row} {bottom_row}");
-    let left = rows[title_row].chars().position(|c| c == '╭').unwrap() as u16;
-    let chip_x = chip.x;
-    assert!(
-        left >= chip_x.saturating_sub(64) && left <= chip_x,
-        "left={left} chip_x={chip_x}"
-    );
-    assert!(!rows.join("\n").contains("Kernels (1)"), "filtered to shells");
+    let shown = draw(&mut app, 120, 36).1.join("\n");
+    assert!(shown.contains("Shells · 1 · 1 done"), "{shown}");
+    assert!(!shown.contains("Background shells ("), "no inner heading in the popup");
+    assert!(!shown.contains("Kernels (1)"), "filtered to shells");
 }
 
 #[test]
@@ -518,12 +526,12 @@ fn clicking_the_same_chip_closes_it_and_another_switches_kind() {
     let shells = app.hits.rect_of(&Target::ComposerShells).unwrap();
     click(&mut app, shells.x, shells.y);
     let shown = draw(&mut app, 160, 50).1.join("\n");
-    assert!(shown.contains("Shells · 2"), "{shown}");
+    assert!(shown.contains("Shells · 1"), "{shown}");
     let shells = app.hits.rect_of(&Target::ComposerShells).unwrap();
     click(&mut app, shells.x, shells.y);
     let shown = draw(&mut app, 160, 50).1.join("\n");
     assert!(
-        !shown.contains("Shells · 2"),
+        !shown.contains("Shells · 1"),
         "clicking the same chip closes it: {shown}"
     );
     let tabs = app.hits.rect_of(&Target::ComposerBrowserTabs).unwrap();

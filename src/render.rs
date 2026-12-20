@@ -11189,15 +11189,27 @@ fn palette_box(area: Rect) -> Rect {
     modal_box(area, MODAL_MEDIUM, 22)
 }
 
-/// The width of a Resources popup anchored above a location-line chip.
-fn resources_popup_width(area: Rect) -> u16 {
-    64.min(area.width.saturating_sub(2)).max(1)
+/// The `(x, width)` of a Resources popup: left edge on the clicked chip,
+/// narrowed before it would overflow the right edge.
+fn resources_popup_geometry(area: Rect, anchor: Rect) -> (u16, u16) {
+    let base = 64.min(area.width.saturating_sub(2)).max(1);
+    let max_x = area.right().saturating_sub(base).max(area.x);
+    if anchor.x <= max_x {
+        return (anchor.x.max(area.x), base);
+    }
+    let fit = area.right().saturating_sub(anchor.x);
+    if fit >= 24 {
+        (anchor.x, fit)
+    } else {
+        let x = anchor.x.clamp(area.x, max_x);
+        (x, base.min(area.right().saturating_sub(x)))
+    }
 }
 
 /// Content width of a Resources list: the centred modal or the chip popup.
 fn resources_inner_width(area: Rect, anchor: Option<Rect>, switches: bool) -> usize {
     let frame_w = match anchor {
-        Some(_) => resources_popup_width(area),
+        Some(anchor) => resources_popup_geometry(area, anchor).1,
         None => modal_box(area, MODAL_LARGE, 10).width,
     };
     (frame_w.saturating_sub(4) as usize)
@@ -11217,6 +11229,7 @@ fn resource_popup_frame(
     area: Rect,
     anchor: Rect,
     title: &str,
+    title_note: Option<&str>,
     rows: usize,
     hits: &mut HitMap,
 ) -> Option<Rect> {
@@ -11225,10 +11238,8 @@ fn resource_popup_frame(
     if max_h < 4 {
         return None;
     }
-    let w = resources_popup_width(area);
+    let (x, w) = resources_popup_geometry(area, anchor);
     let h = ((rows + 3) as u16).clamp(6, 40).min(max_h);
-    let max_x = area.right().saturating_sub(w).max(area.x);
-    let x = anchor.x.clamp(area.x, max_x).min(max_x);
     let b = Rect::new(x, bottom - h, w, h);
     clear(buf, b, cx.st(PRIMARY, RAISED));
     hits.add(b, Target::Swallow);
@@ -11251,7 +11262,8 @@ fn resource_popup_frame(
         put(buf, x, y, glyph, style, 1);
     }
     let room = b.width.saturating_sub(4);
-    put(
+    let end = b.x + 2 + room;
+    let x = put(
         buf,
         b.x + 2,
         b.y,
@@ -11259,6 +11271,18 @@ fn resource_popup_frame(
         cx.st(PRIMARY, RAISED).add_modifier(Modifier::BOLD),
         room,
     );
+    if let Some(note) = title_note {
+        if x < end {
+            put(
+                buf,
+                x,
+                b.y,
+                &truncate(&format!("{note} "), (end - x) as usize, cx.ell()),
+                cx.st(MUTED, RAISED).add_modifier(Modifier::BOLD),
+                end - x,
+            );
+        }
+    }
     Some(b)
 }
 
@@ -14164,6 +14188,7 @@ fn draw_entry_list(
     buf: &mut Buffer,
     area: Rect,
     title: &str,
+    title_note: Option<&str>,
     blocks: &[ListBlock],
     cursor: usize,
     open: Option<usize>,
@@ -14270,7 +14295,8 @@ fn draw_entry_list(
     }
     let m = match anchor {
         Some(anchor) => {
-            let Some(b) = resource_popup_frame(cx, buf, area, anchor, title, rows.len(), hits)
+            let Some(b) =
+                resource_popup_frame(cx, buf, area, anchor, title, title_note, rows.len(), hits)
             else {
                 return;
             };
@@ -14504,7 +14530,9 @@ fn draw_resources(
         )));
     }
     if matches!(kind, ResourceKind::All | ResourceKind::Kernels) {
-        blocks.push(ListBlock::Heading(format!("Kernels ({})", kernels.len())));
+        if anchor.is_none() {
+            blocks.push(ListBlock::Heading(format!("Kernels ({})", kernels.len())));
+        }
         if kernels.is_empty() {
             blocks.push(ListBlock::Note(Span::styled("No live kernels.", quiet)));
         }
@@ -14542,10 +14570,12 @@ fn draw_resources(
             .iter()
             .filter(|job| job["status"].as_str() == Some("running"))
             .count();
-        blocks.push(ListBlock::Heading(format!(
-            "Background shells ({running} live, {} kept)",
-            jobs.len()
-        )));
+        if anchor.is_none() {
+            blocks.push(ListBlock::Heading(format!(
+                "Background shells ({running} live, {} kept)",
+                jobs.len()
+            )));
+        }
         if jobs.is_empty() {
             blocks.push(ListBlock::Note(Span::styled(
                 "No background shells.",
@@ -14627,7 +14657,9 @@ fn draw_resources(
     }
     let tabs = cx.app.resource_tabs(kind);
     if matches!(kind, ResourceKind::All | ResourceKind::Browser) {
-        blocks.push(ListBlock::Heading(format!("Browser tabs ({})", tabs.len())));
+        if anchor.is_none() {
+            blocks.push(ListBlock::Heading(format!("Browser tabs ({})", tabs.len())));
+        }
         if tabs.is_empty() {
             blocks.push(ListBlock::Note(Span::styled("No browser tabs.", quiet)));
         }
@@ -14704,23 +14736,36 @@ fn draw_resources(
             None => body.push(vec![Span::styled("preview: loading…", quiet)]),
         }
     }
-    let title = match kind {
-        ResourceKind::Kernels => "Kernels",
-        ResourceKind::Shells => "Shells",
-        ResourceKind::Browser => "Browser tabs",
-        ResourceKind::Subagents => "Subagents",
-        ResourceKind::All => "Kernels, shells and browser tabs",
-    };
-    let title = if anchor.is_some() {
-        format!("{title} · {total}")
-    } else {
-        title.to_owned()
+    let (title, title_note): (String, Option<String>) = match kind {
+        ResourceKind::Kernels if anchor.is_some() => {
+            (format!("Kernels · {}", kernels.len()), None)
+        }
+        ResourceKind::Shells if anchor.is_some() => {
+            let running = jobs
+                .iter()
+                .filter(|job| job["status"].as_str() == Some("running"))
+                .count();
+            let done = jobs.len().saturating_sub(running);
+            (
+                format!("Shells · {running}"),
+                (done > 0).then(|| format!("· {done} done")),
+            )
+        }
+        ResourceKind::Browser if anchor.is_some() => {
+            (format!("Browser tabs · {}", tabs.len()), None)
+        }
+        ResourceKind::Kernels => ("Kernels".to_owned(), None),
+        ResourceKind::Shells => ("Shells".to_owned(), None),
+        ResourceKind::Browser => ("Browser tabs".to_owned(), None),
+        ResourceKind::Subagents => ("Subagents".to_owned(), None),
+        ResourceKind::All => ("Kernels, shells and browser tabs".to_owned(), None),
     };
     draw_entry_list(
         cx,
         buf,
         area,
         &title,
+        title_note.as_deref(),
         &blocks,
         selected.min(total.saturating_sub(1)),
         open,
@@ -15149,6 +15194,7 @@ fn draw_automations(
         buf,
         area,
         title,
+        None,
         &blocks,
         selected.min(entries.len().saturating_sub(1)),
         open,
