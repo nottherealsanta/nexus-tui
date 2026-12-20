@@ -93,8 +93,8 @@ pub struct GroupsUi {
     pub bg: HashMap<(String, u16), (u64, std::rc::Rc<crate::timeline::Timeline>)>,
     /// The terminal list of this project has been read.
     pub terminals_loaded: bool,
-    /// The New session view last drawn: its project and whether its draft had content.
-    pub draft_seen: Option<(String, bool)>,
+    /// Images a restored new-session draft could not keep across a restart.
+    pub draft_images_lost: usize,
 }
 
 /// The diff tab id for a Git row.
@@ -213,24 +213,6 @@ impl App {
 
     // ---- keeping the tree and the live state together --------------------------------------
 
-    /// The New session tab appears once the new-session composer has content.
-    fn groups_open_draft_tab(&mut self) {
-        let seen = if self.viewed_id().is_none() && self.ui.view == View::Session {
-            self.current_project()
-                .map(|p| (p, !self.composer_ref().is_empty()))
-        } else {
-            None
-        };
-        // Only content added while the view is open creates the tab; coming
-        // back to a closed tab's draft does not.
-        if let (Some((p, false)), Some((q, true))) = (&self.ui.groups.draft_seen, &seen) {
-            if p == q {
-                self.open_draft_tab();
-            }
-        }
-        self.ui.groups.draft_seen = seen;
-    }
-
     pub(super) fn open_draft_tab(&mut self) {
         let blank = GTab::session(String::new());
         if !self.ui.groups.layout.contains(&blank) {
@@ -238,10 +220,85 @@ impl App {
         }
     }
 
+    /// The composer text, pastes and picks of a project's new-session view.
+    pub(super) fn new_session_draft_state(&self, project: &str) -> crate::groups::DraftState {
+        let key = Self::new_session_draft_key(project);
+        let composer = self.ui.drafts.get(&key);
+        crate::groups::DraftState {
+            text: composer.map(|c| c.text()).unwrap_or_default(),
+            pastes: composer
+                .map(|c| c.pastes().iter().map(|(m, t)| ((*m).to_owned(), (*t).to_owned())).collect())
+                .unwrap_or_default(),
+            agent: self.ui.draft.agent.clone(),
+            model: self.ui.draft.model.clone(),
+            effort: self.ui.draft.effort.clone(),
+            disabled_tools: self.ui.draft.disabled_tools.clone(),
+            worktree: self.ui.draft.worktree,
+            images: composer.map_or(0, |c| c.images.len()),
+        }
+    }
+
+    /// Keep the live new-session draft on its layout before leaving the view.
+    pub(super) fn store_current_draft(&mut self) {
+        if self.viewed_id().is_none()
+            && self.ui.view == View::Session
+            && self.ui.groups.layout.contains(&GTab::session(String::new()))
+        {
+            let project = self
+                .ui
+                .groups
+                .project
+                .clone()
+                .or_else(|| self.ui.project.clone())
+                .unwrap_or_default();
+            self.ui.groups.layout.draft = Some(self.new_session_draft_state(&project));
+        }
+    }
+
+    /// Put the layout's saved new-session draft (text, pastes and picks) back in the view.
+    pub(super) fn restore_layout_draft(&mut self) {
+        match self.ui.groups.layout.draft.clone() {
+            Some(d) => {
+                self.ui.draft = Draft {
+                    agent: d.agent,
+                    model: d.model,
+                    effort: d.effort,
+                    disabled_tools: d.disabled_tools,
+                    worktree: d.worktree,
+                };
+                self.ui.draft_asked = None;
+                self.state.draft_context = None;
+                let project = self
+                    .ui
+                    .groups
+                    .project
+                    .clone()
+                    .or_else(|| self.ui.project.clone())
+                    .unwrap_or_default();
+                let key = Self::new_session_draft_key(&project);
+                if !d.text.is_empty() || !d.pastes.is_empty() {
+                    let c = self.ui.drafts.entry(key.clone()).or_default();
+                    if c.is_empty() && c.images.is_empty() {
+                        let pastes: Vec<(&str, &str)> =
+                            d.pastes.iter().map(|(m, t)| (m.as_str(), t.as_str())).collect();
+                        c.set_text_with_pastes(&d.text, &pastes);
+                    }
+                }
+                let no_images = self.ui.drafts.get(&key).is_none_or(|c| c.images.is_empty());
+                self.ui.groups.draft_images_lost = if d.images > 0 && no_images { d.images } else { 0 };
+            }
+            None => {
+                self.ui.draft = Draft::default();
+                self.ui.draft_asked = None;
+                self.state.draft_context = None;
+                self.ui.groups.draft_images_lost = 0;
+            }
+        }
+    }
+
     /// Called every tick and before every draw: enter the project, mirror the
     /// open sessions, and make the live state follow the focused tab.
     pub fn groups_reconcile(&mut self) {
-        self.groups_open_draft_tab();
         self.groups_enter_project();
         self.groups_sync_sessions();
         self.groups_remember_file();
@@ -362,6 +419,9 @@ impl App {
         let Some(project) = self.current_project() else {
             return;
         };
+        if self.ui.project.is_none() {
+            self.ui.project = Some(project.clone());
+        }
         // A new-session draft has no worktree of its own: it stays in the layout
         // it was opened from. Otherwise the main checkout's layout would load and
         // its active session would replace the draft at once.
@@ -378,6 +438,7 @@ impl App {
             return;
         }
         let project_changed = self.ui.groups.project.as_deref() != Some(project.as_str());
+        let leaving_previous = self.ui.groups.key.is_some() || self.ui.groups.project.is_some();
         // The worktree listing arriving late turns "no worktree" into one:
         // that is the same layout learning its name, not a new one.
         let was_unnamed =
@@ -391,6 +452,7 @@ impl App {
             return;
         }
         if let Some(old) = self.ui.groups.key.take() {
+            self.store_current_draft();
             let layout = self.ui.groups.layout.clone();
             self.ui.groups.saved.insert(old, layout);
             if project_changed {
@@ -409,11 +471,6 @@ impl App {
             }
             None => Layout::new(),
         };
-        for tab in layout.tabs() {
-            if tab.kind == Kind::Session && !self.ui.tabs.contains(&tab.id) {
-                self.ui.tabs.push(tab.id.clone());
-            }
-        }
         self.ui.groups.layout = layout;
         // The viewed session chose this worktree's layout, so its tab comes
         // forward (as in NSH). Otherwise the restored focused tab, a session of
@@ -435,6 +492,31 @@ impl App {
             let hits = self.ui.groups.layout.find(&tab);
             if let Some(&(g, i)) = hits.iter().find(|(g, _)| *g == focused).or(hits.first()) {
                 self.ui.groups.layout.activate(g, i);
+            }
+        }
+        // Nothing to restore or view: the project opens on its New session tab, first on the left.
+        if self.ui.groups.layout.tabs().is_empty() && self.viewed_id().is_none() {
+            self.ui.groups.layout.open(GTab::session(String::new()));
+        }
+        let active_blank = self
+            .ui
+            .groups
+            .layout
+            .active_tab()
+            .is_some_and(|tab| tab.kind == Kind::Session && tab.id.is_empty());
+        if active_blank
+            && self.viewed_id().is_none()
+            && (self.ui.groups.layout.draft.is_some() || leaving_previous)
+        {
+            self.restore_layout_draft();
+            self.ui.view = View::Session;
+        }
+        for tab in self.ui.groups.layout.tabs() {
+            if tab.kind == Kind::Session
+                && !tab.id.is_empty()
+                && !self.ui.tabs.contains(&tab.id)
+            {
+                self.ui.tabs.push(tab.id.clone());
             }
         }
         self.ui.groups.key = Some(key);
@@ -610,6 +692,7 @@ impl App {
                         self.show_new_session_live();
                     }
                 } else if self.viewed_root().as_deref() != Some(tab.id.as_str()) {
+                    self.store_current_draft();
                     self.open_session_live(&tab.id);
                 }
                 true
@@ -1176,6 +1259,13 @@ impl App {
                 Kind::Session => {
                     let viewed = self.viewed_root();
                     self.ui.tabs.retain(|t| t != &tab.id);
+                    if tab.id.is_empty() {
+                        self.ui.groups.layout.draft = None;
+                        self.ui.draft = Draft::default();
+                        self.ui.draft_asked = None;
+                        self.state.draft_context = None;
+                        self.ui.groups.draft_images_lost = 0;
+                    }
                     // The viewed session closing leaves the next tab to show.
                     self.move_off_closed(viewed.as_deref().filter(|v| *v == tab.id));
                     self.ui.groups.synced = None;
@@ -1659,20 +1749,27 @@ impl App {
     pub fn layouts_to_save(&self) -> BTreeMap<String, Layout> {
         let mut all = self.ui.groups.saved.clone();
         if let Some(key) = &self.ui.groups.key {
-            all.insert(key.clone(), self.ui.groups.layout.clone());
-        }
-        // The New session draft tab lives in memory only.
-        for layout in all.values_mut() {
-            layout.remove_resource(&GTab::session(String::new()));
+            let mut layout = self.ui.groups.layout.clone();
+            if self.viewed_id().is_none()
+                && self.ui.view == View::Session
+                && layout.contains(&GTab::session(String::new()))
+            {
+                let project = self
+                    .ui
+                    .groups
+                    .project
+                    .as_deref()
+                    .or(self.ui.project.as_deref())
+                    .unwrap_or("");
+                layout.draft = Some(self.new_session_draft_state(project));
+            }
+            all.insert(key.clone(), layout);
         }
         all
     }
 
     pub fn load_layouts(&mut self, saved: BTreeMap<String, Layout>) {
         self.ui.groups.saved = saved;
-        for layout in self.ui.groups.saved.values_mut() {
-            layout.remove_resource(&GTab::session(String::new()));
-        }
     }
 
     // ---- pointer --------------------------------------------------------------------------

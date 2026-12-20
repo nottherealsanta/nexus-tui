@@ -71,7 +71,7 @@ fn strip_text(app: &App, rows: &[String], group: u32) -> String {
 }
 
 #[test]
-fn a_new_session_tab_appears_when_text_is_typed_and_returning_restores_the_session() {
+fn opening_a_new_session_creates_a_tab_at_once_that_keeps_text_and_picks() {
     let mut app = app_at(160, 48);
     let blank = Tab::session(String::new());
     assert!(!app.groups().contains(&blank));
@@ -80,26 +80,35 @@ fn a_new_session_tab_appears_when_text_is_typed_and_returning_restores_the_sessi
     app.execute("session.new");
     draw(&mut app, 160, 48);
     assert_eq!(app.viewed_id(), None);
-    assert!(!app.groups().contains(&blank), "no tab until text is typed");
+    assert!(app.groups().contains(&blank), "the New session tab opens immediately");
+    assert_eq!(app.groups().find(&blank).len(), 1);
+    assert_eq!(app.active_tab(), Some(blank.clone()));
     app.ui.focus = nexus_tui::ui::Focus::Composer;
     typing(&mut app, "new session draft");
     draw(&mut app, 160, 48);
-    assert_eq!(app.groups().find(&blank).len(), 1);
-    assert_eq!(app.active_tab(), Some(blank.clone()));
-    // Switch to the session tab and back.
-    let (g, i) = app.groups().find(&Tab::session(SESSION))[0];
-    app.click(Target::GroupTab(g, i));
-    let (_, rows) = draw(&mut app, 160, 48);
+    app.ui.draft.model = Some("openai/gpt-6".into());
+    app.ui.draft.effort = Some("high".into());
+    app.ui.draft.agent = Some("plan".into());
+    app.ui.draft.worktree = true;
+    app.ui.draft.disabled_tools = vec!["bash".into()];
+    // A notification opens another session's tab.
+    app.open_session(SESSION);
+    draw(&mut app, 160, 48);
     assert_eq!(app.viewed_id(), Some(SESSION));
-    assert!(rows.join("\n").contains("Hello"));
+    assert!(app.groups().contains(&blank), "the New session tab is still in the strip");
     assert_eq!(app.composer_ref().text(), "existing session draft");
-    assert!(app.groups().contains(&blank));
+    // Back to the New session tab: its text and picks are kept.
     let (g, i) = app.groups().find(&blank)[0];
     app.click(Target::GroupTab(g, i));
     draw(&mut app, 160, 48);
     assert_eq!(app.viewed_id(), None);
     assert_eq!(app.composer_ref().text(), "new session draft");
-    // New session while the tab exists activates it, no second tab.
+    assert_eq!(app.ui.draft.model.as_deref(), Some("openai/gpt-6"));
+    assert_eq!(app.ui.draft.effort.as_deref(), Some("high"));
+    assert_eq!(app.ui.draft.agent.as_deref(), Some("plan"));
+    assert!(app.ui.draft.worktree);
+    assert_eq!(app.ui.draft.disabled_tools, ["bash"]);
+    // New session while the tab exists activates it, no second tab, picks kept.
     app.open_session(SESSION);
     draw(&mut app, 160, 48);
     app.execute("session.new");
@@ -107,13 +116,14 @@ fn a_new_session_tab_appears_when_text_is_typed_and_returning_restores_the_sessi
     assert_eq!(app.groups().find(&blank).len(), 1);
     assert_eq!(app.active_tab(), Some(blank.clone()));
     assert_eq!(app.composer_ref().text(), "new session draft");
+    assert_eq!(app.ui.draft.model.as_deref(), Some("openai/gpt-6"));
     // Clearing the text keeps the tab.
     app.composer().set_text("");
     draw(&mut app, 160, 48);
     assert!(app.groups().contains(&blank));
     app.composer().set_text("new session draft");
     draw(&mut app, 160, 48);
-    // Closing keeps the draft; New session brings the tab back.
+    // Closing keeps the text for next time and resets the picks.
     app.execute("layout.tab_close");
     draw(&mut app, 160, 48);
     assert!(!app.groups().contains(&blank));
@@ -127,20 +137,81 @@ fn a_new_session_tab_appears_when_text_is_typed_and_returning_restores_the_sessi
     draw(&mut app, 160, 48);
     assert!(app.groups().contains(&blank));
     assert_eq!(app.composer_ref().text(), "new session draft");
+    assert_eq!(app.ui.draft.model, None, "a fresh draft forgets the closed picks");
 }
 
 #[test]
-fn new_session_without_typing_adds_no_tab_and_leaving_leaves_none() {
+fn a_project_without_sessions_opens_with_a_new_session_tab_first_on_the_left() {
+    use nexus_tui::state::{AppState, ConnectionState};
+    use nexus_tui::sync::ResyncCause;
+    use nexus_tui::theme::Theme;
+    let mut state = AppState::new();
+    state.apply(SyncMsg::Connection(ConnectionState::Live));
+    let mut snap = snapshot();
+    snap.sessions.clear();
+    snap.selected = None;
+    state.apply(SyncMsg::Snapshot {
+        snapshot: Box::new(snap),
+        cause: ResyncCause::Initial,
+    });
+    let mut app = App::new(
+        state,
+        Theme::new(opts(Mode::Dark, Tier::TrueColor)),
+        (160, 48),
+    );
+    let (_, rows) = draw(&mut app, 160, 48);
+    let blank = Tab::session(String::new());
+    assert_eq!(app.groups().find(&blank).len(), 1);
+    assert_eq!(app.active_tab(), Some(blank.clone()));
+    assert_eq!(app.viewed_id(), None);
+    let group = app.ui.groups.layout.focused;
+    let rect = app
+        .ui
+        .groups
+        .rects
+        .iter()
+        .find(|(g, _)| *g == group)
+        .map(|(_, r)| *r)
+        .unwrap();
+    let first = app
+        .ui
+        .groups
+        .tab_rects
+        .iter()
+        .filter(|(g, _, _)| *g == group)
+        .min_by_key(|(_, _, r)| r.x)
+        .map(|(_, _, r)| *r)
+        .unwrap();
+    assert_eq!(first.x, rect.x, "the New session tab is first on the left");
+    let strip = strip_text(&app, &rows, group);
+    assert!(strip.starts_with(" + New session"), "strip: {strip:?}");
+    // Typing keeps the text in the saved layout for the project.
+    app.ui.focus = nexus_tui::ui::Focus::Composer;
+    typing(&mut app, "startup draft");
+    draw(&mut app, 160, 48);
+    let key = app.ui.groups.key.clone().unwrap();
+    let saved = app.layouts_to_save();
+    let layout = saved.get(&key).unwrap();
+    assert_eq!(layout.draft.as_ref().map(|d| d.text.as_str()), Some("startup draft"));
+}
+
+#[test]
+fn new_session_without_typing_creates_a_tab_that_stays() {
     let mut app = app_at(160, 48);
     let blank = Tab::session(String::new());
     app.execute("session.new");
     draw(&mut app, 160, 48);
     assert_eq!(app.viewed_id(), None);
-    assert!(!app.groups().contains(&blank));
+    assert!(app.groups().contains(&blank));
+    assert_eq!(app.active_tab(), Some(blank.clone()));
     app.open_session(SESSION);
     draw(&mut app, 160, 48);
-    assert!(!app.groups().contains(&blank));
+    assert!(app.groups().contains(&blank), "switching away keeps the tab");
     assert_eq!(app.viewed_id(), Some(SESSION));
+    let (g, i) = app.groups().find(&blank)[0];
+    app.click(Target::GroupTab(g, i));
+    draw(&mut app, 160, 48);
+    assert_eq!(app.viewed_id(), None);
 }
 
 #[test]
@@ -152,6 +223,7 @@ fn the_new_session_tab_and_text_survive_a_project_round_trip() {
     draw(&mut app, 160, 48);
     app.ui.focus = nexus_tui::ui::Focus::Composer;
     typing(&mut app, "draft in A");
+    app.ui.draft.effort = Some("high".into());
     draw(&mut app, 160, 48);
     assert!(app.groups().contains(&blank));
     let mut second = app.state.model.projects[&first].clone();
@@ -160,12 +232,17 @@ fn the_new_session_tab_and_text_survive_a_project_round_trip() {
     app.state.model.projects.insert(second.id.clone(), second);
     app.ui.project = Some("second-project".into());
     draw(&mut app, 160, 48);
-    assert!(!app.groups().contains(&blank));
+    // The other project has its own fresh New session tab, not project A's draft.
+    assert!(app.groups().contains(&blank));
+    assert_eq!(app.viewed_id(), None);
+    assert_eq!(app.composer_ref().text(), "");
+    assert_eq!(app.ui.draft.effort, None);
     app.ui.project = Some(first.clone());
     draw(&mut app, 160, 48);
     assert!(app.groups().contains(&blank));
     assert_eq!(app.viewed_id(), None);
     assert_eq!(app.composer_ref().text(), "draft in A");
+    assert_eq!(app.ui.draft.effort.as_deref(), Some("high"));
 }
 
 #[test]
@@ -216,19 +293,49 @@ fn sending_replaces_the_new_session_tab_and_failure_keeps_it() {
 }
 
 #[test]
-fn the_new_session_tab_is_not_saved_to_disk() {
-    let mut app = app_at(160, 48);
+fn the_new_session_tab_text_and_picks_are_saved_and_restored_on_restart() {
+    let dir = std::env::temp_dir().join(format!("nexus-layout-draft-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut app = with_turn(opts(Mode::Dark, Tier::TrueColor), (160, 48));
+    app.apply_prefs(&dir, nexus_tui::prefs::load(&dir), nexus_tui::prefs::Overrides::default());
+    draw(&mut app, 160, 48);
     let blank = Tab::session(String::new());
     app.execute("session.new");
     draw(&mut app, 160, 48);
     app.ui.focus = nexus_tui::ui::Focus::Composer;
     typing(&mut app, "unsent");
     draw(&mut app, 160, 48);
+    app.ui.draft.model = Some("openai/gpt-6".into());
+    app.ui.draft.effort = Some("high".into());
+    app.ui.draft.agent = Some("plan".into());
+    app.ui.draft.worktree = true;
+    app.ui.draft.disabled_tools = vec!["bash".into()];
+    app.persist_prefs();
+    let prefs = nexus_tui::prefs::load(&dir);
+    assert!(
+        prefs.layouts.values().any(|l| l.contains(&blank)),
+        "the New session tab is saved with its layout"
+    );
+    let saved = std::fs::read_to_string(nexus_tui::prefs::path(&dir)).unwrap();
+    assert!(saved.contains("unsent"), "{saved}");
+    assert!(saved.contains("openai/gpt-6"), "{saved}");
+    // A new run restores the tab, its text and its picks.
+    let mut app = with_turn(opts(Mode::Dark, Tier::TrueColor), (160, 48));
+    app.apply_prefs(&dir, prefs, nexus_tui::prefs::Overrides::default());
+    draw(&mut app, 160, 48);
     assert!(app.groups().contains(&blank));
-    let layouts = app.layouts_to_save();
-    assert!(!layouts.is_empty());
-    assert!(layouts.values().all(|l| !l.contains(&blank)));
-    assert!(app.groups().contains(&blank), "the live tab stays");
+    let (g, i) = app.groups().find(&blank)[0];
+    app.click(Target::GroupTab(g, i));
+    draw(&mut app, 160, 48);
+    assert_eq!(app.viewed_id(), None);
+    assert_eq!(app.composer_ref().text(), "unsent");
+    assert_eq!(app.ui.draft.model.as_deref(), Some("openai/gpt-6"));
+    assert_eq!(app.ui.draft.effort.as_deref(), Some("high"));
+    assert_eq!(app.ui.draft.agent.as_deref(), Some("plan"));
+    assert!(app.ui.draft.worktree);
+    assert_eq!(app.ui.draft.disabled_tools, ["bash"]);
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]

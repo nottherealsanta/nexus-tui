@@ -206,11 +206,36 @@ pub fn zone_rect(body: Rect, zone: Zone) -> Rect {
     }
 }
 
+/// What the new-session tab keeps: composer text, pastes and the picks for its session.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DraftState {
+    #[serde(default)]
+    pub text: String,
+    #[serde(default)]
+    pub pastes: Vec<(String, String)>,
+    #[serde(default)]
+    pub agent: Option<String>,
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub effort: Option<String>,
+    #[serde(default)]
+    pub disabled_tools: Vec<String>,
+    #[serde(default)]
+    pub worktree: bool,
+    /// Images stay in memory; a restored draft with images lost says so.
+    #[serde(default)]
+    pub images: usize,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Layout {
     pub root: Node,
     pub focused: GroupId,
     next_id: GroupId,
+    /// The new-session draft of this project/worktree, saved with its tab.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub draft: Option<DraftState>,
 }
 
 impl Default for Layout {
@@ -400,6 +425,7 @@ impl Layout {
             root: Node::Group(Group::new(1, Vec::new())),
             focused: 1,
             next_id: 2,
+            draft: None,
         }
     }
 

@@ -193,7 +193,7 @@ mode and says `Scheduled for <time>`; a Core error shows in the strip and keeps 
 Images and pastes are refused (`Scheduled messages are text only`). A concrete model is
 required, and without one the strip says "Choose a model first". Esc in the composer or the
 strip's `×` leaves schedule mode and keeps the text.
-The left sidebar (D03) lists the current project only (`ctrl+k` opens the switcher). `+ New session` and `Search sessions` are pinned above the session list, while `Show archived` is pinned at the bottom, even when the list is empty. The archive control lists archived sessions after the active ones, with a rule between the two.
+The left sidebar (D03) lists the current project only (`ctrl+k` opens the switcher). `+ New session` and `Search sessions` are pinned above the session list, and `Show archived` sits at the top right of the list on the first date-header row (or on its own top row above the empty message when there are no sessions), so it never moves. The archive control lists archived sessions after the active ones, with a rule between the two.
 Sessions group under **Today**, **Yesterday** and **Earlier** headers by the local calendar date of the last user message (creation date when there is none); Yesterday is the previous calendar day, not the last 36 hours. Below the list, a **Subagents** section follows the viewed session tree: the direct children, their own children indented, siblings sorted by latest user or parent message (launch time before one arrives), the timeline's agent-coloured activity marks, `N active` in the header, one status line per row (`Working`, `Waiting for approval`, `Waiting for answer`, `Waiting on child`, `Disconnected`, `Failed`, `Finished`, with the age after it) and a `↑` row for the parent. Click a row to open it. A folder link that cannot be revealed (outside the workspace, missing, not a folder) says why in a toast and neither changes the workspace nor opens a file. `copy.file_path` (Copy Path) copies the selected file or folder's full path.
 You can type and send in an archived session: **Resume archived session** warns
 that a large uncached context may be slower and cost more, and that code kernels
@@ -237,8 +237,7 @@ tree, `app/tabs.rs` the glue and `render/groups_ui.rs` the strips). Middle-click
 confirmations. Each group has a one-row strip of tabs
 (`×`, `+` for a new session, `⋯` for the group menu; `alt+x`, `alt+[`, `alt+]` act on the focused group) in
 one cell width for every tab, so a long title ellipsises, and a gap-free strip scrolls around the active tab with a
-`…`. **New session** appears as a tab only when requested. Its **×** closes it without discarding the draft;
-an empty workspace can still show the composer without a tab. A group that is not focused still shows its session's own timeline, read-only (its view is pinned and watched
+`…`. **New session** opens its tab at once and keeps it until closed or sent from, with its text and picks kept and saved with the layout; its **×** closes it without discarding the draft. A group that is not focused still shows its session's own timeline, read-only (its view is pinned and watched
 while drawn); only the focused group has the composer. Session tabs show their status mark, files a `●` when they hold unsaved text, terminals a status dot and diffs
 `±`. A parent remains working in the sidebar, tab and composer activity bar while any subagent runs, even after its own turn ends.
 The close cell of every tab is reserved: `×` appears on pointer hover (`ctrl+w` / `alt+x` close the active tab) without changing the tab's width. A group's active tab is bold, underlined primary text on the page surface; the others

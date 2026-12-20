@@ -4142,33 +4142,6 @@ fn draw_sessions(cx: &Cx, buf: &mut Buffer, r: Rect, focused: bool, hits: &mut H
     );
     put(buf, kx, search.y, key, style, kw);
     hits.add(search, Target::RailSearch);
-    let archive_y = r.bottom() - 1;
-    let archive = Rect::new(r.x, archive_y, r.width, 1);
-    let archive_style = if a.ui.show_archived {
-        cx.st(MULTI, SIDEBAR).add_modifier(Modifier::BOLD)
-    } else {
-        cx.st(SECONDARY, SIDEBAR)
-    };
-    if cx.hovered(archive) {
-        clear(buf, archive, cx.st(PRIMARY, SIDEBAR));
-    }
-    put(
-        buf,
-        r.x + 1,
-        archive.y,
-        cx.t.control("archive"),
-        archive_style,
-        1,
-    );
-    put(
-        buf,
-        r.x + 3,
-        archive.y,
-        "Show archived",
-        archive_style,
-        r.width.saturating_sub(3),
-    );
-    hits.add(archive, Target::ArchivedFilter);
     if r.height <= 4 {
         return;
     }
@@ -4181,18 +4154,27 @@ fn draw_sessions(cx: &Cx, buf: &mut Buffer, r: Rect, focused: bool, hits: &mut H
         cx.st("border.default", SIDEBAR),
         rule.width,
     );
-    let bottom_rule = Rect::new(r.x, archive_y - 1, r.width, 1);
-    put(
-        buf,
-        bottom_rule.x,
-        bottom_rule.y,
-        &cx.t.structure("rule").repeat(bottom_rule.width as usize),
-        cx.st("border.default", SIDEBAR),
-        bottom_rule.width,
-    );
-    let mut list = Rect::new(r.x, r.y + 3, r.width, r.height - 5);
+    let mut list = Rect::new(r.x, r.y + 3, r.width, r.height - 4);
     list = draw_scheduled_group(cx, buf, list, hits);
     list = draw_subagents_section(cx, buf, list, hits);
+    let archive = Rect::new(list.right().saturating_sub(3), list.y, 3, 1);
+    let archive_style = if a.ui.show_archived {
+        cx.st(MULTI, SIDEBAR).add_modifier(Modifier::BOLD)
+    } else {
+        cx.st(SECONDARY, SIDEBAR)
+    };
+    if cx.hovered(archive) {
+        clear(buf, archive, cx.st(PRIMARY, SIDEBAR));
+    }
+    put(
+        buf,
+        archive.x + 1,
+        archive.y,
+        cx.t.control("archive"),
+        archive_style,
+        1,
+    );
+    hits.add(archive, Target::ArchivedFilter);
     let entries = a.side_entries();
     if entries.is_empty() {
         let msg = if a.ui.general {
@@ -4207,12 +4189,12 @@ fn draw_sessions(cx: &Cx, buf: &mut Buffer, r: Rect, focused: bool, hits: &mut H
         for (i, l) in text::wrap(msg, list.width.saturating_sub(5) as usize)
             .iter()
             .enumerate()
-            .take(list.height as usize)
+            .take(list.height.saturating_sub(1) as usize)
         {
             put(
                 buf,
                 list.x + 2,
-                list.y + i as u16,
+                list.y + 1 + i as u16,
                 l,
                 cx.st(MUTED, SIDEBAR),
                 list.width - 3,
@@ -5127,9 +5109,17 @@ fn empty_state(cx: &Cx) -> EmptyState {
                     vec!["Type below to start the conversation.".into()],
                 )
             } else if let Some(p) = project {
+                let mut body = vec![format!("Work starts in {}.", p.path)];
+                if a.ui.groups.draft_images_lost > 0 {
+                    let n = a.ui.groups.draft_images_lost;
+                    body.push(format!(
+                        "{n} attached image{} not kept across the restart.",
+                        if n == 1 { " was" } else { "s were" }
+                    ));
+                }
                 plain(
                     &format!("New session in {}", p.name),
-                    vec![format!("Work starts in {}.", p.path)],
+                    body,
                 )
             } else {
                 plain("New session", vec!["Add a project to start.".into()])

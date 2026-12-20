@@ -3939,7 +3939,8 @@ fn labelled_chip_identity_and_narrow_truncation() {
         .iter()
         .position(|r| r.contains("ordinary [same]"))
         .unwrap();
-    let column = rows[row].find("[same]").unwrap();
+    let byte = rows[row].find("[same]").unwrap();
+    let column = rows[row][..byte].chars().count();
     click(&mut a, column as u16 + 1, row as u16);
     assert!(
         !matches!(a.ui.overlay.as_ref().map(|o| &o.kind), Some(OverlayKind::ContextDetail { text, .. }) if text == "first secret")

@@ -91,18 +91,15 @@ fn session_sidebar_pins_actions_around_the_list() {
             .rect_of(&Target::ArchivedFilter)
             .expect("archive hit");
         assert_eq!(new_session.y + 1, search.y);
-        assert!(
-            session.y > search.y + 1 && session.y < archive.y,
-            "the list sits between the top actions and archive"
-        );
+        assert_eq!(archive.y, search.y + 2, "the archive toggle sits at the top of the list");
         let sidebar = app.regions.left.expect("sidebar");
-        assert_eq!(archive.bottom(), sidebar.bottom() - 1);
+        assert_eq!(archive.right(), sidebar.right() - 1, "right-aligned like the date headers");
+        assert!(session.y > archive.y, "the list sits below the top actions");
         let text = rows.join("\n");
         assert!(text.contains("New session"), "{text}");
         assert!(text.contains("Search sessions"), "{text}");
         assert_eq!(text.matches("Search sessions").count(), 1, "{text}");
         assert!(app.hits.rect_of(&Target::SidebarFilter).is_none());
-        assert!(text.contains("Show archived"), "{text}");
 
         app.state.model.sessions.clear();
         draw(&mut app, 120, height);
@@ -6079,7 +6076,7 @@ fn session_rows_follow_d03_at_sidebar_widths_22_28_and_34() {
             .iter()
             .position(|l| l.contains("⌕"))
             .expect("search row");
-        // New / Search are above the list; Show archived is at the bottom.
+        // New / Search are above the list; Show archived is at the top right of the list.
         let key = col_of(&text[first], "ctrl+k");
         assert_eq!(
             text[first].find('⌕').map(|_| col_of(&text[first], "⌕")),
@@ -6099,10 +6096,13 @@ fn session_rows_follow_d03_at_sidebar_widths_22_28_and_34() {
         assert!(text[title_y + 2].trim().is_empty(), "spacer {w}");
         assert!(title_y > first + 1, "list follows the actions {w}");
         assert!(text[first - 1].contains("+ New session"), "{w}");
-        assert!(
-            text[side.bottom() as usize - 2].contains("Show archived"),
-            "{w}"
-        );
+        let archive = app
+            .hits
+            .rect_of(&Target::ArchivedFilter)
+            .expect("archive hit");
+        assert_eq!(archive.y, side.y + 2 + 2, "archive on the list's first row {w}");
+        assert_eq!(archive.right(), side.right() - 1, "archive right-aligned {w}");
+        assert!(text[first + 2].starts_with(' ') || !text[first + 2].trim().is_empty());
         assert!(
             text[first + 1].starts_with('─') || text[first + 1].contains("───"),
             "rule {w}: {:?}",

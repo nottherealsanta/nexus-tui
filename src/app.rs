@@ -2080,6 +2080,12 @@ impl App {
         );
         let splash =
             crate::splash::Splash::new(Instant::now(), !theme.opts.reduced_motion && !theme.mono());
+        let initial_project = state
+            .model
+            .projects
+            .values()
+            .max_by(|a, b| a.updated.total_cmp(&b.updated))
+            .map(|p| p.id.clone());
         let terminal_panel = crate::terminal_panel::TerminalPanel {
             screen: crate::terminal_screen::TerminalScreen::with_theme(24, 80, &theme),
             ..Default::default()
@@ -2258,7 +2264,7 @@ impl App {
                 wait_seen: HashMap::new(),
                 wait_shown: None,
                 asks: HashMap::new(),
-                project: None,
+                project: initial_project,
                 timeline_total: 0,
                 timeline_peak: std::cell::Cell::new((0, 0)),
                 timeline_height: 0,
@@ -8716,19 +8722,21 @@ impl App {
                 .push(Effect::Sync(SyncCommand::ProjectWorktrees(project)));
         }
         let blank = crate::groups::Tab::session(String::new());
-        let has_draft = self.current_project().is_some_and(|p| {
-            self.ui
-                .drafts
-                .get(&Self::new_session_draft_key(&p))
-                .is_some_and(|c| !c.is_empty())
-        });
         if self.ui.groups.layout.contains(&blank) {
+            if self.viewed_id().is_none()
+                && self.ui.view == View::Session
+                && self.ui.groups.synced == Some(blank.clone())
+            {
+                self.store_current_draft();
+            }
             self.groups_note_open(blank);
-        } else if has_draft {
-            self.open_draft_tab();
         } else {
-            self.ui.groups.draft_seen = self.current_project().map(|p| (p, false));
-            self.ui.groups.synced = self.active_tab();
+            self.ui.groups.layout.draft = None;
+            self.ui.draft = Draft::default();
+            self.ui.draft_asked = None;
+            self.state.draft_context = None;
+            self.ui.groups.draft_images_lost = 0;
+            self.open_draft_tab();
         }
         self.show_new_session_live();
     }
@@ -8750,9 +8758,7 @@ impl App {
         self.ui.file_open = false;
         self.ui.file_edit = None;
         self.ui.diff_open = None;
-        self.ui.draft = Draft::default();
-        self.ui.draft_asked = None;
-        self.state.draft_context = None;
+        self.restore_layout_draft();
         self.ui.timeline_sel = None;
         self.ui.timeline_sel_key = None;
         self.ui.context_cursor = 0;
@@ -8819,6 +8825,7 @@ impl App {
 
     pub(crate) fn open_session_live(&mut self, id: &str) {
         self.stash_edit();
+        self.store_current_draft();
         self.ui.schedule = None;
         if let Some(root) = self.root_session(id) {
             if !self.ui.tabs.contains(&root) {
@@ -9196,7 +9203,7 @@ impl App {
             OverviewRow::Project(id) | OverviewRow::Empty(id) => {
                 self.close_overlay();
                 self.select_project_quietly(&id);
-                self.show_new_session_live();
+                self.show_new_session();
                 self.after_open();
                 self.ui.tab = Tab::Sessions;
                 self.ui.focus = Focus::Composer;
@@ -9331,7 +9338,7 @@ impl App {
         if let Some(id) = session {
             self.open_session(&id);
         } else {
-            self.show_new_session_live();
+            self.show_new_session();
             self.after_open();
         }
         self.set_tab(Tab::Sessions);
@@ -12190,7 +12197,7 @@ impl App {
                     // Already registered: open it silently, with no add call or toast.
                     Some(id) => {
                         self.select_project_quietly(&id);
-                        self.show_new_session_live();
+                        self.show_new_session();
                     }
                     None => {
                         self.api(ApiCall::AddProject { path });
@@ -13624,6 +13631,8 @@ impl App {
                             pending.session = Some(id.clone());
                         }
                         if self.current_project().as_ref() == Some(project) {
+                            self.ui.groups.layout.draft = None;
+                            self.ui.groups.draft_images_lost = 0;
                             self.ui.groups.layout.replace_tab(
                                 &crate::groups::Tab::session(String::new()),
                                 crate::groups::Tab::session(id.clone()),
@@ -13647,7 +13656,7 @@ impl App {
                     // The success toast already says "Project added".
                     self.select_project_quietly(&id);
                     // A project that was just added opens on its new-session screen.
-                    self.show_new_session_live();
+                    self.show_new_session();
                 }
             }
             Err(e) => {
