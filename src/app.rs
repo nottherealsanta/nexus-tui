@@ -5087,6 +5087,13 @@ impl App {
         }
     }
 
+    /// Commands this build cannot run at all (manifest status or not wired),
+    /// as opposed to commands that are only unavailable in the current state.
+    pub fn not_available(&self, c: &Command) -> bool {
+        matches!(c.status.as_deref(), Some("blocked_core" | "deferred"))
+            || !WIRED.contains(&c.id.as_str())
+    }
+
     pub fn blocking(&self) -> Option<(String, Vec<String>)> {
         match &self.state.connection {
             ConnectionState::Incompatible { .. } => Some((
@@ -6077,6 +6084,7 @@ impl App {
                     c.in_palette()
                         && c.key_context.as_deref() != Some("dialog")
                         && c.id != "palette.open"
+                        && !self.not_available(c)
                 }) {
                     let score = fuzzy(&q, &c.title)
                         .map(|s| s * 2)
@@ -23116,7 +23124,7 @@ impl App {
             .manifest
             .command
             .iter()
-            .filter(|c| c.for_tui() && c.slash.is_some())
+            .filter(|c| c.for_tui() && c.slash.is_some() && !self.not_available(c))
             .collect();
         commands.sort_by(|a, b| a.slash.cmp(&b.slash));
         let rows: Vec<(String, Vec<String>)> = commands
@@ -23129,7 +23137,7 @@ impl App {
                 (format!("/{name}"), names)
             })
             .collect();
-        crate::completion::rank_menu(
+        crate::completion::slash_menu(
             token.trim_start_matches('/'),
             &rows,
             crate::completion::MENU_LIMIT,

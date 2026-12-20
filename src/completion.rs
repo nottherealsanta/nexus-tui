@@ -83,6 +83,21 @@ pub fn rank_menu(query: &str, rows: &[(String, Vec<String>)], limit: usize) -> V
         .collect()
 }
 
+/// Slash commands matching `query`: names that start with it first, then names
+/// that contain it, in the given order (Rune's `slash_items_in`).
+pub fn slash_menu(query: &str, rows: &[(String, Vec<String>)], limit: usize) -> Vec<String> {
+    let needle = query.to_lowercase();
+    let names = |row: &(String, Vec<String>)| -> Vec<String> {
+        row.1.iter().map(|n| n.to_lowercase()).collect()
+    };
+    let starts = |row: &(String, Vec<String>)| names(row).iter().any(|n| n.starts_with(&needle));
+    let contains = |row: &(String, Vec<String>)| names(row).iter().any(|n| n.contains(&needle));
+    let mut out: Vec<(String, Vec<String>)> = rows.iter().filter(|r| starts(r)).cloned().collect();
+    out.extend(rows.iter().filter(|r| !starts(r) && contains(r)).cloned());
+    out.truncate(limit);
+    out.into_iter().map(|(value, _)| value).collect()
+}
+
 /// Exact hits first, then typo and fuzzy matches and padding from `pool`
 /// (old `file_menu`): a short list never shrinks the menu below ten rows.
 pub fn file_menu(query: &str, hits: &[String], pool: &[String]) -> Vec<String> {
@@ -197,6 +212,20 @@ mod tests {
         assert_eq!(rank_menu("pre", &aliased, 10)[0], "/settings");
         // The limit caps the menu; an empty needle keeps the given order.
         assert_eq!(rank_menu("", &r, 2), ["/compact", "/model"]);
+    }
+
+    #[test]
+    fn slash_menu_keeps_only_prefix_then_substring_matches() {
+        let r = rows(&[
+            ("/model", &["/mo"]),
+            ("/manager-session", &[]),
+            ("/compact", &[]),
+            ("/remote", &[]),
+            ("/theme", &[]),
+        ]);
+        assert_eq!(slash_menu("mo", &r, 10), ["/model", "/remote"]);
+        assert_eq!(slash_menu("mo", &r, 1), ["/model"]);
+        assert!(slash_menu("zzz", &r, 10).is_empty());
     }
 
     #[test]

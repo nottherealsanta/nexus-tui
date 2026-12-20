@@ -16,7 +16,6 @@ pub(super) struct Drawn {
     pub tips: Vec<(Rect, String)>,
 }
 
-const TITLE_MAX: usize = 24;
 /// ` g title x `: padding, glyph, space, title, space, close, padding (and a
 /// one-cell gap between tabs).
 const CELL_EXTRA: usize = 6;
@@ -302,7 +301,8 @@ fn draw_strip(
     let cell = |it: &Item, max: usize| width(&truncate(&it.title, max, cx.ell())) + CELL_EXTRA;
     let total =
         |items: &[Item], max: usize| -> usize { items.iter().map(|it| cell(it, max) + 1).sum() };
-    let mut max = TITLE_MAX;
+    // A lone tab may use the whole strip; several shrink together.
+    let mut max = avail.saturating_sub(CELL_EXTRA + 1).max(1);
     while max > 6 && total(&items, max) > avail {
         max -= 2;
     }

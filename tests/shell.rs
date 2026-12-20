@@ -3697,13 +3697,12 @@ fn rows_of(app: &nexus_tui::app::App) -> Vec<String> {
 }
 
 #[test]
-fn slash_completion_ranks_commands_and_tab_accepts_the_highlighted_one() {
+fn slash_completion_filters_commands_and_tab_accepts_the_highlighted_one() {
     let mut app = with_turn(opts(Mode::Dark, Tier::TrueColor), (120, 36));
     typing(&mut app, "/mo");
     let (_, screen) = draw(&mut app, 120, 36);
     let rows = rows_of(&app);
-    assert_eq!(rows.len(), 10, "{rows:?}");
-    assert_eq!(rows[0], "/model");
+    assert_eq!(rows, ["/model"], "{rows:?}");
     let at = screen
         .iter()
         .position(|r| r.contains("/model"))
@@ -3715,8 +3714,8 @@ fn slash_completion_ranks_commands_and_tab_accepts_the_highlighted_one() {
         "{:?}",
         screen[at]
     );
-    press(&mut app, &["down", "tab"]);
-    assert_eq!(app.composer_ref().text(), format!("{} ", rows[1]));
+    press(&mut app, &["tab"]);
+    assert_eq!(app.composer_ref().text(), format!("{} ", rows[0]));
     // The accepted command has an argument slot now: no popup.
     assert!(app.completion_rows().is_none());
 }
