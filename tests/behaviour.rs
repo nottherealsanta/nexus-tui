@@ -1874,7 +1874,17 @@ fn palette_filters_fuzzily_and_shows_keys() {
     let mut a = app();
     press(&mut a, &["ctrl+p"]);
     let all = a.palette_items();
-    assert!(all.len() > 30, "the manifest drives the list");
+    assert_eq!(all.len(), 250, "the manifest catalogue drives the list");
+    let catalogue: Vec<_> = a.manifest.command.iter()
+        .filter(|c| c.in_palette() && c.key_context.as_deref() != Some("dialog") && c.id != "palette.open")
+        .collect();
+    assert_eq!(all.len(), catalogue.len());
+    for c in &catalogue {
+        assert_eq!(all.iter().filter(|i| i.kind == PaletteKind::Command(c.id.clone())).count(), 1, "{} once", c.id);
+    }
+    assert_eq!(all.first().map(|i| i.kind.clone()), a.manifest.command.iter()
+        .find(|c| c.in_palette() && c.key_context.as_deref() != Some("dialog") && c.id != "palette.open" && c.category == "session" && a.availability(c).is_ok())
+        .map(|c| PaletteKind::Command(c.id.clone())));
     // grouped when nothing is typed (D13): each group's enabled commands come
     // before its disabled ones, and a group is contiguous
     let group = |i: &nexus_tui::ui::PaletteItem| nexus_tui::paint::palette_group(&i.category);

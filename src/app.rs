@@ -14569,7 +14569,8 @@ impl App {
                     .unwrap_or("")
                     .to_owned()
             });
-        let palette = crate::markdown::Palette::from_theme(&self.theme);
+        let palette = crate::markdown::Palette::from_theme(&self.theme)
+            .with_images(self.image_viewer.borrow().has_image_protocol());
         self.layout.borrow_mut().document(&content, width, &palette)
     }
 

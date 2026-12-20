@@ -7604,9 +7604,13 @@ fn the_markdown_preview_draws_mermaid_diagrams() {
     let mut app = open_named_file_view("plan.md", content);
     assert!(app.file_preview());
     let document = app.file_preview_rows(100);
-    assert_eq!(document.images.len(), 1, "the diagram is an image");
+    // The test terminal has no image protocol, so the diagram is box art, never
+    // a half-block raster.
+    assert!(document.images.is_empty(), "no raster without an image protocol");
     let all = joined(&draw(&mut app, 120, 36).1);
     assert!(!all.contains("graph LR"), "not the source: {all}");
+    assert!(all.contains("Lead") && all.contains("Team"), "{all}");
+    assert!(all.contains("◇ mermaid · copy source"), "{all}");
     assert!(all.contains("After."), "{all}");
 }
 

@@ -107,6 +107,12 @@ impl Viewer {
         self.picker.font_size()
     }
 
+    /// Whether the terminal draws images with a protocol; half blocks are the
+    /// deterministic test/dump fallback and make diagram rasters unreadable.
+    pub fn has_image_protocol(&self) -> bool {
+        self.picker.protocol_type() != ProtocolType::Halfblocks
+    }
+
     /// The bytes to draw `preview` from: its own data URL, or its fetched
     /// artifact. A stored image not fetched yet is asked for once and drawn
     /// empty until it arrives (or stays empty if the fetch failed).
