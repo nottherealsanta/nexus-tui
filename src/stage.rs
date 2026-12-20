@@ -293,7 +293,7 @@ fn clipped_line(look: &Look) -> Line {
 
 /// A markdown body as lines of `w` cells. Rows that would be images are left out.
 fn markdown_lines(look: &Look, text: &str, w: usize, tint: Option<&str>) -> Vec<Line> {
-    let palette = markdown::Palette::from_theme(look.t);
+    let palette = markdown::Palette::from_theme(look.t).with_images(false);
     let base = look.st(PRIMARY);
     let mut out: Vec<Line> = Vec::new();
     for row in markdown::lines(text, &palette, w) {

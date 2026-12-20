@@ -32,6 +32,9 @@ pub struct Palette {
     panel: Color,
     ascii: bool,
     mono: bool,
+    /// Whether the terminal can draw the shared PNG with an image protocol.
+    /// Without one, diagrams use text art or their source, never half blocks.
+    images: bool,
     /// Colours for the shared PNG raster, taken from the raw theme tokens so
     /// the image is the same in every terminal colour tier.
     diagram: nexus_mermaid::svg::Theme,
@@ -54,6 +57,7 @@ impl Palette {
             panel: color("surface.panel"),
             ascii: theme.opts.ascii,
             mono: theme.mono(),
+            images: true,
             diagram: nexus_mermaid::svg::Theme {
                 background: diagram("background"),
                 foreground: diagram("foreground"),
@@ -83,6 +87,11 @@ impl Palette {
         }
     }
 
+    pub fn with_images(mut self, images: bool) -> Self {
+        self.images = images;
+        self
+    }
+
     /// Every input (colour or glyph choice) that changes rendered Markdown.
     pub fn fingerprint(&self) -> u64 {
         let mut h = DefaultHasher::new();
@@ -98,6 +107,7 @@ impl Palette {
         self.panel.hash(&mut h);
         self.ascii.hash(&mut h);
         self.mono.hash(&mut h);
+        self.images.hash(&mut h);
         let d = &self.diagram;
         for value in [
             &d.background,
@@ -498,11 +508,15 @@ impl<'a> Walker<'a> {
             if self.mermaid_text(body, index) {
                 return;
             }
-            if (self.p.mono || mermaid::is_simple_flowchart(body)) && self.mermaid_art(body, index)
+            if (self.p.mono || !self.p.images || mermaid::is_simple_flowchart(body))
+                && self.mermaid_art(body, index)
             {
                 return;
             }
-            if !self.p.mono && self.mermaid_png(body, index) {
+            if self.p.images && !self.p.mono && self.mermaid_png(body, index) {
+                return;
+            }
+            if self.mermaid_source(body, index) {
                 return;
             }
         }
@@ -567,6 +581,44 @@ impl<'a> Walker<'a> {
             table: None,
             links: Vec::new(),
         });
+        true
+    }
+    /// The source behind a quiet `◇ mermaid` label when the diagram cannot be
+    /// drawn as text or an image in this terminal.
+    fn mermaid_source(&mut self, body: &str, index: usize) -> bool {
+        if body.trim().is_empty() {
+            return false;
+        }
+        let label = Style::default().fg(self.p.quiet);
+        let source = Style::default().fg(self.p.muted);
+        self.cur
+            .push(Span::styled("◇ mermaid · copy source", label));
+        let (prefix, _) = self.prefix();
+        let spans = std::mem::take(&mut self.cur);
+        self.rows.push(Row {
+            prefix,
+            spans,
+            bg: None,
+            blank: false,
+            image: None,
+            fence: Some(index),
+            table: None,
+            links: Vec::new(),
+        });
+        for line in body.lines() {
+            let (prefix, _) = self.prefix();
+            let spans = vec![Span::styled(format!("  {line}"), source)];
+            self.rows.push(Row {
+                prefix,
+                spans,
+                bg: None,
+                blank: false,
+                image: None,
+                fence: Some(index),
+                table: None,
+                links: Vec::new(),
+            });
+        }
         true
     }
     /// Draw the shared PNG and reserve its rows. Both clients show the same
@@ -1371,6 +1423,31 @@ mod tests {
         assert!(text.contains("unsupported diagram"));
     }
 
+
+    #[test]
+    fn mermaid_without_an_image_protocol_uses_text_or_source_never_a_raster() {
+        let palette = Palette::from_theme(&Theme::new(Options::default())).with_images(false);
+        let complex = "```mermaid\ngraph TD\n  subgraph G\n    A[Start] --> B[Finish]\n  end\n```";
+        let rows = lines(complex, &palette, 80);
+        let text = rows
+            .iter()
+            .flat_map(|row| row.prefix.iter().chain(&row.spans))
+            .map(|span| span.content.as_ref())
+            .collect::<String>();
+        assert!(rows.iter().all(|row| row.image.is_none()), "no half-block raster");
+        assert!(text.contains("Start") && text.contains("Finish"), "{text}");
+        assert!(text.contains("◇ mermaid · copy source"), "{text}");
+        let mindmap = "```mermaid\nmindmap\n  root((Nexus))\n    Client\n    Core\n```";
+        let rows = lines(mindmap, &palette, 80);
+        let text = rows
+            .iter()
+            .flat_map(|row| row.prefix.iter().chain(&row.spans))
+            .map(|span| span.content.as_ref())
+            .collect::<String>();
+        assert!(rows.iter().all(|row| row.image.is_none()), "no half-block raster");
+        assert!(text.contains("◇ mermaid · copy source"), "{text}");
+        assert!(text.contains("mindmap") && text.contains("Client") && text.contains("Core"), "{text}");
+    }
     #[test]
     fn wrapped_link_segments_keep_their_destinations() {
         let palette = Palette::from_theme(&Theme::new(Options::default()));
