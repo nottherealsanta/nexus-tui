@@ -456,28 +456,32 @@ fn the_strip_counts_child_sessions_and_the_list_opens_one() {
     app.state.model.sessions.insert(done.id.clone(), done);
     let (_, rows) = draw(&mut app, 160, 50);
     let strip = rows.iter().find(|row| row.contains("kernel")).unwrap();
-    assert!(strip.contains("1/2 subagents"), "{strip:?}");
+    assert!(strip.contains("2 subagents"), "{strip:?}");
     let chip = app
         .hits
         .rect_of(&Target::ComposerSubagents)
         .expect("clickable");
     click(&mut app, chip.x + 1, chip.y);
     let shown = draw(&mut app, 160, 50).1.join("\n");
-    assert!(shown.contains("2 total · 1 active"), "{shown}");
+    assert!(shown.contains("Subagents · 2"), "{shown}");
     assert!(
         shown.contains("Scout the repo") && shown.contains("Finished scan"),
         "{shown}"
     );
-    assert!(shown.contains("scout") && shown.contains("idle"), "{shown}");
+    assert!(shown.contains("parent session"), "{shown}");
+    assert!(shown.contains("scout"), "{shown}");
     assert!(!shown.contains("Kernels (1)"), "{shown}");
-    press(&mut app, &["enter"]);
+    // The parent/back row is first; the first child is one step down.
+    press(&mut app, &["down", "enter"]);
     assert_eq!(app.viewed_id(), Some("ses_child"));
+    // The chip counts the whole tree, so it stays on a child view; opening it returns to the tree.
     let (_, rows) = draw(&mut app, 160, 50);
-    assert!(rows.join("\n").contains("No subagents."));
-    assert!(
-        app.hits.rect_of(&Target::ComposerSubagents).is_none(),
-        "the child has no children"
-    );
+    assert!(rows.join("\n").contains("Scout the repo"));
+    assert!(app.hits.rect_of(&Target::ComposerSubagents).is_some());
+    app.execute("session.subagents");
+    let shown = draw(&mut app, 160, 50).1.join("\n");
+    assert!(shown.contains("Subagents · 2"), "{shown}");
+    assert!(shown.contains("parent session"), "{shown}");
 }
 
 #[test]
@@ -524,11 +528,11 @@ fn a_chip_opens_a_popup_anchored_above_the_location_line() {
             .expect("the popup title is in the border");
         let right = rows[title_row].chars().position(|c| c == '╮').unwrap() as u16;
         let left = rows[title_row].chars().position(|c| c == '╭').unwrap() as u16;
-        assert_eq!(right - left + 1, 64, "popup keeps its full width");
-        assert_eq!(
-            right,
-            chip.x + chip.width - 1,
-            "popup right aligns with the clicked chip"
+        assert_eq!(right - left + 1, 70, "popup keeps its full width");
+        assert!(
+            right == chip.x + chip.width - 1 || left == 0,
+            "popup right aligns with the chip or is clamped at the screen edge: popup {left}..{right}, chip {:?}",
+            chip
         );
         press(&mut app, &["esc"]);
         draw(&mut app, 120, 36);
@@ -586,3 +590,167 @@ fn session_resources_stays_centered() {
     assert_eq!(x, 38, "{}", rows[row]);
     assert!(!rows[row].contains('╭'));
 }
+
+fn kernel_fetches(app: &nexus_tui::app::App) -> Vec<String> {
+    use nexus_tui::app::Effect;
+    use nexus_tui::sync::Command;
+    app.effects
+        .iter()
+        .filter_map(|e| match e {
+            Effect::Sync(Command::KernelDetails(id)) => Some(id.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn kernel_deletes(app: &nexus_tui::app::App) -> Vec<String> {
+    use nexus_tui::actions::ApiCall;
+    use nexus_tui::app::Effect;
+    app.effects
+        .iter()
+        .filter_map(|e| match e {
+            Effect::Api(ApiCall::DeleteKernel { id }) => Some(id.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn kernel_data() -> serde_json::Value {
+    json!({
+        "id": "krn_1", "created_by": SESSION, "users": [SESSION], "busy": true,
+        "cell_count": 5, "cells_clipped": 1, "created": 9.0, "last_used": 500.0,
+        "variables": [
+            {"name": "answer", "type": "int", "repr": "42"},
+            {"name": "score", "type": "float", "repr": "0.5"}
+        ],
+        "cells": [
+            {"number": 4, "session_id": SESSION, "code": "score = 0.5\nprint(score)", "started": 9.0, "duration_s": 1.25, "calls": []},
+            {"number": 5, "session_id": SESSION, "code": "1/0", "started": 10.0, "duration_s": 0.02, "error": "ZeroDivisionError: division by zero\nline two", "calls": []}
+        ]
+    })
+}
+
+#[test]
+fn clicking_a_kernel_opens_and_fetches_its_details_once() {
+    let mut app = with_resources();
+    draw(&mut app, 160, 50);
+    app.execute("session.resources");
+    draw(&mut app, 160, 50);
+    assert!(kernel_fetches(&app).is_empty(), "nothing fetched before opening");
+    press(&mut app, &["enter"]);
+    assert_eq!(kernel_fetches(&app), vec!["krn_1".to_owned()]);
+    let shown = draw(&mut app, 160, 50).1.join("\n");
+    assert!(shown.contains("Recent cells: Loading…"), "{shown}");
+    assert!(shown.contains("[delete]"), "{shown}");
+    // The detail arrives: variables and the newest retained cells, first line of code only.
+    app.effects.clear();
+    app.apply_sync(nexus_tui::sync::SyncMsg::KernelDetails {
+        id: "krn_1".into(),
+        data: Ok(kernel_data()),
+    });
+    let shown = draw(&mut app, 160, 50).1.join("\n");
+    for expected in [
+        "Kernel krn_1 · busy",
+        "Created: ",
+        "Last used: Not reported",
+        "Created by: ",
+        "Also used by: No other sessions",
+        "Variables:",
+        "answer: int = 42",
+        "score: float = 0.5",
+        "Cells: 5 · 1 earlier cell not retained",
+        "Recent cells:",
+        "In [4] ok 1.2s",
+        "score = 0.5",
+        "In [5] error 0.0s",
+        "1/0",
+        "ZeroDivisionError: division by zero",
+    ] {
+        assert!(shown.contains(expected), "missing {expected:?}: {shown}");
+    }
+    assert!(!shown.contains("print(score)"), "only the first code line: {shown}");
+    assert!(!shown.contains("line two"), "only the first error line: {shown}");
+    // Closing and reopening uses the cached detail.
+    press(&mut app, &["enter"]);
+    app.effects.clear();
+    press(&mut app, &["enter"]);
+    assert!(kernel_fetches(&app).is_empty(), "cached kernel is not fetched again");
+    // A failed read names the error instead of loading forever.
+    app.apply_sync(nexus_tui::sync::SyncMsg::KernelDetails {
+        id: "krn_1".into(),
+        data: Err("Core is restarting".into()),
+    });
+    let shown = draw(&mut app, 160, 50).1.join("\n");
+    assert!(shown.contains("Could not read the kernel: Core is restarting"), "{shown}");
+    // A kernel that leaves the live list loses its cached details.
+    app.apply_sync(nexus_tui::sync::SyncMsg::Resources {
+        kernels: Ok(vec![json!({"id": "krn_2", "created_by": SESSION, "created": 9.0, "cell_count": 0})]),
+        jobs: Ok(vec![]),
+        tabs: Ok(vec![]),
+    });
+    assert!(!app.state.kernel_details.contains_key("krn_1"));
+}
+
+#[test]
+fn the_single_kernel_chip_opens_its_details_and_caches_them() {
+    let mut app = with_resources();
+    draw(&mut app, 160, 50);
+    let chip = app.hits.rect_of(&Target::ComposerResources).unwrap();
+    click(&mut app, chip.x, chip.y);
+    assert_eq!(kernel_fetches(&app), vec!["krn_1".to_owned()]);
+    app.effects.clear();
+    app.apply_sync(nexus_tui::sync::SyncMsg::KernelDetails {
+        id: "krn_1".into(),
+        data: Ok(kernel_data()),
+    });
+    let shown = draw(&mut app, 160, 50).1.join("\n");
+    assert!(shown.contains("Kernels · 1"), "{shown}");
+    assert!(shown.contains("[delete]") && shown.contains("d delete kernel"), "{shown}");
+    assert!(shown.contains("In [4] ok 1.2s"), "{shown}");
+    // Closing and reopening the chip keeps the fetched details.
+    let chip = app.hits.rect_of(&Target::ComposerResources).unwrap();
+    click(&mut app, chip.x, chip.y);
+    draw(&mut app, 160, 50);
+    app.effects.clear();
+    let chip = app.hits.rect_of(&Target::ComposerResources).unwrap();
+    click(&mut app, chip.x, chip.y);
+    assert!(kernel_fetches(&app).is_empty(), "{:?}", app.effects);
+    let shown = draw(&mut app, 160, 50).1.join("\n");
+    assert!(shown.contains("In [4] ok 1.2s"), "{shown}");
+}
+
+#[test]
+fn deleting_a_kernel_confirms_first_then_calls_core() {
+    use nexus_tui::ui::Confirmed;
+    let mut app = with_resources();
+    draw(&mut app, 160, 50);
+    app.execute("session.resources");
+    draw(&mut app, 160, 50);
+    press(&mut app, &["enter"]);
+    app.effects.clear();
+    press(&mut app, &["d"]);
+    assert!(matches!(
+        app.ui.dialog.as_ref().map(|d| &d.action),
+        Some(Confirmed::DeleteKernel(id)) if id == "krn_1"
+    ));
+    assert_eq!(app.ui.dialog.as_ref().unwrap().button, 0, "Cancel is the default");
+    assert!(kernel_deletes(&app).is_empty(), "nothing deleted before the answer");
+    press(&mut app, &["enter"]);
+    assert!(app.ui.dialog.is_none());
+    assert!(kernel_deletes(&app).is_empty());
+    // The inline `[delete]` action asks the same question; choosing Delete confirms it.
+    draw(&mut app, 160, 50);
+    let delete = app
+        .hits
+        .rect_of(&Target::ResourceKernelDelete("krn_1".into()))
+        .expect("the open kernel offers [delete]");
+    click(&mut app, delete.x + 1, delete.y);
+    assert!(matches!(
+        app.ui.dialog.as_ref().map(|d| &d.action),
+        Some(Confirmed::DeleteKernel(id)) if id == "krn_1"
+    ));
+    press(&mut app, &["right", "enter"]);
+    assert_eq!(kernel_deletes(&app), vec!["krn_1".to_owned()]);
+    assert!(app.ui.dialog.is_none());
+}
+

@@ -151,6 +151,8 @@ pub struct AppState {
     /// Live kernels (compact, without retained cell bodies) and background bash jobs.
     pub kernels: Vec<serde_json::Value>,
     pub jobs: Vec<serde_json::Value>,
+    /// Full kernel metadata (cells, variables, users) fetched when a kernel's details open.
+    pub kernel_details: std::collections::HashMap<String, Result<serde_json::Value, String>>,
     /// Why the last resource read failed; the previous lists stay visible.
     pub resources_error: Option<String>,
     /// The agent's browser tabs (`GET /api/browser/tabs`), global; the app filters them to the viewed session tree.
@@ -202,6 +204,7 @@ impl Default for AppState {
             artifacts: std::collections::HashMap::new(),
             kernels: Vec::new(),
             jobs: Vec::new(),
+            kernel_details: std::collections::HashMap::new(),
             resources_error: None,
             browser_tabs: Vec::new(),
             tab_previews: std::collections::HashMap::new(),
@@ -313,6 +316,9 @@ impl AppState {
             SyncMsg::TabPreview { id, data } => {
                 self.tab_previews.insert(id, data);
             }
+            SyncMsg::KernelDetails { id, data } => {
+                self.kernel_details.insert(id, data);
+            }
             SyncMsg::Resources {
                 kernels,
                 jobs,
@@ -323,6 +329,11 @@ impl AppState {
                     if let Ok(tabs) = tabs {
                         self.browser_tabs = tabs;
                     }
+                    self.kernel_details.retain(|id, _| {
+                        kernels
+                            .iter()
+                            .any(|k| k["id"].as_str() == Some(id.as_str()))
+                    });
                     self.kernels = kernels;
                     self.jobs = jobs;
                     self.resources_error = None;

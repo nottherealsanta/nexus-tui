@@ -4635,12 +4635,28 @@ impl App {
             }
         }
         let anchor = self.hits.rect_of(target);
+        // A single kernel's chip opens its details straight away.
+        let single = kind == crate::ui::ResourceKind::Kernels && self.view_kernels().len() == 1;
+        let open = single.then_some(0);
+        if single {
+            if let Some(id) = self
+                .view_kernels()
+                .first()
+                .and_then(|k| k["id"].as_str())
+                .map(str::to_owned)
+            {
+                if !self.state.kernel_details.contains_key(&id) {
+                    self.effects
+                        .push(Effect::Sync(SyncCommand::KernelDetails(id)));
+                }
+            }
+        }
         self.effects.push(Effect::Sync(SyncCommand::Resources));
         self.open_overlay(OverlayKind::Resources {
             top: 0,
             kind,
             selected: 0,
-            open: None,
+            open,
             anchor,
         });
     }
@@ -4743,7 +4759,15 @@ impl App {
             }
             return;
         }
-        let Some(Overlay {
+        let Some(OverlayKind::Resources {
+            selected, open, ..
+        }) = self.ui.overlay.as_ref().map(|o| &o.kind)
+        else {
+            return;
+        };
+        let index = index.unwrap_or(*selected);
+        let opening = *open != Some(index);
+        if let Some(Overlay {
             kind:
                 OverlayKind::Resources {
                     selected,
@@ -4753,15 +4777,63 @@ impl App {
                 },
             ..
         }) = self.ui.overlay.as_mut()
-        else {
-            return;
-        };
-        let index = index.unwrap_or(*selected);
-        *selected = index;
-        *top = 0;
-        *open = (*open != Some(index)).then_some(index);
+        {
+            *selected = index;
+            *top = 0;
+            *open = opening.then_some(index);
+        }
+        if opening {
+            // A kernel's details carry its retained cells, read once on open.
+            if let Some(id) = self
+                .view_kernels()
+                .get(index)
+                .and_then(|k| k["id"].as_str())
+                .map(str::to_owned)
+            {
+                if !self.state.kernel_details.contains_key(&id) {
+                    self.effects
+                        .push(Effect::Sync(SyncCommand::KernelDetails(id)));
+                }
+            }
+        }
         // An expanded browser tab starts its preview now; the tick keeps it fresh.
         self.preview_expanded_tab(Instant::now());
+    }
+
+    /// The kernel row under the Resources cursor, for `d` and its `[delete]` action.
+    fn selected_kernel(&self) -> Option<String> {
+        let Some(OverlayKind::Resources { selected, .. }) =
+            self.ui.overlay.as_ref().map(|o| &o.kind)
+        else {
+            return None;
+        };
+        self.view_kernels()
+            .get(*selected)
+            .and_then(|k| k["id"].as_str())
+            .map(str::to_owned)
+    }
+
+    fn delete_selected_kernel(&mut self) {
+        if let Some(id) = self.selected_kernel() {
+            self.ask_delete_kernel(id);
+        }
+    }
+
+    fn ask_delete_kernel(&mut self, id: String) {
+        let restore = self.restore_point();
+        self.ui.dialog = Some(Dialog::new(
+            "Delete kernel",
+            vec![
+                format!("Delete kernel {id}?"),
+                "Its variables and retained cells are discarded.".into(),
+            ],
+            "Cancel",
+            "Delete",
+            true,
+            Confirmed::DeleteKernel(id),
+            0,
+            restore,
+        ));
     }
 
     /// User terminals in the dock.
@@ -10910,6 +10982,10 @@ impl App {
                 self.apply_restore(restore);
                 self.cancel_scheduled_send(id);
             }
+            Confirmed::DeleteKernel(id) => {
+                self.apply_restore(restore);
+                self.api(ApiCall::DeleteKernel { id });
+            }
             Confirmed::ResumeArchived { session, mode } => {
                 self.apply_restore(restore);
                 if self.viewed_id() == Some(session.as_str()) {
@@ -13260,7 +13336,9 @@ impl App {
         }
         if matches!(
             &done.call,
-            ApiCall::StopJob { .. } | ApiCall::CloseBrowserTab { .. }
+            ApiCall::StopJob { .. }
+                | ApiCall::CloseBrowserTab { .. }
+                | ApiCall::DeleteKernel { .. }
         ) {
             // The job list changes now; Core's own event may arrive later.
             self.effects.push(Effect::Sync(SyncCommand::Resources));
@@ -16357,6 +16435,16 @@ impl App {
             ) =>
             {
                 self.api(ApiCall::RefreshUsage);
+            }
+            "d" if matches!(
+                self.ui.overlay,
+                Some(Overlay {
+                    kind: OverlayKind::Resources { .. },
+                    ..
+                })
+            ) =>
+            {
+                self.delete_selected_kernel();
             }
             "s" if matches!(
                 self.ui.overlay,
@@ -22594,6 +22682,7 @@ impl App {
             Target::UsageRefresh => self.api(ApiCall::RefreshUsage),
             Target::ResourceEntry(index) => self.resource_entry_toggle(Some(index)),
             Target::ResourceStop(id) => self.api(ApiCall::StopJob { id }),
+            Target::ResourceKernelDelete(id) => self.ask_delete_kernel(id),
             Target::ResourceTabClose(id) => self.api(ApiCall::CloseBrowserTab { id }),
             Target::ResourceTabFront(id) => self.api(ApiCall::FrontBrowserTab { id }),
             Target::AutomationEntry(index) => self.automation_entry_toggle(Some(index)),
@@ -23784,6 +23873,7 @@ impl ActionDone {
             }
             ApiCall::RestartCore { .. } => "Core restart failed",
             ApiCall::StopJob { .. } => "Could not stop the shell",
+            ApiCall::DeleteKernel { .. } => "Could not delete the kernel",
             ApiCall::CloseBrowserTab { .. } => "Could not close the browser tab",
             ApiCall::FrontBrowserTab { .. } => "Could not bring the tab to the front",
             ApiCall::OpenBrowserTab { .. } => "Could not open the link",

@@ -143,6 +143,10 @@ pub enum ApiCall {
     StopJob {
         id: String,
     },
+    /// Delete a kernel from its details (confirmed first).
+    DeleteKernel {
+        id: String,
+    },
     /// Close an agent browser tab from the Resources modal.
     CloseBrowserTab {
         id: String,
@@ -622,6 +626,7 @@ impl ApiCall {
             } => "Voice model removed from cache",
             ApiCall::Interrupt { .. } => "Interrupt sent",
             ApiCall::StopJob { .. } => "Shell stopped",
+            ApiCall::DeleteKernel { .. } => "Kernel deleted",
             ApiCall::CloseBrowserTab { .. } => "Browser tab closed",
             ApiCall::FrontBrowserTab { .. } => "Browser tab brought to the front",
             ApiCall::OpenBrowserTab { .. } => "",
@@ -1087,6 +1092,9 @@ async fn execute(api: &CoreApi, call: &ApiCall) -> Result<Done, String> {
         }
         ApiCall::StopJob { id } => {
             api.stop_bash_job(id).await.map_err(e)?;
+        }
+        ApiCall::DeleteKernel { id } => {
+            api.delete_kernel(id).await.map_err(e)?;
         }
         ApiCall::CloseBrowserTab { id } => {
             api.close_browser_tab(id).await.map_err(e)?;

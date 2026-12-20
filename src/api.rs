@@ -1701,6 +1701,26 @@ impl CoreApi {
         .map_err(dec)
     }
 
+    /// Full kernel metadata, including retained cells (`GET /api/kernel/{id}`).
+    pub async fn kernel_detail(&self, id: &str) -> Result<Value, Error> {
+        self.http.get(&format!("/api/kernel/{id}"), &[]).await
+    }
+
+    /// Delete a kernel (`DELETE /api/kernel/{id}`, 204).
+    pub async fn delete_kernel(&self, id: &str) -> Result<(), Error> {
+        self.http
+            .call(
+                Method::DELETE,
+                &format!("/api/kernel/{id}"),
+                &[],
+                None,
+                None,
+                None,
+            )
+            .await?;
+        Ok(())
+    }
+
     /// Background bash jobs, newest first, without their retained output.
     pub async fn bash_jobs(&self) -> Result<Vec<Value>, Error> {
         serde_json::from_value(self.http.get("/api/bash", &[]).await?).map_err(dec)

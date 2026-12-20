@@ -983,6 +983,8 @@ pub enum Confirmed {
     CancelScheduledSend {
         id: String,
     },
+    /// Delete a kernel from its details.
+    DeleteKernel(String),
     /// Remove an MCP server: (project, name).
     RemoveMcp(Option<String>, String),
     /// Closing a file tab with unsaved text: Save, Discard or Cancel.
@@ -1589,6 +1591,8 @@ pub enum Target {
     ResourceEntry(usize),
     /// A running background shell's `[stop]` action: kill the job.
     ResourceStop(String),
+    /// Delete the kernel whose details are open.
+    ResourceKernelDelete(String),
     ResourceTabClose(String),
     ResourceTabFront(String),
     ComposerBrowserTabs,

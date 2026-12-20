@@ -57,6 +57,11 @@ pub enum SyncMsg {
         session: String,
         data: Value,
     },
+    /// A kernel's full metadata (including cells) for its open details.
+    KernelDetails {
+        id: String,
+        data: Result<Value, String>,
+    },
     /// Core's starting context for the request body that was asked.
     DraftContext {
         request: Value,
@@ -367,6 +372,8 @@ pub enum Command {
     TabPreview(String),
     /// Refresh live kernels and background bash jobs.
     Resources,
+    /// Fetch one kernel's full metadata (including cells).
+    KernelDetails(String),
     SkillMcp(String),
     Files {
         project: String,
@@ -480,6 +487,7 @@ struct Ctx {
     project_worktrees: Vec<String>,
     artifacts: Vec<String>,
     resources: bool,
+    kernel_details: Option<String>,
     tab_previews: Vec<String>,
     skill_mcp: Option<String>,
     files: Option<(String, Option<String>, String, bool)>,
@@ -556,6 +564,7 @@ impl Ctx {
                 }
             }
             Command::Resources => self.resources = true,
+            Command::KernelDetails(id) => self.kernel_details = Some(id),
             Command::SkillMcp(project) => self.skill_mcp = Some(project),
             Command::Files {
                 project,
@@ -1417,6 +1426,7 @@ pub async fn run(
         project_worktrees: Vec::new(),
         artifacts: Vec::new(),
         resources: false,
+        kernel_details: None,
         tab_previews: Vec::new(),
         skill_mcp: None,
         files: None,
@@ -1613,6 +1623,7 @@ pub async fn run(
         load_context(&mut cx, &api);
         load_draft(&mut cx, &api).await;
         load_resources(&mut cx, &api).await;
+        load_kernel_details(&mut cx, &api).await;
         load_inputs(&mut cx, &api).await;
         // A request received while reconnecting must not be stranded until a
         // later command arrives on the live stream.
@@ -1890,6 +1901,14 @@ async fn load_resources(cx: &mut Ctx, api: &CoreApi) {
         jobs: jobs.map_err(|e| e.to_string()),
         tabs: tabs.map_err(|e| e.to_string()),
     });
+}
+
+async fn load_kernel_details(cx: &mut Ctx, api: &CoreApi) {
+    let Some(id) = cx.kernel_details.take() else {
+        return;
+    };
+    let data = api.kernel_detail(&id).await.map_err(|e| e.to_string());
+    cx.send(SyncMsg::KernelDetails { id, data });
 }
 
 async fn load_config(cx: &mut Ctx, api: &CoreApi) {
@@ -2337,7 +2356,7 @@ async fn stream(
                     }
                     Some(c) => {
                         let view_changed = matches!(&c, Command::View(_));
-                        let was_catalog = matches!(c, Command::Config | Command::Context(_) | Command::ContextBreakdown(_) | Command::DraftContext(_) | Command::PatchConfig { .. } | Command::Catalog(_) | Command::Worktrees(_) | Command::ProjectWorktrees(_) | Command::Artifact(_) | Command::TabPreview(_) | Command::Resources | Command::SkillMcp(_) | Command::Files { .. } | Command::Complete { .. });
+                        let was_catalog = matches!(c, Command::Config | Command::Context(_) | Command::ContextBreakdown(_) | Command::DraftContext(_) | Command::PatchConfig { .. } | Command::Catalog(_) | Command::Worktrees(_) | Command::ProjectWorktrees(_) | Command::Artifact(_) | Command::TabPreview(_) | Command::Resources | Command::KernelDetails(_) | Command::SkillMcp(_) | Command::Files { .. } | Command::Complete { .. });
                         cx.handle(c);
                         if cx.shutdown { return StreamEnd::Stop; }
                         if view_changed {
@@ -2368,6 +2387,7 @@ async fn stream(
                         load_context(cx, api);
                         load_draft(cx, api).await;
                         load_resources(cx, api).await;
+                        load_kernel_details(cx, api).await;
                         load_inputs(cx, api).await;
                         if let Some(project) = cx.catalog.take() {
                             if let Some((models, agents, source, last_model, providers, problems)) = load_catalog(api, project.as_deref()).await {

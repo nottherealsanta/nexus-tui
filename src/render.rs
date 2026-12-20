@@ -9236,8 +9236,7 @@ fn draw_strip(cx: &Cx, buf: &mut Buffer, r: Rect, start: u16, hits: &mut HitMap)
             Target::ComposerBrowserTabs,
         ));
     }
-    let children = a.view_children();
-    let total = children.len();
+    let total = a.view_subagents().len();
     if total > 0 {
         parts.push((
             format!(
@@ -14990,19 +14989,114 @@ pub(crate) fn resource_details(
             .unwrap_or_else(|| "unknown session".to_owned())
     };
     if let Some(kernel) = kernels.get(index) {
-        let users = kernel["users"].as_array().map_or(0, Vec::len);
-        let age = now_secs() - kernel["created"].as_f64().unwrap_or(0.0);
+        let id = kernel["id"].as_str().unwrap_or("kernel");
+        let fetched = app.state.kernel_details.get(id);
+        let data = match fetched {
+            Some(Ok(v)) => v,
+            _ => kernel,
+        };
+        let busy = kernel["busy"].as_bool() == Some(true) || data["busy"].as_bool() == Some(true);
         let mut lines = vec![format!(
-            "Created by {} · {users} {} · {} ago",
-            owner(&kernel["created_by"]),
-            if users == 1 { "user" } else { "users" },
-            crate::timeline::fmt_duration(age)
+            "Kernel {id} · {}",
+            if busy { "busy" } else { "idle" }
         )];
-        let variables = kernel_variables(kernel);
+        if let Some(created) = data["created"].as_f64().filter(|c| *c > 0.0) {
+            lines.push(format!(
+                "Created: {} ago",
+                crate::timeline::fmt_duration((now_secs() - created).max(0.0))
+            ));
+        }
+        // Core reports `last_used` as a monotonic timestamp, not wall clock; the
+        // client cannot turn it into a relative time without a wall-clock field.
+        lines.push("Last used: Not reported".to_owned());
+        let creator = data["created_by"].as_str().unwrap_or("unknown");
+        lines.push(format!("Created by: {}", owner(&data["created_by"])));
+        let others: Vec<String> = data["users"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .filter(|u| *u != creator)
+            .map(|u| session_label(app, u))
+            .collect();
+        lines.push(format!(
+            "Also used by: {}",
+            if others.is_empty() {
+                "No other sessions".to_owned()
+            } else {
+                others.join(", ")
+            }
+        ));
+        let variables = kernel_variables(data);
         if variables.is_empty() {
-            lines.push("No variables.".to_owned());
+            lines.push("Variables: None".to_owned());
         } else {
-            lines.extend(variables);
+            lines.push("Variables:".to_owned());
+            lines.extend(variables.into_iter().map(|v| format!("  {v}")));
+        }
+        let count = data["cell_count"].as_u64().unwrap_or(0);
+        let clipped = data["cells_clipped"].as_u64().unwrap_or(0);
+        lines.push(format!(
+            "Cells: {count}{}",
+            if clipped > 0 {
+                format!(
+                    " · {clipped} earlier {} not retained",
+                    if clipped == 1 { "cell" } else { "cells" }
+                )
+            } else {
+                String::new()
+            }
+        ));
+        match fetched {
+            None => lines.push("Recent cells: Loading…".to_owned()),
+            Some(Err(e)) => lines.push(format!("Could not read the kernel: {e}")),
+            Some(Ok(v)) => {
+                let cells = v["cells"].as_array().cloned().unwrap_or_default();
+                if cells.is_empty() {
+                    lines.push(
+                        if clipped > 0 || count > 0 {
+                            "Recent cells: No retained cells."
+                        } else {
+                            "Recent cells: No cells yet."
+                        }
+                        .to_owned(),
+                    );
+                } else {
+                    lines.push("Recent cells:".to_owned());
+                    for cell in cells.iter().rev().take(4).rev() {
+                        let number = cell["number"].as_u64().unwrap_or(0);
+                        let error = cell["error"]
+                            .as_str()
+                            .filter(|e| !e.trim().is_empty());
+                        let duration = cell["duration_s"].as_f64();
+                        let status = if error.is_some() {
+                            "error"
+                        } else if duration.is_some() {
+                            "ok"
+                        } else {
+                            "running"
+                        };
+                        let dur = duration
+                            .map(|d| format!(" {}", crate::timeline::fmt_duration(d.max(0.0))))
+                            .unwrap_or_default();
+                        lines.push(format!("  In [{number}] {status}{dur}"));
+                        let first = cell["code"]
+                            .as_str()
+                            .unwrap_or("")
+                            .lines()
+                            .map(str::trim)
+                            .find(|l| !l.is_empty())
+                            .unwrap_or("");
+                        lines.push(format!("    {first}"));
+                        if let Some(err) = error {
+                            lines.push(format!(
+                                "    {}",
+                                err.lines().next().unwrap_or("").trim()
+                            ));
+                        }
+                    }
+                }
+            }
         }
         return Some(lines.join("\n"));
     }
@@ -15099,12 +15193,13 @@ fn draw_resources(
             blocks.push(ListBlock::Note(Span::styled("No live kernels.", quiet)));
         }
         for (index, kernel) in kernels.iter().enumerate() {
+            let id = kernel["id"].as_str().unwrap_or("kernel").to_owned();
             let busy = kernel["busy"].as_bool() == Some(true);
             let cells = kernel["cell_count"].as_u64().unwrap_or(0);
             blocks.push(ListBlock::Entry(ListEntry {
                 marker: None,
                 toggle: None,
-                name: kernel["id"].as_str().unwrap_or("kernel").to_owned(),
+                name: id.clone(),
                 meta: vec![
                     Span::styled(" · ", quiet),
                     Span::styled(
@@ -15121,7 +15216,8 @@ fn draw_resources(
                     ),
                 ],
                 description: kernel_variables(kernel).join(" · "),
-                action: None,
+                action: (open == Some(index))
+                    .then(|| ("[delete]", Target::ResourceKernelDelete(id.clone()))),
                 action_extra: None,
                 target: Target::ResourceEntry(index),
             }));
@@ -15329,6 +15425,9 @@ fn draw_resources(
                 "details"
             },
         ));
+    }
+    if !kernels.is_empty() {
+        hints.push(("d", "delete kernel"));
     }
     if !jobs.is_empty() {
         hints.push(("s", "stop"));

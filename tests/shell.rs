@@ -995,10 +995,10 @@ fn shell_anatomy_at_every_size_dark_and_mono() {
                     .expect("rail Settings");
                 assert_eq!(settings.x, app.regions.rail.unwrap().x);
                 assert!(settings.y > h.saturating_sub(6));
-                assert!(all.contains("Context   Subagents") && !all.contains("GIT"));
+                assert!(all.contains("Context   Inspector") && !all.contains("GIT"));
             } else {
                 assert!(
-                    !all.contains("Context   Subagents"),
+                    !all.contains("Context   Inspector"),
                     "narrow shows one pane"
                 );
             }
@@ -1115,7 +1115,7 @@ fn narrow_layout_uses_drawers_and_keeps_the_anchors() {
     // the right toggle opens the right drawer from the trailing anchor
     press(&mut app, &["alt+b"]);
     let (_, rows) = draw(&mut app, 80, 24);
-    assert!(joined(&rows).contains("Context   Subagents"));
+    assert!(joined(&rows).contains("Context   Inspector"));
 }
 
 #[test]
@@ -6474,7 +6474,7 @@ fn right_sidebar_tabs_render_without_usage_and_truncate_the_session_id_in_the_mi
     let mut app = with_turn(opts(Mode::Dark, Tier::TrueColor), (120, 36));
     let (_, rows) = draw(&mut app, 120, 36);
     let text = joined(&rows);
-    assert!(text.contains("Context   Subagents") && text.contains("Not reported"));
+    assert!(text.contains("Context   Inspector") && text.contains("Not reported"));
     app.state.model.sessions.get_mut(SESSION).unwrap().id =
         "ses_0123456789abcdefghijklmnopqrstuvwxyz".into();
     app.state.apply(nexus_tui::sync::SyncMsg::Context {
@@ -7797,11 +7797,11 @@ fn the_right_sidebar_starts_closed_at_every_width_and_still_opens() {
     assert!(app.regions.right.is_none(), "closed by default");
     assert!(app.regions.left.is_some(), "the left stays docked");
     assert!(!app.regions.narrow);
-    assert!(!joined(&rows).contains("Context   Subagents"));
+    assert!(!joined(&rows).contains("Context   Inspector"));
     press(&mut app, &["ctrl+l"]);
     let (_, rows) = draw(&mut app, 110, 30);
     assert!(app.regions.right.is_some(), "the toggle docks it");
-    assert!(joined(&rows).contains("Context   Subagents"));
+    assert!(joined(&rows).contains("Context   Inspector"));
     assert!(app.regions.centre.width >= nexus_tui::layout::MIN_CENTRE);
 }
 
