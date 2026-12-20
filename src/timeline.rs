@@ -4579,13 +4579,18 @@ impl Builder<'_> {
         let mut out = Vec::new();
         let mut head = 0;
         let mut tail_cap = false;
+        let room = self.bw.saturating_sub(ACTIVITY_INDENT + 2).max(1);
         if raw {
             for line in args.lines() {
-                out.push((line.to_owned(), self.secondary()));
+                for part in crate::diff::wrap_code(line, room) {
+                    out.push((part, self.secondary()));
+                }
             }
             if let Some(d) = done {
                 for line in d.output.lines() {
-                    out.push((expand_tabs(line), self.secondary()));
+                    for part in crate::diff::wrap_code(&expand_tabs(line), room) {
+                        out.push((part, self.secondary()));
+                    }
                 }
             }
             let detail = ToolDetail {
@@ -4631,7 +4636,9 @@ impl Builder<'_> {
             "code" if a["code"].is_string() => {
                 if let Some(code) = a["code"].as_str() {
                     for line in code.lines() {
-                        out.push((format!("  {line}"), self.primary()));
+                        for part in crate::diff::wrap_code(&format!("  {line}"), room) {
+                            out.push((part, self.primary()));
+                        }
                     }
                     if !output.is_empty() || !error.is_empty() {
                         out.push(("Output hidden · raw to view".into(), self.meta()));
@@ -4684,16 +4691,24 @@ impl Builder<'_> {
                                 continue;
                             }
                         }
-                        out.push((expand_tabs(line), self.secondary()));
+                        for part in crate::diff::wrap_code(&expand_tabs(line), room) {
+                            out.push((part, self.secondary()));
+                        }
                     }
                     for label in &d.media {
-                        out.push((format!("▣ {label}"), self.meta()));
+                        for part in crate::diff::wrap_code(&format!("▣ {label}"), room) {
+                            out.push((part, self.meta()));
+                        }
                     }
                     for line in &d.side {
-                        out.push((line.clone(), self.meta()));
+                        for part in crate::diff::wrap_code(line, room) {
+                            out.push((part, self.meta()));
+                        }
                     }
                 } else if let Some(err) = trace.and_then(|t| t.error.clone()) {
-                    out.push((err, self.secondary()));
+                    for part in crate::diff::wrap_code(&err, room) {
+                        out.push((part, self.secondary()));
+                    }
                 } else {
                     out.push(("no output".into(), self.meta()));
                 }

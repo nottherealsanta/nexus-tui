@@ -10097,7 +10097,8 @@ fn draw_settings(cx: &Cx, buf: &mut Buffer, area: Rect, hits: &mut HitMap) {
     if search {
         let results = a.settings_search_results();
         let list_y = sy + 3;
-        let rows = usize::from(m.hint_y.saturating_sub(list_y + 1));
+        let lines = usize::from(m.hint_y.saturating_sub(list_y + 1));
+        let rows = (lines / 2).max(1);
         let selected =
             a.ui.settings_search_row
                 .min(results.len().saturating_sub(1));
@@ -10111,20 +10112,30 @@ fn draw_settings(cx: &Cx, buf: &mut Buffer, area: Rect, hits: &mut HitMap) {
         };
         put(buf, x, list_y - 1, heading, cx.st(MUTED, RAISED), w);
         for (i, result) in results.iter().enumerate().skip(top).take(rows) {
-            let y = list_y + (i - top) as u16;
-            let rect = Rect::new(x, y, w, 1);
-            let style = if i == selected {
-                row_band(cx, buf, rect, PRIMARY, true)
+            let y = list_y + ((i - top) * 2) as u16;
+            let rect = Rect::new(x, y, w, 2);
+            let selected_style = if i == selected {
+                Some(row_band(cx, buf, rect, PRIMARY, true))
             } else {
-                cx.st(PRIMARY, RAISED)
+                None
             };
-            let path = if result.row.is_some() {
-                &result.section_label
-            } else {
-                "Section"
+            let style = selected_style.unwrap_or(cx.st(PRIMARY, RAISED));
+            let row_item = result
+                .row
+                .as_deref()
+                .and_then(|id| a.settings_row_by_id(id));
+            let description = match &row_item {
+                Some(row) if !row.note.trim().is_empty() => {
+                    format!("{} \u{b7} {}", result.section_label, row.note.trim())
+                }
+                _ => result.section_label.clone(),
             };
-            let path_w = (width(path) as u16).min(w / 3);
-            let label_w = w.saturating_sub(path_w + 5);
+            let value = row_item
+                .as_ref()
+                .map(|row| settings_value(cx, row).0)
+                .unwrap_or_default();
+            let value_w = (width(&value) as u16).min(w / 3);
+            let label_w = w.saturating_sub(value_w + 5);
             put(
                 buf,
                 x + 2,
@@ -10133,14 +10144,32 @@ fn draw_settings(cx: &Cx, buf: &mut Buffer, area: Rect, hits: &mut HitMap) {
                 style,
                 label_w,
             );
-            let path_style = cx.st(SECONDARY, if i == selected { SELECTED } else { RAISED });
+            if value_w > 0 {
+                let value_style = cx.st(
+                    SECONDARY,
+                    if i == selected { SELECTED } else { RAISED },
+                );
+                put(
+                    buf,
+                    x + w - value_w - 1,
+                    y,
+                    &truncate(&value, value_w as usize, cx.ell()),
+                    value_style,
+                    value_w,
+                );
+            }
+            let desc_w = w.saturating_sub(4);
+            let desc_style = cx.st(
+                SECONDARY,
+                if i == selected { SELECTED } else { RAISED },
+            );
             put(
                 buf,
-                x + w - path_w - 1,
-                y,
-                &truncate(path, path_w as usize, cx.ell()),
-                path_style,
-                path_w,
+                x + 2,
+                y + 1,
+                &truncate(&description, desc_w as usize, cx.ell()),
+                desc_style,
+                desc_w,
             );
             hits.add(rect, Target::SettingsSearchResult(i));
         }
@@ -11436,17 +11465,68 @@ fn heading(cx: &Cx, buf: &mut Buffer, m: &Modal, y: u16, label: &str) {
 }
 
 /// Key hints on the modal's last row: bold key, muted label, `·` between.
+/// When the row is narrow, lower-priority middle hints are dropped whole; the
+/// first hint and the last one (`esc back` / `esc close`) always stay.
 fn hint_row(cx: &Cx, buf: &mut Buffer, m: &Modal, hints: &[(&str, &str)]) -> u16 {
     let muted = cx.st(MUTED, RAISED);
     let key = cx.st(PRIMARY, RAISED).add_modifier(Modifier::BOLD);
+    let sep = cx.sep();
+    let sep_w = width(&sep);
+    let hint_w = |(k, label): (&str, &str)| width(k) + 1 + width(label);
+    let avail = m.w as usize;
+    let total: usize = hints.iter().map(|h| hint_w(*h)).sum::<usize>()
+        + sep_w * hints.len().saturating_sub(1);
+    let fitted: Vec<(&str, &str)> = if total <= avail || hints.len() <= 1 {
+        hints.to_vec()
+    } else {
+        // The last hint (`esc back` / `esc close`) always stays. Middle hints
+        // are dropped whole, lowest priority first (composite mode hints, then
+        // single-key toggles, then named actions), widest first within a tier,
+        // until the row fits; the first hint is dropped only if it cannot
+        // share the row with the last one.
+        let priority = |(k, _): (&str, &str)| {
+            if k.contains('/') || k.chars().any(|c| c.is_ascii_digit()) {
+                0
+            } else if k.len() == 1 || k == "space" {
+                1
+            } else {
+                2
+            }
+        };
+        let mut drop = vec![false; hints.len()];
+        let mut total = total;
+        while total > avail {
+            let lowest = (1..hints.len() - 1)
+                .filter(|&i| !drop[i])
+                .min_by_key(|&i| {
+                    (
+                        priority(hints[i]),
+                        std::cmp::Reverse(hint_w(hints[i])),
+                        std::cmp::Reverse(i),
+                    )
+                });
+            let Some(i) = lowest else { break };
+            drop[i] = true;
+            total = total.saturating_sub(hint_w(hints[i]) + sep_w);
+        }
+        let last = hints[hints.len() - 1];
+        if total > avail && hint_w(last) + sep_w + hint_w(hints[0]) > avail {
+            drop[0] = true;
+        }
+        hints
+            .iter()
+            .enumerate()
+            .filter_map(|(i, h)| (!drop[i]).then_some(*h))
+            .collect()
+    };
     let mut x = m.x;
-    for (i, (k, label)) in hints.iter().enumerate() {
+    for (i, (k, label)) in fitted.iter().enumerate() {
         if i > 0 {
             x = put(
                 buf,
                 x,
                 m.hint_y,
-                &cx.sep(),
+                &sep,
                 muted,
                 m.r.right().saturating_sub(x + 2),
             );

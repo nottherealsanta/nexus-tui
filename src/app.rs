@@ -18714,7 +18714,7 @@ impl App {
     }
 
     /// The manifest row with this id, from the open section.
-    fn settings_row_by_id(&self, id: &str) -> Option<crate::manifest::Row> {
+    pub fn settings_row_by_id(&self, id: &str) -> Option<crate::manifest::Row> {
         self.manifest
             .settings_for_tui()
             .into_iter()
