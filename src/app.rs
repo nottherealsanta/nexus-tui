@@ -680,6 +680,8 @@ pub enum PageLine {
 #[derive(Debug, Clone)]
 pub enum PageAction {
     RefreshModels,
+    /// Open the picker of providers not yet connected.
+    OpenConnectPicker,
     /// Open one provider's detail modal.
     OpenProvider(String),
     /// Start one of the provider's sign-in methods (`browser`, `device`, `cli`, `local` or `api_key`).
@@ -1357,6 +1359,9 @@ pub struct Ui {
     pub settings_page_back: usize,
     /// The last `provider.login` state per provider: a pending sign-in shows its code on the Providers page.
     pub provider_logins: BTreeMap<String, Value>,
+    /// Whether the picker of providers not yet connected is open, and its selected row.
+    pub provider_connect_picker: bool,
+    pub provider_connect_row: usize,
     /// The provider whose detail modal is open, and its selected row.
     pub provider_detail: Option<String>,
     pub provider_detail_row: usize,
@@ -2097,6 +2102,8 @@ impl App {
                 settings_page_row: 0,
                 settings_page_back: 0,
                 provider_logins: BTreeMap::new(),
+                provider_connect_picker: false,
+                provider_connect_row: 0,
                 provider_detail: None,
                 provider_detail_row: 0,
                 mcp_servers: None,
@@ -9271,6 +9278,7 @@ impl App {
                     self.ui.view = View::Session;
                     self.ui.focus = Focus::Composer;
                     self.ui.provider_detail = None;
+                    self.ui.provider_connect_picker = false;
                     self.ui.mcp_detail = None;
                 } else {
                     self.effects.push(Effect::Sync(SyncCommand::Config));
@@ -9290,6 +9298,7 @@ impl App {
                     self.ui.settings_edit = None;
                     self.ui.settings_page = None;
                     self.ui.provider_detail = None;
+                    self.ui.provider_connect_picker = false;
                     self.ui.mcp_detail = None;
                     self.ui.focus = Focus::Timeline;
                     self.ui.drawer = None;
@@ -18158,6 +18167,9 @@ impl App {
         if self.ui.provider_detail.is_some() {
             return self.provider_detail_key(name, code);
         }
+        if self.ui.provider_connect_picker {
+            return self.provider_connect_key(name);
+        }
         if self.ui.mcp_detail.is_some() {
             return self.mcp_detail_key(name);
         }
@@ -19612,6 +19624,21 @@ impl App {
         parts.join(" \u{b7} ")
     }
 
+    /// A provider's status line on the Providers page and in the connect picker.
+    fn provider_row_status(&self, p: &Value) -> String {
+        let id = p["id"].as_str().unwrap_or_default();
+        match self
+            .ui
+            .provider_logins
+            .get(id)
+            .and_then(|l| l["status"].as_str())
+        {
+            Some("pending") => "sign-in pending \u{b7} open".to_owned(),
+            Some("failed") => "sign-in failed \u{b7} open".to_owned(),
+            _ => format!("{} \u{b7} open", self.provider_status(p)),
+        }
+    }
+
     /// What a subagent with no models uses.
     fn agent_default(&self, agent: &Value) -> String {
         match agent["subagent"]["effective"]["model"]
@@ -19799,31 +19826,37 @@ impl App {
                         Tone::Muted,
                     ));
                 }
-                for p in &self.state.providers {
-                    let Some(id) = p["id"].as_str().filter(|id| *id != "mock") else {
-                        continue;
-                    };
+                let connected: Vec<&Value> = self
+                    .state
+                    .providers
+                    .iter()
+                    .filter(|p| {
+                        p["id"].as_str() != Some("mock")
+                            && p["connected"].as_bool() == Some(true)
+                    })
+                    .collect();
+                if !self.state.providers.is_empty() && connected.is_empty() {
+                    out.push(PageLine::Text(
+                        "No providers connected".into(),
+                        Tone::Muted,
+                    ));
+                }
+                for p in connected {
+                    let id = p["id"].as_str().unwrap_or_default();
                     let label = p["label"].as_str().unwrap_or(id).to_owned();
-                    let login = self.ui.provider_logins.get(id);
-                    let status = login.and_then(|l| l["status"].as_str()).unwrap_or("");
-                    let connected = p["connected"].as_bool().unwrap_or(false);
                     out.push(PageLine::Item {
                         label,
-                        value: if status == "pending" {
-                            "sign-in pending \u{b7} open".to_owned()
-                        } else if status == "failed" {
-                            "sign-in failed \u{b7} open".to_owned()
-                        } else {
-                            format!("{} \u{b7} open", self.provider_status(p))
-                        },
-                        tone: if connected {
-                            Tone::Secondary
-                        } else {
-                            Tone::Muted
-                        },
+                        value: self.provider_row_status(p),
+                        tone: Tone::Secondary,
                         action: PageAction::OpenProvider(id.into()),
                     });
                 }
+                out.push(PageLine::Item {
+                    label: "+ Connect provider".into(),
+                    value: String::new(),
+                    tone: Tone::Secondary,
+                    action: PageAction::OpenConnectPicker,
+                });
                 for row in &rows {
                     out.push(setting(row));
                 }
@@ -20020,6 +20053,84 @@ impl App {
             .filter(|(_, l)| matches!(l, PageLine::Item { .. }))
             .map(|(i, _)| i)
             .collect()
+    }
+
+    /// Providers not yet connected, for the connect picker. `mock` is dev-only.
+    fn connectable_providers(&self) -> Vec<&Value> {
+        self.state
+            .providers
+            .iter()
+            .filter(|p| {
+                p["id"].as_str() != Some("mock") && p["connected"].as_bool() != Some(true)
+            })
+            .collect()
+    }
+
+    /// The connect picker: one row per not-connected provider, with its status and methods.
+    pub fn provider_connect_lines(&self) -> Vec<PageLine> {
+        let providers = self.connectable_providers();
+        if providers.is_empty() {
+            return vec![PageLine::Text(
+                "All providers are connected.".into(),
+                Tone::Muted,
+            )];
+        }
+        providers
+            .into_iter()
+            .map(|p| {
+                let id = p["id"].as_str().unwrap_or_default();
+                PageLine::Item {
+                    label: p["label"].as_str().unwrap_or(id).to_owned(),
+                    value: self.provider_row_status(p),
+                    tone: Tone::Secondary,
+                    action: PageAction::OpenProvider(id.into()),
+                }
+            })
+            .collect()
+    }
+
+    pub fn provider_connect_items(&self) -> Vec<usize> {
+        self.provider_connect_lines()
+            .iter()
+            .enumerate()
+            .filter(|(_, line)| matches!(line, PageLine::Item { .. }))
+            .map(|(i, _)| i)
+            .collect()
+    }
+
+    fn provider_connect_action(&self) -> Option<PageAction> {
+        let lines = self.provider_connect_lines();
+        let items = self.provider_connect_items();
+        let at = *items.get(
+            self.ui
+                .provider_connect_row
+                .min(items.len().saturating_sub(1)),
+        )?;
+        match lines.into_iter().nth(at)? {
+            PageLine::Item { action, .. } => Some(action),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn provider_connect_key(&mut self, name: &str) -> bool {
+        let last = self.provider_connect_items().len().saturating_sub(1);
+        match name {
+            "esc" => self.ui.provider_connect_picker = false,
+            "up" => self.ui.provider_connect_row = self.ui.provider_connect_row.saturating_sub(1),
+            "down" => self.ui.provider_connect_row = (self.ui.provider_connect_row + 1).min(last),
+            "pageup" => self.ui.provider_connect_row = self.ui.provider_connect_row.saturating_sub(6),
+            "pagedown" => self.ui.provider_connect_row = (self.ui.provider_connect_row + 6).min(last),
+            "home" => self.ui.provider_connect_row = 0,
+            "end" => self.ui.provider_connect_row = last,
+            "enter" => {
+                if let Some(action) = self.provider_connect_action() {
+                    self.ui.provider_connect_picker = false;
+                    self.page_activate(action);
+                }
+            }
+            _ => {}
+        }
+        true
     }
 
     /// The open provider's detail modal: what it is, how it signs in, and the
@@ -20322,6 +20433,10 @@ impl App {
                 self.effects
                     .push(Effect::Sync(SyncCommand::Catalog(self.current_project())));
                 self.toast(Level::Info, "Refreshing the model catalog");
+            }
+            PageAction::OpenConnectPicker => {
+                self.ui.provider_connect_picker = true;
+                self.ui.provider_connect_row = 0;
             }
             PageAction::OpenProvider(id) => {
                 self.ui.provider_detail = Some(id);
@@ -21647,6 +21762,8 @@ impl App {
             Target::Scrim => {
                 if self.ui.provider_detail.is_some() {
                     self.ui.provider_detail = None;
+                } else if self.ui.provider_connect_picker {
+                    self.ui.provider_connect_picker = false;
                 } else if self.ui.mcp_detail.is_some() {
                     self.ui.mcp_detail = None;
                 } else if self.annotation_mut().is_some() {
@@ -22203,6 +22320,13 @@ impl App {
                     if let Some(action) = self.mcp_detail_action(&key) {
                         self.page_activate(action);
                     }
+                }
+            }
+            Target::ProviderConnectRow(i) => {
+                self.ui.provider_connect_row = i;
+                if let Some(action) = self.provider_connect_action() {
+                    self.ui.provider_connect_picker = false;
+                    self.page_activate(action);
                 }
             }
             Target::ProviderDetailRow(i) => {

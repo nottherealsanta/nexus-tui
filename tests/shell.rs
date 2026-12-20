@@ -4,7 +4,7 @@
 mod common;
 use common::*;
 use nexus_tui::actions::ApiCall;
-use nexus_tui::app::{App, Effect};
+use nexus_tui::app::{App, Effect, PageLine};
 use nexus_tui::manifest::Manifest;
 use nexus_tui::theme::{Mode, Tier};
 use nexus_tui::ui::{OverlayKind, PaletteMode, Target};
@@ -4092,11 +4092,31 @@ fn settings_shows_what_core_reports_and_refuses_what_it_cannot_change() {
         "catalog: cache (5 min old)",
         "Codex",
         "connected \u{b7} 1 model",
-        "not connected \u{b7} API key",
+        "+ Connect provider",
         "esc back",
     ] {
         assert!(all.contains(needle), "missing {needle:?}: {all}");
     }
+    assert!(!all.contains("Groq"), "unconnected providers are not listed: {all}");
+    assert!(!all.contains("not connected"), "unconnected status is in the picker: {all}");
+    select_page_item(&mut app, "+ Connect provider");
+    press(&mut app, &["enter"]);
+    assert!(app.ui.provider_connect_picker);
+    let lines = app.provider_connect_lines();
+    let labels: Vec<&str> = lines
+        .iter()
+        .filter_map(|l| match l {
+            PageLine::Item { label, .. } => Some(label.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(labels, ["Groq"], "only unconnected providers are in the picker");
+    let all = joined(&draw(&mut app, 120, 50).1);
+    assert!(all.contains("Groq") && all.contains("not connected \u{b7} API key"), "{all}");
+    press(&mut app, &["enter"]);
+    assert_eq!(app.ui.provider_detail.as_deref(), Some("groq"));
+    assert!(!app.ui.provider_connect_picker);
+    press(&mut app, &["esc"]);
     press(&mut app, &["esc"]);
     assert_eq!(app.ui.settings_page, None);
     assert_eq!(app.ui.view, nexus_tui::ui::View::Settings);
@@ -4607,7 +4627,7 @@ fn the_claude_provider_detail_shows_core_s_install_note() {
         "note": "Claude Code is not installed. Install Claude Code 2.1.248 or newer, then sign in."}),
     ];
     app.execute("app.sign_in");
-    press(&mut app, &["down", "enter"]);
+    press(&mut app, &["down", "enter", "enter"]);
     assert_eq!(app.ui.provider_detail.as_deref(), Some("claude"));
     let all = joined(&draw(&mut app, 120, 50).1);
     assert!(
@@ -4629,6 +4649,8 @@ fn a_pending_device_sign_in_shows_its_code_on_the_provider_row() {
     assert_eq!(app.settings_open_page().as_deref(), Some("providers"));
     app.effects.clear();
     press(&mut app, &["down", "enter"]);
+    assert!(app.ui.provider_connect_picker);
+    press(&mut app, &["enter"]);
     assert_eq!(app.ui.provider_detail.as_deref(), Some("copilot"));
     press(&mut app, &["enter"]);
     assert!(app.effects.iter().any(|e| matches!(e,
@@ -4668,6 +4690,8 @@ fn codex_offers_browser_and_device_sign_in() {
     app.execute("app.sign_in");
     app.effects.clear();
     press(&mut app, &["down", "enter"]);
+    assert!(app.ui.provider_connect_picker);
+    press(&mut app, &["enter"]);
     assert_eq!(app.ui.provider_detail.as_deref(), Some("codex"));
     let all = joined(&draw(&mut app, 120, 50).1);
     assert!(
@@ -4685,6 +4709,65 @@ fn codex_offers_browser_and_device_sign_in() {
     press(&mut app, &["enter"]);
     assert!(app.effects.iter().any(|e| matches!(e,
         Effect::Api(ApiCall::Provider { id, sign_out: false, method, .. }) if id == "codex" && method == "device")), "{:?}", app.effects);
+}
+
+#[test]
+fn providers_page_lists_only_connected_providers_and_the_connect_entry() {
+    let mut app = with_turn(opts(Mode::Dark, Tier::TrueColor), (120, 50));
+    app.state.providers = vec![
+        serde_json::json!({"id": "mock", "label": "Mock", "connected": true, "methods": []}),
+        serde_json::json!({"id": "codex", "label": "Codex", "connected": true, "methods": ["device"]}),
+        serde_json::json!({"id": "claude", "label": "Claude", "connected": false, "verified": true, "methods": ["browser"]}),
+        serde_json::json!({"id": "groq", "label": "Groq", "connected": false, "verified": false, "methods": ["api_key"]}),
+    ];
+    app.execute("app.settings");
+    app.ui.settings_section = "providers".into();
+    app.ui.settings_nav_focus = false;
+    app.ui.settings_page = None;
+    let lines = app.settings_page_lines();
+    let labels: Vec<&str> = lines
+        .iter()
+        .filter_map(|l| match l {
+            PageLine::Item { label, .. } => Some(label.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert!(labels.contains(&"Codex"), "{labels:?}");
+    assert!(labels.contains(&"+ Connect provider"), "{labels:?}");
+    assert!(!labels.contains(&"Mock"), "{labels:?}");
+    assert!(!labels.contains(&"Claude") && !labels.contains(&"Groq"), "{labels:?}");
+    assert_eq!(labels.last(), Some(&"+ Connect provider"), "{labels:?}");
+
+    select_page_item(&mut app, "+ Connect provider");
+    press(&mut app, &["enter"]);
+    assert!(app.ui.provider_connect_picker);
+    let labels: Vec<String> = app
+        .provider_connect_lines()
+        .into_iter()
+        .filter_map(|l| match l {
+            PageLine::Item { label, .. } => Some(label),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(labels, ["Claude", "Groq"]);
+    let all = joined(&draw(&mut app, 120, 50).1);
+    assert!(all.contains("not connected \u{b7} API key \u{b7} unverified"), "{all}");
+    assert!(all.contains("not connected \u{b7} API key"), "{all}");
+    press(&mut app, &["down", "enter"]);
+    assert_eq!(app.ui.provider_detail.as_deref(), Some("groq"));
+    assert!(!app.ui.provider_connect_picker);
+    press(&mut app, &["esc"]);
+
+    // With no connected providers the page says so and still offers the entry.
+    app.state.providers = vec![
+        serde_json::json!({"id": "mock", "label": "Mock", "connected": true, "methods": []}),
+        serde_json::json!({"id": "claude", "label": "Claude", "connected": false, "methods": ["browser"]}),
+    ];
+    let (_, rows) = draw(&mut app, 120, 50);
+    let all = joined(&rows);
+    assert!(all.contains("No providers connected"), "{all}");
+    assert!(all.contains("+ Connect provider"), "{all}");
+    assert!(!all.contains("Mock"), "{all}");
 }
 
 fn mcp_list(servers: serde_json::Value) -> nexus_tui::actions::ActionDone {

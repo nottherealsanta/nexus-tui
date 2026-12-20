@@ -1586,6 +1586,8 @@ pub enum Target {
     SettingsSearchResult(usize),
     /// A selectable item on a Settings page, by position among the page's items.
     SettingsPageRow(usize),
+    /// A row of the connect provider picker.
+    ProviderConnectRow(usize),
     /// A row of a provider's detail modal.
     ProviderDetailRow(usize),
     /// A row of an MCP server's detail modal.

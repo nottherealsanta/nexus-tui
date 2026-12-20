@@ -10625,12 +10625,106 @@ fn draw_settings(cx: &Cx, buf: &mut Buffer, area: Rect, hits: &mut HitMap) {
         cx.st(MUTED, RAISED),
         width(&count) as u16,
     );
+    if a.ui.provider_connect_picker {
+        draw_provider_connect_picker(cx, buf, area, hits);
+    }
     if let Some(id) = a.ui.provider_detail.as_deref() {
         draw_provider_detail(cx, buf, area, hits, id);
     }
     if let Some(key) = a.ui.mcp_detail.as_ref() {
         draw_mcp_detail(cx, buf, area, hits, key);
     }
+}
+
+/// The picker of providers not yet connected, over Settings. Choosing one opens
+/// that provider's detail modal.
+fn draw_provider_connect_picker(cx: &Cx, buf: &mut Buffer, area: Rect, hits: &mut HitMap) {
+    use crate::app::{PageLine, Tone};
+    let a = cx.app;
+    let lines = a.provider_connect_lines();
+    let items = a.provider_connect_items();
+    let height = (lines.len() as u16 + 6).clamp(10, 22);
+    let r = modal_box(area, MODAL_MEDIUM, height);
+    if r.width < 20 || r.height < 8 {
+        return;
+    }
+    hits.add(area, Target::Scrim);
+    let m = modal(cx, buf, area, r, "Connect provider", hits);
+    let sel = items
+        .get(a.ui.provider_connect_row.min(items.len().saturating_sub(1)))
+        .copied();
+    let list_h = m.hint_y.saturating_sub(m.body.y).saturating_sub(1) as usize;
+    let sel_row = sel
+        .and_then(|i| items.iter().position(|p| *p == i))
+        .unwrap_or(0);
+    let top = (sel_row + 1).saturating_sub(list_h.max(1));
+    let tone = |t: Tone| match t {
+        Tone::Muted => MUTED,
+        Tone::Secondary => SECONDARY,
+        Tone::Warning => "status.warning",
+        Tone::Error => "status.error",
+    };
+    for (li, line) in lines.iter().enumerate().skip(top).take(list_h) {
+        let y = m.body.y + (li - top) as u16;
+        match line {
+            PageLine::Text(text, t) => {
+                put(
+                    buf,
+                    m.x,
+                    y,
+                    &truncate(text, m.w as usize, cx.ell()),
+                    cx.st(tone(*t), RAISED),
+                    m.w,
+                );
+            }
+            PageLine::Item {
+                label, value, tone: t, ..
+            } => {
+                let selected = sel == Some(li);
+                let style = if selected {
+                    row_band(cx, buf, Rect::new(m.x, y, m.w, 1), PRIMARY, true)
+                } else {
+                    cx.st(PRIMARY, RAISED)
+                };
+                let mut vstyle = cx.st(
+                    tone(*t),
+                    if selected {
+                        "interactive.row_selected"
+                    } else {
+                        RAISED
+                    },
+                );
+                if selected {
+                    vstyle = vstyle.add_modifier(Modifier::BOLD);
+                }
+                let lw = m.w.saturating_sub(2);
+                let vw = (width(value) as u16).min(lw.saturating_sub(12));
+                put(
+                    buf,
+                    m.x + 2,
+                    y,
+                    &truncate(label, (lw - vw).saturating_sub(2) as usize, cx.ell()),
+                    style,
+                    (lw - vw).saturating_sub(2),
+                );
+                put(
+                    buf,
+                    m.x + m.w - vw,
+                    y,
+                    &truncate(value, vw as usize, cx.ell()),
+                    vstyle,
+                    vw,
+                );
+                let position = items.iter().position(|p| *p == li).unwrap_or(0);
+                hits.add(
+                    Rect::new(m.x, y, m.w, 1),
+                    Target::ProviderConnectRow(position),
+                );
+            }
+            _ => {}
+        }
+    }
+    hint_row(cx, buf, &m, &[("enter", "select"), ("esc", "close")]);
 }
 
 /// One provider's connection and sign-in actions, over Settings. Each provider
