@@ -831,7 +831,9 @@ checks `GET /api/voice` first. If the STT model is absent, a confirmation names
 its Hugging Face repository and approximate download size before the client
 starts `POST /api/voice/stt/download`; Core's `voice.progress` events update the
 download strip above the composer. Missing runtimes and unsupported platforms
-show Core's status error instead of opening the microphone.
+show Core's status error instead of opening the microphone. Starting dictation
+while a Manager call is active or starting ends that call first, releasing the
+Manager's microphone before dictation captures.
 
 Capture uses the default input device through `cpal` on a dedicated thread.
 Interleaved channels are downmixed and resampled to mono 16 kHz PCM16 WAV. The

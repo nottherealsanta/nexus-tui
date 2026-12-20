@@ -7859,6 +7859,10 @@ impl App {
             self.toast(Level::Warning, READ_ONLY);
             return;
         }
+        let manager = &self.ui.manager;
+        if manager.call.is_some() || manager.starting || manager.live_call {
+            self.stop_call();
+        }
         let ask = self.ask_current();
         self.ui.focus = if ask.is_some() { Focus::Waiting } else { Focus::Composer };
         let (key, anchor) = ask.and_then(|cur| {

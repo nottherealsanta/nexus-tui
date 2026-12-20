@@ -979,7 +979,7 @@ impl App {
         );
     }
 
-    fn stop_call(&mut self) {
+    pub(crate) fn stop_call(&mut self) {
         if self.ui.manager.starting {
             self.clear_all();
             return;

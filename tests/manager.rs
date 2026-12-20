@@ -2358,3 +2358,51 @@ fn reviewed_rune_header_dots_are_navy_structured_and_never_grey_under_activity()
         );
     }
 }
+
+#[test]
+fn dictation_start_ends_manager_call_first() {
+    use nexus_tui::dictation::Phase;
+
+    let mut a = app();
+    a.manager_execute("manager.talk");
+    a.manager_reply("start", Ok(json!({"call_id": "call_1", "holder": "TUI"})));
+    a.effects.clear();
+    a.execute("voice.dictate");
+    assert!(a.ui.manager.call.is_none(), "active call was ended");
+    assert!(manager_calls(&a).iter().any(|(path, body)| {
+        path == "/api/manager/stop"
+            && body.as_ref().unwrap()["call_id"].as_str() == Some("call_1")
+    }));
+    assert_eq!(a.ui.dictation.phase, Phase::Checking);
+
+    // A starting call is cancelled the same way; its late reply sends stop.
+    let mut b = app();
+    b.manager_execute("manager.talk");
+    assert!(b.ui.manager.starting);
+    b.effects.clear();
+    b.execute("voice.dictate");
+    assert!(!b.ui.manager.starting && b.ui.manager.call.is_none());
+    assert_eq!(b.ui.dictation.phase, Phase::Checking);
+    b.manager_reply("start:1", Ok(json!({"call_id": "late", "holder": "TUI"})));
+    assert!(manager_calls(&b).iter().any(|(path, body)| {
+        path == "/api/manager/stop"
+            && body.as_ref().unwrap()["call_id"].as_str() == Some("late")
+    }));
+
+    // With no call, dictation starts and sends no Manager stop.
+    let mut c = app();
+    c.effects.clear();
+    c.execute("voice.dictate");
+    assert_eq!(c.ui.dictation.phase, Phase::Checking);
+    assert!(!manager_calls(&c).iter().any(|(path, _)| path == "/api/manager/stop"));
+
+    // Stopping dictation does not stop a Manager call.
+    let mut d = app();
+    d.manager_execute("manager.talk");
+    d.manager_reply("start", Ok(json!({"call_id": "call_1", "holder": "TUI"})));
+    d.ui.dictation.phase = Phase::Recording;
+    d.effects.clear();
+    d.execute("voice.dictate");
+    assert!(d.ui.manager.call.is_some(), "call stays active");
+    assert!(!manager_calls(&d).iter().any(|(path, _)| path == "/api/manager/stop"));
+}
