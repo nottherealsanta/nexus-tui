@@ -58,4 +58,4 @@ tokio-tungstenite = { version = "=0.28.0", default-features = false, features = 
 
 [target.'cfg(target_os = "macos")'.dependencies]
 nexus-wake = { git = "https://github.com/nottherealsanta/nexus-wake", rev = "b3eb5439b9c6eb0d04b90dddb1cd6cc6cf7c9d97", default-features = false }
-nexus-voice = { git = "https://github.com/nottherealsanta/nexus-voice", rev = "6c94ab19c2daec875aa4ea0b54c2086e37a8f1b7" }
+nexus-voice = { git = "https://github.com/nottherealsanta/nexus-voice", rev = "1faf10640361d1605ad06521e901d0ad7764aa41" }
