@@ -57,10 +57,6 @@ pub enum SyncMsg {
         session: String,
         data: Value,
     },
-    SubagentUsage {
-        session: String,
-        data: Value,
-    },
     /// Core's starting context for the request body that was asked.
     DraftContext {
         request: Value,
@@ -352,7 +348,6 @@ pub enum Command {
     Config,
     Context(String),
     ContextBreakdown(String),
-    SubagentUsage(String),
     /// The starting context a new session would have: `project` plus the draft's fields.
     DraftContext(Value),
     PatchConfig {
@@ -536,9 +531,6 @@ impl Ctx {
             Command::Context(session) => self.context = Some((session, ContextRead::Summary)),
             Command::ContextBreakdown(session) => {
                 self.context = Some((session, ContextRead::Breakdown))
-            }
-            Command::SubagentUsage(session) => {
-                self.context = Some((session, ContextRead::Subagents))
             }
             Command::DraftContext(request) => self.draft = Some(request),
             Command::PatchConfig {
@@ -1815,7 +1807,6 @@ async fn load_inputs(cx: &mut Ctx, api: &CoreApi) {
 enum ContextRead {
     Summary,
     Breakdown,
-    Subagents,
 }
 
 #[derive(Default)]
@@ -1846,31 +1837,19 @@ fn load_context(cx: &mut Ctx, api: &CoreApi) {
         let mut request = request;
         loop {
             let (session, kind) = &request;
-            if *kind == ContextRead::Subagents {
-                let data = api
-                    .http
-                    .get(&format!("/api/session/{session}/subagent-usage"), &[])
-                    .await
-                    .unwrap_or(Value::Null);
-                let _ = out.send(SyncMsg::SubagentUsage {
+            let mut query = vec![("summary", "1".to_owned())];
+            if *kind == ContextRead::Breakdown {
+                query.push(("breakdown", "1".to_owned()));
+            }
+            if let Ok(data) = api
+                .http
+                .get(&format!("/api/session/{session}/context"), &query)
+                .await
+            {
+                let _ = out.send(SyncMsg::Context {
                     session: session.clone(),
                     data,
                 });
-            } else {
-                let mut query = vec![("summary", "1".to_owned())];
-                if *kind == ContextRead::Breakdown {
-                    query.push(("breakdown", "1".to_owned()));
-                }
-                if let Ok(data) = api
-                    .http
-                    .get(&format!("/api/session/{session}/context"), &query)
-                    .await
-                {
-                    let _ = out.send(SyncMsg::Context {
-                        session: session.clone(),
-                        data,
-                    });
-                }
             }
             let mut r = reads.lock().unwrap();
             if r.waiting.is_empty() {
@@ -2358,7 +2337,7 @@ async fn stream(
                     }
                     Some(c) => {
                         let view_changed = matches!(&c, Command::View(_));
-                        let was_catalog = matches!(c, Command::Config | Command::Context(_) | Command::ContextBreakdown(_) | Command::SubagentUsage(_) | Command::DraftContext(_) | Command::PatchConfig { .. } | Command::Catalog(_) | Command::Worktrees(_) | Command::ProjectWorktrees(_) | Command::Artifact(_) | Command::TabPreview(_) | Command::Resources | Command::SkillMcp(_) | Command::Files { .. } | Command::Complete { .. });
+                        let was_catalog = matches!(c, Command::Config | Command::Context(_) | Command::ContextBreakdown(_) | Command::DraftContext(_) | Command::PatchConfig { .. } | Command::Catalog(_) | Command::Worktrees(_) | Command::ProjectWorktrees(_) | Command::Artifact(_) | Command::TabPreview(_) | Command::Resources | Command::SkillMcp(_) | Command::Files { .. } | Command::Complete { .. });
                         cx.handle(c);
                         if cx.shutdown { return StreamEnd::Stop; }
                         if view_changed {

@@ -1335,7 +1335,6 @@ pub struct Ui {
     /// The first project the wheel scrolled the rail to; `None` follows the current project.
     pub rail_top: Option<usize>,
     pub right_open: bool,
-    pub right_subagents: bool,
     /// The right sidebar shows its Inspector section (`inspector.toggle_panel`).
     pub right_inspector: bool,
     /// The docked Inspector's Timing page and the session it belongs to.
@@ -2124,7 +2123,6 @@ impl App {
                 rail_top: None,
                 right_open: false,
                 right_chosen: false,
-                right_subagents: false,
                 right_inspector: false,
                 inspector_panel: None,
                 right_top: 0,
@@ -4556,6 +4554,69 @@ impl App {
             .collect()
     }
 
+    /// The viewed session tree's subagents nested under its root: `(id, depth, status, carried)`.
+    /// Live children come before idle ones at each level, in their sidebar order.
+    pub fn view_subagents(&self) -> Vec<(String, usize, &'static str, bool)> {
+        fn walk(
+            a: &App,
+            id: &str,
+            depth: usize,
+            selected: &str,
+            out: &mut Vec<(String, usize, &'static str, bool)>,
+        ) {
+            if depth > 6 {
+                return;
+            }
+            let mut kids: Vec<&Session> = a
+                .state
+                .model
+                .sessions
+                .values()
+                .filter(|s| s.parent_id.as_deref() == Some(id))
+                .collect();
+            kids.sort_by_key(|c| {
+                !matches!(
+                    a.work_status(&c.id),
+                    "Working" | "Waiting on child" | "Waiting for approval" | "Waiting for answer"
+                )
+            });
+            for c in kids {
+                out.push((
+                    c.id.clone(),
+                    depth,
+                    a.work_status(&c.id),
+                    c.carried_to.as_deref() == Some(selected),
+                ));
+                walk(a, &c.id, depth + 1, selected, out);
+            }
+        }
+        let Some(selected) = self.viewed_id() else {
+            return Vec::new();
+        };
+        let Some(root) = self.root_session(selected) else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        walk(self, &root, 0, selected, &mut out);
+        out
+    }
+
+    /// Open the Subagents resources popover above its chip (or the centred list when the chip is not shown).
+    fn open_subagents_resources(&mut self) {
+        if self.hits.rect_of(&Target::ComposerSubagents).is_some() {
+            self.open_resource_chip(crate::ui::ResourceKind::Subagents, &Target::ComposerSubagents);
+            return;
+        }
+        self.effects.push(Effect::Sync(SyncCommand::Resources));
+        self.open_overlay(OverlayKind::Resources {
+            top: 0,
+            kind: crate::ui::ResourceKind::Subagents,
+            selected: 0,
+            open: None,
+            anchor: None,
+        });
+    }
+
     /// Open a Resources popup above a location-line chip; clicking the same chip closes it.
     fn open_resource_chip(&mut self, kind: crate::ui::ResourceKind, target: &Target) {
         if let Some(Overlay {
@@ -4587,7 +4648,8 @@ impl App {
     /// The entries a modal of `kind` lists, given its kernel and shell count.
     fn resource_total(&self, kind: crate::ui::ResourceKind, kernels_and_jobs: usize) -> usize {
         if kind == crate::ui::ResourceKind::Subagents {
-            return self.view_children().len();
+            let n = self.view_subagents().len();
+            return if n == 0 { 0 } else { n + 1 };
         }
         kernels_and_jobs + self.resource_tabs(kind).len()
     }
@@ -4670,7 +4732,12 @@ impl App {
         }) = self.ui.overlay.as_ref().map(|o| &o.kind)
         {
             let index = index.unwrap_or(*selected);
-            if let Some((id, ..)) = self.view_children().get(index).cloned() {
+            let target = if index == 0 {
+                self.viewed_root()
+            } else {
+                self.view_subagents().get(index - 1).map(|(id, ..)| id.clone())
+            };
+            if let Some(id) = target {
                 self.close_overlay();
                 self.open_session(&id);
             }
@@ -9756,7 +9823,7 @@ impl App {
                     });
                 }
             }
-            "session.subagents" => self.open_details(true),
+            "session.subagents" => self.open_subagents_resources(),
             "session.resources" => {
                 self.effects.push(Effect::Sync(SyncCommand::Resources));
                 self.open_overlay(OverlayKind::Resources {
@@ -10304,17 +10371,12 @@ impl App {
                     self.api(call);
                     return;
                 }
-                let command = if self.ui.right_subagents {
-                    SyncCommand::SubagentUsage(id.to_owned())
-                } else {
-                    SyncCommand::ContextBreakdown(id.to_owned())
-                };
-                self.effects.push(Effect::Sync(command));
+                self.effects.push(Effect::Sync(SyncCommand::ContextBreakdown(id.to_owned())));
             }
         }
     }
 
-    fn open_details(&mut self, subagents: bool) {
+    fn open_details(&mut self) {
         self.ui.right_inspector = false;
         if self.narrow() {
             self.ui.drawer = Some(Side::Right);
@@ -10323,7 +10385,6 @@ impl App {
             self.ui.right_chosen = true;
         }
         self.ui.focus = Focus::Right;
-        self.ui.right_subagents = subagents;
         self.ui.right_top = 0;
         self.ui.right_child = 0;
         self.refresh_details();
@@ -10387,41 +10448,6 @@ impl App {
             walk(self, &root, 0, &mut out);
         }
         out
-    }
-
-    pub fn details_children(&self) -> Vec<(&Session, &'static str)> {
-        let Some(root) = self.viewed_id() else {
-            return Vec::new();
-        };
-        let mut rows = self
-            .state
-            .model
-            .sessions
-            .values()
-            .filter(|s| {
-                s.id != root
-                    && (self.is_descendant(&s.id, root) || s.carried_to.as_deref() == Some(root))
-            })
-            .map(|s| {
-                let status = if self.session_waiting(&s.id) {
-                    "waiting"
-                } else if self.is_busy(&s.id) {
-                    "working"
-                } else if self.ui.failed_sessions.contains(&s.id)
-                    || matches!(s.status.as_deref(), Some("error" | "failed"))
-                {
-                    "failed"
-                } else if s.archived {
-                    "archived"
-                } else {
-                    "idle"
-                };
-                (s, status)
-            })
-            .collect::<Vec<_>>();
-        let inactive = |status| !matches!(status, "waiting" | "working");
-        rows.sort_by(|(a, x), (b, y)| (inactive(*x), &a.id).cmp(&(inactive(*y), &b.id)));
-        rows
     }
 
     /// The full-text modal of alert `id` (D15).
@@ -11892,8 +11918,7 @@ impl App {
         let turn_closed = matches!(&msg, SyncMsg::Event(e) if e.kind == "turn.summary");
         let details_event = match &msg {
             SyncMsg::Event(event)
-                if (turn_closed && event.data["status"].as_str() != Some("running"))
-                    || (self.ui.right_subagents && event.kind == "session.created") =>
+                if turn_closed && event.data["status"].as_str() != Some("running") =>
             {
                 event.session_id.clone()
             }
@@ -12010,11 +12035,7 @@ impl App {
             }
         }
         if let Some((owner, root)) = details_event.as_deref().zip(self.viewed_id()) {
-            if if self.ui.right_subagents {
-                owner != root && self.is_descendant(owner, root)
-            } else {
-                owner == root
-            } {
+            if owner == root {
                 self.refresh_details();
             }
         }
@@ -16142,7 +16163,7 @@ impl App {
         ) && matches!(name, "enter" | "m")
         {
             self.close_overlay();
-            self.open_details(false);
+            self.open_details();
             return true;
         }
         if matches!(name, "i" | "c") {
@@ -18228,8 +18249,8 @@ impl App {
     /// Left/right select a tab, and up/down navigate its contents.
     fn right_key(&mut self, name: &str) {
         match name {
-            "left" => self.open_details(false),
-            "right" => self.open_details(true),
+            "left" => self.open_details(),
+            "right" => self.open_inspector_panel(),
             "up" | "down" if self.ui.right_inspector => {
                 let count = self.inspector_panel_steps().len();
                 self.ui.right_child = self
@@ -18245,26 +18266,6 @@ impl App {
                     .get(self.ui.right_child)
                     .and_then(|l| l["id"].as_str().map(str::to_owned));
                 self.open_inspector_at(id);
-            }
-            "up" | "down" if self.ui.right_subagents => {
-                let count = self.details_children().len();
-                let next = self
-                    .ui
-                    .right_child
-                    .saturating_add_signed(if name == "up" { -1 } else { 1 })
-                    .min(count.saturating_sub(1));
-                self.ui.right_child = next;
-                let page = count.saturating_sub(self.ui.right_scroll_limit).max(1);
-                self.ui.right_top = self.ui.right_top.clamp(next.saturating_sub(page - 1), next);
-            }
-            "enter" if self.ui.right_subagents => {
-                if let Some(id) = self
-                    .details_children()
-                    .get(self.ui.right_child)
-                    .map(|(s, _)| s.id.clone())
-                {
-                    self.open_session(&id);
-                }
             }
             "up" => self.scroll_details(-1),
             "down" => self.scroll_details(1),
@@ -18288,9 +18289,6 @@ impl App {
             .right_top
             .saturating_add_signed(delta)
             .min(self.ui.right_scroll_limit);
-        if self.ui.right_subagents {
-            self.ui.right_child = self.ui.right_top;
-        }
     }
 
     /// The open diff's lines, in the group's part of Core's `/git/diff` body.
@@ -21348,8 +21346,6 @@ impl App {
                 right_section: Some(
                     if self.ui.right_inspector {
                         "inspector"
-                    } else if self.ui.right_subagents {
-                        "subagents"
                     } else {
                         "context"
                     }
@@ -21414,7 +21410,6 @@ impl App {
         }
         match prefs.ui.right_section.as_deref() {
             Some("inspector") => self.ui.right_inspector = true,
-            Some("subagents") => self.ui.right_subagents = true,
             _ => {}
         }
         if let Some(v) = prefs.ui.scrollbar {
@@ -21944,7 +21939,7 @@ impl App {
                     let details = matches!(
                         t,
                         Target::ContextMore
-                            | Target::RightSection(_)
+                            | Target::RightContext
                             | Target::RightInspector
                             | Target::RightStep(_)
                             | Target::ComposerSubagents
@@ -22634,13 +22629,12 @@ impl App {
             Target::SessionScope => self.run_command("sessions.scope_toggle"),
             Target::NewSession => self.run_command("session.new"),
             Target::AddProject => self.run_command("project.add"),
-            Target::RightSection(subagents) => self.open_details(subagents),
+            Target::RightContext => self.open_details(),
             Target::RightInspector => self.open_inspector_panel(),
             Target::RightStep(id) => self.open_inspector_at(Some(id)),
-            Target::RightChild(id) => self.open_session(&id),
             Target::ContextMore => {
                 self.close_overlay();
-                self.open_details(false);
+                self.open_details();
             }
             Target::Timeline => self.ui.focus = Focus::Timeline,
             Target::ContextPreview { title, text } => {
@@ -22878,7 +22872,7 @@ impl App {
                 crate::ui::ResourceKind::Browser,
                 &Target::ComposerBrowserTabs,
             ),
-            Target::ComposerSubagents => self.open_details(true),
+            Target::ComposerSubagents => self.open_subagents_resources(),
             Target::ComposerShells => {
                 self.open_resource_chip(crate::ui::ResourceKind::Shells, &Target::ComposerShells)
             }

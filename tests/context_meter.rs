@@ -1,6 +1,7 @@
 mod common;
 
 use common::*;
+use nexus_tui::actions::ApiCall;
 use nexus_tui::app::Effect;
 use nexus_tui::sync::{Command, SyncMsg};
 use nexus_tui::theme::{Mode, Tier};
@@ -100,7 +101,7 @@ fn context_more_opens_tabbed_details_and_subagents() {
     let _ = draw(&mut app, 160, 50);
     let more = app.hits.rect_of(&Target::ContextMore).expect("More target");
     click(&mut app, more.x, more.y);
-    assert!(app.ui.right_open && !app.ui.right_subagents && app.ui.overlay.is_none());
+    assert!(app.ui.right_open && !app.ui.right_inspector && app.ui.overlay.is_none());
     assert_eq!(app.ui.focus, Focus::Right);
     assert!(app
         .effects
@@ -133,31 +134,11 @@ fn context_more_opens_tabbed_details_and_subagents() {
         .iter()
         .any(|e| matches!(e, Effect::Sync(Command::ContextBreakdown(id)) if id == SESSION)));
     press(&mut app, &["right"]);
+    assert!(app.ui.right_inspector, "right selects the Inspector tab");
     assert!(app
         .effects
         .iter()
-        .any(|e| matches!(e, Effect::Sync(Command::SubagentUsage(id)) if id == SESSION)));
-    app.state.apply(SyncMsg::SubagentUsage {
-        session: SESSION.into(),
-        data: fixture["subagent_usage"].clone(),
-    });
-    let agents = frame(&mut app, "subagents");
-    for label in [
-        "2 total",
-        "Background research",
-        "Review findings",
-        "Last context",
-        "34.4K / 200K · 17%",
-        "Tool calls",
-        "Est. cost",
-        "$0.0042",
-        "Not reported",
-    ] {
-        assert!(agents.contains(label), "missing {label}:\n{agents}");
-    }
-    assert!(!agents.contains("Breakdown is estimated"));
-    press(&mut app, &["down", "enter"]);
-    assert_ne!(app.viewed_id(), Some(SESSION));
+        .any(|e| matches!(e, Effect::Api(ApiCall::InspectorPanel { session }) if session == SESSION)));
 }
 
 #[test]

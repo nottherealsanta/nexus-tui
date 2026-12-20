@@ -1519,11 +1519,10 @@ pub enum Target {
     NewSession,
     /// The add-project control on the rail.
     AddProject,
-    RightSection(bool),
+    RightContext,
     /// The right sidebar's Inspector tab, and one of its step rows (by lane id).
     RightInspector,
     RightStep(String),
-    RightChild(String),
     Timeline,
     ContextSection(String),
     /// One switch row in the starting-context inventory.

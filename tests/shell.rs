@@ -5757,28 +5757,25 @@ fn a_child_handoff_scenario_shows_the_continuation_card_and_opens_it() {
             "continuation shows the back rail"
         );
         assert!(app
-            .details_children()
-            .iter()
-            .any(|(c, _)| c.id == id("grandchild")
-                && c.carried_to.as_deref() == Some(continuation_id.as_str())));
-        assert!(app
             .view_children()
             .iter()
             .any(|(child, .., carried)| child == &id("grandchild") && *carried));
+        assert!(app
+            .view_subagents()
+            .iter()
+            .any(|(child, _, _, carried)| child == &id("grandchild") && *carried));
         if w >= 120 {
-            app.ui.right_open = true;
-            app.ui.right_subagents = true;
+            app.execute("session.subagents");
             let shown = shot(&mut app, "continuation-subagents");
             assert!(
                 shown.contains("Check retry tests"),
-                "carried grandchild missing from subagents:\n{shown}"
+                "carried grandchild missing from the subagents popover:\n{shown}"
             );
             assert!(
                 shown.contains("carried"),
                 "carried marker missing:\n{shown}"
             );
-            app.ui.right_open = false;
-            app.ui.right_subagents = false;
+            press(&mut app, &["esc"]);
         }
 
         // Back from the continuation goes to the parent (the root).

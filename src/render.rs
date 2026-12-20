@@ -4789,17 +4789,12 @@ fn draw_right(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) -> usize {
     let y = r.y + 1;
     let mut x = r.x + 1;
     for section in &a.manifest.navigation.right_sidebar.section {
-        let (subagents, inspector) = match section.id.as_str() {
-            "context" => (false, false),
-            "subagents" => (true, false),
-            "inspector" => (false, true),
+        let inspector = match section.id.as_str() {
+            "context" => false,
+            "inspector" => true,
             _ => continue,
         };
-        let selected = if inspector {
-            a.ui.right_inspector
-        } else {
-            !a.ui.right_inspector && a.ui.right_subagents == subagents
-        };
+        let selected = inspector == a.ui.right_inspector;
         let label = format!(" {} ", section.label);
         let w = (width(&label) as u16).min(r.right().saturating_sub(x));
         if w == 0 {
@@ -4819,7 +4814,7 @@ fn draw_right(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) -> usize {
             if inspector {
                 Target::RightInspector
             } else {
-                Target::RightSection(subagents)
+                Target::RightContext
             },
         );
         x += w + 1;
@@ -4828,133 +4823,6 @@ fn draw_right(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) -> usize {
     let page = r.bottom().saturating_sub(start) as usize;
     if a.ui.right_inspector {
         return draw_inspector_panel(cx, buf, r, start, page, hits);
-    }
-    if a.ui.right_subagents {
-        let children = a.details_children();
-        let active = children
-            .iter()
-            .filter(|(_, status)| matches!(*status, "working" | "waiting"))
-            .count();
-        let summary = format!("{} total{}{active} active", children.len(), cx.sep());
-        put(
-            buf,
-            r.x + 1,
-            start,
-            &summary,
-            cx.st(SECONDARY, SIDEBAR),
-            r.width - 2,
-        );
-        if children.is_empty() {
-            if page > 1 {
-                put(
-                    buf,
-                    r.x + 1,
-                    start + 1,
-                    "No subagents.",
-                    cx.st(MUTED, SIDEBAR),
-                    r.width - 2,
-                );
-            }
-            return 0;
-        }
-        let card_rows = 5;
-        let available = page.saturating_sub(1);
-        let slots = available.div_ceil(card_rows);
-        let max = children
-            .len()
-            .saturating_sub((available / card_rows).max(1));
-        let top = a.ui.right_top.min(max);
-        for (i, (child, status)) in children.iter().enumerate().skip(top).take(slots) {
-            let y = start + 1 + ((i - top) * card_rows) as u16;
-            let title = if child.title.trim().is_empty() {
-                &child.id
-            } else {
-                &child.title
-            };
-            let model = a.effective_model(Some(child));
-            let mut meta_parts = Vec::new();
-            if child.carried_to.as_deref() == a.viewed_id() {
-                meta_parts.push(a.manifest.ui_text("subagent.carried", &[]));
-            }
-            meta_parts.push(if model.is_empty() {
-                child.agent.clone()
-            } else {
-                format!("{} · {model}", child.agent)
-            });
-            let meta = meta_parts.join(" · ");
-            let bg = if a.ui.focus == Focus::Right && a.ui.right_child == i {
-                SELECTED
-            } else {
-                SIDEBAR
-            };
-            let target = Rect::new(
-                r.x + 1,
-                y,
-                r.width - 2,
-                (r.bottom() - y).min(card_rows as u16),
-            );
-            clear(buf, target, cx.st(PRIMARY, bg));
-            draw_context_row(
-                cx,
-                buf,
-                r,
-                y,
-                &(title.clone(), (*status).to_owned(), false),
-                bg,
-            );
-            if target.height > 1 {
-                put(
-                    buf,
-                    r.x + 1,
-                    y + 1,
-                    &truncate(&meta, (r.width - 2) as usize, cx.ell()),
-                    cx.st(MUTED, bg),
-                    r.width - 2,
-                );
-            }
-            let usage = a
-                .viewed_id()
-                .and_then(|root| a.state.subagent_usage.get(root))
-                .map_or(&Value::Null, |v| &v[&child.id]);
-            let unknown = || "Not reported".to_owned();
-            let context = usage["used"].as_u64().map_or_else(unknown, |used| {
-                let window = usage["window"].as_u64().unwrap_or(0);
-                if window == 0 {
-                    format!("{} tokens · window unknown", context_count(used))
-                } else {
-                    format!(
-                        "{} / {} · {:.0}%",
-                        context_count(used),
-                        context_count(window),
-                        (100.0 * used as f64 / window as f64).round()
-                    )
-                }
-            });
-            let calls = usage["tool_calls"]
-                .as_u64()
-                .map_or_else(unknown, |n| n.to_string());
-            let cost = usage["cost"].as_f64().map_or_else(unknown, money);
-            for (line, (label, value)) in [
-                ("Last context", context),
-                ("Tool calls", calls),
-                ("Est. cost", cost),
-            ]
-            .into_iter()
-            .enumerate()
-            .take(target.height.saturating_sub(2) as usize)
-            {
-                draw_context_row(
-                    cx,
-                    buf,
-                    r,
-                    y + 2 + line as u16,
-                    &(label.into(), value, false),
-                    bg,
-                );
-            }
-            hits.add(target, Target::RightChild(child.id.clone()));
-        }
-        return max;
     }
     let mut rows = vec![
         ("Context window".into(), String::new(), true),
@@ -9369,12 +9237,11 @@ fn draw_strip(cx: &Cx, buf: &mut Buffer, r: Rect, start: u16, hits: &mut HitMap)
         ));
     }
     let children = a.view_children();
-    let active = children.iter().filter(|child| a.is_busy(&child.0)).count();
     let total = children.len();
     if total > 0 {
         parts.push((
             format!(
-                "{active}/{total} {}",
+                "{total} {}",
                 if total == 1 { "subagent" } else { "subagents" }
             ),
             Target::ComposerSubagents,
@@ -11781,7 +11648,7 @@ fn palette_box(area: Rect) -> Rect {
 /// if that would overflow the right edge, right edge on the chip's right edge,
 /// clamped into the screen.
 fn resources_popup_geometry(area: Rect, anchor: Rect) -> (u16, u16) {
-    let base = 64.min(area.width.saturating_sub(2)).max(1);
+    let base = 70.min(area.width.saturating_sub(2)).max(1);
     let max_x = area.right().saturating_sub(base).max(area.x);
     let x = if anchor.x + base <= area.right() {
         anchor.x
@@ -11985,6 +11852,7 @@ fn draw_overlay(cx: &Cx, buf: &mut Buffer, area: Rect, o: &Overlay, hits: &mut H
                     Target::ComposerResources
                         | Target::ComposerShells
                         | Target::ComposerBrowserTabs
+                        | Target::ComposerSubagents
                 )
             })
             .cloned()
@@ -15311,42 +15179,108 @@ fn draw_resources(
             }));
         }
     }
-    let children = if kind == ResourceKind::Subagents {
-        cx.app.view_children()
+    let subagents = if kind == ResourceKind::Subagents {
+        cx.app.view_subagents()
     } else {
         Vec::new()
     };
     if kind == ResourceKind::Subagents {
-        blocks.push(ListBlock::Heading(format!(
-            "Subagents ({})",
-            children.len()
-        )));
-        for (index, (_, title, status, agent, carried)) in children.iter().enumerate() {
-            let mut meta = vec![
-                Span::styled(" · ", quiet),
-                Span::styled(status.clone(), quiet),
-                Span::styled(format!(" · {agent}"), quiet),
-            ];
-            if *carried {
-                meta.push(Span::styled(
-                    format!(" · {}", cx.app.manifest.ui_text("subagent.carried", &[])),
-                    quiet,
-                ));
+        let working = subagents
+            .iter()
+            .filter(|(_, _, status, _)| {
+                matches!(
+                    *status,
+                    "Working" | "Waiting on child" | "Waiting for approval" | "Waiting for answer"
+                )
+            })
+            .count();
+        let heading = if working > 0 {
+            format!("Subagents ({}) · {working} working", subagents.len())
+        } else {
+            format!("Subagents ({})", subagents.len())
+        };
+        if anchor.is_none() {
+            blocks.push(ListBlock::Heading(heading));
+        }
+        if subagents.is_empty() {
+            blocks.push(ListBlock::Note(Span::styled("No subagents.", quiet)));
+        }
+        if let Some(root) = cx.app.viewed_root() {
+            if !subagents.is_empty() {
+                let title = cx
+                    .app
+                    .state
+                    .model
+                    .sessions
+                    .get(&root)
+                    .map(|s| {
+                        if s.title.trim().is_empty() {
+                            "Untitled".to_owned()
+                        } else {
+                            s.title.clone()
+                        }
+                    })
+                    .unwrap_or_else(|| root.clone());
+                let up = if cx.t.opts.ascii { "^" } else { "↑" };
+                blocks.push(ListBlock::Entry(ListEntry {
+                    marker: None,
+                    toggle: None,
+                    name: format!("{up} {title}"),
+                    meta: vec![Span::styled(" · parent session", quiet)],
+                    description: String::new(),
+                    action: None,
+                    action_extra: None,
+                    target: Target::ResourceEntry(0),
+                }));
             }
+        }
+        let now = now_secs();
+        for (index, (id, depth, status, carried)) in subagents.iter().enumerate() {
+            let ses = cx.app.state.model.sessions.get(id);
+            let title = ses
+                .map(|s| {
+                    if s.title.trim().is_empty() {
+                        s.id.clone()
+                    } else {
+                        s.title.clone()
+                    }
+                })
+                .unwrap_or_else(|| id.clone());
+            let agent = ses.map(|s| s.agent.clone()).unwrap_or_default();
+            let model = ses.map(|s| cx.app.effective_model(Some(s))).unwrap_or_default();
+            let age = ses.map(|s| text::age(now, s.updated)).unwrap_or_default();
+            let mut detail = vec![agent, model];
+            if *carried {
+                detail.push(cx.app.manifest.ui_text("subagent.carried", &[]));
+            }
+            if !age.is_empty() {
+                detail.push(format!("{age} ago"));
+            }
+            detail.retain(|p| !p.is_empty());
+            let live = matches!(
+                *status,
+                "Working" | "Waiting on child" | "Waiting for approval" | "Waiting for answer"
+            );
+            let token = match *status {
+                "Failed" => "status.error",
+                "Waiting for approval" | "Waiting for answer" => "status.warning",
+                "Working" | "Waiting on child" => PRIMARY,
+                _ => MUTED,
+            };
             blocks.push(ListBlock::Entry(ListEntry {
                 marker: None,
                 toggle: None,
-                name: if title.trim().is_empty() {
-                    "Untitled".to_owned()
-                } else {
-                    title.clone()
-                },
-                meta,
-                description: String::new(),
+                name: format!("{}{title}", "  ".repeat(*depth)),
+                meta: vec![
+                    Span::styled(" · ", quiet),
+                    Span::styled(status.to_string(), cx.st(token, RAISED)),
+                ],
+                description: detail.join(&format!(" {}", cx.sep())),
                 action: None,
                 action_extra: None,
-                target: Target::ResourceEntry(index),
+                target: Target::ResourceEntry(index + 1),
             }));
+            let _ = live;
         }
     }
     let tabs = cx.app.resource_tabs(kind);
@@ -15379,7 +15313,11 @@ fn draw_resources(
             }));
         }
     }
-    let total = kernels.len() + jobs.len() + tabs.len() + children.len();
+    let total = kernels.len()
+        + jobs.len()
+        + tabs.len()
+        + subagents.len()
+        + usize::from(kind == ResourceKind::Subagents && !subagents.is_empty());
     let mut hints = Vec::new();
     if total > 0 {
         hints.push((updown(cx), "move"));
@@ -15449,6 +15387,9 @@ fn draw_resources(
         ResourceKind::Kernels => ("Kernels".to_owned(), None),
         ResourceKind::Shells => ("Shells".to_owned(), None),
         ResourceKind::Browser => ("Browser tabs".to_owned(), None),
+        ResourceKind::Subagents if anchor.is_some() => {
+            (format!("Subagents · {}", subagents.len()), None)
+        }
         ResourceKind::Subagents => ("Subagents".to_owned(), None),
         ResourceKind::All => ("Kernels, shells and browser tabs".to_owned(), None),
     };
