@@ -592,6 +592,10 @@ pub struct RequestSummary {
     #[serde(default)]
     pub reasoning_seconds: Option<f64>,
     #[serde(default)]
+    pub output_tps: Option<f64>,
+    #[serde(default)]
+    pub first_output_at: Option<f64>,
+    #[serde(default)]
     pub attempts: Vec<AttemptSummary>,
     #[serde(default)]
     pub partial: Option<Value>,

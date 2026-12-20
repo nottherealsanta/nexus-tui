@@ -733,6 +733,10 @@ struct TurnMeta {
     /// Requests ran whose usage Core does not know (never shown as zero).
     unknown_usage: bool,
     effort: Option<String>,
+    /// Time-weighted output speed: sum of output tokens and sum of
+    /// output_tokens / output_tps over requests that report both.
+    speed_tokens: u64,
+    speed_seconds: f64,
     /// The conversation ends with an assistant message.
     ends_on_assistant: bool,
     /// Live events of the running turn fall in this turn.
@@ -745,6 +749,10 @@ impl TurnMeta {
     }
     fn has_usage(&self) -> bool {
         self.input + self.cached + self.output + self.reasoning > 0
+    }
+    fn speed_tps(&self) -> Option<f64> {
+        (self.speed_tokens > 0 && self.speed_seconds > 0.0)
+            .then(|| self.speed_tokens as f64 / self.speed_seconds)
     }
 }
 
@@ -2843,6 +2851,15 @@ impl Builder<'_> {
                     if r.effort.is_some() {
                         meta.effort.clone_from(&r.effort);
                     }
+                    if let (Some(tps), Some(u)) = (
+                        r.output_tps.filter(|t| t.is_finite() && *t > 0.0),
+                        r.usage,
+                    ) {
+                        if u.output > 0 {
+                            meta.speed_tokens += u.output;
+                            meta.speed_seconds += u.output as f64 / tps;
+                        }
+                    }
                 }
             }
             if let Some(last) = stored.last() {
@@ -3503,6 +3520,9 @@ impl Builder<'_> {
                 ));
             }
         }
+        if let Some(tps) = meta.speed_tps() {
+            details.push(format!("Speed  {} tok/s", tps.round() as u64));
+        }
         if meta.unknown_usage {
             details.push(
                 if meta.has_usage() {
@@ -3836,6 +3856,25 @@ impl Builder<'_> {
         }
     }
 
+    /// The newest live request speed for the running turn; a new request
+    /// starts without one until its first value.
+    fn live_speed(&self) -> Option<f64> {
+        let view = self.app.state.model.selected.as_ref()?;
+        for e in view.scratch.iter().rev() {
+            match e.kind.as_str() {
+                "request_speed" => {
+                    return e.data["tokens_per_sec"]
+                        .as_f64()
+                        .filter(|t| t.is_finite() && *t >= 0.0);
+                }
+                "step_start" | "wire_request" | "retry_scheduled" | "turn_end"
+                | "session.status" | "turn.recovered" => return None,
+                _ => {}
+            }
+        }
+        None
+    }
+
     fn activity_group(
         &mut self,
         activity: &mut Vec<Activity<'_>>,
@@ -3955,6 +3994,7 @@ impl Builder<'_> {
             }
             *counts.entry(noun).or_default() += 1;
         }
+        let live_speed = if running { self.live_speed() } else { None };
         let summary = if running {
             "Working".to_owned()
         } else {
@@ -4049,6 +4089,12 @@ impl Builder<'_> {
                 left.push(Span::styled(
                     shown,
                     if running { b.primary() } else { b.meta() },
+                ));
+            }
+            if let Some(tps) = live_speed {
+                left.push(Span::styled(
+                    format!(" \u{b7} {} tok/s", tps.round() as u64),
+                    b.meta(),
                 ));
             }
             left.extend(tail);

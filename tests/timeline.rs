@@ -2086,6 +2086,105 @@ fn the_turn_footer_shows_usage_without_cost() {
     assert!(details.contains("Reasoning: 0 tokens"), "{details}");
     assert!(!footer.contains('$'), "{footer}");
     assert!(!footer.contains('▪'), "{footer}");
+    assert!(!details.contains("Speed"), "{details}");
+}
+
+#[test]
+fn turn_details_speed_is_weighted_by_request_output_time() {
+    use nexus_tui::timeline::{build, BlockKind};
+    let mut a = app();
+    let mut summary = fixture_summary(
+        "codex/gpt-5",
+        serde_json::json!({"input": 10, "cached": 0, "output": 100, "reasoning": 0}),
+    );
+    summary["requests"] = serde_json::json!([
+        {"id": "req_1", "status": "completed", "usage": {"input": 10, "cached": 0, "output": 100, "reasoning": 0},
+         "output_tps": 50.0, "first_output_at": 1793113307.0},
+        {"id": "req_2", "status": "completed", "usage": {"input": 10, "cached": 0, "output": 300, "reasoning": 0},
+         "output_tps": 100.0, "first_output_at": 1793113308.0},
+        {"id": "req_3", "status": "completed", "usage": {"input": 10, "cached": 0, "output": 999, "reasoning": 0},
+         "output_tps": null},
+        {"id": "req_4", "status": "failed", "usage": null, "output_tps": 40.0}
+    ]);
+    summarize(&mut a, 900, summary);
+    // 400 tokens over 100/50 + 300/100 = 5 seconds: 80 tok/s.
+    let t = build(&a, &a.theme, 0, 200);
+    let details = t
+        .blocks
+        .iter()
+        .find(|b| b.kind == BlockKind::Footer)
+        .unwrap()
+        .target
+        .clone()
+        .unwrap();
+    assert!(details.contains("Speed  80 tok/s"), "{details}");
+    assert!(t.lines.iter().all(|line| !line_text(line).contains("tok/s")));
+}
+
+#[test]
+fn working_row_shows_the_live_request_speed_and_clears_it() {
+    use nexus_tui::sync::SyncMsg;
+    use nexus_tui::timeline::{build, BlockKind};
+    let mut a = app();
+    a.ui.detail = nexus_tui::ui::Detail::Low;
+    let msgs = serde_json::json!([
+        {"id":"u", "session_id":SESSION, "seq":1, "created":1.0, "role":"user", "parts":[{"type":"text","text":"start"}]},
+        {"id":"a", "session_id":SESSION, "seq":2, "created":2.0, "role":"assistant", "parts":[{"type":"tool_call","id":"c1","name":"bash","arguments":"{\"command\":\"date\"}"}]}
+    ]);
+    let view = a.state.model.selected.as_mut().unwrap();
+    view.messages = serde_json::from_value(msgs).unwrap();
+    view.scratch.clear();
+    busy(&mut a);
+    let send = |a: &mut nexus_tui::app::App, v: serde_json::Value| {
+        let kind = v["type"].as_str().unwrap();
+        if let Ok(nexus_tui::api::Frame::Event(e)) =
+            nexus_tui::api::Frame::from_value(kind, None, &v)
+        {
+            a.apply_sync(SyncMsg::Event(e));
+        }
+    };
+    let speed = |tps: serde_json::Value, estimated: bool, request: &str| {
+        serde_json::json!({"id": null, "type": "request_speed", "session_id": SESSION, "time": 100.0,
+            "data": {"request_id": request, "tokens_per_sec": tps, "estimated": estimated}})
+    };
+    let row = |a: &nexus_tui::app::App| {
+        let t = build(a, &a.theme, 0, 100);
+        let group = t.blocks.iter().find(|b| b.kind == BlockKind::Group).unwrap();
+        line_text(&t.lines[group.start])
+    };
+    assert!(!row(&a).contains("tok/s"));
+    send(&mut a, speed(serde_json::json!(84.4), true, "req_1"));
+    let text = row(&a);
+    assert!(text.contains("Working · 84 tok/s"), "{text}");
+    let t = build(&a, &a.theme, 0, 100);
+    let group = t.blocks.iter().find(|b| b.kind == BlockKind::Group).unwrap();
+    let suffix = t.lines[group.start]
+        .spans
+        .iter()
+        .find(|s| s.content.contains("tok/s"))
+        .unwrap();
+    assert_eq!(suffix.style.fg, a.theme.fg("text.muted").fg);
+    send(&mut a, speed(serde_json::json!(71.6), true, "req_1"));
+    assert!(row(&a).contains("Working · 72 tok/s"), "{}", row(&a));
+    send(&mut a, speed(serde_json::Value::Null, false, "req_1"));
+    assert!(!row(&a).contains("tok/s"), "{}", row(&a));
+    // A new request starts without a speed until its first value.
+    send(
+        &mut a,
+        serde_json::json!({"id": 42, "type": "step_start", "session_id": SESSION,
+            "cursor": "log_c915bfc9b6d826c4:42", "data": {"step": 2}}),
+    );
+    assert!(!row(&a).contains("tok/s"), "{}", row(&a));
+    send(&mut a, speed(serde_json::json!(50.0), false, "req_2"));
+    assert!(row(&a).contains("Working · 50 tok/s"), "{}", row(&a));
+    // Ending the turn clears it.
+    send(
+        &mut a,
+        serde_json::json!({"id": 43, "type": "session.status", "session_id": SESSION,
+            "cursor": "log_c915bfc9b6d826c4:43",
+            "data": {"status": "idle", "turn_id": "trn_9", "turn_finished": true}}),
+    );
+    assert!(!rows(&mut a).join("\n").contains("tok/s"));
 }
 
 #[test]
