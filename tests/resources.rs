@@ -615,10 +615,19 @@ fn kernel_deletes(app: &nexus_tui::app::App) -> Vec<String> {
         .collect()
 }
 
+fn wall_ago(secs: f64) -> f64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs_f64())
+        .unwrap_or(0.0)
+        - secs
+}
+
 fn kernel_data() -> serde_json::Value {
     json!({
         "id": "krn_1", "created_by": SESSION, "users": [SESSION], "busy": true,
         "cell_count": 5, "cells_clipped": 1, "created": 9.0, "last_used": 500.0,
+        "last_used_at": wall_ago(120.0),
         "variables": [
             {"name": "answer", "type": "int", "repr": "42"},
             {"name": "score", "type": "float", "repr": "0.5"}
@@ -652,7 +661,7 @@ fn clicking_a_kernel_opens_and_fetches_its_details_once() {
     for expected in [
         "Kernel krn_1 · busy",
         "Created: ",
-        "Last used: Not reported",
+        "Last used: 2m",
         "Created by: ",
         "Also used by: No other sessions",
         "Variables:",
@@ -675,6 +684,15 @@ fn clicking_a_kernel_opens_and_fetches_its_details_once() {
     app.effects.clear();
     press(&mut app, &["enter"]);
     assert!(kernel_fetches(&app).is_empty(), "cached kernel is not fetched again");
+    // A kernel without the wall-clock field says so rather than inventing a time.
+    let mut old = kernel_data();
+    old.as_object_mut().unwrap().remove("last_used_at");
+    app.apply_sync(nexus_tui::sync::SyncMsg::KernelDetails {
+        id: "krn_1".into(),
+        data: Ok(old),
+    });
+    let shown = draw(&mut app, 160, 50).1.join("\n");
+    assert!(shown.contains("Last used: Not reported"), "{shown}");
     // A failed read names the error instead of loading forever.
     app.apply_sync(nexus_tui::sync::SyncMsg::KernelDetails {
         id: "krn_1".into(),

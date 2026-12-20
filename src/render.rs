@@ -15006,9 +15006,14 @@ pub(crate) fn resource_details(
                 crate::timeline::fmt_duration((now_secs() - created).max(0.0))
             ));
         }
-        // Core reports `last_used` as a monotonic timestamp, not wall clock; the
-        // client cannot turn it into a relative time without a wall-clock field.
-        lines.push("Last used: Not reported".to_owned());
+        // Core also reports a wall-clock `last_used_at`; `last_used` is monotonic.
+        match data["last_used_at"].as_f64().filter(|t| *t > 0.0) {
+            Some(at) => lines.push(format!(
+                "Last used: {} ago",
+                crate::timeline::fmt_duration((now_secs() - at).max(0.0))
+            )),
+            None => lines.push("Last used: Not reported".to_owned()),
+        }
         let creator = data["created_by"].as_str().unwrap_or("unknown");
         lines.push(format!("Created by: {}", owner(&data["created_by"])));
         let others: Vec<String> = data["users"]
