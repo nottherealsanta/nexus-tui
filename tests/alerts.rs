@@ -168,16 +168,27 @@ fn an_automation_approval_shows_action_schedule_agent_notify_and_prompt() {
     assert!(all.contains("Allow automation?"), "{all}");
     assert!(all.contains("Create automation morning-tests"), "{all}");
     assert!(!all.contains("`morning-tests`"), "{all}");
-    let line = |text: &str| rows.iter().find(|r| r.contains(text)).unwrap_or_else(|| panic!("missing {text:?} in:\n{all}")).clone();
+    let line = |text: &str| {
+        rows.iter()
+            .find(|r| r.contains(text))
+            .unwrap_or_else(|| panic!("missing {text:?} in:\n{all}"))
+            .clone()
+    };
     let schedule = line("Schedule");
     assert!(schedule.contains("cron 0 9 * * 1-5"), "{schedule}");
     let agent = line("Agent");
     assert!(agent.contains("build"), "{agent}");
     let notify = line("Notify");
     assert!(notify.contains("failures"), "{notify}");
-    assert!(all.contains("Run the unit tests for the current project"), "{all}");
+    assert!(
+        all.contains("Run the unit tests for the current project"),
+        "{all}"
+    );
     assert!(all.contains("Include the failing test names"), "{all}");
-    assert!(!all.contains("\\n"), "raw JSON newline escapes remain:\n{all}");
+    assert!(
+        !all.contains("\\n"),
+        "raw JSON newline escapes remain:\n{all}"
+    );
     assert!(!all.contains("\"action\""), "raw JSON args remain:\n{all}");
 
     let mut app = approving(
@@ -760,9 +771,7 @@ fn stale_core_banner_offers_restart_and_asks_before_interrupting_turns() {
 fn core_update_banner_names_service_action_and_consequence() {
     use nexus_tui::sync::SyncMsg;
     let mut app = empty(opts(Mode::Dark, Tier::TrueColor), (120, 36));
-    app.apply_sync(SyncMsg::Connection(
-        nexus_tui::state::ConnectionState::Live,
-    ));
+    app.apply_sync(SyncMsg::Connection(nexus_tui::state::ConnectionState::Live));
     app.state.stale = true;
     let banners = app.banners();
     let b = banners
@@ -775,7 +784,9 @@ fn core_update_banner_names_service_action_and_consequence() {
          running turns are interrupted and are not resumed automatically."
     ));
     assert_eq!(
-        b.action.as_ref().map(|(_, label, cmd)| (label.as_str(), cmd.as_str())),
+        b.action
+            .as_ref()
+            .map(|(_, label, cmd)| (label.as_str(), cmd.as_str())),
         Some(("Restart Core", "app.restart_core"))
     );
 }

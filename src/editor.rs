@@ -169,7 +169,8 @@ impl Editor {
     pub fn insert_text_with_pastes(&mut self, text: &str, pastes: &[(&str, &str)]) {
         self.insert(text);
         for (marker, content) in pastes {
-            self.pastes.push(((*marker).to_owned(), (*content).to_owned()));
+            self.pastes
+                .push(((*marker).to_owned(), (*content).to_owned()));
         }
     }
 

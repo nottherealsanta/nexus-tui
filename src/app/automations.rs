@@ -281,7 +281,9 @@ impl App {
     /// Core's answers for the list, its details and its actions.
     pub(crate) fn automations_done(&mut self, done: &ActionDone) {
         match (&done.call, &done.result) {
-            (ApiCall::Automations { project: None }, Ok(result)) if !self.automations_all().unwrap_or(false) => {
+            (ApiCall::Automations { project: None }, Ok(result))
+                if !self.automations_all().unwrap_or(false) =>
+            {
                 self.ui.rail_automations = result
                     .automations
                     .as_ref()

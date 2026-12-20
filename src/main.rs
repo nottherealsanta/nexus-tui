@@ -476,10 +476,7 @@ impl Interactive {
                         Sound::LiveConnected => "live_connected",
                     });
                 }
-                Effect::WakeAck {
-                    token,
-                    detected_at,
-                } => {
+                Effect::WakeAck { token, detected_at } => {
                     let api = actions::api_for(&self.home);
                     tokio::spawn(async move {
                         if let Some(api) = api {
@@ -490,9 +487,7 @@ impl Interactive {
                             )
                             .await
                             {
-                                nexus_tui::wake::wake_log(format!(
-                                    "acknowledge failed: {error}"
-                                ));
+                                nexus_tui::wake::wake_log(format!("acknowledge failed: {error}"));
                             }
                         }
                     });
@@ -1303,10 +1298,7 @@ async fn pump(
                 Effect::Sync(c) => {
                     let _ = handle.commands.send(c);
                 }
-                Effect::WakeAck {
-                    token,
-                    detected_at,
-                } => {
+                Effect::WakeAck { token, detected_at } => {
                     let api = actions::api_for(home);
                     tokio::spawn(async move {
                         if let Some(api) = api {
@@ -1317,9 +1309,7 @@ async fn pump(
                             )
                             .await
                             {
-                                nexus_tui::wake::wake_log(format!(
-                                    "acknowledge failed: {error}"
-                                ));
+                                nexus_tui::wake::wake_log(format!("acknowledge failed: {error}"));
                             }
                         }
                     });

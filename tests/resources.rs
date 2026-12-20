@@ -76,10 +76,7 @@ fn strip_counts_and_modal_list() {
     let chip = app.hits.rect_of(&Target::ComposerShells).unwrap();
     click(&mut app, chip.x, chip.y);
     let shown = draw(&mut app, 160, 50).1.join("\n");
-    assert!(
-        app.groups().group_count() == 1,
-        "{shown}"
-    );
+    assert!(app.groups().group_count() == 1, "{shown}");
     assert!(!shown.contains("Kernels · 1"), "{shown}");
     assert!(shown.contains("Shells · 1"), "{shown}");
     assert!(!shown.contains("Background shells ("), "{shown}");
@@ -500,11 +497,14 @@ fn a_chip_opens_a_popup_anchored_above_the_location_line() {
         .position(|row| row.contains('╰'))
         .expect("the popup has a bottom border");
     assert_eq!(bottom_row as u16 + 1, chip.y, "popup sits above the chip");
-    assert!(title_row < bottom_row as usize, "{title_row} {bottom_row}");
+    assert!(title_row < bottom_row, "{title_row} {bottom_row}");
     let left = rows[title_row].chars().position(|c| c == '╭').unwrap() as u16;
     assert_eq!(left, chip.x, "popup left aligns with the clicked chip");
     let shown = rows.join("\n");
-    assert!(!shown.contains("Background shells ("), "no inner heading in the popup");
+    assert!(
+        !shown.contains("Background shells ("),
+        "no inner heading in the popup"
+    );
     assert!(!shown.contains("Kernels (1)"), "filtered to shells");
 
     // 120 columns: the full-width popup end-aligns to the chip's right edge.

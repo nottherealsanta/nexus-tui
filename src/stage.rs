@@ -177,14 +177,7 @@ pub fn draw(
     // The hover word (Start or Stop) sits over the scrim, on the header control.
     if strip.width > 0 && enabled {
         if let Some(word) = hover_word {
-            draw_hover_label(
-                buf,
-                strip,
-                t,
-                word,
-                hover_progress,
-                t.opts.reduced_motion,
-            );
+            draw_hover_label(buf, strip, t, word, hover_progress, t.opts.reduced_motion);
         }
     }
     if m.menu_open {
@@ -387,9 +380,7 @@ fn build(app: &App, look: &Look, card: &Value, w: usize, selected: usize) -> Bui
                     look.st(PRIMARY)
                 };
                 let band = raw.starts_with('+') || raw.starts_with('-');
-                for mut line in
-                    wrap_spans(&[Span::styled(raw.to_owned(), style)], w.max(1))
-                {
+                for mut line in wrap_spans(&[Span::styled(raw.to_owned(), style)], w.max(1)) {
                     if band {
                         let have = line_width(&line);
                         if have < w {
@@ -769,13 +760,7 @@ fn build(app: &App, look: &Look, card: &Value, w: usize, selected: usize) -> Bui
 }
 
 /// The quiet key line at the foot of the card modal.
-fn hints(
-    look: &Look,
-    kind: &str,
-    options: usize,
-    max_n: usize,
-    consent: bool,
-) -> Option<Line> {
+fn hints(look: &Look, kind: &str, options: usize, max_n: usize, consent: bool) -> Option<Line> {
     let mut parts: Vec<(String, &str)> = Vec::new();
     if consent {
         parts.push(("enter".to_owned(), "accept"));
@@ -1028,11 +1013,7 @@ fn wake_style(theme: &Theme, strength: f32) -> Style {
         if let Some(blue) = rgb(theme, "agent.blue") {
             let navy = [blue[0] * 0.55, blue[1] * 0.55, blue[2] * 0.55];
             let lift = 0.62 + 0.38 * strength.clamp(0.0, 1.0);
-            return base.fg(color_of([
-                navy[0] * lift,
-                navy[1] * lift,
-                navy[2] * lift,
-            ]));
+            return base.fg(color_of([navy[0] * lift, navy[1] * lift, navy[2] * lift]));
         }
     }
     base.add_modifier(Modifier::DIM)
@@ -1151,8 +1132,7 @@ fn working_cells(
                 }
                 let w1 = (x * 0.31 - t * 2.25 + yn * 2.6).sin();
                 let w2 = (x * 0.18 + t * 1.35 + yn * 3.1 + 1.4).sin();
-                let crest = (0.5 + 0.5 * w1).powf(2.4) * 0.85
-                    + (0.5 + 0.5 * w2).powf(2.8) * 0.35;
+                let crest = (0.5 + 0.5 * w1).powf(2.4) * 0.85 + (0.5 + 0.5 * w2).powf(2.8) * 0.35;
                 let comet = (-((x - sweep_pos) / 3.4).powi(2)).exp() * 0.95;
                 let energy = ((crest.min(1.0) + comet).min(1.0) * breathe).clamp(0.0, 1.0);
                 let d_edge = (x.min(cols - x) / cx).clamp(0.0, 1.0);
@@ -1312,7 +1292,11 @@ fn speaking_cells(
         let alpha = if ub != 0 && mb != 0 {
             1.0
         } else if blue_top {
-            if uo { 0.68 } else { 1.0 }
+            if uo {
+                0.68
+            } else {
+                1.0
+            }
         } else if mo {
             0.68
         } else {
@@ -1762,7 +1746,9 @@ fn draw_hover_label(
         let p = progress.clamp(0.0, 1.0);
         Some(p * (wlen as f32 + 1.5) - 0.5)
     };
-    let highlight = theme.style("text.highlight", RAISED).add_modifier(Modifier::BOLD);
+    let highlight = theme
+        .style("text.highlight", RAISED)
+        .add_modifier(Modifier::BOLD);
     for (i, ch) in word.chars().enumerate() {
         let style = if shimmer.is_some_and(|pos| (i as f32 - pos).abs() < 0.9) {
             highlight

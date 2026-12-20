@@ -405,12 +405,11 @@ fn a_later_send_at_the_bottom_anchors_its_message() {
     a.effects.clear();
     a.composer().set_text("a later prompt");
     press(&mut a, &["enter"]);
-    let anchor = a
-        .ui
-        .prompt_anchors
-        .get(SESSION)
-        .expect("the send is anchored")
-        .clone();
+    let anchor =
+        a.ui.prompt_anchors
+            .get(SESSION)
+            .expect("the send is anchored")
+            .clone();
     assert_eq!(anchor.user_ordinal, ordinal);
 
     // Core confirms the send: the optimistic row becomes the model's message.
@@ -445,7 +444,10 @@ fn a_later_send_at_the_bottom_anchors_its_message() {
 
     push_reply(&mut a, "msg_later_long", 10, "Reply\n\n".repeat(100));
     draw(&mut a, 120, 36);
-    assert!(a.timeline_top() > expected, "a long reply returns to the tail");
+    assert!(
+        a.timeline_top() > expected,
+        "a long reply returns to the tail"
+    );
     assert!(
         !a.ui.prompt_anchors.contains_key(SESSION),
         "the anchor is released once the reply fills the viewport"
@@ -467,7 +469,7 @@ fn a_later_send_while_scrolled_up_does_not_anchor() {
     a.effects.clear();
     press(&mut a, &["enter"]);
     assert!(
-        a.ui.prompt_anchors.get(SESSION).is_none(),
+        !a.ui.prompt_anchors.contains_key(SESSION),
         "a detached reader is not yanked to a new message"
     );
     let (_, rows) = draw(&mut a, 120, 36);
@@ -500,7 +502,7 @@ fn setting_off_disables_first_and_later_anchors() {
     a.composer().set_text("no anchor please");
     a.effects.clear();
     press(&mut a, &["enter"]);
-    assert!(a.ui.prompt_anchors.get(SESSION).is_none());
+    assert!(!a.ui.prompt_anchors.contains_key(SESSION));
     draw(&mut a, 120, 36);
     let width = a.regions.timeline.width.saturating_sub(2) as usize;
     let content = a.timeline_for(width).lines.len();

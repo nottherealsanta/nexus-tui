@@ -7,7 +7,7 @@ use common::*;
 use nexus_tui::actions::ApiCall;
 use nexus_tui::app::{App, Effect};
 use nexus_tui::theme::{Mode, Tier};
-use nexus_tui::ui::{ScheduleCompose, ScheduleField, SchedulePreset, Target};
+use nexus_tui::ui::{ScheduleCompose, ScheduleField, SchedulePreset};
 use serde_json::json;
 
 fn app() -> App {

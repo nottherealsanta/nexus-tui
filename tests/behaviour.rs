@@ -1591,7 +1591,10 @@ fn voice_settings_refresh_consent_remove_and_track_progress() {
         frame.contains("moondream/parakeet-redux \u{b7} Absent \u{b7} 179.0MB"),
         "{frame}"
     );
-    assert!(!frame.contains("State:") && !frame.contains("Cache path:"), "{frame}");
+    assert!(
+        !frame.contains("State:") && !frame.contains("Cache path:"),
+        "{frame}"
+    );
 
     let remove_row = a
         .settings_items()
@@ -1883,16 +1886,41 @@ fn palette_filters_fuzzily_and_shows_keys() {
     // (Rune has those). The TUI runs these that Rune does not:
     // session.change_directory, session.child.open, sidebar.row_menu.
     assert_eq!(all.len(), 233, "the manifest catalogue drives the list");
-    let catalogue: Vec<_> = a.manifest.command.iter()
-        .filter(|c| c.in_palette() && c.key_context.as_deref() != Some("dialog") && c.id != "palette.open" && !a.not_available(c))
+    let catalogue: Vec<_> = a
+        .manifest
+        .command
+        .iter()
+        .filter(|c| {
+            c.in_palette()
+                && c.key_context.as_deref() != Some("dialog")
+                && c.id != "palette.open"
+                && !a.not_available(c)
+        })
         .collect();
     assert_eq!(all.len(), catalogue.len());
     for c in &catalogue {
-        assert_eq!(all.iter().filter(|i| i.kind == PaletteKind::Command(c.id.clone())).count(), 1, "{} once", c.id);
+        assert_eq!(
+            all.iter()
+                .filter(|i| i.kind == PaletteKind::Command(c.id.clone()))
+                .count(),
+            1,
+            "{} once",
+            c.id
+        );
     }
-    assert_eq!(all.first().map(|i| i.kind.clone()), a.manifest.command.iter()
-        .find(|c| c.in_palette() && c.key_context.as_deref() != Some("dialog") && c.id != "palette.open" && !a.not_available(c) && c.category == "session" && a.availability(c).is_ok())
-        .map(|c| PaletteKind::Command(c.id.clone())));
+    assert_eq!(
+        all.first().map(|i| i.kind.clone()),
+        a.manifest
+            .command
+            .iter()
+            .find(|c| c.in_palette()
+                && c.key_context.as_deref() != Some("dialog")
+                && c.id != "palette.open"
+                && !a.not_available(c)
+                && c.category == "session"
+                && a.availability(c).is_ok())
+            .map(|c| PaletteKind::Command(c.id.clone()))
+    );
     // grouped when nothing is typed (D13): each group's enabled commands come
     // before its disabled ones, and a group is contiguous
     let group = |i: &nexus_tui::ui::PaletteItem| nexus_tui::paint::palette_group(&i.category);
@@ -2789,14 +2817,29 @@ fn appearance_groups_do_not_change_setting_navigation() {
     a.execute("app.settings");
     a.ui.settings_section = "appearance".into();
     let items = a.settings_items();
-    let headings: Vec<_> = items.iter().filter_map(|item| match item {
-        SettingsItem::Heading(label) => Some(label.as_str()),
-        _ => None,
-    }).collect();
-    assert_eq!(headings, ["Appearance", "Display", "Workspace and timeline", "Sessions"]);
+    let headings: Vec<_> = items
+        .iter()
+        .filter_map(|item| match item {
+            SettingsItem::Heading(label) => Some(label.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        headings,
+        [
+            "Appearance",
+            "Display",
+            "Workspace and timeline",
+            "Sessions"
+        ]
+    );
     let rows = a.settings_rows();
-    assert!(rows.iter().all(|i| matches!(items[*i], SettingsItem::Row { .. })));
-    assert!(matches!(&items[rows[0]], SettingsItem::Row { row, .. } if row.id == "appearance.theme"));
+    assert!(rows
+        .iter()
+        .all(|i| matches!(items[*i], SettingsItem::Row { .. })));
+    assert!(
+        matches!(&items[rows[0]], SettingsItem::Row { row, .. } if row.id == "appearance.theme")
+    );
     let (_, frame) = draw(&mut a, 170, 50);
     let screen = frame.join("\n");
     assert!(screen.contains("Display"), "{screen}");
@@ -4266,9 +4309,15 @@ fn pending_input_is_selected_and_edited_for_restoration() {
     );
     press(&mut a, &["up", "enter"]);
     // Edit happens in place: nothing is removed; Enter later saves with a PATCH.
-    assert!(!a.effects.iter().any(|e| matches!(e, Effect::Api(ApiCall::Input { .. }))));
+    assert!(!a
+        .effects
+        .iter()
+        .any(|e| matches!(e, Effect::Api(ApiCall::Input { .. }))));
     assert_eq!(a.composer_ref().text(), "follow up");
-    assert_eq!(a.ui.editing_input, Some((SESSION.to_owned(), "in_1".to_owned())));
+    assert_eq!(
+        a.ui.editing_input,
+        Some((SESSION.to_owned(), "in_1".to_owned()))
+    );
     press(&mut a, &["enter"]);
     assert!(a.effects.iter().any(|e| matches!(e, Effect::Api(ApiCall::Input { id, action, .. }) if id == "in_1" && action == "edit")));
 }
@@ -5746,11 +5795,23 @@ fn rail_usage_button_sits_above_add_previews_on_hover_and_opens_the_modal() {
     let (_, rows) = draw(&mut app, 120, 36);
     let text = rows.join("\n");
     assert!(text.contains("◔"), "{text}");
-    for expected in ["5h 0%", "wk 76%", "+26%", "2 resets", "wk 32%", "-25%", "mo 91%", "timed out"] {
+    for expected in [
+        "5h 0%",
+        "wk 76%",
+        "+26%",
+        "2 resets",
+        "wk 32%",
+        "-25%",
+        "mo 91%",
+        "timed out",
+    ] {
         assert!(text.contains(expected), "missing {expected}: {text}");
     }
     for name in ["ChatGPT (Codex)", "Claude (Agent SDK)", "OpenCode Go"] {
-        let line = text.lines().find(|l| l.contains(name)).expect("preview row");
+        let line = text
+            .lines()
+            .find(|l| l.contains(name))
+            .expect("preview row");
         assert!(!line.contains('·'), "separators are gone: {line}");
     }
     assert!(text.contains("OpenCode Go"), "{text}");
@@ -6063,7 +6124,7 @@ fn header_manager_control_shows_a_dim_dot_grid_when_wake_listens() {
             "{status:?}: wake armed scatters blinking dots"
         );
         assert!(
-            symbols.iter().any(|c| *c == '\u{28ff}'),
+            symbols.contains(&'\u{28ff}'),
             "{status:?}: the grid stays mostly unlit"
         );
         assert_ne!(
@@ -6169,7 +6230,10 @@ fn subagent_tree() -> App {
     }
     a.state.model.approvals.insert(
         "ap1".into(),
-        serde_json::from_value(serde_json::json!({"id": "ap1", "session_id": "sub_wait", "tool": "bash"})).unwrap(),
+        serde_json::from_value(
+            serde_json::json!({"id": "ap1", "session_id": "sub_wait", "tool": "bash"}),
+        )
+        .unwrap(),
     );
     a
 }
@@ -6177,7 +6241,12 @@ fn subagent_tree() -> App {
 #[test]
 fn subagents_sort_by_latest_message_not_latest_activity() {
     let mut a = subagent_tree();
-    a.state.model.sessions.get_mut("sub_wait").unwrap().last_user_message_at = Some(20.0);
+    a.state
+        .model
+        .sessions
+        .get_mut("sub_wait")
+        .unwrap()
+        .last_user_message_at = Some(20.0);
     a.state.model.sessions.get_mut("sub_done").unwrap().updated = 100.0;
     let ids: Vec<_> = a.subagent_rows().into_iter().map(|(id, _, _)| id).collect();
     assert_eq!(ids, ["sub_wait", "sub_done", "sub_busy", "sub_grand"]);
@@ -6187,7 +6256,7 @@ fn subagents_sort_by_latest_message_not_latest_activity() {
 fn subagents_section_lists_direct_children_with_nested_grandchildren_and_statuses() {
     let mut a = subagent_tree();
     a.state.model.sessions.get_mut("sub_busy").unwrap().status = Some("idle".into());
-    let rows: Vec<_> = a.subagent_rows().into_iter().map(|(id, depth, status)| (id, depth, status)).collect();
+    let rows: Vec<_> = a.subagent_rows().into_iter().collect();
     assert_eq!(
         rows,
         [
@@ -6209,11 +6278,17 @@ fn subagents_section_opens_a_child_in_one_click_and_the_parent_row_returns() {
     assert!(all.contains("3 active"), "{all}");
     assert!(all.contains("Waiting for approval"), "{all}");
     assert!(all.contains("Finished"), "{all}");
-    let rect = a.hits.rect_of(&Target::SubagentRow("sub_wait".into())).expect("child row has a hit");
+    let rect = a
+        .hits
+        .rect_of(&Target::SubagentRow("sub_wait".into()))
+        .expect("child row has a hit");
     click(&mut a, rect.x + 2, rect.y);
     assert_eq!(a.viewed_id(), Some("sub_wait"));
     draw(&mut a, 120, 36);
-    let parent = a.hits.rect_of(&Target::SubagentRow(SESSION.into())).expect("parent row stays");
+    let parent = a
+        .hits
+        .rect_of(&Target::SubagentRow(SESSION.into()))
+        .expect("parent row stays");
     click(&mut a, parent.x + 2, parent.y);
     assert_eq!(a.viewed_id(), Some(SESSION));
 }
@@ -6226,9 +6301,11 @@ fn subagent_status_falls_back_to_working_and_reports_disconnected() {
     assert_eq!(a.work_status("sub_wait"), "Working");
     a.ui.failed_sessions.insert("sub_done".into());
     assert_eq!(a.work_status("sub_done"), "Failed");
-    a.apply_sync(SyncMsg::Connection(nexus_tui::state::ConnectionState::Offline {
-        reason: "down".into(),
-    }));
+    a.apply_sync(SyncMsg::Connection(
+        nexus_tui::state::ConnectionState::Offline {
+            reason: "down".into(),
+        },
+    ));
     assert_eq!(a.work_status("sub_wait"), "Disconnected");
 }
 
@@ -6246,12 +6323,20 @@ fn subagents_section_is_reachable_and_openable_by_keyboard() {
     }
     assert_eq!(a.cursor(Tab::Sessions), entries);
     press(&mut a, &["enter"]);
-    assert_eq!(a.viewed_id(), Some(SESSION), "the parent row returns to the parent");
+    assert_eq!(
+        a.viewed_id(),
+        Some(SESSION),
+        "the parent row returns to the parent"
+    );
     // Opening a session puts focus in the composer; alt+h brings it back to the sidebar.
     press(&mut a, &["alt+h", "down"]);
     assert_eq!(a.cursor(Tab::Sessions), entries + 1);
     press(&mut a, &["enter"]);
-    assert_eq!(a.viewed_id(), Some("sub_done"), "Enter opens the focused child row");
+    assert_eq!(
+        a.viewed_id(),
+        Some("sub_done"),
+        "Enter opens the focused child row"
+    );
     draw(&mut a, 120, 36);
     let text = draw(&mut a, 120, 36).1.join("\n");
     assert!(text.contains("Finished"), "{text}");

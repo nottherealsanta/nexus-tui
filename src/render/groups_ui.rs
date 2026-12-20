@@ -340,18 +340,15 @@ fn draw_strip(
         let r = Rect::new(x, strip.y, w, 1);
         let active = it.index == group.active;
         let bg = if active { CANVAS } else { SIDEBAR };
-        let mut base = cx.st(
-            if active {
-                PRIMARY
-            } else {
-                MUTED
-            },
-            bg,
-        );
+        let mut base = cx.st(if active { PRIMARY } else { MUTED }, bg);
         if active {
             base = base.add_modifier(Modifier::BOLD);
         }
-        let underline = if active { Modifier::UNDERLINED } else { Modifier::empty() };
+        let underline = if active {
+            Modifier::UNDERLINED
+        } else {
+            Modifier::empty()
+        };
         base = base.add_modifier(underline);
         clear(buf, r, base);
         let (glyph, gs) = tab_glyph(cx, it.tab, bg);
@@ -383,7 +380,14 @@ fn draw_strip(
                 },
             )
         };
-        put(buf, close.x + 1, strip.y, mark, mstyle.add_modifier(underline), 1);
+        put(
+            buf,
+            close.x + 1,
+            strip.y,
+            mark,
+            mstyle.add_modifier(underline),
+            1,
+        );
         hits.add(
             Rect::new(r.x, r.y, r.width.saturating_sub(3), 1),
             Target::GroupTab(id, it.index),

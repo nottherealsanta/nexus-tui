@@ -56,7 +56,10 @@ pub enum Effect {
     Copy(String),
     /// Copy from a persistent timeline control, so the shell can report the
     /// best-available OSC 52 write result against that exact control.
-    CopyControl { text: String, control: CopyControl },
+    CopyControl {
+        text: String,
+        control: CopyControl,
+    },
     PasteImage(String),
     /// Suspend the TUI, open this path in `$VISUAL`/`$EDITOR`, and resume.
     OpenEditor(String),
@@ -129,9 +132,32 @@ pub const CORE_UPDATE_ACTION: &str = "Restart Core";
 
 /// The assistant voices, as in `dictation.tts_voice` of the manifest and Core's `nexus/voice/voices.py`.
 const TTS_VOICES: [&str; 26] = [
-    "default", "Zoey", "Juniper", "Everly", "Harper", "Hadley", "Delia", "Easton", "Micah", "Trevor", "Russell",
-    "Preston", "Miles", "Maeve", "Freya", "Pippa", "Elodie-Rose", "Imogen", "Lottie", "Bryony", "Alfie", "Hugh",
-    "Edwin", "Spencer", "Toby", "Teddy",
+    "default",
+    "Zoey",
+    "Juniper",
+    "Everly",
+    "Harper",
+    "Hadley",
+    "Delia",
+    "Easton",
+    "Micah",
+    "Trevor",
+    "Russell",
+    "Preston",
+    "Miles",
+    "Maeve",
+    "Freya",
+    "Pippa",
+    "Elodie-Rose",
+    "Imogen",
+    "Lottie",
+    "Bryony",
+    "Alfie",
+    "Hugh",
+    "Edwin",
+    "Spencer",
+    "Toby",
+    "Teddy",
 ];
 
 pub const WIRED: &[&str] = &[
@@ -441,7 +467,7 @@ pub(crate) fn thousands(n: usize) -> String {
     let digits = n.to_string();
     let mut out = String::new();
     for (i, ch) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i) % 3 == 0 {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
             out.push(',');
         }
         out.push(ch);
@@ -3809,7 +3835,10 @@ impl App {
 
     /// The details input displayed in the composer, including live dictation preview.
     pub fn ask_input_view(&self, cur: &AskCurrent) -> Composer {
-        let input = cur.pick().map(|pick| pick.input.clone()).unwrap_or_default();
+        let input = cur
+            .pick()
+            .map(|pick| pick.input.clone())
+            .unwrap_or_default();
         if self.ui.dictation.draft_key == Self::ask_dictation_key(&cur.wait.id, cur.page)
             && !self.ui.dictation.preview.is_empty()
         {
@@ -4510,9 +4539,7 @@ impl App {
             .model
             .sessions
             .values()
-            .filter(|s| {
-                s.parent_id.as_deref() == Some(id) || s.carried_to.as_deref() == Some(id)
-            })
+            .filter(|s| s.parent_id.as_deref() == Some(id) || s.carried_to.as_deref() == Some(id))
             .collect();
         children.sort_by(|a, b| a.id.cmp(&b.id));
         children
@@ -4532,7 +4559,12 @@ impl App {
     /// Open a Resources popup above a location-line chip; clicking the same chip closes it.
     fn open_resource_chip(&mut self, kind: crate::ui::ResourceKind, target: &Target) {
         if let Some(Overlay {
-            kind: OverlayKind::Resources { kind: open_kind, anchor: Some(_), .. },
+            kind:
+                OverlayKind::Resources {
+                    kind: open_kind,
+                    anchor: Some(_),
+                    ..
+                },
             ..
         }) = &self.ui.overlay
         {
@@ -5190,7 +5222,11 @@ impl App {
                 level: Level::Warning,
                 loading: false,
                 text: format!("{CORE_UPDATE_TITLE} · {CORE_UPDATE_BODY}"),
-                action: Some(("".into(), CORE_UPDATE_ACTION.into(), "app.restart_core".into())),
+                action: Some((
+                    "".into(),
+                    CORE_UPDATE_ACTION.into(),
+                    "app.restart_core".into(),
+                )),
                 hide: None,
             });
         }
@@ -5308,7 +5344,12 @@ impl App {
             })
             .unwrap_or_default();
         c.set_text_with_pastes(text, &pastes);
-        for (n, image) in compose["images"].as_array().into_iter().flatten().enumerate() {
+        for (n, image) in compose["images"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .enumerate()
+        {
             let Some(data_url) = image["data_url"].as_str().filter(|d| !d.is_empty()) else {
                 continue;
             };
@@ -6554,7 +6595,9 @@ impl App {
             }
             PaletteMode::TurnGroup => {
                 for (rank, i) in self.ui.rail_group.iter().enumerate() {
-                    let Some(b) = self.ui.timeline_blocks.get(*i) else { continue };
+                    let Some(b) = self.ui.timeline_blocks.get(*i) else {
+                        continue;
+                    };
                     let n = b.turn.map_or(0, |t| t + 1);
                     let first = b
                         .target
@@ -6562,7 +6605,12 @@ impl App {
                         .and_then(|id| self.messages().iter().find(|m| m.id == id))
                         .map(message_text)
                         .unwrap_or_default();
-                    let first = first.lines().find(|l| !l.trim().is_empty()).unwrap_or("").trim().to_owned();
+                    let first = first
+                        .lines()
+                        .find(|l| !l.trim().is_empty())
+                        .unwrap_or("")
+                        .trim()
+                        .to_owned();
                     let label = format!("#{n} \u{b7} {first}");
                     if let Some(score) = fuzzy(&q, &label) {
                         scored.push((
@@ -7804,9 +7852,10 @@ impl App {
             .as_str()
             .filter(|repo| !repo.is_empty())
             .unwrap_or("?");
-        let size = status["size"]
-            .as_u64()
-            .map_or_else(|| "?".to_owned(), |size| format!("{}B", crate::text::count(size)));
+        let size = status["size"].as_u64().map_or_else(
+            || "?".to_owned(),
+            |size| format!("{}B", crate::text::count(size)),
+        );
         let progress = if state == "downloading" {
             let done = status["bytes_done"].as_u64().unwrap_or(0);
             let total = status["bytes_total"]
@@ -7906,13 +7955,19 @@ impl App {
             self.stop_call();
         }
         let ask = self.ask_current();
-        self.ui.focus = if ask.is_some() { Focus::Waiting } else { Focus::Composer };
-        let (key, anchor) = ask.and_then(|cur| {
-            Some((
-                Self::ask_dictation_key(&cur.wait.id, cur.page),
-                cur.pick()?.input.before_cursor().len(),
-            ))
-        }).unwrap_or_else(|| (self.draft_key(), self.composer_ref().before_cursor().len()));
+        self.ui.focus = if ask.is_some() {
+            Focus::Waiting
+        } else {
+            Focus::Composer
+        };
+        let (key, anchor) = ask
+            .and_then(|cur| {
+                Some((
+                    Self::ask_dictation_key(&cur.wait.id, cur.page),
+                    cur.pick()?.input.before_cursor().len(),
+                ))
+            })
+            .unwrap_or_else(|| (self.draft_key(), self.composer_ref().before_cursor().len()));
         let generation = self.ui.dictation.begin(key);
         self.ui.dictation.anchor = anchor;
         self.api(ApiCall::VoiceStatus { generation });
@@ -7955,7 +8010,9 @@ impl App {
     }
 
     pub(crate) fn composer_dictation_phase(&self) -> crate::dictation::Phase {
-        let ask_key = self.ask_current().map(|cur| Self::ask_dictation_key(&cur.wait.id, cur.page));
+        let ask_key = self
+            .ask_current()
+            .map(|cur| Self::ask_dictation_key(&cur.wait.id, cur.page));
         if self.ui.dictation.draft_key == self.draft_key()
             || ask_key.as_deref() == Some(self.ui.dictation.draft_key.as_str())
         {
@@ -9870,12 +9927,13 @@ impl App {
                     .and_then(|b| b.key.strip_prefix("tool:"))
                     .map(str::to_owned);
                 match (call, self.viewed_id().map(str::to_owned)) {
-                    (Some(call), Some(sid)) => self.open_inspector_at(Some(format!("{sid}:tool:{call}"))),
+                    (Some(call), Some(sid)) => {
+                        self.open_inspector_at(Some(format!("{sid}:tool:{call}")))
+                    }
                     _ => self.open_inspector(),
                 }
             }
-            "copy.final_message"
-            | "copy.tool_output" => self.copy_selected(),
+            "copy.final_message" | "copy.tool_output" => self.copy_selected(),
             "copy.user_message" | "copy.assistant_block" | "copy.code_block" => {
                 let control = self.ui.timeline_sel.map(CopyControl::Block);
                 self.copy_selected_with_control(control);
@@ -10179,7 +10237,11 @@ impl App {
     pub fn right_docked(&self) -> bool {
         self.ui.right_open
             && !(self.ui.right_inspector
-                && crate::layout::inspector_collapsed(self.size.0, self.ui.left_open, self.ui.left_width))
+                && crate::layout::inspector_collapsed(
+                    self.size.0,
+                    self.ui.left_open,
+                    self.ui.left_width,
+                ))
     }
 
     /// `inspector.toggle_panel`: open the right sidebar on its Inspector section, or close it from there.
@@ -10279,9 +10341,17 @@ impl App {
         } else if self.ui.failed_sessions.contains(id) {
             "Failed"
         } else if self.directly_busy(id) {
-            if offline { "Disconnected" } else { "Working" }
+            if offline {
+                "Disconnected"
+            } else {
+                "Working"
+            }
         } else if self.is_busy(id) {
-            if offline { "Disconnected" } else { "Waiting on child" }
+            if offline {
+                "Disconnected"
+            } else {
+                "Waiting on child"
+            }
         } else {
             "Finished"
         }
@@ -10302,7 +10372,8 @@ impl App {
                 .filter(|s| s.parent_id.as_deref() == Some(id))
                 .collect();
             kids.sort_by(|x, y| {
-                y.last_user_message_at.unwrap_or(y.created)
+                y.last_user_message_at
+                    .unwrap_or(y.created)
                     .total_cmp(&x.last_user_message_at.unwrap_or(x.created))
                     .then(x.id.cmp(&y.id))
             });
@@ -10329,8 +10400,7 @@ impl App {
             .values()
             .filter(|s| {
                 s.id != root
-                    && (self.is_descendant(&s.id, root)
-                        || s.carried_to.as_deref() == Some(root))
+                    && (self.is_descendant(&s.id, root) || s.carried_to.as_deref() == Some(root))
             })
             .map(|s| {
                 let status = if self.session_waiting(&s.id) {
@@ -10480,16 +10550,15 @@ impl App {
             .chars()
             .take(80)
             .collect();
-        let title = self
-            .viewed()
-            .map(|s| s.title.clone())
-            .unwrap_or_default();
+        let title = self.viewed().map(|s| s.title.clone()).unwrap_or_default();
         let restore = self.restore_point();
         self.ui.dialog = Some(Dialog::new(
             self.manifest.ui_text("fork.confirm.title", &[]),
             vec![
-                self.manifest
-                    .ui_text("fork.confirm.source", &[("message", &format!("“{preview}”"))]),
+                self.manifest.ui_text(
+                    "fork.confirm.source",
+                    &[("message", &format!("“{preview}”"))],
+                ),
                 self.manifest
                     .ui_text("fork.confirm.destination", &[("title", &title)]),
                 self.manifest.ui_text("fork.confirm.draft", &[]),
@@ -11203,11 +11272,7 @@ impl App {
                 debug_assert!(!self.viewing_manager_session() || mode == "send");
                 let anchor_now = self.ui.anchor_prompt && self.timeline_near_bottom();
                 let anchor_from = self.timeline_top();
-                let anchor_ordinal = self
-                    .messages()
-                    .iter()
-                    .filter(|m| m.role == "user")
-                    .count();
+                let anchor_ordinal = self.messages().iter().filter(|m| m.role == "user").count();
                 let draft = Box::new(self.composer_ref().clone());
                 let pastes = draft
                     .pastes()
@@ -11895,13 +11960,23 @@ impl App {
             self.ui.pending_turns.retain(|_, p| !p.accepted || p.queued);
         }
         let link_probe = match (&msg, &self.pending_link_directory) {
-            (SyncMsg::Files { project, session, path, data, file: false }, Some((p, s, target, _)))
-                if (project, session, path) == (p, s, target) => Some((path.clone(), data.is_ok())),
+            (
+                SyncMsg::Files {
+                    project,
+                    session,
+                    path,
+                    data,
+                    file: false,
+                },
+                Some((p, s, target, _)),
+            ) if (project, session, path) == (p, s, target) => Some((path.clone(), data.is_ok())),
             _ => None,
         };
         if let Some((path, directory)) = link_probe {
-            let (project, session, _, folder_link) = self.pending_link_directory.take().expect("matched probe");
-            if self.current_project().as_ref() == Some(&project) && self.files_session() == session {
+            let (project, session, _, folder_link) =
+                self.pending_link_directory.take().expect("matched probe");
+            if self.current_project().as_ref() == Some(&project) && self.files_session() == session
+            {
                 if directory {
                     self.reveal_link_folder(path);
                 } else if folder_link {
@@ -11925,9 +12000,11 @@ impl App {
             }
         }
         if self.ui.tab == Tab::Files {
-            if let Some(index) = self.pending_link_selection.as_ref().and_then(|path| {
-                self.file_rows().iter().position(|row| &row.path == path)
-            }) {
+            if let Some(index) = self
+                .pending_link_selection
+                .as_ref()
+                .and_then(|path| self.file_rows().iter().position(|row| &row.path == path))
+            {
                 self.ui.cursor.insert(Tab::Files, index);
                 self.pending_link_selection = None;
             }
@@ -12320,7 +12397,10 @@ impl App {
                     }
                     Err(error) => self.toast(
                         Level::Error,
-                        format!("Could not load Manager {}: {error}", kind.title().to_lowercase()),
+                        format!(
+                            "Could not load Manager {}: {error}",
+                            kind.title().to_lowercase()
+                        ),
                     ),
                 }
             }
@@ -12588,10 +12668,7 @@ impl App {
                             .next()
                             .filter(|part| !part.is_empty())
                             .unwrap_or(&name);
-                        self.toast(
-                            Level::Info,
-                            format!("Showed {label} in the file manager"),
-                        );
+                        self.toast(Level::Info, format!("Showed {label} in the file manager"));
                     }
                     Err(error) => self.toast(
                         Level::Error,
@@ -13535,7 +13612,9 @@ impl App {
                 }
                 if matches!(done.call, ApiCall::RestartCore { .. }) {
                     let now = self.clock;
-                    self.ui.alerts.push_sticky(Level::Error, format!("{name}: {e}"), now);
+                    self.ui
+                        .alerts
+                        .push_sticky(Level::Error, format!("{name}: {e}"), now);
                 } else {
                     self.toast(Level::Error, format!("{name}: {e}"));
                 }
@@ -13792,7 +13871,12 @@ impl App {
                         Some((id.to_owned(), page.parse::<usize>().ok()?))
                     });
                     if let Some((id, page)) = ask_target {
-                        if let Some(pick) = self.ui.asks.get_mut(&id).and_then(|draft| draft.picks.get_mut(page)) {
+                        if let Some(pick) = self
+                            .ui
+                            .asks
+                            .get_mut(&id)
+                            .and_then(|draft| draft.picks.get_mut(page))
+                        {
                             if self.ui.dictation.plain {
                                 pick.input.insert_at(at, text.trim());
                             } else {
@@ -14479,9 +14563,17 @@ impl App {
     }
 
     pub fn set_size(&mut self, w: u16, h: u16) {
-        if (w, h) != self.size && !self.ui.scroll.follow && self.ui.pending_timeline_anchor.is_none() {
+        if (w, h) != self.size
+            && !self.ui.scroll.follow
+            && self.ui.pending_timeline_anchor.is_none()
+        {
             let top = self.timeline_top();
-            if let Some(b) = self.ui.timeline_blocks.iter().find(|b| b.start <= top && top < b.end) {
+            if let Some(b) = self
+                .ui
+                .timeline_blocks
+                .iter()
+                .find(|b| b.start <= top && top < b.end)
+            {
                 self.ui.pending_timeline_anchor = Some((b.key.clone(), top - b.start));
             }
         }
@@ -16758,7 +16850,10 @@ impl App {
                         Some((session, item["id"].as_str().unwrap_or("").to_owned()));
                     self.ui.pending_selected = None;
                     self.ui.focus = Focus::Composer;
-                    self.toast(Level::Info, "Editing a pending input: enter saves · esc cancels");
+                    self.toast(
+                        Level::Info,
+                        "Editing a pending input: enter saves · esc cancels",
+                    );
                 } else {
                     self.toast(
                         Level::Warning,
@@ -16782,7 +16877,10 @@ impl App {
                 self.ui.dialog = Some(Dialog::new(
                     "Remove pending input",
                     vec![
-                        format!("Remove the {} \"{text}\"?", if queued { "queued message" } else { "steer" }),
+                        format!(
+                            "Remove the {} \"{text}\"?",
+                            if queued { "queued message" } else { "steer" }
+                        ),
                         "This cannot be undone.".into(),
                     ],
                     "Cancel",
@@ -17102,16 +17200,12 @@ impl App {
             if b.kind == crate::timeline::BlockKind::Footer {
                 if let Some(text) = b.target.clone() {
                     let open = self.ui.turn_details.as_ref().is_some_and(|d| {
-                        d.block_key == b.key
-                            && self.viewed_id() == Some(d.session_id.as_str())
+                        d.block_key == b.key && self.viewed_id() == Some(d.session_id.as_str())
                     });
                     if open {
                         self.ui.turn_details = None;
                     } else {
-                        let anchor = self
-                            .hits
-                            .rect_of(&Target::Block(idx))
-                            .unwrap_or_default();
+                        let anchor = self.hits.rect_of(&Target::Block(idx)).unwrap_or_default();
                         self.ui.turn_details = Some(crate::ui::TurnDetailsPopover {
                             session_id: self.viewed_id().unwrap_or_default().to_owned(),
                             block_key: b.key.clone(),
@@ -18885,19 +18979,11 @@ impl App {
 
     fn open_manager_edit(&mut self, kind: ManagerTextKind) {
         let Some(data) = self.manager_text(kind).cloned() else {
-            self.toast(
-                Level::Warning,
-                format!("{} is still loading", kind.title()),
-            );
+            self.toast(Level::Warning, format!("{} is still loading", kind.title()));
             return;
         };
         let path = format!("{}.md", kind.key());
-        let buf = match crate::code_editor::CodeBuffer::new(
-            &path,
-            &data.text,
-            false,
-            &self.theme,
-        ) {
+        let buf = match crate::code_editor::CodeBuffer::new(&path, &data.text, false, &self.theme) {
             Ok(buf) => buf,
             Err(error) => {
                 self.toast(Level::Error, format!("Could not open editor: {error}"));
@@ -19139,9 +19225,7 @@ impl App {
                     .to_owned(),
             ),
             "appearance.scrollbar" => pair(&["off", "on"], on_off(self.ui.scrollbar)),
-            "appearance.anchor_prompt" => {
-                pair(&["off", "on"], on_off(self.ui.anchor_prompt))
-            }
+            "appearance.anchor_prompt" => pair(&["off", "on"], on_off(self.ui.anchor_prompt)),
             "appearance.turn_rail" => pair(&["off", "on"], on_off(self.ui.turn_rail)),
             "notifications.sound" => pair(&["off", "on"], on_off(self.ui.sound)),
             "dictation.option_key" => pair(&["off", "on"], on_off(self.ui.option_key)),
@@ -20452,15 +20536,11 @@ impl App {
                     .providers
                     .iter()
                     .filter(|p| {
-                        p["id"].as_str() != Some("mock")
-                            && p["connected"].as_bool() == Some(true)
+                        p["id"].as_str() != Some("mock") && p["connected"].as_bool() == Some(true)
                     })
                     .collect();
                 if !self.state.providers.is_empty() && connected.is_empty() {
-                    out.push(PageLine::Text(
-                        "No providers connected".into(),
-                        Tone::Muted,
-                    ));
+                    out.push(PageLine::Text("No providers connected".into(), Tone::Muted));
                 }
                 for p in connected {
                     let id = p["id"].as_str().unwrap_or_default();
@@ -20672,9 +20752,7 @@ impl App {
         self.state
             .providers
             .iter()
-            .filter(|p| {
-                p["id"].as_str() != Some("mock") && p["connected"].as_bool() != Some(true)
-            })
+            .filter(|p| p["id"].as_str() != Some("mock") && p["connected"].as_bool() != Some(true))
             .collect()
     }
 
@@ -20730,8 +20808,12 @@ impl App {
             "esc" => self.ui.provider_connect_picker = false,
             "up" => self.ui.provider_connect_row = self.ui.provider_connect_row.saturating_sub(1),
             "down" => self.ui.provider_connect_row = (self.ui.provider_connect_row + 1).min(last),
-            "pageup" => self.ui.provider_connect_row = self.ui.provider_connect_row.saturating_sub(6),
-            "pagedown" => self.ui.provider_connect_row = (self.ui.provider_connect_row + 6).min(last),
+            "pageup" => {
+                self.ui.provider_connect_row = self.ui.provider_connect_row.saturating_sub(6)
+            }
+            "pagedown" => {
+                self.ui.provider_connect_row = (self.ui.provider_connect_row + 6).min(last)
+            }
             "home" => self.ui.provider_connect_row = 0,
             "end" => self.ui.provider_connect_row = last,
             "enter" => {
@@ -21702,8 +21784,7 @@ impl App {
         match ev.kind {
             MouseEventKind::Down(MouseButton::Left) => {
                 if self.ui.turn_details.as_ref().is_some_and(|d| {
-                    !contains(d.rect, ev.column, ev.row)
-                        && !contains(d.anchor, ev.column, ev.row)
+                    !contains(d.rect, ev.column, ev.row) && !contains(d.anchor, ev.column, ev.row)
                 }) {
                     self.ui.turn_details = None;
                 }
@@ -22738,12 +22819,24 @@ impl App {
                         } else if line.is_none() && !self.state.file_dirs.contains_key(&path) {
                             if let Some(project) = self.current_project() {
                                 let session = self.files_session();
-                                self.pending_link_directory = Some((project.clone(), session.clone(), path.clone(), link_is_folder(&target)));
-                                self.effects.push(Effect::Sync(SyncCommand::Files { project, session, path, file: false }));
+                                self.pending_link_directory = Some((
+                                    project.clone(),
+                                    session.clone(),
+                                    path.clone(),
+                                    link_is_folder(&target),
+                                ));
+                                self.effects.push(Effect::Sync(SyncCommand::Files {
+                                    project,
+                                    session,
+                                    path,
+                                    file: false,
+                                }));
                             } else {
                                 self.open_project_file_at(path, line);
                             }
-                        } else if line.is_none() && self.state.file_dirs.get(&path).is_some_and(Result::is_ok) {
+                        } else if line.is_none()
+                            && self.state.file_dirs.get(&path).is_some_and(Result::is_ok)
+                        {
                             self.reveal_link_folder(path);
                         } else {
                             self.open_project_file_at(path, line);
@@ -22779,12 +22872,12 @@ impl App {
             Target::ComposerWorktree => self.run_command("session.worktrees"),
             Target::ComposerWorktreeInfo => self.run_command("session.worktree_info"),
             Target::WorktreeCopy(which) => self.copy_worktree_value(which),
-            Target::ComposerResources => {
-                self.open_resource_chip(crate::ui::ResourceKind::Kernels, &Target::ComposerResources)
-            }
-            Target::ComposerBrowserTabs => {
-                self.open_resource_chip(crate::ui::ResourceKind::Browser, &Target::ComposerBrowserTabs)
-            }
+            Target::ComposerResources => self
+                .open_resource_chip(crate::ui::ResourceKind::Kernels, &Target::ComposerResources),
+            Target::ComposerBrowserTabs => self.open_resource_chip(
+                crate::ui::ResourceKind::Browser,
+                &Target::ComposerBrowserTabs,
+            ),
             Target::ComposerSubagents => self.open_details(true),
             Target::ComposerShells => {
                 self.open_resource_chip(crate::ui::ResourceKind::Shells, &Target::ComposerShells)

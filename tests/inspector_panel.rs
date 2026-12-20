@@ -32,11 +32,16 @@ fn panel_calls(app: &mut App) -> Vec<ApiCall> {
 }
 fn answer(app: &mut App, call: &ApiCall) {
     let mut body = timing();
-    let ApiCall::InspectorPanel { session } = call else { panic!() };
+    let ApiCall::InspectorPanel { session } = call else {
+        panic!()
+    };
     body["session_id"] = session.clone().into();
     app.apply_done(ActionDone {
         call: call.clone(),
-        result: Ok(Done { inspection: Some(body), ..Done::default() }),
+        result: Ok(Done {
+            inspection: Some(body),
+            ..Done::default()
+        }),
     });
 }
 fn shown(app: &mut App, w: u16, h: u16) -> String {
@@ -83,7 +88,10 @@ fn the_panel_collapses_when_the_conversation_would_be_squeezed_and_returns_when_
     assert!(app.right_docked());
     app.set_size(120, 50);
     draw(&mut app, 120, 50);
-    assert!(!app.right_docked(), "120 columns leave the conversation under 60");
+    assert!(
+        !app.right_docked(),
+        "120 columns leave the conversation under 60"
+    );
     assert!(app.ui.right_open, "the remembered state is untouched");
     app.set_size(160, 50);
     draw(&mut app, 160, 50);

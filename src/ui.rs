@@ -1224,7 +1224,10 @@ pub fn split_title(text: &str) -> (String, String) {
 const DEDUP_SECS: u64 = 10;
 
 fn normalize(text: &str) -> String {
-    text.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
+    text.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
 }
 
 /// Toasts expire; every one is also kept as a notice (the notifications drawer).
@@ -1270,7 +1273,8 @@ impl Alerts {
                 && n.session == session
                 && normalize(&n.text) == norm
                 && (self.toasts.iter().any(|t| t.id == n.id)
-                    || n.last.is_some_and(|l| now.duration_since(l).as_secs() < DEDUP_SECS))
+                    || n.last
+                        .is_some_and(|l| now.duration_since(l).as_secs() < DEDUP_SECS))
         });
         if let Some(h) = found {
             let mut n = self.history.remove(h);
@@ -1329,8 +1333,9 @@ impl Alerts {
         for t in self.toasts.iter_mut().skip(SHOWN) {
             t.born = now;
         }
-        self.toasts
-            .retain(|t| t.sticky || held == Some(t.id) || now.duration_since(t.born) < Self::lifetime(t.level));
+        self.toasts.retain(|t| {
+            t.sticky || held == Some(t.id) || now.duration_since(t.born) < Self::lifetime(t.level)
+        });
     }
 
     /// The full text and level of the alert `id`, toast or history entry.
@@ -1722,7 +1727,10 @@ mod notice_tests {
         a.push(Level::Info, "Saved  file", t0);
         a.push(Level::Info, "saved file", t0 + Duration::from_secs(2));
         a.push(Level::Info, "Saved file", t0 + Duration::from_secs(4));
-        assert_eq!((a.toasts.len(), a.history.len(), a.history[0].count), (1, 1, 3));
+        assert_eq!(
+            (a.toasts.len(), a.history.len(), a.history[0].count),
+            (1, 1, 3)
+        );
         a.expire(t0 + Duration::from_secs(60), None);
         a.push(Level::Info, "Saved file", t0 + Duration::from_secs(60));
         assert_eq!(a.history.len(), 2);

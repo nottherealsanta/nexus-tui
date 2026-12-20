@@ -73,18 +73,31 @@ mod tests {
     use super::*;
 
     fn mark(block: usize, n: usize, row: usize, seen: bool) -> Mark {
-        Mark { block, n, row, seen }
+        Mark {
+            block,
+            n,
+            row,
+            seen,
+        }
     }
 
     #[test]
     fn marks_on_one_row_share_a_dot_and_keep_every_member() {
         let g = group(
-            vec![mark(0, 1, 0, false), mark(3, 2, 0, false), mark(6, 3, 0, true), mark(9, 4, 5, false)],
+            vec![
+                mark(0, 1, 0, false),
+                mark(3, 2, 0, false),
+                mark(6, 3, 0, true),
+                mark(9, 4, 5, false),
+            ],
             1,
         );
         assert_eq!(g.len(), 2);
         assert_eq!(g[0].count(), 3);
-        assert_eq!(g[0].members.iter().map(|m| m.block).collect::<Vec<_>>(), [0, 3, 6]);
+        assert_eq!(
+            g[0].members.iter().map(|m| m.block).collect::<Vec<_>>(),
+            [0, 3, 6]
+        );
         assert!(g[0].seen, "a group is seen when any member is");
         assert_eq!(g[1].count(), 1);
         assert_eq!(g[1].label(), None);
@@ -92,8 +105,18 @@ mod tests {
 
     #[test]
     fn a_group_is_labelled_with_its_count_and_range() {
-        let g = group(vec![mark(0, 4, 2, false), mark(1, 5, 2, false), mark(2, 6, 2, false)], 1);
-        assert_eq!(g[0].label().as_deref(), Some("3 messages \u{b7} #4\u{2013}#6"));
+        let g = group(
+            vec![
+                mark(0, 4, 2, false),
+                mark(1, 5, 2, false),
+                mark(2, 6, 2, false),
+            ],
+            1,
+        );
+        assert_eq!(
+            g[0].label().as_deref(),
+            Some("3 messages \u{b7} #4\u{2013}#6")
+        );
         assert_eq!(g[0].count_glyph(), '3');
     }
 

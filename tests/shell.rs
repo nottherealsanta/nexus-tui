@@ -1049,9 +1049,7 @@ fn dark_frames_use_the_theme_file_surfaces() {
     let bottom = &buf[(composer.x + 6, composer.bottom() - 3)];
     assert_eq!((bottom.symbol(), bottom.fg), ("\u{2580}", panel));
     assert!(
-        buf.content
-            .iter()
-            .any(|cell| cell.bg == panel),
+        buf.content.iter().any(|cell| cell.bg == panel),
         "user block uses the panel surface"
     );
     // The chrome: header band and both sidebars share surface.sidebar, the
@@ -2770,17 +2768,37 @@ fn a_rail_dot_for_several_messages_opens_a_keyboard_list_of_exact_destinations()
         add_message(&mut app, n * 2 + 1, "assistant", "ok");
     }
     for n in 200..260 {
-        add_message(&mut app, n, "assistant", &format!("long reply paragraph {n}"));
+        add_message(
+            &mut app,
+            n,
+            "assistant",
+            &format!("long reply paragraph {n}"),
+        );
     }
     let (buf, _) = draw(&mut app, 120, 36);
     let r = app.regions.timeline;
     let x = r.right() - 1;
     let digits: Vec<u16> = (r.y..r.bottom())
-        .filter(|&y| buf[(x, y)].symbol().chars().all(|c| c.is_ascii_digit() || c == '+') && buf[(x, y)].symbol() != " ")
+        .filter(|&y| {
+            buf[(x, y)]
+                .symbol()
+                .chars()
+                .all(|c| c.is_ascii_digit() || c == '+')
+                && buf[(x, y)].symbol() != " "
+        })
         .collect();
-    assert!(!digits.is_empty(), "colliding messages share a counted dot: {:?}", (r.y..r.bottom()).map(|y| buf[(x, y)].symbol().to_owned()).collect::<String>());
+    assert!(
+        !digits.is_empty(),
+        "colliding messages share a counted dot: {:?}",
+        (r.y..r.bottom())
+            .map(|y| buf[(x, y)].symbol().to_owned())
+            .collect::<String>()
+    );
     click(&mut app, x, digits[0]);
-    assert!(app.ui.overlay.is_some(), "a multi-message dot opens a list, it does not pick one");
+    assert!(
+        app.ui.overlay.is_some(),
+        "a multi-message dot opens a list, it does not pick one"
+    );
     let (_, lines) = draw(&mut app, 120, 36);
     let shown = lines.join("\n");
     assert!(shown.contains("Messages behind this dot"), "{shown}");
@@ -2789,8 +2807,15 @@ fn a_rail_dot_for_several_messages_opens_a_keyboard_list_of_exact_destinations()
     press(&mut app, &["down", "down", "enter"]);
     assert!(app.ui.overlay.is_none(), "enter closes the list");
     let _ = draw(&mut app, 120, 36);
-    assert!(!app.ui.scroll.follow, "a jump from a dot leaves the live tail");
-    assert_ne!(app.timeline_top(), before, "the chosen destination is shown");
+    assert!(
+        !app.ui.scroll.follow,
+        "a jump from a dot leaves the live tail"
+    );
+    assert_ne!(
+        app.timeline_top(),
+        before,
+        "the chosen destination is shown"
+    );
 }
 
 #[test]
@@ -2804,7 +2829,13 @@ fn escape_closes_the_rail_dot_list_without_moving() {
     let r = app.regions.timeline;
     let x = r.right() - 1;
     let y = (r.y..r.bottom())
-        .find(|&y| buf[(x, y)].symbol().chars().all(|c| c.is_ascii_digit() || c == '+') && buf[(x, y)].symbol() != " ")
+        .find(|&y| {
+            buf[(x, y)]
+                .symbol()
+                .chars()
+                .all(|c| c.is_ascii_digit() || c == '+')
+                && buf[(x, y)].symbol() != " "
+        })
         .expect("a counted dot");
     let top = app.timeline_top();
     click(&mut app, x, y);
@@ -4091,8 +4122,14 @@ fn settings_shows_what_core_reports_and_refuses_what_it_cannot_change() {
     ] {
         assert!(all.contains(needle), "missing {needle:?}: {all}");
     }
-    assert!(!all.contains("Groq"), "unconnected providers are not listed: {all}");
-    assert!(!all.contains("not connected"), "unconnected status is in the picker: {all}");
+    assert!(
+        !all.contains("Groq"),
+        "unconnected providers are not listed: {all}"
+    );
+    assert!(
+        !all.contains("not connected"),
+        "unconnected status is in the picker: {all}"
+    );
     select_page_item(&mut app, "+ Connect provider");
     press(&mut app, &["enter"]);
     assert!(app.ui.provider_connect_picker);
@@ -4104,9 +4141,16 @@ fn settings_shows_what_core_reports_and_refuses_what_it_cannot_change() {
             _ => None,
         })
         .collect();
-    assert_eq!(labels, ["Groq"], "only unconnected providers are in the picker");
+    assert_eq!(
+        labels,
+        ["Groq"],
+        "only unconnected providers are in the picker"
+    );
     let all = joined(&draw(&mut app, 120, 50).1);
-    assert!(all.contains("Groq") && all.contains("not connected \u{b7} API key"), "{all}");
+    assert!(
+        all.contains("Groq") && all.contains("not connected \u{b7} API key"),
+        "{all}"
+    );
     press(&mut app, &["enter"]);
     assert_eq!(app.ui.provider_detail.as_deref(), Some("groq"));
     assert!(!app.ui.provider_connect_picker);
@@ -4548,7 +4592,11 @@ fn settings_effort_controls_are_read_only_offline() {
     // Identical notices are deduplicated into one toast with a repeat count (plan 90 slice 6).
     assert_eq!(toasts(&app), 1, "one toast, not a stack of repeats");
     assert!(
-        app.ui.alerts.toasts.iter().any(|t| t.text.contains("Read-only until Core is connected again.") && t.count > 1),
+        app.ui
+            .alerts
+            .toasts
+            .iter()
+            .any(|t| t.text.contains("Read-only until Core is connected again.") && t.count > 1),
         "Right says why it is read-only again (×2)"
     );
 }
@@ -4590,12 +4638,18 @@ fn the_settings_modal_reflows_at_a_narrow_width() {
     let rows = draw(&mut app, 80, 24).1;
     let all = joined(&rows);
     assert!(all.contains("\u{2039} Appearance"), "{all}");
-    assert!(!all.contains("AGENTS & MODELS"), "the rail collapses: {all}");
+    assert!(
+        !all.contains("AGENTS & MODELS"),
+        "the rail collapses: {all}"
+    );
     assert!(
         all.contains("meaning. TUI only;"),
         "descriptions wrap fully: {all}"
     );
-    assert!(all.contains("\u{2503}"), "the scrolling pane shows an indicator: {all}");
+    assert!(
+        all.contains("\u{2503}"),
+        "the scrolling pane shows an indicator: {all}"
+    );
 }
 
 #[test]
@@ -4786,7 +4840,10 @@ fn providers_page_lists_only_connected_providers_and_the_connect_entry() {
     assert!(labels.contains(&"Codex"), "{labels:?}");
     assert!(labels.contains(&"+ Connect provider"), "{labels:?}");
     assert!(!labels.contains(&"Mock"), "{labels:?}");
-    assert!(!labels.contains(&"Claude") && !labels.contains(&"Groq"), "{labels:?}");
+    assert!(
+        !labels.contains(&"Claude") && !labels.contains(&"Groq"),
+        "{labels:?}"
+    );
     assert_eq!(labels.last(), Some(&"+ Connect provider"), "{labels:?}");
 
     select_page_item(&mut app, "+ Connect provider");
@@ -4802,7 +4859,10 @@ fn providers_page_lists_only_connected_providers_and_the_connect_entry() {
         .collect();
     assert_eq!(labels, ["Claude", "Groq"]);
     let all = joined(&draw(&mut app, 120, 50).1);
-    assert!(all.contains("not connected \u{b7} API key \u{b7} unverified"), "{all}");
+    assert!(
+        all.contains("not connected \u{b7} API key \u{b7} unverified"),
+        "{all}"
+    );
     assert!(all.contains("not connected \u{b7} API key"), "{all}");
     press(&mut app, &["down", "enter"]);
     assert_eq!(app.ui.provider_detail.as_deref(), Some("groq"));
@@ -5132,14 +5192,36 @@ fn tab_close_shows_on_hover_without_moving_and_ctrl_w_closes_the_active_tab() {
     let (_, rows) = draw(&mut app, 120, 36);
     let g = app.groups().focused;
     let strip = app.ui.groups.rects[0].1.y as usize;
-    let tab = app.hits.rect_of(&Target::GroupTab(g, 1)).expect("second tab");
-    let close = app.hits.rect_of(&Target::GroupTabClose(g, 1)).expect("close reserved");
-    assert!(!rows[strip].contains('\u{d7}'), "no close mark before hover: {}", rows[strip]);
+    let tab = app
+        .hits
+        .rect_of(&Target::GroupTab(g, 1))
+        .expect("second tab");
+    let close = app
+        .hits
+        .rect_of(&Target::GroupTabClose(g, 1))
+        .expect("close reserved");
+    assert!(
+        !rows[strip].contains('\u{d7}'),
+        "no close mark before hover: {}",
+        rows[strip]
+    );
     app.mouse = Some((tab.x + 2, tab.y));
     let (_, rows) = draw(&mut app, 120, 36);
-    assert!(rows[strip].contains('\u{d7}'), "hover shows close: {}", rows[strip]);
-    assert_eq!(app.hits.rect_of(&Target::GroupTab(g, 1)), Some(tab), "tab width is unchanged");
-    assert_eq!(app.hits.rect_of(&Target::GroupTabClose(g, 1)), Some(close), "close does not move");
+    assert!(
+        rows[strip].contains('\u{d7}'),
+        "hover shows close: {}",
+        rows[strip]
+    );
+    assert_eq!(
+        app.hits.rect_of(&Target::GroupTab(g, 1)),
+        Some(tab),
+        "tab width is unchanged"
+    );
+    assert_eq!(
+        app.hits.rect_of(&Target::GroupTabClose(g, 1)),
+        Some(close),
+        "close does not move"
+    );
     press(&mut app, &["ctrl+w"]);
     assert_eq!(app.tab_ids(), vec![SESSION.to_owned()]);
 }
@@ -5464,7 +5546,12 @@ fn a_grandchild_scenario_renders_root_child_and_grandchild_and_navigates_by_ente
             .blocks()
             .iter()
             .position(|b| b.key == key)
-            .unwrap_or_else(|| panic!("no {key} block in {:?}", app.blocks().iter().map(|b| &b.key).collect::<Vec<_>>()));
+            .unwrap_or_else(|| {
+                panic!(
+                    "no {key} block in {:?}",
+                    app.blocks().iter().map(|b| &b.key).collect::<Vec<_>>()
+                )
+            });
         app.ui.timeline_sel = Some(index);
         app.ui.timeline_sel_key = Some(key.into());
         app.ui.focus = nexus_tui::ui::Focus::Timeline;
@@ -5475,7 +5562,10 @@ fn a_grandchild_scenario_renders_root_child_and_grandchild_and_navigates_by_ente
         app.ui.right_open = false;
         app.state.model.sessions.clear();
         for session in &sessions {
-            app.state.model.sessions.insert(session.id.clone(), session.clone());
+            app.state
+                .model
+                .sessions
+                .insert(session.id.clone(), session.clone());
         }
         let shot = |app: &mut App, name: &str| {
             let (buffer, rows) = draw(app, w, h);
@@ -5503,7 +5593,7 @@ fn a_grandchild_scenario_renders_root_child_and_grandchild_and_navigates_by_ente
         // Enter on the child card opens the build child in the same tab.
         select(&mut app, "child:call_build");
         press(&mut app, &["enter"]);
-        assert_eq!(app.viewed_id().as_deref(), Some(id("child").as_str()));
+        assert_eq!(app.viewed_id(), Some(id("child").as_str()));
         load(&mut app, &id("child"), "child_messages");
         let shown = shot(&mut app, "child");
         for fact in facts("expect_child") {
@@ -5520,7 +5610,10 @@ fn a_grandchild_scenario_renders_root_child_and_grandchild_and_navigates_by_ente
         let shown = shot(&mut app, "child-notice");
         if w >= 120 {
             for fact in facts("expect_notice") {
-                assert!(shown.contains(&fact), "notice missing {fact:?} in:\n{shown}");
+                assert!(
+                    shown.contains(&fact),
+                    "notice missing {fact:?} in:\n{shown}"
+                );
             }
         }
         press(&mut app, &["esc"]);
@@ -5529,12 +5622,15 @@ fn a_grandchild_scenario_renders_root_child_and_grandchild_and_navigates_by_ente
         // Enter on the grandchild card opens the quick grandchild; one tab, back rail still there.
         select(&mut app, "child:call_quick");
         press(&mut app, &["enter"]);
-        assert_eq!(app.viewed_id().as_deref(), Some(id("grandchild").as_str()));
+        assert_eq!(app.viewed_id(), Some(id("grandchild").as_str()));
         load(&mut app, &id("grandchild"), "grandchild_messages");
         let shown = shot(&mut app, "grandchild");
         if w >= 120 {
             for fact in facts("expect_grandchild") {
-                assert!(shown.contains(&fact), "grandchild missing {fact:?} in:\n{shown}");
+                assert!(
+                    shown.contains(&fact),
+                    "grandchild missing {fact:?} in:\n{shown}"
+                );
             }
         }
         assert_eq!(app.tab_ids().len(), 1);
@@ -5543,9 +5639,12 @@ fn a_grandchild_scenario_renders_root_child_and_grandchild_and_navigates_by_ente
         // Left from the timeline jumps straight back to the root.
         app.ui.focus = nexus_tui::ui::Focus::Timeline;
         press(&mut app, &["left"]);
-        assert_eq!(app.viewed_id().as_deref(), Some(id("root").as_str()));
+        assert_eq!(app.viewed_id(), Some(id("root").as_str()));
         draw(&mut app, w, h);
-        assert!(app.regions.back.is_none(), "back to the root without a rail");
+        assert!(
+            app.regions.back.is_none(),
+            "back to the root without a rail"
+        );
     }
 }
 
@@ -5597,7 +5696,10 @@ fn a_child_handoff_scenario_shows_the_continuation_card_and_opens_it() {
         app.ui.right_open = false;
         app.state.model.sessions.clear();
         for session in &sessions {
-            app.state.model.sessions.insert(session.id.clone(), session.clone());
+            app.state
+                .model
+                .sessions
+                .insert(session.id.clone(), session.clone());
         }
         let shot = |app: &mut App, name: &str| {
             let (buffer, rows) = draw(app, w, h);
@@ -5638,21 +5740,43 @@ fn a_child_handoff_scenario_shows_the_continuation_card_and_opens_it() {
         let shown = shot(&mut app, "continuation");
         if w >= 120 {
             for fact in facts("expect_continuation") {
-                assert!(shown.contains(&fact), "continuation missing {fact:?} in:\n{shown}");
+                assert!(
+                    shown.contains(&fact),
+                    "continuation missing {fact:?} in:\n{shown}"
+                );
             }
-            assert!(shown.contains("Continued from"), "handoff card missing:\n{shown}");
+            assert!(
+                shown.contains("Continued from"),
+                "handoff card missing:\n{shown}"
+            );
         }
         assert!(app.blocks().iter().any(|b| b.key == "handoff:h1"));
         assert_eq!(app.tab_ids().len(), 1);
-        assert!(app.regions.back.is_some(), "continuation shows the back rail");
-        assert!(app.details_children().iter().any(|(c, _)| c.id == id("grandchild") && c.carried_to.as_deref() == Some(continuation_id.as_str())));
-        assert!(app.view_children().iter().any(|(child, .., carried)| child == &id("grandchild") && *carried));
+        assert!(
+            app.regions.back.is_some(),
+            "continuation shows the back rail"
+        );
+        assert!(app
+            .details_children()
+            .iter()
+            .any(|(c, _)| c.id == id("grandchild")
+                && c.carried_to.as_deref() == Some(continuation_id.as_str())));
+        assert!(app
+            .view_children()
+            .iter()
+            .any(|(child, .., carried)| child == &id("grandchild") && *carried));
         if w >= 120 {
             app.ui.right_open = true;
             app.ui.right_subagents = true;
             let shown = shot(&mut app, "continuation-subagents");
-            assert!(shown.contains("Check retry tests"), "carried grandchild missing from subagents:\n{shown}");
-            assert!(shown.contains("carried"), "carried marker missing:\n{shown}");
+            assert!(
+                shown.contains("Check retry tests"),
+                "carried grandchild missing from subagents:\n{shown}"
+            );
+            assert!(
+                shown.contains("carried"),
+                "carried marker missing:\n{shown}"
+            );
             app.ui.right_open = false;
             app.ui.right_subagents = false;
         }
@@ -7623,7 +7747,10 @@ fn the_markdown_preview_draws_mermaid_diagrams() {
     let document = app.file_preview_rows(100);
     // The test terminal has no image protocol, so the diagram is box art, never
     // a half-block raster.
-    assert!(document.images.is_empty(), "no raster without an image protocol");
+    assert!(
+        document.images.is_empty(),
+        "no raster without an image protocol"
+    );
     let all = joined(&draw(&mut app, 120, 36).1);
     assert!(!all.contains("graph LR"), "not the source: {all}");
     assert!(all.contains("Lead") && all.contains("Team"), "{all}");
@@ -8840,13 +8967,37 @@ fn sidebar_shows_active_sessions_before_finished_within_archived_groups() {
         .as_secs_f64();
     let day = 86_400.0;
     for (id, title, recency, archived, status) in [
-        ("old-working", "Old working", now - 7.0 * day, false, Some("busy")),
+        (
+            "old-working",
+            "Old working",
+            now - 7.0 * day,
+            false,
+            Some("busy"),
+        ),
         ("old-waiting", "Old waiting", now - 6.0 * day, false, None),
-        ("old-blocked", "Old blocked", now - 10.0 * day, false, Some("blocked")),
+        (
+            "old-blocked",
+            "Old blocked",
+            now - 10.0 * day,
+            false,
+            Some("blocked"),
+        ),
         ("new-finished", "New finished", now, false, None),
         ("failed-busy", "Failed", now - day, false, Some("busy")),
-        ("archived-working", "Archived working", now, true, Some("busy")),
-        ("archived-finished", "Archived finished", now - day, true, None),
+        (
+            "archived-working",
+            "Archived working",
+            now,
+            true,
+            Some("busy"),
+        ),
+        (
+            "archived-finished",
+            "Archived finished",
+            now - day,
+            true,
+            None,
+        ),
     ] {
         let mut session = template.clone();
         session.id = id.into();
@@ -8870,7 +9021,10 @@ fn sidebar_shows_active_sessions_before_finished_within_archived_groups() {
 
     let entries = app.side_entries();
     assert_eq!(
-        entries.iter().map(|entry| entry.id.as_str()).collect::<Vec<_>>(),
+        entries
+            .iter()
+            .map(|entry| entry.id.as_str())
+            .collect::<Vec<_>>(),
         [
             "old-waiting",
             "old-working",
@@ -8891,7 +9045,10 @@ fn sidebar_shows_active_sessions_before_finished_within_archived_groups() {
     let waiting = text.find("Old waiting").expect("waiting row is rendered");
     let blocked = text.find("Old blocked").expect("blocked row is rendered");
     let finished = text.find("New finished").expect("finished row is rendered");
-    assert!(waiting < working && working < blocked && blocked < finished, "{text}");
+    assert!(
+        waiting < working && working < blocked && blocked < finished,
+        "{text}"
+    );
 }
 
 /// The read-only source view: no editor buffer, drawn as numbered source.
@@ -9256,12 +9413,18 @@ fn turn_go_to_jumps_to_an_exact_message_by_keyboard_and_leaves_the_tail() {
     press(&mut app, &["enter"]);
     let (_, lines) = draw(&mut app, 120, 36);
     assert!(lines.join("\n").contains("Go to turn"), "{lines:#?}");
-    typing(&mut app, &"5");
+    typing(&mut app, "5");
     press(&mut app, &["enter"]);
     let (_, lines) = draw(&mut app, 120, 36);
     let shown = lines.join("\n");
-    assert!(shown.contains("question 4") || shown.contains("answer 4"), "turn 5 is shown: {shown}");
+    assert!(
+        shown.contains("question 4") || shown.contains("answer 4"),
+        "turn 5 is shown: {shown}"
+    );
     assert!(!app.ui.scroll.follow, "turn.go_to leaves the live tail");
     assert_ne!(app.timeline_top(), before);
-    assert!(app.hits.rect_of(&Target::JumpLatest).is_some(), "the jump pill offers the way back");
+    assert!(
+        app.hits.rect_of(&Target::JumpLatest).is_some(),
+        "the jump pill offers the way back"
+    );
 }

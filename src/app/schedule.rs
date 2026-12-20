@@ -421,7 +421,7 @@ impl App {
                     .as_ref()
                     .and_then(|v| v["scheduled_sends"].as_array().cloned())
                     .unwrap_or_default();
-                list.retain(|entry| scheduled_listed(entry));
+                list.retain(scheduled_listed);
                 sort_scheduled(&mut list);
                 let total = list.len();
                 self.ui.scheduled_sends = Some(list);

@@ -49,13 +49,25 @@ fn markdown_links_open_web_and_file_targets() {
         .effects
         .contains(&Effect::OpenUrl("https://example.test".into())));
     click(&mut a, file, y as u16);
-    let (project, session, path) = a.effects.iter().find_map(|effect| match effect {
-        Effect::Sync(nexus_tui::sync::Command::Files { project, session, path, file: false })
-            if path == "src/main.rs" => Some((project.clone(), session.clone(), path.clone())),
-        _ => None,
-    }).expect("directory probe before opening a file");
+    let (project, session, path) = a
+        .effects
+        .iter()
+        .find_map(|effect| match effect {
+            Effect::Sync(nexus_tui::sync::Command::Files {
+                project,
+                session,
+                path,
+                file: false,
+            }) if path == "src/main.rs" => Some((project.clone(), session.clone(), path.clone())),
+            _ => None,
+        })
+        .expect("directory probe before opening a file");
     a.apply_sync(nexus_tui::sync::SyncMsg::Files {
-        project, session, path, file: false, data: Err("Not a directory".into()),
+        project,
+        session,
+        path,
+        file: false,
+        data: Err("Not a directory".into()),
     });
     assert!(a.ui.file_open);
 }
@@ -85,17 +97,34 @@ fn link_rect(a: &mut nexus_tui::app::App, target: &str) -> ratatui::layout::Rect
 
 #[test]
 fn folder_link_switches_to_files_and_selects_the_folder() {
-    use nexus_tui::{app::Effect, sync::{Command, SyncMsg}, ui::Tab};
+    use nexus_tui::{
+        app::Effect,
+        sync::{Command, SyncMsg},
+        ui::Tab,
+    };
     let mut a = message_app("[Source folder](src/)", None);
     let rect = link_rect(&mut a, "src/");
     click(&mut a, rect.x, rect.y);
-    let (project, session, path) = a.effects.iter().find_map(|effect| match effect {
-        Effect::Sync(Command::Files { project, session, path, file: false })
-            if path == "src" => Some((project.clone(), session.clone(), path.clone())),
-        _ => None,
-    }).expect("directory probe");
-    a.apply_sync(SyncMsg::Files { project: project.clone(), session: session.clone(), path, file: false,
-        data: Ok(serde_json::json!({"entries": []})) });
+    let (project, session, path) = a
+        .effects
+        .iter()
+        .find_map(|effect| match effect {
+            Effect::Sync(Command::Files {
+                project,
+                session,
+                path,
+                file: false,
+            }) if path == "src" => Some((project.clone(), session.clone(), path.clone())),
+            _ => None,
+        })
+        .expect("directory probe");
+    a.apply_sync(SyncMsg::Files {
+        project: project.clone(),
+        session: session.clone(),
+        path,
+        file: false,
+        data: Ok(serde_json::json!({"entries": []})),
+    });
     a.apply_sync(SyncMsg::Files { project, session, path: String::new(), file: false,
         data: Ok(serde_json::json!({"entries": [{"name": "aaa", "kind": "file"}, {"name": "src", "kind": "directory"}]})) });
     assert_eq!(a.ui.tab, Tab::Files);
@@ -106,19 +135,42 @@ fn folder_link_switches_to_files_and_selects_the_folder() {
 
 #[test]
 fn folder_link_that_cannot_be_revealed_says_why_and_never_opens_as_a_file() {
-    use nexus_tui::{app::Effect, sync::{Command, SyncMsg}};
+    use nexus_tui::{
+        app::Effect,
+        sync::{Command, SyncMsg},
+    };
     let mut a = message_app("[Gone](gone/) [Outside](../../etc/)", None);
     let rect = link_rect(&mut a, "gone/");
     click(&mut a, rect.x, rect.y);
-    let (project, session, path) = a.effects.iter().find_map(|effect| match effect {
-        Effect::Sync(Command::Files { project, session, path, file: false })
-            if path == "gone" => Some((project.clone(), session.clone(), path.clone())),
-        _ => None,
-    }).expect("directory probe");
-    a.apply_sync(SyncMsg::Files { project, session, path, file: false, data: Err("not found".into()) });
-    assert!(!a.ui.file_open, "a failed folder probe does not open a file");
+    let (project, session, path) = a
+        .effects
+        .iter()
+        .find_map(|effect| match effect {
+            Effect::Sync(Command::Files {
+                project,
+                session,
+                path,
+                file: false,
+            }) if path == "gone" => Some((project.clone(), session.clone(), path.clone())),
+            _ => None,
+        })
+        .expect("directory probe");
+    a.apply_sync(SyncMsg::Files {
+        project,
+        session,
+        path,
+        file: false,
+        data: Err("not found".into()),
+    });
+    assert!(
+        !a.ui.file_open,
+        "a failed folder probe does not open a file"
+    );
     let toasts = format!("{:?}", a.ui.alerts.toasts);
-    assert!(toasts.contains("Can't reveal gone: it is missing or not a folder"), "{toasts}");
+    assert!(
+        toasts.contains("Can't reveal gone: it is missing or not a folder"),
+        "{toasts}"
+    );
 
     let rect = link_rect(&mut a, "../../etc/");
     click(&mut a, rect.x, rect.y);
@@ -133,16 +185,27 @@ fn copy_path_copies_the_full_path_of_a_selected_folder_and_file() {
     let mut a = app();
     let project = a.current_project().unwrap();
     a.execute("sidebar.tab.files");
-    a.apply_sync(SyncMsg::Files { project, session: None, path: String::new(), file: false,
+    a.apply_sync(SyncMsg::Files {
+        project,
+        session: None,
+        path: String::new(),
+        file: false,
         data: Ok(serde_json::json!({"entries": [
-            {"name": "src", "kind": "directory"}, {"name": "a.rs", "kind": "file"}]})) });
+            {"name": "src", "kind": "directory"}, {"name": "a.rs", "kind": "file"}]})),
+    });
     draw(&mut a, 120, 36);
     a.ui.focus = nexus_tui::ui::Focus::Sidebar;
     for (row, name) in [(0usize, "/src"), (1, "/a.rs")] {
         a.ui.cursor.insert(Tab::Files, row);
         a.effects.clear();
         press(&mut a, &["y"]);
-        assert!(a.effects.iter().any(|e| matches!(e, Effect::Copy(p) if p.starts_with('/') && p.ends_with(name))), "{name}: {:?}", a.effects);
+        assert!(
+            a.effects
+                .iter()
+                .any(|e| matches!(e, Effect::Copy(p) if p.starts_with('/') && p.ends_with(name))),
+            "{name}: {:?}",
+            a.effects
+        );
     }
 }
 
@@ -581,7 +644,10 @@ fn footer_copy_actions_and_table_copy_preserve_the_turn() {
         .effects
         .iter()
         .find_map(|e| match e {
-            Effect::CopyControl { text: s, control: CopyControl::Turn(_, true) } => Some(s),
+            Effect::CopyControl {
+                text: s,
+                control: CopyControl::Turn(_, true),
+            } => Some(s),
             _ => None,
         })
         .unwrap();
@@ -824,7 +890,10 @@ fn a_tool_image_is_named_in_the_open_tool() {
     }
     rows(&mut a);
     let collapsed = rows(&mut a).join("\n");
-    assert!(collapsed.contains("▣ shot.png"), "collapsed group keeps the image artifact: {collapsed}");
+    assert!(
+        collapsed.contains("▣ shot.png"),
+        "collapsed group keeps the image artifact: {collapsed}"
+    );
     a.ui.focus = Focus::Timeline;
     let group = a
         .blocks()
@@ -869,8 +938,14 @@ fn a_tool_image_stays_below_the_collapsed_group_summary() {
     let text = drawn.join("\n");
     assert!(text.contains("1 tool"), "the group is collapsed: {text}");
     let summary = drawn.iter().position(|r| r.contains("1 tool")).unwrap();
-    let artifact = drawn.iter().position(|r| r.contains("▣ screenshot.png")).unwrap_or_else(|| panic!("no artifact row: {text}"));
-    assert!(artifact > summary, "the artifact sits below the group summary: {text}");
+    let artifact = drawn
+        .iter()
+        .position(|r| r.contains("▣ screenshot.png"))
+        .unwrap_or_else(|| panic!("no artifact row: {text}"));
+    assert!(
+        artifact > summary,
+        "the artifact sits below the group summary: {text}"
+    );
 }
 
 #[test]
@@ -893,8 +968,14 @@ fn a_handoff_tail_draws_the_divider_and_oversized_note() {
         ..Default::default()
     })));
     let text = rows(&mut a).join("\n");
-    assert!(text.contains("Recent turns not carried (too large: 30000 of 20000 tokens)"), "{text}");
-    assert!(text.contains("Carried from ses_old (last 2 turns)"), "{text}");
+    assert!(
+        text.contains("Recent turns not carried (too large: 30000 of 20000 tokens)"),
+        "{text}"
+    );
+    assert!(
+        text.contains("Carried from ses_old (last 2 turns)"),
+        "{text}"
+    );
     assert!(!text.contains("Handoff_tail"), "{text}");
 }
 
@@ -1048,10 +1129,10 @@ fn user_band_rail_is_neutral_and_takes_the_focus_colour_when_focused() {
 
 #[test]
 fn timeline_copy_confirmation_is_per_control_temporary_and_success_only() {
-    use std::time::{Duration, Instant};
     use nexus_tui::app::{CopyControl, Effect};
     use nexus_tui::timeline::BlockKind;
     use nexus_tui::ui::Target;
+    use std::time::{Duration, Instant};
 
     let mut a = app();
     rows(&mut a);
@@ -1067,7 +1148,10 @@ fn timeline_copy_confirmation_is_per_control_temporary_and_success_only() {
     let block_rect = a.hits.rect_of(&Target::Block(user)).unwrap();
     a.mouse = Some((block_rect.right() - 2, block_rect.y));
     rows(&mut a);
-    let original_rect = a.hits.rect_of(&Target::CopyBlock(user)).expect("hover reveals copy");
+    let original_rect = a
+        .hits
+        .rect_of(&Target::CopyBlock(user))
+        .expect("hover reveals copy");
     click(&mut a, original_rect.x, original_rect.y);
     assert!(a.effects.iter().any(|effect| matches!(effect,
         Effect::CopyControl { text, control: active } if text == "hi" && *active == control)));
@@ -1083,15 +1167,24 @@ fn timeline_copy_confirmation_is_per_control_temporary_and_success_only() {
     assert!(!a.copy_control_confirmed(CopyControl::Turn(user, false)));
     let shown = rows(&mut a).join("\n");
     assert!(shown.contains('✓'));
-    assert_eq!(a.hits.rect_of(&Target::CopyBlock(user)), Some(original_rect));
+    assert_eq!(
+        a.hits.rect_of(&Target::CopyBlock(user)),
+        Some(original_rect)
+    );
 
     a.mouse = Some((0, 0));
-    assert!(rows(&mut a).join("\n").contains('✓'), "the check stays when the pointer leaves");
+    assert!(
+        rows(&mut a).join("\n").contains('✓'),
+        "the check stays when the pointer leaves"
+    );
     a.mouse = Some((block_rect.right() - 2, block_rect.y));
     a.tick(now + Duration::from_millis(1400));
     assert!(!a.copy_control_confirmed(control));
     assert!(rows(&mut a).join("\n").contains("copy"));
-    assert_eq!(a.hits.rect_of(&Target::CopyBlock(user)), Some(original_rect));
+    assert_eq!(
+        a.hits.rect_of(&Target::CopyBlock(user)),
+        Some(original_rect)
+    );
 }
 
 #[test]
@@ -1183,7 +1276,10 @@ fn footer_shows_usage_without_hover_and_click_reveals_details() {
     assert!(!text.contains("Turn details"), "{text}");
     click(&mut a, rect.right() - 2, rect.y);
     let shown = rows(&mut a).join("\n");
-    assert!(a.ui.overlay.is_none(), "Turn details is a popover, not a modal");
+    assert!(
+        a.ui.overlay.is_none(),
+        "Turn details is a popover, not a modal"
+    );
     assert_eq!(
         shown.matches("Turn details").count(),
         1,
@@ -1222,7 +1318,11 @@ fn turn_details_popover_is_anchored_without_shifting_and_closes_on_leave_or_outs
     let popover = a.ui.turn_details.clone().expect("popover open");
     let rect = popover.rect;
     assert!(rect.width > 0 && rect.height > 0);
-    assert_eq!(rect.right(), anchor.right(), "right-aligned with the footer");
+    assert_eq!(
+        rect.right(),
+        anchor.right(),
+        "right-aligned with the footer"
+    );
     assert!(
         rect.bottom() == anchor.y || rect.y == anchor.bottom(),
         "adjacent to the footer: anchor={anchor:?} popover={rect:?}"
@@ -1299,7 +1399,11 @@ fn turn_details_popover_is_anchored_without_shifting_and_closes_on_leave_or_outs
         .expect("a timeline block outside the popover");
     click(&mut a, target_x, target_y);
     assert!(a.ui.turn_details.is_none(), "outside click closes it");
-    assert_eq!(a.ui.timeline_sel, Some(target_idx), "click reaches the timeline");
+    assert_eq!(
+        a.ui.timeline_sel,
+        Some(target_idx),
+        "click reaches the timeline"
+    );
 }
 
 #[test]
@@ -1745,10 +1849,7 @@ fn assistant_and_individual_fence_copy_keep_full_source() {
         .position(|b| b.kind == BlockKind::Code && b.target.as_deref() == Some("print(42)"));
     a.effects.clear();
     a.run_command("copy.code_block");
-    assert!(a
-        .effects
-        .iter()
-        .any(|effect| matches!(effect,
+    assert!(a.effects.iter().any(|effect| matches!(effect,
             Effect::CopyControl { text, control: nexus_tui::app::CopyControl::Block(_) }
             if text == "print(42)")));
     a.ui.timeline_sel = a
@@ -1765,10 +1866,7 @@ fn assistant_and_individual_fence_copy_keep_full_source() {
         .is_some());
     a.effects.clear();
     a.run_command("copy.code_block");
-    assert!(a
-        .effects
-        .iter()
-        .any(|effect| matches!(effect,
+    assert!(a.effects.iter().any(|effect| matches!(effect,
             Effect::CopyControl { text, control: nexus_tui::app::CopyControl::Block(_) }
             if text == "echo second")));
     a.ui.timeline_sel = assistant;
@@ -2315,7 +2413,10 @@ fn turn_details_speed_is_weighted_by_request_output_time() {
         .clone()
         .unwrap();
     assert!(details.contains("Speed: 80 tok/s"), "{details}");
-    assert!(t.lines.iter().all(|line| !line_text(line).contains("tok/s")));
+    assert!(t
+        .lines
+        .iter()
+        .all(|line| !line_text(line).contains("tok/s")));
 }
 
 #[test]
@@ -2346,7 +2447,11 @@ fn status_strip_shows_the_live_request_speed_and_clears_it() {
     };
     let row = |a: &nexus_tui::app::App| {
         let t = build(a, &a.theme, 0, 100);
-        let group = t.blocks.iter().find(|b| b.kind == BlockKind::Group).unwrap();
+        let group = t
+            .blocks
+            .iter()
+            .find(|b| b.kind == BlockKind::Group)
+            .unwrap();
         line_text(&t.lines[group.start])
     };
     let strip = |a: &mut nexus_tui::app::App| {
@@ -2358,7 +2463,10 @@ fn status_strip_shows_the_live_request_speed_and_clears_it() {
     assert!(!strip(&mut a).contains("tok/s"));
     send(&mut a, speed(serde_json::json!(84.4), true, "req_1"));
     let strip_text = strip(&mut a);
-    assert!(strip_text.contains("Working ·") && strip_text.contains("· 84 tok/s"), "{strip_text}");
+    assert!(
+        strip_text.contains("Working ·") && strip_text.contains("· 84 tok/s"),
+        "{strip_text}"
+    );
     // The timeline's Working row stays just `Working`.
     assert!(!row(&a).contains("tok/s"), "{}", row(&a));
     send(&mut a, speed(serde_json::json!(71.6), true, "req_1"));
@@ -2894,7 +3002,10 @@ fn a_folded_group_counts_failures_and_keeps_failed_members_visible() {
         text.contains("+1 \u{2212}2"),
         "edit counts of the successful edit: {text}"
     );
-    assert!(text.contains("\u{2715} 2 failed"), "failures are counted: {text}");
+    assert!(
+        text.contains("\u{2715} 2 failed"),
+        "failures are counted: {text}"
+    );
     assert!(
         text.contains("old text not found") && text.contains("boom"),
         "failed members stay visible: {text}"
@@ -4794,11 +4905,17 @@ fn fork_asks_first_and_cancel_sends_nothing() {
     assert_eq!(d.title, "Fork from this message");
     let body = d.body.join(" ");
     assert!(body.contains("Message: “hi”"), "{body}");
-    assert!(body.contains("a new session") && body.contains("stays unchanged"), "{body}");
+    assert!(
+        body.contains("a new session") && body.contains("stays unchanged"),
+        "{body}"
+    );
     assert_eq!(d.button, 0, "Cancel is focused");
     assert!(fork_calls(&a).is_empty(), "nothing sent before Confirm");
     press(&mut a, &["enter"]);
-    assert!(a.ui.dialog.is_none() && fork_calls(&a).is_empty(), "cancel makes no request");
+    assert!(
+        a.ui.dialog.is_none() && fork_calls(&a).is_empty(),
+        "cancel makes no request"
+    );
 }
 
 #[test]
@@ -4809,7 +4926,10 @@ fn fork_control_sits_beside_copy_on_a_hovered_user_band() {
     a.mouse = Some((rect.right() - 2, rect.y));
     rows(&mut a);
     let copy = a.hits.rect_of(&Target::CopyBlock(user)).expect("copy");
-    let fork = a.hits.rect_of(&Target::ForkBlock(user)).expect("fork beside copy");
+    let fork = a
+        .hits
+        .rect_of(&Target::ForkBlock(user))
+        .expect("fork beside copy");
     assert_eq!(fork.y, copy.y);
     assert!(fork.right() < copy.x + 1);
     click(&mut a, fork.x, fork.y);
@@ -4823,11 +4943,16 @@ fn fork_confirm_sends_one_keyed_call_and_opens_the_draft_unsent() {
     press(&mut a, &["f", "right", "enter"]);
     let calls = fork_calls(&a);
     assert_eq!(calls.len(), 1, "exactly one request");
-    let ApiCall::ForkMessage { session, key, .. } = calls[0].clone() else { unreachable!() };
+    let ApiCall::ForkMessage { session, key, .. } = calls[0].clone() else {
+        unreachable!()
+    };
     assert_eq!(session, SESSION);
     // A failed attempt leaves the dialog; the retry carries the same key.
     a.effects.clear();
-    a.apply_done(ActionDone { call: calls[0].clone(), result: Err("Core unreachable".into()) });
+    a.apply_done(ActionDone {
+        call: calls[0].clone(),
+        result: Err("Core unreachable".into()),
+    });
     assert!(a.ui.dialog.as_ref().is_some_and(|d| d.error.is_some()));
     press(&mut a, &["enter"]);
     let retry = fork_calls(&a);
@@ -4840,15 +4965,25 @@ fn fork_confirm_sends_one_keyed_call_and_opens_the_draft_unsent() {
         "images": [{"name": "shot.png", "data_url": "data:image/png;base64,AA=="}]});
     a.apply_done(ActionDone {
         call: retry[0].clone(),
-        result: Ok(Done { open: Some("forked".into()), fork_draft: Some(compose), ..Done::default() }),
+        result: Ok(Done {
+            open: Some("forked".into()),
+            fork_draft: Some(compose),
+            ..Done::default()
+        }),
     });
     assert!(a.ui.dialog.is_none());
-    let draft = a.ui.drafts.get("forked").expect("draft loaded into the new session");
+    let draft =
+        a.ui.drafts
+            .get("forked")
+            .expect("draft loaded into the new session");
     assert_eq!(draft.text(), "look [Pasted ~4 tokens] [Image A] ");
     assert_eq!(draft.expanded_text(), "look full body [Image A] ");
     assert_eq!(draft.images.len(), 1);
     assert!(
-        !a.effects.iter().any(|e| matches!(e, nexus_tui::app::Effect::Api(ApiCall::Prompt { .. } | ApiCall::Continue { .. }))),
+        !a.effects.iter().any(|e| matches!(
+            e,
+            nexus_tui::app::Effect::Api(ApiCall::Prompt { .. } | ApiCall::Continue { .. })
+        )),
         "no run is started"
     );
 }
@@ -4862,21 +4997,35 @@ fn y_copies_and_f_forks_on_a_focused_user_message_without_collision() {
     press(&mut a, &["y"]);
     assert!(a.ui.dialog.is_none(), "y does not ask to fork");
     assert!(
-        a.effects.iter().any(|e| matches!(e, Effect::Copy(text) if !text.is_empty())),
-        "y copies the focused message: {:?}", a.effects
+        a.effects
+            .iter()
+            .any(|e| matches!(e, Effect::Copy(text) if !text.is_empty())),
+        "y copies the focused message: {:?}",
+        a.effects
     );
     assert!(fork_calls(&a).is_empty());
     a.effects.clear();
     press(&mut a, &["f"]);
-    assert_eq!(a.ui.dialog.as_ref().map(|d| d.title.as_str()), Some("Fork from this message"));
-    assert!(a.effects.iter().all(|e| !matches!(e, Effect::Copy(_))), "f does not copy: {:?}", a.effects);
+    assert_eq!(
+        a.ui.dialog.as_ref().map(|d| d.title.as_str()),
+        Some("Fork from this message")
+    );
+    assert!(
+        a.effects.iter().all(|e| !matches!(e, Effect::Copy(_))),
+        "f does not copy: {:?}",
+        a.effects
+    );
     assert!(fork_calls(&a).is_empty(), "f only asks first");
 }
 #[test]
 fn resizing_while_scrolled_back_keeps_the_same_message_at_the_top() {
     let mut a = app();
     for n in 0..40 {
-        add_assistant_message(&mut a, n, &format!("paragraph number {n} with a few words to wrap differently across widths"));
+        add_assistant_message(
+            &mut a,
+            n,
+            &format!("paragraph number {n} with a few words to wrap differently across widths"),
+        );
     }
     let _ = draw(&mut a, 120, 36);
     a.ui.focus = Focus::Timeline;
@@ -4885,12 +5034,19 @@ fn resizing_while_scrolled_back_keeps_the_same_message_at_the_top() {
     assert!(!a.ui.scroll.follow);
     let block_at_top = |a: &nexus_tui::app::App| {
         let top = a.ui.scroll.top;
-        a.ui.timeline_blocks.iter().find(|b| b.start <= top && top < b.end).map(|b| b.key.clone())
+        a.ui.timeline_blocks
+            .iter()
+            .find(|b| b.start <= top && top < b.end)
+            .map(|b| b.key.clone())
     };
     let anchor = block_at_top(&a).expect("the top row is in a message block");
     for (w, h) in [(80, 24), (160, 48)] {
         let _ = draw(&mut a, w, h);
         assert!(!a.ui.scroll.follow, "{w}x{h}: still scrolled back");
-        assert_eq!(block_at_top(&a).as_deref(), Some(anchor.as_str()), "{w}x{h}: the same message stays at the top");
+        assert_eq!(
+            block_at_top(&a).as_deref(),
+            Some(anchor.as_str()),
+            "{w}x{h}: the same message stays at the top"
+        );
     }
 }

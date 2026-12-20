@@ -180,11 +180,7 @@ async fn run(
 
 /// Play Core's spoken wake acknowledgement. 204 (disabled or no TTS) is a silent no-op.
 /// Microphone frames stay held from the request until 150 ms after playback ends.
-pub async fn acknowledge(
-    http: &Http,
-    token: Option<&str>,
-    detected_at: f64,
-) -> Result<(), String> {
+pub async fn acknowledge(http: &Http, token: Option<&str>, detected_at: f64) -> Result<(), String> {
     crate::live::set_ack_hold(true);
     let result = acknowledge_inner(http, token, detected_at).await;
     crate::live::set_ack_hold(false);
@@ -269,7 +265,9 @@ where
         return Ok(());
     }
     if status != 200 {
-        return Err(format!("Core answered {status} for the wake acknowledgement"));
+        return Err(format!(
+            "Core answered {status} for the wake acknowledgement"
+        ));
     }
     let mut body = resp.bytes_stream();
     let mut header: Vec<u8> = Vec::new();
@@ -411,9 +409,7 @@ mod tests {
         assert_eq!(out, vec![0.5, -0.5]);
     }
 
-    fn fake_player(
-        events: Arc<Mutex<Vec<String>>>,
-    ) -> impl Fn(u32, Arc<AtomicBool>) -> Player {
+    fn fake_player(events: Arc<Mutex<Vec<String>>>) -> impl Fn(u32, Arc<AtomicBool>) -> Player {
         move |rate, _stop| {
             let label = if rate == CHIME_RATE { "chime" } else { "ack" };
             events.lock().unwrap().push(format!("{label}-start"));
@@ -460,7 +456,9 @@ mod tests {
             let len = socket.read(&mut bytes).await.unwrap();
             let request = String::from_utf8_lossy(&bytes[..len]).into_owned();
             socket
-                .write_all(b"HTTP/1.1 204 No Content\r\ncontent-length: 0\r\nconnection: close\r\n\r\n")
+                .write_all(
+                    b"HTTP/1.1 204 No Content\r\ncontent-length: 0\r\nconnection: close\r\n\r\n",
+                )
                 .await
                 .unwrap();
             request
@@ -471,8 +469,16 @@ mod tests {
             .await
             .unwrap();
         let request = server.await.unwrap();
-        assert!(request.starts_with("POST /api/wake/acknowledge HTTP/1.1"), "{request}");
-        assert!(request.to_ascii_lowercase().contains("authorization: bearer tok"), "{request}");
+        assert!(
+            request.starts_with("POST /api/wake/acknowledge HTTP/1.1"),
+            "{request}"
+        );
+        assert!(
+            request
+                .to_ascii_lowercase()
+                .contains("authorization: bearer tok"),
+            "{request}"
+        );
         assert!(request.contains(r#"{"token":"tok-wake"}"#), "{request}");
         assert_eq!(&*events.lock().unwrap(), &["chime-start", "chime-end"]);
     }

@@ -334,7 +334,10 @@ async fn manager_memory_reads_saves_and_returns_the_409_body() {
     )
     .await;
     let conflict = done.result.unwrap().manager_conflict.unwrap();
-    assert_eq!((conflict.text.as_str(), conflict.revision.as_str()), ("other", "r2"));
+    assert_eq!(
+        (conflict.text.as_str(), conflict.revision.as_str()),
+        ("other", "r2")
+    );
 
     let done = actions::run(
         Some(api(&url)),
@@ -346,15 +349,14 @@ async fn manager_memory_reads_saves_and_returns_the_409_body() {
     )
     .await;
     let saved = done.result.unwrap().manager_text.unwrap();
-    assert_eq!((saved.text.as_str(), saved.revision.as_str()), ("mine", "r3"));
+    assert_eq!(
+        (saved.text.as_str(), saved.revision.as_str()),
+        ("mine", "r3")
+    );
 
     let seen = seen.lock().unwrap();
-    assert!(seen[0]
-        .request_line
-        .starts_with("GET /api/manager/memory "));
-    assert!(seen[1]
-        .request_line
-        .starts_with("PUT /api/manager/memory "));
+    assert!(seen[0].request_line.starts_with("GET /api/manager/memory "));
+    assert!(seen[1].request_line.starts_with("PUT /api/manager/memory "));
     assert_eq!(
         serde_json::from_str::<serde_json::Value>(&seen[1].body).unwrap(),
         json!({"text": "mine", "revision": "r1"})

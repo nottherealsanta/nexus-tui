@@ -90,7 +90,10 @@ fn copy_label(app: &App, control: crate::app::CopyControl, label: &str) -> Strin
         return label.to_owned();
     }
     let mark = "✓";
-    format!("{mark}{}", " ".repeat(width(label).saturating_sub(width(mark))))
+    format!(
+        "{mark}{}",
+        " ".repeat(width(label).saturating_sub(width(mark)))
+    )
 }
 
 fn json_str(v: &Value) -> String {
@@ -329,7 +332,10 @@ fn render_frame(frame: &mut Frame, app: &mut App) {
         if let Some((key, offset)) = app.ui.pending_timeline_anchor.take() {
             if !app.ui.scroll.follow {
                 if let Some(b) = t.blocks.iter().find(|b| b.key == key) {
-                    let max_top = t.lines.len().saturating_sub(regions.timeline.height as usize);
+                    let max_top = t
+                        .lines
+                        .len()
+                        .saturating_sub(regions.timeline.height as usize);
                     let offset = offset.min(b.end.saturating_sub(b.start).saturating_sub(1));
                     let top = (b.start + offset).min(max_top);
                     app.ui.scroll = Scroll {
@@ -478,8 +484,7 @@ fn render_frame(frame: &mut Frame, app: &mut App) {
             && a.ui.view == View::Session
         {
             if let Some(t) = &timeline {
-                turn_details_geometry =
-                    draw_turn_details(&cx, buf, area, &mut hits, t);
+                turn_details_geometry = draw_turn_details(&cx, buf, area, &mut hits, t);
             }
         }
         if a.ui.view == View::Settings {
@@ -836,12 +841,7 @@ fn manager_editor_parts(
         .saturating_add(1)
         .saturating_add(note_lines.len() as u16)
         .saturating_add(1);
-    let buffer = Rect::new(
-        content_x,
-        top,
-        content_w,
-        m.hint_y.saturating_sub(top),
-    );
+    let buffer = Rect::new(content_x, top, content_w, m.hint_y.saturating_sub(top));
     (note_lines, buffer, m.hint_y)
 }
 
@@ -1755,7 +1755,11 @@ fn draw_toasts(cx: &Cx, buf: &mut Buffer, g: &Regions, hits: &mut HitMap) {
         .map(|t| {
             let (mut title, mut body) = crate::ui::split_title(&t.text);
             if t.count > 1 {
-                if body.is_empty() { title = format!("{title} ×{}", t.count) } else { body = format!("{body} ×{}", t.count) }
+                if body.is_empty() {
+                    title = format!("{title} ×{}", t.count)
+                } else {
+                    body = format!("{body} ×{}", t.count)
+                }
             }
             (title, body)
         })
@@ -1802,7 +1806,14 @@ fn draw_toasts(cx: &Cx, buf: &mut Buffer, g: &Regions, hits: &mut HitMap) {
         let mut row = r.y;
         let title_style = cx.st(PRIMARY, bg).add_modifier(Modifier::BOLD);
         for line in &title_lines {
-            put(buf, r.x + 4, row, &truncate(line, room, cx.ell()), title_style, room as u16);
+            put(
+                buf,
+                r.x + 4,
+                row,
+                &truncate(line, room, cx.ell()),
+                title_style,
+                room as u16,
+            );
             row += 1;
         }
         for line in &body_lines {
@@ -2594,9 +2605,8 @@ fn draw_usage_preview(cx: &Cx, buf: &mut Buffer, r: Rect, limit: Rect, band: Rec
         "No usage reported"
     };
     let label_w = lines.iter().map(|l| width(&l.label)).max().unwrap_or(0);
-    let cell_w: [usize; 3] = std::array::from_fn(|i| {
-        lines.iter().map(|l| width(&l.cells[i])).max().unwrap_or(0)
-    });
+    let cell_w: [usize; 3] =
+        std::array::from_fn(|i| lines.iter().map(|l| width(&l.cells[i])).max().unwrap_or(0));
     let reserve_w = lines
         .iter()
         .filter_map(|l| l.reserve.as_ref().map(|(t, _)| width(t)))
@@ -2666,14 +2676,29 @@ fn draw_usage_preview(cx: &Cx, buf: &mut Buffer, r: Rect, limit: Rect, band: Rec
         x += label_w as u16;
         for (i, cell) in line.cells.iter().enumerate() {
             x += 2;
-            let padded = format!("{:>width$}", truncate(cell, cell_w[i], cx.ell()), width = cell_w[i]);
+            let padded = format!(
+                "{:>width$}",
+                truncate(cell, cell_w[i], cx.ell()),
+                width = cell_w[i]
+            );
             put(buf, x, y, &padded, base, cell_w[i] as u16);
             x += cell_w[i] as u16;
             if i == 1 && reserve_w > 0 {
                 x += 2;
                 if let Some((text, level)) = &line.reserve {
-                    let padded = format!("{:>width$}", truncate(text, reserve_w, cx.ell()), width = reserve_w);
-                    put(buf, x, y, &padded, cx.st(level_token(*level), bg), reserve_w as u16);
+                    let padded = format!(
+                        "{:>width$}",
+                        truncate(text, reserve_w, cx.ell()),
+                        width = reserve_w
+                    );
+                    put(
+                        buf,
+                        x,
+                        y,
+                        &padded,
+                        cx.st(level_token(*level), bg),
+                        reserve_w as u16,
+                    );
                 }
                 x += reserve_w as u16;
             }
@@ -3907,18 +3932,39 @@ enum SRow {
 }
 
 /// Today / Yesterday / Earlier by local calendar date: yesterday is the previous calendar day, not now minus a fixed span.
-fn session_date_group(date: Option<(i32, u32, u32)>, today: Option<(i32, u32, u32)>) -> &'static str {
-    let (Some(date), Some(today)) = (date, today) else { return "Earlier" };
-    if date == today { "Today" }
-    else if date == previous_day(today) { "Yesterday" }
-    else { "Earlier" }
+fn session_date_group(
+    date: Option<(i32, u32, u32)>,
+    today: Option<(i32, u32, u32)>,
+) -> &'static str {
+    let (Some(date), Some(today)) = (date, today) else {
+        return "Earlier";
+    };
+    if date == today {
+        "Today"
+    } else if date == previous_day(today) {
+        "Yesterday"
+    } else {
+        "Earlier"
+    }
 }
 
 fn previous_day((y, m, d): (i32, u32, u32)) -> (i32, u32, u32) {
-    if d > 1 { return (y, m, d - 1); }
+    if d > 1 {
+        return (y, m, d - 1);
+    }
     let (py, pm) = if m > 1 { (y, m - 1) } else { (y - 1, 12) };
     let leap = (py % 4 == 0 && py % 100 != 0) || py % 400 == 0;
-    let days = match pm { 2 => if leap { 29 } else { 28 }, 4 | 6 | 9 | 11 => 30, _ => 31 };
+    let days = match pm {
+        2 => {
+            if leap {
+                29
+            } else {
+                28
+            }
+        }
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    };
     (py, pm, days)
 }
 
@@ -4189,7 +4235,10 @@ fn draw_sessions(cx: &Cx, buf: &mut Buffer, r: Rect, focused: bool, hits: &mut H
         }
         // An entry the model doesn't hold yet (e.g. a just-created row) keeps the current group.
         if let Some(session) = a.state.model.sessions.get(&e.id) {
-            let at = session.last_user_message_at.unwrap_or(session.created).max(0.0) as u64;
+            let at = session
+                .last_user_message_at
+                .unwrap_or(session.created)
+                .max(0.0) as u64;
             let group = session_date_group(crate::app::schedule::local_ymd(at), today);
             if previous_date_group != Some(group) {
                 rows.push(SRow::DateHeader(group));
@@ -4424,12 +4473,17 @@ fn draw_subagents_section(cx: &Cx, buf: &mut Buffer, list: Rect, hits: &mut HitM
     if rows.is_empty() || list.height < 14 {
         return list;
     }
-    let (Some(viewed), Some(root)) = (a.viewed_id(), a.viewed_id().and_then(|id| a.root_session(id))) else {
+    let (Some(viewed), Some(root)) = (
+        a.viewed_id(),
+        a.viewed_id().and_then(|id| a.root_session(id)),
+    ) else {
         return list;
     };
     let active = rows
         .iter()
-        .filter(|(_, _, status)| *status != "Finished" && *status != "Failed" && *status != "Disconnected")
+        .filter(|(_, _, status)| {
+            *status != "Finished" && *status != "Failed" && *status != "Disconnected"
+        })
         .count();
     let shown = rows.len().min(crate::app::SUBAGENT_SECTION_ROWS);
     let height = (2 + shown * 2) as u16;
@@ -4457,12 +4511,25 @@ fn draw_subagents_section(cx: &Cx, buf: &mut Buffer, list: Rect, hits: &mut HitM
         area.width.saturating_sub(3),
     );
     let cw = width(&count) as u16;
-    put(buf, area.right().saturating_sub(cw + 2), area.y, &count, muted, cw);
+    put(
+        buf,
+        area.right().saturating_sub(cw + 2),
+        area.y,
+        &count,
+        muted,
+        cw,
+    );
     let sessions = &a.state.model.sessions;
     let title_of = |id: &str| {
         sessions
             .get(id)
-            .map(|s| if s.title.trim().is_empty() { "Untitled".to_owned() } else { s.title.clone() })
+            .map(|s| {
+                if s.title.trim().is_empty() {
+                    "Untitled".to_owned()
+                } else {
+                    s.title.clone()
+                }
+            })
             .unwrap_or_default()
     };
     let up = if cx.t.opts.ascii { "^" } else { "↑" };
@@ -4472,16 +4539,30 @@ fn draw_subagents_section(cx: &Cx, buf: &mut Buffer, list: Rect, hits: &mut HitM
     let parent = Rect::new(area.x, area.y + 1, area.width, 1);
     let on_parent = viewed == root;
     let parent_focused = cursor == Some(entries_len);
-    let bg = if on_parent { selected_fill(cx) } else { Style::default() };
-    let focus_text = if parent_focused { cx.t.fg("interactive.focus") } else { Style::default() };
+    let bg = if on_parent {
+        selected_fill(cx)
+    } else {
+        Style::default()
+    };
+    let focus_text = if parent_focused {
+        cx.t.fg("interactive.focus")
+    } else {
+        Style::default()
+    };
     clear(buf, parent, cx.st(SECONDARY, SIDEBAR).patch(bg));
     put(buf, parent.x + 1, parent.y, up, muted.patch(bg), 1);
     put(
         buf,
         parent.x + 3,
         parent.y,
-        &truncate(&title_of(&root), parent.width.saturating_sub(4) as usize, cx.ell()),
-        cx.st(if on_parent { HIGHLIGHT } else { SECONDARY }, SIDEBAR).patch(bg).patch(focus_text),
+        &truncate(
+            &title_of(&root),
+            parent.width.saturating_sub(4) as usize,
+            cx.ell(),
+        ),
+        cx.st(if on_parent { HIGHLIGHT } else { SECONDARY }, SIDEBAR)
+            .patch(bg)
+            .patch(focus_text),
         parent.width.saturating_sub(4),
     );
     hits.add(parent, Target::SubagentRow(root.clone()));
@@ -4492,22 +4573,49 @@ fn draw_subagents_section(cx: &Cx, buf: &mut Buffer, list: Rect, hits: &mut HitM
         let rr = Rect::new(area.x, y, area.width, 2);
         let selected = viewed == id;
         let focused_row = cursor == Some(entries_len + 1 + i);
-        let bg = if selected { selected_fill(cx) } else { Style::default() };
-        let focus_text = if focused_row { cx.t.fg("interactive.focus") } else { Style::default() };
+        let bg = if selected {
+            selected_fill(cx)
+        } else {
+            Style::default()
+        };
+        let focus_text = if focused_row {
+            cx.t.fg("interactive.focus")
+        } else {
+            Style::default()
+        };
         clear(buf, rr, cx.st(SECONDARY, SIDEBAR).patch(bg));
         let indent = (*depth as u16 * 2).min(8);
-        let ink = sessions.get(id).map(|s| cx.t.agent_style(&s.agent)).unwrap_or(muted);
+        let ink = sessions
+            .get(id)
+            .map(|s| cx.t.agent_style(&s.agent))
+            .unwrap_or(muted);
         let (mark, style) = match *status {
-            "Working" | "Waiting on child" => (cx.t.spinner_kind(a.frame, crate::theme::SpinnerKind::Subagent), ink),
-            "Waiting for approval" | "Waiting for answer" => (if cx.t.opts.ascii { "*" } else { "◆" }, cx.t.fg("interactive.focus")),
+            "Working" | "Waiting on child" => (
+                cx.t.spinner_kind(a.frame, crate::theme::SpinnerKind::Subagent),
+                ink,
+            ),
+            "Waiting for approval" | "Waiting for answer" => (
+                if cx.t.opts.ascii { "*" } else { "◆" },
+                cx.t.fg("interactive.focus"),
+            ),
             "Failed" => (cx.t.dots_full(), ink),
             "Finished" => (cx.t.dots_full(), ink),
             _ => (cx.t.dots_full(), muted),
         };
         put(buf, rr.x + 1 + indent, y, mark, style.patch(bg), 1);
-        let title_style = cx.st(if selected { HIGHLIGHT } else { PRIMARY }, SIDEBAR).patch(bg).patch(focus_text);
+        let title_style = cx
+            .st(if selected { HIGHLIGHT } else { PRIMARY }, SIDEBAR)
+            .patch(bg)
+            .patch(focus_text);
         let room = rr.width.saturating_sub(4 + indent);
-        put(buf, rr.x + 3 + indent, y, &truncate(&title_of(id), room as usize, cx.ell()), title_style, room);
+        put(
+            buf,
+            rr.x + 3 + indent,
+            y,
+            &truncate(&title_of(id), room as usize, cx.ell()),
+            title_style,
+            room,
+        );
         if rr.height > 1 {
             let token = match *status {
                 "Failed" => "status.error",
@@ -4515,10 +4623,20 @@ fn draw_subagents_section(cx: &Cx, buf: &mut Buffer, list: Rect, hits: &mut HitM
                 "Working" | "Waiting on child" => PRIMARY,
                 _ => MUTED,
             };
-            let age = sessions.get(id).map(|s| text::age(now, s.updated)).unwrap_or_default();
+            let age = sessions
+                .get(id)
+                .map(|s| text::age(now, s.updated))
+                .unwrap_or_default();
             let sep = cx.sep();
             let line = format!("{status}{sep}{age}");
-            put(buf, rr.x + 3 + indent, y + 1, &truncate(&line, room as usize, cx.ell()), cx.st(token, SIDEBAR).patch(bg).patch(focus_text), room);
+            put(
+                buf,
+                rr.x + 3 + indent,
+                y + 1,
+                &truncate(&line, room as usize, cx.ell()),
+                cx.st(token, SIDEBAR).patch(bg).patch(focus_text),
+                room,
+            );
         }
         hits.add(rr, Target::SubagentRow(id.clone()));
     }
@@ -4744,7 +4862,7 @@ fn draw_right(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) -> usize {
             };
             let model = a.effective_model(Some(child));
             let mut meta_parts = Vec::new();
-            if child.carried_to.as_deref() == a.viewed_id().as_deref() {
+            if child.carried_to.as_deref() == a.viewed_id() {
                 meta_parts.push(a.manifest.ui_text("subagent.carried", &[]));
             }
             meta_parts.push(if model.is_empty() {
@@ -4891,16 +5009,22 @@ fn draw_inspector_panel(
 ) -> usize {
     let a = cx.app;
     let Some(id) = a.viewed_id() else {
-        put(buf, r.x + 1, start, "Open a session to inspect it.", cx.st(MUTED, SIDEBAR), r.width - 2);
+        put(
+            buf,
+            r.x + 1,
+            start,
+            "Open a session to inspect it.",
+            cx.st(MUTED, SIDEBAR),
+            r.width - 2,
+        );
         return 0;
     };
     let unknown = || "Not reported".to_owned();
-    let data = a
-        .ui
-        .inspector_panel
-        .as_ref()
-        .filter(|(sid, _)| sid == id)
-        .map(|(_, d)| d);
+    let data =
+        a.ui.inspector_panel
+            .as_ref()
+            .filter(|(sid, _)| sid == id)
+            .map(|(_, d)| d);
     let model = a
         .viewed()
         .map(|s| a.effective_model(Some(s)))
@@ -4972,7 +5096,14 @@ fn draw_inspector_panel(
         draw_context_row(cx, buf, r, start + i as u16, row, SIDEBAR);
     }
     if data.is_some() && steps.is_empty() && fixed < page {
-        put(buf, r.x + 1, start + fixed as u16, "No steps yet.", cx.st(MUTED, SIDEBAR), r.width - 2);
+        put(
+            buf,
+            r.x + 1,
+            start + fixed as u16,
+            "No steps yet.",
+            cx.st(MUTED, SIDEBAR),
+            r.width - 2,
+        );
     }
     let slots = page.saturating_sub(fixed);
     let max = steps.len().saturating_sub(slots);
@@ -4990,7 +5121,11 @@ fn draw_inspector_panel(
             buf,
             line.x,
             y,
-            &truncate(l["summary"].as_str().unwrap_or("step"), line.width as usize, cx.ell()),
+            &truncate(
+                l["summary"].as_str().unwrap_or("step"),
+                line.width as usize,
+                cx.ell(),
+            ),
             cx.st(PRIMARY, bg),
             line.width,
         );
@@ -6090,7 +6225,14 @@ fn draw_timeline(
             let empty = (button.x..button.right()).all(|x| buf[(x, y0)].symbol() == " ");
             if empty {
                 let label = copy_label(a, crate::app::CopyControl::Block(bi), "copy");
-                put(buf, button.x, button.y, &label, cx.st(MUTED, PANEL), button.width);
+                put(
+                    buf,
+                    button.x,
+                    button.y,
+                    &label,
+                    cx.st(MUTED, PANEL),
+                    button.width,
+                );
                 hits.add(button, Target::CopyBlock(bi));
             }
         }
@@ -6115,12 +6257,15 @@ fn draw_timeline(
                 && (second.x..second.right()).all(|x| buf[(x, second.y)].symbol() == " ")
             {
                 let first_label = copy_label(a, crate::app::CopyControl::Turn(bi, false), "copy");
-                put(buf, first.x, y, &first_label, cx.st(MUTED, CANVAS), first.width);
-                let all_label = copy_label(
-                    a,
-                    crate::app::CopyControl::Turn(bi, true),
-                    "copy all",
+                put(
+                    buf,
+                    first.x,
+                    y,
+                    &first_label,
+                    cx.st(MUTED, CANVAS),
+                    first.width,
                 );
+                let all_label = copy_label(a, crate::app::CopyControl::Turn(bi, true), "copy all");
                 put(
                     buf,
                     second.x,
@@ -6159,7 +6304,14 @@ fn draw_timeline(
                 hits.add(button, Target::CopyBlock(bi));
                 if inner.width >= 14 {
                     let fork = Rect::new(inner.right() - 9, y, 4, 1);
-                    put(buf, fork.x, fork.y, "fork", cx.st(MUTED, RAISED), fork.width);
+                    put(
+                        buf,
+                        fork.x,
+                        fork.y,
+                        "fork",
+                        cx.st(MUTED, RAISED),
+                        fork.width,
+                    );
                     hits.add(fork, Target::ForkBlock(bi));
                 }
             }
@@ -8299,9 +8451,15 @@ fn draw_composer(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
                     (remove_glyph, PendingAction::Remove, true),
                 ]
             } else {
-                vec![("Edit", PendingAction::Edit, true), (remove_glyph, PendingAction::Remove, true)]
+                vec![
+                    ("Edit", PendingAction::Edit, true),
+                    (remove_glyph, PendingAction::Remove, true),
+                ]
             };
-            let actions_w: usize = action_items.iter().map(|(label, _, _)| width(label)).sum::<usize>()
+            let actions_w: usize = action_items
+                .iter()
+                .map(|(label, _, _)| width(label))
+                .sum::<usize>()
                 + action_items.len().saturating_sub(1);
             let reserved = width(held_suffix) + if show_actions { actions_w + 2 } else { 0 };
             let text_end = end.saturating_sub(reserved as u16).max(input_x);
@@ -8673,9 +8831,10 @@ fn draw_composer(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
         effort_owned.as_str()
     };
     // Right block: `continue`, else the context meter when Core has a reading.
-    let (summary, fraction) = usage
-        .as_ref()
-        .map_or_else(|| (String::new(), None), |u| (u.summary.clone(), u.fraction));
+    let (summary, fraction) = usage.as_ref().map_or_else(
+        || (String::new(), None),
+        |u| (u.summary.clone(), u.fraction),
+    );
     let action = if interrupted && !busy {
         Some(("continue", Target::Continue))
     } else {
@@ -8728,7 +8887,11 @@ fn draw_composer(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
     let schedule_hint =
         (a.viewed_id().is_none() && a.schedule_mode().is_some()).then_some("enter schedule");
     let hint_extra = schedule_hint.map_or(0, |hint| width(hint) + 2)
-        + if send_actions.is_empty() { 0 } else { send_actions_width + 2 };
+        + if send_actions.is_empty() {
+            0
+        } else {
+            send_actions_width + 2
+        };
     let mut meter_on = false;
     let base_right_width = |meter_on: bool| {
         if dictation_actions {
@@ -8866,8 +9029,7 @@ fn draw_composer(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
         }
     }
     if !send_actions.is_empty() {
-        let mut x = right_x
-            + schedule_hint.map_or(0, |hint| width(hint) + 2) as u16;
+        let mut x = right_x + schedule_hint.map_or(0, |hint| width(hint) + 2) as u16;
         for (label, command) in &send_actions {
             let w = width(label) as u16;
             let rect = Rect::new(x, cy, w, 1);
@@ -10145,10 +10307,7 @@ fn draw_settings(cx: &Cx, buf: &mut Buffer, area: Rect, hits: &mut HitMap) {
                 label_w,
             );
             if value_w > 0 {
-                let value_style = cx.st(
-                    SECONDARY,
-                    if i == selected { SELECTED } else { RAISED },
-                );
+                let value_style = cx.st(SECONDARY, if i == selected { SELECTED } else { RAISED });
                 put(
                     buf,
                     x + w - value_w - 1,
@@ -10159,10 +10318,7 @@ fn draw_settings(cx: &Cx, buf: &mut Buffer, area: Rect, hits: &mut HitMap) {
                 );
             }
             let desc_w = w.saturating_sub(4);
-            let desc_style = cx.st(
-                SECONDARY,
-                if i == selected { SELECTED } else { RAISED },
-            );
+            let desc_style = cx.st(SECONDARY, if i == selected { SELECTED } else { RAISED });
             put(
                 buf,
                 x + 2,
@@ -10272,7 +10428,14 @@ fn draw_settings(cx: &Cx, buf: &mut Buffer, area: Rect, hits: &mut HitMap) {
         let room = content_w.saturating_sub(pad * 2);
         let arrow_w = 2u16;
         let label_room = room.saturating_sub(arrow_w * 2 + 2);
-        put(buf, content_x + pad, main_top, left, cx.st(MUTED, RAISED), 1);
+        put(
+            buf,
+            content_x + pad,
+            main_top,
+            left,
+            cx.st(MUTED, RAISED),
+            1,
+        );
         put(
             buf,
             content_x + pad + arrow_w,
@@ -10333,7 +10496,9 @@ fn draw_settings(cx: &Cx, buf: &mut Buffer, area: Rect, hits: &mut HitMap) {
                 Some(i) if *i == nav_sel && a.ui.settings_nav_focus => {
                     (2, row_band(cx, buf, rect, PRIMARY, true))
                 }
-                Some(i) if *i == nav_sel => (2, cx.st(PRIMARY, RAISED).add_modifier(Modifier::BOLD)),
+                Some(i) if *i == nav_sel => {
+                    (2, cx.st(PRIMARY, RAISED).add_modifier(Modifier::BOLD))
+                }
                 Some(_) => (2, cx.st(SECONDARY, RAISED)),
                 None => (1, cx.st(MUTED, RAISED).add_modifier(Modifier::BOLD)),
             };
@@ -10642,7 +10807,12 @@ fn draw_settings(cx: &Cx, buf: &mut Buffer, area: Rect, hits: &mut HitMap) {
         draw_modal_scroll_bar(
             cx,
             buf,
-            Rect::new(content_x + content_w.saturating_sub(1), list.y, 1, list.height),
+            Rect::new(
+                content_x + content_w.saturating_sub(1),
+                list.y,
+                1,
+                list.height,
+            ),
             top,
             display.len(),
         );
@@ -10886,7 +11056,11 @@ fn draw_settings(cx: &Cx, buf: &mut Buffer, area: Rect, hits: &mut HitMap) {
                                 buf,
                                 content_x + pad,
                                 y,
-                                &truncate(&row.label, (lw - vw).saturating_sub(2) as usize, cx.ell()),
+                                &truncate(
+                                    &row.label,
+                                    (lw - vw).saturating_sub(2) as usize,
+                                    cx.ell(),
+                                ),
                                 style,
                                 (lw - vw).saturating_sub(2),
                             );
@@ -10908,7 +11082,12 @@ fn draw_settings(cx: &Cx, buf: &mut Buffer, area: Rect, hits: &mut HitMap) {
         draw_modal_scroll_bar(
             cx,
             buf,
-            Rect::new(content_x + content_w.saturating_sub(1), list.y, 1, list.height),
+            Rect::new(
+                content_x + content_w.saturating_sub(1),
+                list.y,
+                1,
+                list.height,
+            ),
             top,
             blocks.last().map_or(0, |(_, t, h)| t + h),
         );
@@ -11024,7 +11203,10 @@ fn draw_provider_connect_picker(cx: &Cx, buf: &mut Buffer, area: Rect, hits: &mu
                 );
             }
             PageLine::Item {
-                label, value, tone: t, ..
+                label,
+                value,
+                tone: t,
+                ..
             } => {
                 let selected = sel == Some(li);
                 let style = if selected {
@@ -11474,8 +11656,8 @@ fn hint_row(cx: &Cx, buf: &mut Buffer, m: &Modal, hints: &[(&str, &str)]) -> u16
     let sep_w = width(&sep);
     let hint_w = |(k, label): (&str, &str)| width(k) + 1 + width(label);
     let avail = m.w as usize;
-    let total: usize = hints.iter().map(|h| hint_w(*h)).sum::<usize>()
-        + sep_w * hints.len().saturating_sub(1);
+    let total: usize =
+        hints.iter().map(|h| hint_w(*h)).sum::<usize>() + sep_w * hints.len().saturating_sub(1);
     let fitted: Vec<(&str, &str)> = if total <= avail || hints.len() <= 1 {
         hints.to_vec()
     } else {
@@ -11496,15 +11678,13 @@ fn hint_row(cx: &Cx, buf: &mut Buffer, m: &Modal, hints: &[(&str, &str)]) -> u16
         let mut drop = vec![false; hints.len()];
         let mut total = total;
         while total > avail {
-            let lowest = (1..hints.len() - 1)
-                .filter(|&i| !drop[i])
-                .min_by_key(|&i| {
-                    (
-                        priority(hints[i]),
-                        std::cmp::Reverse(hint_w(hints[i])),
-                        std::cmp::Reverse(i),
-                    )
-                });
+            let lowest = (1..hints.len() - 1).filter(|&i| !drop[i]).min_by_key(|&i| {
+                (
+                    priority(hints[i]),
+                    std::cmp::Reverse(hint_w(hints[i])),
+                    std::cmp::Reverse(i),
+                )
+            });
             let Some(i) = lowest else { break };
             drop[i] = true;
             total = total.saturating_sub(hint_w(hints[i]) + sep_w);
@@ -11613,7 +11793,9 @@ fn resources_inner_width(area: Rect, anchor: Option<Rect>, switches: bool) -> us
 
 /// Body rows shown in a Resources popup before it scrolls.
 fn resources_popup_page(area: Rect, anchor: Rect) -> usize {
-    (anchor.y.saturating_sub(area.y).min(40)).saturating_sub(3).max(1) as usize
+    (anchor.y.saturating_sub(area.y).min(40))
+        .saturating_sub(3)
+        .max(1) as usize
 }
 
 /// Draws the shared raised bordered popover frame with a bold title line.
@@ -11670,6 +11852,7 @@ fn draw_popup_frame(
 }
 
 /// The bordered frame of a Resources popup, anchored above a chip.
+#[allow(clippy::too_many_arguments)] // Popup layout needs the frame, anchor, title, row count and hit map.
 fn resource_popup_frame(
     cx: &Cx,
     buf: &mut Buffer,
@@ -11773,7 +11956,13 @@ fn draw_turn_details(
 fn draw_overlay(cx: &Cx, buf: &mut Buffer, area: Rect, o: &Overlay, hits: &mut HitMap) {
     let context_target = hits.rect_of(&Target::ComposerContext);
     hits.add(area, Target::Scrim);
-    if matches!(o.kind, OverlayKind::Resources { anchor: Some(_), .. }) {
+    if matches!(
+        o.kind,
+        OverlayKind::Resources {
+            anchor: Some(_),
+            ..
+        }
+    ) {
         // The location-line chips stay clickable above the scrim so they can
         // switch or close the popup.
         let chips: Vec<_> = hits
@@ -14043,7 +14232,11 @@ fn draw_notifications(cx: &Cx, buf: &mut Buffer, area: Rect, selected: usize, hi
     }
     let mut y = m.body.y;
     for (i, n) in hist.iter().enumerate() {
-        let shown_text = if n.count > 1 { format!("{} ×{}", n.text, n.count) } else { n.text.clone() };
+        let shown_text = if n.count > 1 {
+            format!("{} ×{}", n.text, n.count)
+        } else {
+            n.text.clone()
+        };
         let rows = text::wrap(&shown_text, m.w.saturating_sub(3) as usize);
         let h = rows.len().min(2) as u16;
         if y + h > m.body.bottom() {
@@ -15222,9 +15415,7 @@ fn draw_resources(
         }
     }
     let (title, title_note): (String, Option<String>) = match kind {
-        ResourceKind::Kernels if anchor.is_some() => {
-            (format!("Kernels · {}", kernels.len()), None)
-        }
+        ResourceKind::Kernels if anchor.is_some() => (format!("Kernels · {}", kernels.len()), None),
         ResourceKind::Shells if anchor.is_some() => {
             let running = jobs
                 .iter()
@@ -16069,7 +16260,14 @@ fn draw_context_open_location(
     if cx.hovered(rect) {
         style = style.add_modifier(Modifier::UNDERLINED);
     }
-    put(buf, rect.x, rect.y, CONTEXT_OPEN_LOCATION, style, rect.width);
+    put(
+        buf,
+        rect.x,
+        rect.y,
+        CONTEXT_OPEN_LOCATION,
+        style,
+        rect.width,
+    );
     hits.add(rect, Target::ContextOpenLocation(name.to_owned()));
 }
 

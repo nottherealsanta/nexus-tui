@@ -69,9 +69,19 @@ pub fn duration(at: Option<f64>, now: f64) -> String {
 
 /// Seconds until the window is used up if the usage so far continues at the same rate;
 /// `None` when it would outlast the window or there is nothing to extrapolate.
-pub fn runs_out(used: Option<f64>, reset: Option<f64>, period: Option<f64>, now: f64) -> Option<f64> {
+pub fn runs_out(
+    used: Option<f64>,
+    reset: Option<f64>,
+    period: Option<f64>,
+    now: f64,
+) -> Option<f64> {
     let (used, reset, period) = (used?, reset?, period?);
-    if !used.is_finite() || !reset.is_finite() || !period.is_finite() || period <= 0.0 || reset <= now {
+    if !used.is_finite()
+        || !reset.is_finite()
+        || !period.is_finite()
+        || period <= 0.0
+        || reset <= now
+    {
         return None;
     }
     let used = used.clamp(0.0, 100.0);
@@ -84,7 +94,12 @@ pub fn runs_out(used: Option<f64>, reset: Option<f64>, period: Option<f64>, now:
 }
 
 /// Time until the window runs out at the current rate, or `—`.
-pub fn runs_out_text(used: Option<f64>, reset: Option<f64>, period: Option<f64>, now: f64) -> String {
+pub fn runs_out_text(
+    used: Option<f64>,
+    reset: Option<f64>,
+    period: Option<f64>,
+    now: f64,
+) -> String {
     duration(runs_out(used, reset, period, now).map(|s| now + s), now)
 }
 
@@ -207,7 +222,12 @@ impl Preview {
     /// The row as plain text, columns separated by two spaces.
     pub fn text(&self) -> String {
         let reserve = self.reserve.as_ref().map_or("", |(t, _)| t.as_str()).trim();
-        let cells: Vec<&str> = self.cells.iter().map(String::as_str).filter(|s| !s.is_empty()).collect();
+        let cells: Vec<&str> = self
+            .cells
+            .iter()
+            .map(String::as_str)
+            .filter(|s| !s.is_empty())
+            .collect();
         let mut out = format!("{}  {}", self.label, cells.first().copied().unwrap_or(""));
         if !reserve.is_empty() {
             out.push(' ');
@@ -256,19 +276,23 @@ pub fn preview(usage: &Value, now: f64) -> Vec<Preview> {
                     && w["kind"].as_str() == Some(kind)
                     && w["used_percent"].as_f64().is_some()
             });
-            found.map_or_else(String::new, |w| format!(
-                "{tag} {}",
-                percent_left(w["used_percent"].as_f64())
-            ))
+            found.map_or_else(String::new, |w| {
+                format!("{tag} {}", percent_left(w["used_percent"].as_f64()))
+            })
         });
-        let reserve = p["windows"].as_array().into_iter().flatten().find(|w| {
-            !hidden_window(w)
-                && w["kind"].as_str() == Some("weekly")
-                && w["used_percent"].as_f64().is_some()
-        }).and_then(|w| {
-            let value = reserve_value(w, now);
-            value.map(|v| (reserve_text(Some(v)), reserve_level(Some(v))))
-        });
+        let reserve = p["windows"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|w| {
+                !hidden_window(w)
+                    && w["kind"].as_str() == Some("weekly")
+                    && w["used_percent"].as_f64().is_some()
+            })
+            .and_then(|w| {
+                let value = reserve_value(w, now);
+                value.map(|v| (reserve_text(Some(v)), reserve_level(Some(v))))
+            });
         let tail = p
             .get("reset_credits")
             .and_then(|c| c["available"].as_f64())
@@ -398,10 +422,19 @@ mod tests {
     #[test]
     fn runs_out_extrapolates_the_current_rate() {
         // Half the week gone, half used: lasts exactly to the reset, so it never runs out early.
-        assert_eq!(runs_out_text(Some(50.), Some(WEEK / 2.0), Some(WEEK), 0.), "—");
+        assert_eq!(
+            runs_out_text(Some(50.), Some(WEEK / 2.0), Some(WEEK), 0.),
+            "—"
+        );
         // A quarter of the week gone, half used: runs out after another quarter (1d 18h).
-        assert_eq!(runs_out_text(Some(50.), Some(WEEK * 0.75), Some(WEEK), 0.), "1d 18h");
-        assert_eq!(runs_out_text(Some(0.), Some(WEEK / 2.0), Some(WEEK), 0.), "—");
+        assert_eq!(
+            runs_out_text(Some(50.), Some(WEEK * 0.75), Some(WEEK), 0.),
+            "1d 18h"
+        );
+        assert_eq!(
+            runs_out_text(Some(0.), Some(WEEK / 2.0), Some(WEEK), 0.),
+            "—"
+        );
         assert_eq!(runs_out_text(None, Some(100.), Some(WEEK), 0.), "—");
     }
 

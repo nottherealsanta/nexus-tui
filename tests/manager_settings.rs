@@ -217,8 +217,14 @@ fn manager_editor_conflict_offers_reload_and_overwrite() {
     });
     assert!(app.ui.dialog.is_some());
     let all = joined(&draw(&mut app, 120, 40).1);
-    assert!(all.contains("Changed elsewhere since you opened it."), "{all}");
-    assert!(all.contains("r reload") && all.contains("o overwrite"), "{all}");
+    assert!(
+        all.contains("Changed elsewhere since you opened it."),
+        "{all}"
+    );
+    assert!(
+        all.contains("r reload") && all.contains("o overwrite"),
+        "{all}"
+    );
 
     // r reloads the current text and discards the draft.
     press(&mut app, &["r"]);

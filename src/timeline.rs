@@ -1813,12 +1813,10 @@ impl Builder<'_> {
                                 .as_array()
                                 .map(|list| {
                                     list.iter()
-                                        .map(|m| {
-                                            MediaInfo {
-                                                name: json_str(&m["name"]),
-                                                mime: json_str(&m["mime"]),
-                                                artifact: json_str(&m["artifact"]),
-                                            }
+                                        .map(|m| MediaInfo {
+                                            name: json_str(&m["name"]),
+                                            mime: json_str(&m["mime"]),
+                                            artifact: json_str(&m["artifact"]),
                                         })
                                         .collect()
                                 })
@@ -2110,17 +2108,23 @@ impl Builder<'_> {
                 Item::Msg(index, m) => {
                     if m.origin.as_deref() == Some("handoff_tail") {
                         if let Some(n) = m.notices.iter().find(|n| {
-                            n.kind == "handoff_tail" && n.omitted.is_empty() && n.from != ""
+                            n.kind == "handoff_tail" && n.omitted.is_empty() && !n.from.is_empty()
                         }) {
                             let label = if n.partial {
                                 self.app.manifest.ui_text(
                                     "handoff.tail.steps",
-                                    &[("from", &n.from), ("steps", &n.steps.unwrap_or(0).to_string())],
+                                    &[
+                                        ("from", &n.from),
+                                        ("steps", &n.steps.unwrap_or(0).to_string()),
+                                    ],
                                 )
                             } else {
                                 self.app.manifest.ui_text(
                                     "handoff.tail",
-                                    &[("from", &n.from), ("turns", &n.turns.unwrap_or(0).to_string())],
+                                    &[
+                                        ("from", &n.from),
+                                        ("turns", &n.turns.unwrap_or(0).to_string()),
+                                    ],
                                 )
                             };
                             self.carried_divider(format!("carried:{}", m.id), label);
@@ -2857,10 +2861,9 @@ impl Builder<'_> {
                     if r.effort.is_some() {
                         meta.effort.clone_from(&r.effort);
                     }
-                    if let (Some(tps), Some(u)) = (
-                        r.output_tps.filter(|t| t.is_finite() && *t > 0.0),
-                        r.usage,
-                    ) {
+                    if let (Some(tps), Some(u)) =
+                        (r.output_tps.filter(|t| t.is_finite() && *t > 0.0), r.usage)
+                    {
                         if u.output > 0 {
                             meta.speed_tokens += u.output;
                             meta.speed_seconds += u.output as f64 / tps;
@@ -5219,9 +5222,8 @@ impl Builder<'_> {
     }
 
     fn markdown_body(&mut self, text: &str, parent_key: &str, full_text: &str, cache: bool) {
-        let palette = crate::markdown::Palette::from_theme(self.t).with_images(
-            self.app.image_viewer.borrow().has_image_protocol(),
-        );
+        let palette = crate::markdown::Palette::from_theme(self.t)
+            .with_images(self.app.image_viewer.borrow().has_image_protocol());
         let key = MarkdownKey {
             text: hash_str(text),
             text_len: text.len(),

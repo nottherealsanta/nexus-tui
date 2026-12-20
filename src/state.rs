@@ -280,7 +280,8 @@ impl AppState {
                 };
                 if let Some(banner) = banner {
                     // One at a time per kind, like Rune's keyed banners.
-                    self.banners.retain(|b| std::mem::discriminant(b) != std::mem::discriminant(&banner));
+                    self.banners
+                        .retain(|b| std::mem::discriminant(b) != std::mem::discriminant(&banner));
                     self.banners.push(banner);
                 }
             }
@@ -494,10 +495,19 @@ mod tests {
     fn resync_twice_keeps_one_banner() {
         let mut s = AppState::new();
         for _ in 0..2 {
-            s.apply(SyncMsg::Snapshot { snapshot: Box::new(snapshot()), cause: ResyncCause::DaemonRestarted });
-            s.apply(SyncMsg::Snapshot { snapshot: Box::new(snapshot()), cause: ResyncCause::Cursor("x".into()) });
+            s.apply(SyncMsg::Snapshot {
+                snapshot: Box::new(snapshot()),
+                cause: ResyncCause::DaemonRestarted,
+            });
+            s.apply(SyncMsg::Snapshot {
+                snapshot: Box::new(snapshot()),
+                cause: ResyncCause::Cursor("x".into()),
+            });
         }
-        assert_eq!(s.banners, [Banner::DaemonRestarted, Banner::Resynced("x".into())]);
+        assert_eq!(
+            s.banners,
+            [Banner::DaemonRestarted, Banner::Resynced("x".into())]
+        );
     }
 
     fn sample_event(id: i64, generation: &str) -> crate::api::Event {

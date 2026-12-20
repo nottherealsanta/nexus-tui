@@ -502,7 +502,9 @@ impl LiveAudio {
             std::thread::Builder::new()
                 .name("nexus-live-devices".into())
                 .spawn(move || {
-                    devices(stop, muted, levels, timing, headphones, mic_tx, speech_rx, ready_tx)
+                    devices(
+                        stop, muted, levels, timing, headphones, mic_tx, speech_rx, ready_tx,
+                    )
                 })
                 .map_err(|error| format!("Could not start the live audio thread: {error}"))?
         };

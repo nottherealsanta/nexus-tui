@@ -176,10 +176,7 @@ pub enum WakeAction {
     Connected { stream_id: Option<String> },
     ConnectionLost,
     ViewReady,
-    LocalBusy {
-        busy: bool,
-        reason: &'static str,
-    },
+    LocalBusy { busy: bool, reason: &'static str },
     CoreEvent { kind: String, data: Value },
 }
 
@@ -885,11 +882,7 @@ impl WakeEngine {
                     return;
                 }
                 if self.is_paused() {
-                    reject(
-                        format!("paused({})", self.pause_reason()),
-                        &phrase,
-                        score,
-                    );
+                    reject(format!("paused({})", self.pause_reason()), &phrase, score);
                     return;
                 }
                 let score = score.clamp(0.0, 1.0);
@@ -1717,8 +1710,9 @@ mod macos {
         events: mpsc::UnboundedSender<ListenerEvent>,
         mut open: F,
     ) where
-        F: FnMut(std::sync::mpsc::Sender<AudioMessage>)
-            -> Result<(Box<dyn CaptureInput>, u32, usize), String>,
+        F: FnMut(
+            std::sync::mpsc::Sender<AudioMessage>,
+        ) -> Result<(Box<dyn CaptureInput>, u32, usize), String>,
     {
         let generation = shared.generation();
         loop {
@@ -1895,10 +1889,7 @@ mod macos {
 
         fn stop_inner(&mut self) {
             if let Some(inner) = self.inner.take() {
-                wake_log(format!(
-                    "listener stop gen={}",
-                    inner.shared.generation()
-                ));
+                wake_log(format!("listener stop gen={}", inner.shared.generation()));
                 inner.shared.stop();
             }
         }

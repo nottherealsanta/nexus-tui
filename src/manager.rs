@@ -348,7 +348,9 @@ impl ManagerUi {
     /// The word a hovered header control offers: Start with no call, Stop during
     /// a call (any phase); no word while starting or ending.
     pub fn hover_label(&self) -> Option<&'static str> {
-        if self.starting || self.header_mode == HeaderMode::Ending || self.header_ending_start.is_some()
+        if self.starting
+            || self.header_mode == HeaderMode::Ending
+            || self.header_ending_start.is_some()
         {
             return None;
         }
@@ -437,8 +439,7 @@ impl App {
                     return true;
                 }
                 "up" => {
-                    self.ui.manager.menu_index =
-                        (self.ui.manager.menu_index + len - 1) % len;
+                    self.ui.manager.menu_index = (self.ui.manager.menu_index + len - 1) % len;
                     return true;
                 }
                 "down" => {
@@ -518,9 +519,7 @@ impl App {
             return false;
         };
         let kind = card.value["type"].as_str().unwrap_or("").to_owned();
-        let options = card.value["options"]
-            .as_array()
-            .map_or(0, Vec::len);
+        let options = card.value["options"].as_array().map_or(0, Vec::len);
         // Global modifier shortcuts (palette, settings, leader) stay the app's.
         if ev
             .modifiers
@@ -882,9 +881,7 @@ impl App {
             crate::ui::ManagerMenuItem::WakeWord => self.toggle_wake(),
             crate::ui::ManagerMenuItem::Mute => self.toggle_manager_mute(),
             crate::ui::ManagerMenuItem::ReopenCard => self.reopen_last_card(),
-            crate::ui::ManagerMenuItem::OpenSession => {
-                self.manager_execute("manager.open_session")
-            }
+            crate::ui::ManagerMenuItem::OpenSession => self.manager_execute("manager.open_session"),
             crate::ui::ManagerMenuItem::AllSessions => {
                 self.manager_execute("manager.all_sessions");
             }
@@ -1230,8 +1227,7 @@ impl App {
             return;
         }
         let at = index.unwrap_or(card.choice);
-        let Some(option) = card
-            .value["options"]
+        let Some(option) = card.value["options"]
             .as_array()
             .and_then(|opts| opts.get(at))
             .and_then(Value::as_str)
@@ -1455,23 +1451,21 @@ impl App {
                     self.ui.manager.last_user_said = Some(text);
                 }
             }
-            "manager.card" => {
-                match d["card"].as_object() {
-                    None => {
-                        let m = &mut self.ui.manager;
-                        let ours = m.closed_by_client.take().is_some();
-                        if !ours {
-                            m.last_card = None;
-                        }
-                        m.card = None;
-                        m.card_notice = None;
-                        m.touch(now);
+            "manager.card" => match d["card"].as_object() {
+                None => {
+                    let m = &mut self.ui.manager;
+                    let ours = m.closed_by_client.take().is_some();
+                    if !ours {
+                        m.last_card = None;
                     }
-                    Some(_) => {
-                        self.show_card(d["card"].clone());
-                    }
+                    m.card = None;
+                    m.card_notice = None;
+                    m.touch(now);
                 }
-            }
+                Some(_) => {
+                    self.show_card(d["card"].clone());
+                }
+            },
             "manager.navigate" => self.manager_navigate(d),
             _ => {}
         }
@@ -1747,10 +1741,8 @@ impl App {
                 match body["call"]["call_id"].as_str() {
                     Some(id) if mine.as_deref() == Some(id) => {
                         let call = &body["call"];
-                        self.ui.manager.preview = call
-                            .get("preview")
-                            .filter(|p| p.is_object())
-                            .cloned();
+                        self.ui.manager.preview =
+                            call.get("preview").filter(|p| p.is_object()).cloned();
                         self.ui.manager.working = body["working"]
                             .as_bool()
                             .or_else(|| body["call"].get("working").and_then(Value::as_bool))
@@ -1759,7 +1751,8 @@ impl App {
                         match call["card"].as_object() {
                             Some(card) => {
                                 let id = card["id"].as_str().unwrap_or("");
-                                if self.ui.manager.card.as_ref().map(|c| c.id.as_str()) != Some(id) {
+                                if self.ui.manager.card.as_ref().map(|c| c.id.as_str()) != Some(id)
+                                {
                                     self.show_card(Value::Object(card.clone()));
                                 }
                                 self.ui.manager.last_card = last;
@@ -1886,9 +1879,7 @@ impl App {
             0.0
         };
         let user = if m.live_call && !m.mic_muted {
-            live.as_ref()
-                .map_or(0.0, |l| l.mic())
-                .clamp(0.0, 1.0)
+            live.as_ref().map_or(0.0, |l| l.mic()).clamp(0.0, 1.0)
         } else {
             0.0
         };
@@ -2050,9 +2041,7 @@ impl App {
         let ending = self.ui.manager.header_ending_start.is_some();
         let connecting = self.manager_connecting();
         let phase_thinking = self.ui.manager.phase == CallPhase::Thinking;
-        let working_now = call_active
-            && !ending
-            && (self.ui.manager.working || phase_thinking);
+        let working_now = call_active && !ending && (self.ui.manager.working || phase_thinking);
         let (user_wave, mgr_wave) = self.manager_wave(now);
         let mode = if let Some(pin) = self.ui.manager.header_pin {
             pin
@@ -2146,7 +2135,9 @@ impl App {
                 } else {
                     let dt = m
                         .hover_last
-                        .map_or(0.0, |last| now.saturating_duration_since(last).as_secs_f32())
+                        .map_or(0.0, |last| {
+                            now.saturating_duration_since(last).as_secs_f32()
+                        })
                         .clamp(0.0, 0.1);
                     m.hover_last = Some(now);
                     m.hover_t = (m.hover_t + dt).min(HOVER_SECS);
@@ -2169,8 +2160,16 @@ impl App {
                 Some((state, level)) => {
                     m.indicator.pin(state, level);
                     let level = level.clamp(0.0, 1.0);
-                    m.wave_user = if state == IndicatorState::Listening { level } else { 0.0 };
-                    m.wave_mgr = if state == IndicatorState::Speaking { level } else { 0.0 };
+                    m.wave_user = if state == IndicatorState::Listening {
+                        level
+                    } else {
+                        0.0
+                    };
+                    m.wave_mgr = if state == IndicatorState::Speaking {
+                        level
+                    } else {
+                        0.0
+                    };
                 }
                 None => {
                     m.indicator = Indicator::default();
@@ -2189,9 +2188,9 @@ impl App {
         };
         let raw = match target {
             Some(IndicatorState::Listening) => live.as_ref().map_or(0.0, |l| l.mic()),
-            Some(IndicatorState::Speaking) => {
-                live.as_ref().map_or(self.ui.manager.indicator.level, |l| l.speech())
-            }
+            Some(IndicatorState::Speaking) => live
+                .as_ref()
+                .map_or(self.ui.manager.indicator.level, |l| l.speech()),
             _ => 0.0,
         };
         let m = &mut self.ui.manager;

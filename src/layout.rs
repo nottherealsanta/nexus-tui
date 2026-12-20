@@ -78,7 +78,11 @@ pub fn inspector_collapsed(total: u16, left_open: bool, left_stored: u16) -> boo
         ..Flags::default()
     };
     let rail = if total >= RAIL_FROM { RAIL_WIDTH } else { 0 };
-    let left = if left_open { left_width(total, flags) } else { 0 };
+    let left = if left_open {
+        left_width(total, flags)
+    } else {
+        0
+    };
     total.saturating_sub(rail + left + right_width(total)) < CONVERSATION_MIN
 }
 

@@ -991,13 +991,18 @@ pub struct ManagerText {
 impl ManagerText {
     fn from_value(value: &Value) -> Result<Self, Error> {
         if !value.is_object() {
-            return Err(Error::Decode("manager text response is not an object".into()));
+            return Err(Error::Decode(
+                "manager text response is not an object".into(),
+            ));
         }
         Ok(Self {
             text: value["text"].as_str().unwrap_or_default().to_owned(),
             revision: value["revision"].as_str().unwrap_or_default().to_owned(),
             limit: value["limit"].as_u64().unwrap_or(8000) as usize,
-            applies: value["applies"].as_str().unwrap_or("next_episode").to_owned(),
+            applies: value["applies"]
+                .as_str()
+                .unwrap_or("next_episode")
+                .to_owned(),
         })
     }
 }
@@ -1781,10 +1786,7 @@ impl CoreApi {
 
     /// Settings › Manager Memory or Soul (`GET /api/manager/{kind}`).
     pub async fn manager_text(&self, kind: &str) -> Result<ManagerText, Error> {
-        let value = self
-            .http
-            .get(&format!("/api/manager/{kind}"), &[])
-            .await?;
+        let value = self.http.get(&format!("/api/manager/{kind}"), &[]).await?;
         ManagerText::from_value(&value)
     }
 
@@ -1826,7 +1828,10 @@ impl CoreApi {
                     .and_then(Value::as_str)
                     .unwrap_or_default()
                     .to_owned();
-                Ok(ManagerSave::Conflict(ManagerTextConflict { text, revision }))
+                Ok(ManagerSave::Conflict(ManagerTextConflict {
+                    text,
+                    revision,
+                }))
             }
             Err(error) => Err(error),
         }

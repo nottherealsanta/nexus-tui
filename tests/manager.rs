@@ -290,9 +290,7 @@ fn a_row_that_is_gone_says_so_and_the_card_stays() {
     assert!(a.ui.manager.card.is_some());
     let toasts: Vec<String> = a.ui.alerts.toasts.iter().map(|t| t.text.clone()).collect();
     assert!(
-        toasts
-            .iter()
-            .any(|t| t == "That session no longer exists."),
+        toasts.iter().any(|t| t == "That session no longer exists."),
         "{toasts:?}"
     );
 }
@@ -1317,7 +1315,10 @@ fn manager_header_opens_the_menu_and_arrows_enter_and_esc_navigate_it() {
     assert!(shown.contains("Reopen last card"), "{shown}");
     a.manager_execute("manager.header");
     press(&mut a, &["down", "down", "enter"]);
-    assert!(a.ui.manager.modal_open(), "Reopen last card restores the modal");
+    assert!(
+        a.ui.manager.modal_open(),
+        "Reopen last card restores the modal"
+    );
     assert!(!a.ui.manager.menu_open);
 
     a.manager_execute("manager.header");
@@ -1409,10 +1410,7 @@ fn manager_dot_grid_states_map_to_visibility_and_colour() {
         a.ui.wake = true;
         let (_, on, on_cells) = header_grid(&mut a);
         assert_eq!(footprint(on), footprint(off));
-        let wake_lit: Vec<_> = on_cells
-            .iter()
-            .filter(|(c, _)| *c != '\u{28ff}')
-            .collect();
+        let wake_lit: Vec<_> = on_cells.iter().filter(|(c, _)| *c != '\u{28ff}').collect();
         let lit_dots: usize = wake_lit
             .iter()
             .map(|(c, _)| {
@@ -1428,9 +1426,10 @@ fn manager_dot_grid_states_map_to_visibility_and_colour() {
         assert!(wake_lit
             .iter()
             .all(|(_, fg)| *fg != off_fg && *fg != blue && *fg != violet));
-        assert!(on_cells
-            .iter()
-            .any(|(c, _)| *c == '\u{28ff}'), "the rest of the grid stays dim");
+        assert!(
+            on_cells.iter().any(|(c, _)| *c == '\u{28ff}'),
+            "the rest of the grid stays dim"
+        );
 
         // 3. Call active, nobody speaking: all dots in the theme's grey token.
         start(&mut a);
@@ -1648,13 +1647,21 @@ fn reduced_motion_keeps_a_static_representative_frame_for_animated_header_modes(
         .iter()
         .all(|(_, (_, fg))| *fg != unlit && *fg != blue && *fg != violet));
     let colours: Vec<_> = lit.iter().map(|(_, (_, fg))| *fg).collect();
-    assert!(colours.iter().all(|fg| match fg {
-        ratatui::style::Color::Rgb(r, g, b) => *g > *r && *g > *b,
-        _ => true,
-    }), "the reduced-motion working mark is green: {colours:?}");
+    assert!(
+        colours.iter().all(|fg| match fg {
+            ratatui::style::Color::Rgb(r, g, b) => *g > *r && *g > *b,
+            _ => true,
+        }),
+        "the reduced-motion working mark is green: {colours:?}"
+    );
     let (buf2, _) = draw(&mut a, 120, 40);
     let again: Vec<_> = (rect.x..rect.right())
-        .map(|x| (buf2[(x, rect.y)].symbol().chars().next().unwrap(), buf2[(x, rect.y)].fg))
+        .map(|x| {
+            (
+                buf2[(x, rect.y)].symbol().chars().next().unwrap(),
+                buf2[(x, rect.y)].fg,
+            )
+        })
         .collect();
     assert_eq!(cells, again, "reduced motion holds one static frame");
 }
@@ -1685,10 +1692,13 @@ fn working_renders_a_rich_green_aurora_that_changes_and_fades_at_the_edges() {
     assert!(early.len() >= 8 && mid.len() >= 8 && late.len() >= 8);
     for frame in [&early, &mid, &late] {
         for (_, _, fg) in frame {
-            assert!(match fg {
-                ratatui::style::Color::Rgb(r, g, b) => *g > *r && *g > *b,
-                _ => true,
-            }, "the working field is green: {fg:?}");
+            assert!(
+                match fg {
+                    ratatui::style::Color::Rgb(r, g, b) => *g > *r && *g > *b,
+                    _ => true,
+                },
+                "the working field is green: {fg:?}"
+            );
         }
         let width = nexus_tui::layout::MANAGER_GRID as usize;
         assert!(frame.iter().all(|(i, _, _)| *i > 0 && *i + 1 < width));
@@ -1786,7 +1796,10 @@ fn hover_offers_start_when_idle_and_stop_during_a_call_any_phase() {
     let strip = a.hits.rect_of(&Target::ManagerIndicator).unwrap();
     a.mouse = Some((strip.x + 2, strip.y));
     let shown = text(&mut a);
-    assert!(!shown.contains("Start") && !shown.contains("Stop"), "{shown}");
+    assert!(
+        !shown.contains("Start") && !shown.contains("Stop"),
+        "{shown}"
+    );
 }
 
 #[test]
@@ -1805,14 +1818,26 @@ fn speaking_layers_blue_over_violet_over_the_green_working_field() {
     a.ui.manager.wave_user = 0.8;
     a.ui.manager.wave_mgr = 0.8;
     let (_, _, cells) = header_grid(&mut a);
-    assert!(cells.iter().any(|(_, fg)| greenish(*fg)), "green continues underneath");
-    assert!(cells.iter().any(|(_, fg)| *fg == blue), "blue user wave on top");
+    assert!(
+        cells.iter().any(|(_, fg)| greenish(*fg)),
+        "green continues underneath"
+    );
+    assert!(
+        cells.iter().any(|(_, fg)| *fg == blue),
+        "blue user wave on top"
+    );
 
     a.ui.manager.header_pin = Some(H::ManagerSpeaking);
     a.ui.manager.wave_user = 0.0;
     let (_, _, cells) = header_grid(&mut a);
-    assert!(cells.iter().any(|(_, fg)| greenish(*fg)), "green continues underneath");
-    assert!(cells.iter().any(|(_, fg)| *fg == violet), "violet AI wave above green");
+    assert!(
+        cells.iter().any(|(_, fg)| greenish(*fg)),
+        "green continues underneath"
+    );
+    assert!(
+        cells.iter().any(|(_, fg)| *fg == violet),
+        "violet AI wave above green"
+    );
     assert!(cells.iter().all(|(_, fg)| *fg != blue));
 }
 
@@ -1940,10 +1965,7 @@ fn choices_arrows_and_digits_choose_and_close_on_success() {
     press(&mut a, &["7"]);
     assert!(manager_calls(&a).is_empty());
     press(&mut a, &["6"]);
-    assert_eq!(
-        manager_calls(&a)[0].1.as_ref().unwrap()["option"],
-        "6"
-    );
+    assert_eq!(manager_calls(&a)[0].1.as_ref().unwrap()["option"], "6");
     a.manager_reply("choose:card-seven", Ok(json!({})));
     assert!(a.ui.manager.card.is_none());
 }
@@ -1978,9 +2000,7 @@ fn a_stale_choice_409_shows_the_notice_and_refreshes() {
     );
     let shown = text(&mut a);
     assert!(shown.contains("That card has changed"), "{shown}");
-    assert!(manager_calls(&a)
-        .iter()
-        .any(|c| c.0 == "/api/manager"));
+    assert!(manager_calls(&a).iter().any(|c| c.0 == "/api/manager"));
 }
 
 #[test]
@@ -1997,16 +2017,17 @@ fn outside_click_dismisses_while_inside_click_stays() {
     send(&mut a, 90, "manager.card", json!({"card": card}));
     draw(&mut a, 120, 40);
     let surface = a.hits.rect_of(&Target::ManagerCard).unwrap();
-    click(&mut a, surface.x + surface.width / 2, surface.y + surface.height / 2);
+    click(
+        &mut a,
+        surface.x + surface.width / 2,
+        surface.y + surface.height / 2,
+    );
     assert!(a.ui.manager.card.is_some());
     assert!(manager_calls(&a).is_empty());
     a.effects.clear();
     click(&mut a, 0, 35);
     assert!(a.ui.manager.card.is_none());
-    assert_eq!(
-        a.ui.manager.last_card.as_ref().unwrap()["id"],
-        "card-note"
-    );
+    assert_eq!(a.ui.manager.last_card.as_ref().unwrap()["id"], "card-note");
     let dismiss = manager_calls(&a);
     assert!(dismiss
         .iter()
@@ -2024,7 +2045,10 @@ fn core_card_null_closes_without_dismiss_and_keeps_a_local_last_card() {
     send(&mut a, 91, "manager.card", json!({"card": null}));
     assert!(a.ui.manager.card.is_none());
     assert!(a.ui.manager.last_card.is_none());
-    assert!(manager_calls(&a).is_empty(), "no dismiss posted for Core's null");
+    assert!(
+        manager_calls(&a).is_empty(),
+        "no dismiss posted for Core's null"
+    );
 
     send(&mut a, 92, "manager.card", json!({"card": card}));
     a.effects.clear();
@@ -2033,7 +2057,10 @@ fn core_card_null_closes_without_dismiss_and_keeps_a_local_last_card() {
     a.effects.clear();
     send(&mut a, 93, "manager.card", json!({"card": null}));
     assert!(a.ui.manager.card.is_none());
-    assert!(a.ui.manager.last_card.is_some(), "local dismiss survives echo");
+    assert!(
+        a.ui.manager.last_card.is_some(),
+        "local dismiss survives echo"
+    );
     assert!(manager_calls(&a).is_empty());
 }
 
@@ -2066,11 +2093,17 @@ fn reopen_last_card_command_and_restore() {
     assert_eq!(a.ui.manager.card.as_ref().unwrap().id, "card-note");
     a.manager_execute("manager.stop");
     assert!(a.ui.manager.call.is_none());
-    assert!(a.ui.manager.last_card.is_some(), "last card survives a stop");
+    assert!(
+        a.ui.manager.last_card.is_some(),
+        "last card survives a stop"
+    );
     a.manager_execute("manager.reopen_card");
     assert!(a.ui.manager.modal_open(), "reopen works outside a call");
     a.manager_reply("start", Ok(json!({"call_id": "call_2", "holder": "TUI"})));
-    assert!(a.ui.manager.last_card.is_none(), "a new call clears last card");
+    assert!(
+        a.ui.manager.last_card.is_none(),
+        "a new call clears last card"
+    );
 
     let mut b = app();
     b.manager_reply("start", Ok(json!({"call_id": "call_1", "holder": "TUI"})));
@@ -2088,10 +2121,7 @@ fn reopen_last_card_command_and_restore() {
     );
     assert!(b.ui.manager.modal_open());
     assert!(text(&mut b).contains("Restored"));
-    assert_eq!(
-        b.ui.manager.last_card.as_ref().unwrap()["id"],
-        "card-old"
-    );
+    assert_eq!(b.ui.manager.last_card.as_ref().unwrap()["id"], "card-old");
 
     b.manager_reply(
         "restore",
@@ -2206,11 +2236,21 @@ fn auto_dismiss_uses_the_mic_lane_except_for_sticky_kinds() {
         let mut a = app();
         start(&mut a);
         let card = match *kind {
-            "choices" => json!({"id": "c", "type": "choices", "focused": true, "prompt": "p?", "options": ["a", "b"]}),
-            "approval" => json!({"id": "c", "type": "approval", "focused": true, "handle": "h", "summary": "s", "detail": "d"}),
-            "question" => json!({"id": "c", "type": "question", "focused": true, "handle": "h", "question": "q?", "options": ["a"]}),
-            "markdown" => json!({"id": "c", "type": "markdown", "focused": true, "markdown": "text"}),
-            "diff" => json!({"id": "c", "type": "diff", "focused": true, "diff": "@@ -1 +1 @@\n-a\n+b"}),
+            "choices" => {
+                json!({"id": "c", "type": "choices", "focused": true, "prompt": "p?", "options": ["a", "b"]})
+            }
+            "approval" => {
+                json!({"id": "c", "type": "approval", "focused": true, "handle": "h", "summary": "s", "detail": "d"})
+            }
+            "question" => {
+                json!({"id": "c", "type": "question", "focused": true, "handle": "h", "question": "q?", "options": ["a"]})
+            }
+            "markdown" => {
+                json!({"id": "c", "type": "markdown", "focused": true, "markdown": "text"})
+            }
+            "diff" => {
+                json!({"id": "c", "type": "diff", "focused": true, "diff": "@@ -1 +1 @@\n-a\n+b"})
+            }
             "sessions" => json!({"id": "c", "type": "sessions", "focused": true, "rows": []}),
             _ => json!({"id": "c", "type": "note", "focused": true, "markdown": "text"}),
         };
@@ -2318,7 +2358,10 @@ fn reviewed_rune_header_dots_are_navy_structured_and_never_grey_under_activity()
         for (_, fg) in &work {
             assert_ne!(*fg, off_fg, "{mode:?}: no grey idle grid under working");
             if let ratatui::style::Color::Rgb(r, g, b) = *fg {
-                assert!(g > r && g > b, "{mode:?}: working field is green: {r},{g},{b}");
+                assert!(
+                    g > r && g > b,
+                    "{mode:?}: working field is green: {r},{g},{b}"
+                );
                 greens.push(g);
             }
         }
@@ -2339,7 +2382,10 @@ fn reviewed_rune_header_dots_are_navy_structured_and_never_grey_under_activity()
         assert!(speech.iter().any(|(c, _)| *c == '\u{2800}'));
         for (c, fg) in &speech {
             if *c != '\u{2800}' {
-                assert_ne!(*fg, off_fg, "{mode:?}: no grey idle grid under active waves");
+                assert_ne!(
+                    *fg, off_fg,
+                    "{mode:?}: no grey idle grid under active waves"
+                );
             }
         }
 
@@ -2347,7 +2393,10 @@ fn reviewed_rune_header_dots_are_navy_structured_and_never_grey_under_activity()
         a.ui.manager.working = true;
         let (_, _, over) = header_grid(&mut a);
         for (_, fg) in &over {
-            assert_ne!(*fg, off_fg, "{mode:?}: no grey idle grid under speech+working");
+            assert_ne!(
+                *fg, off_fg,
+                "{mode:?}: no grey idle grid under speech+working"
+            );
         }
         assert!(
             over.iter().any(|(_, fg)| match fg {
@@ -2370,8 +2419,7 @@ fn dictation_start_ends_manager_call_first() {
     a.execute("voice.dictate");
     assert!(a.ui.manager.call.is_none(), "active call was ended");
     assert!(manager_calls(&a).iter().any(|(path, body)| {
-        path == "/api/manager/stop"
-            && body.as_ref().unwrap()["call_id"].as_str() == Some("call_1")
+        path == "/api/manager/stop" && body.as_ref().unwrap()["call_id"].as_str() == Some("call_1")
     }));
     assert_eq!(a.ui.dictation.phase, Phase::Checking);
 
@@ -2385,8 +2433,7 @@ fn dictation_start_ends_manager_call_first() {
     assert_eq!(b.ui.dictation.phase, Phase::Checking);
     b.manager_reply("start:1", Ok(json!({"call_id": "late", "holder": "TUI"})));
     assert!(manager_calls(&b).iter().any(|(path, body)| {
-        path == "/api/manager/stop"
-            && body.as_ref().unwrap()["call_id"].as_str() == Some("late")
+        path == "/api/manager/stop" && body.as_ref().unwrap()["call_id"].as_str() == Some("late")
     }));
 
     // With no call, dictation starts and sends no Manager stop.
@@ -2394,7 +2441,9 @@ fn dictation_start_ends_manager_call_first() {
     c.effects.clear();
     c.execute("voice.dictate");
     assert_eq!(c.ui.dictation.phase, Phase::Checking);
-    assert!(!manager_calls(&c).iter().any(|(path, _)| path == "/api/manager/stop"));
+    assert!(!manager_calls(&c)
+        .iter()
+        .any(|(path, _)| path == "/api/manager/stop"));
 
     // Stopping dictation does not stop a Manager call.
     let mut d = app();
@@ -2404,5 +2453,7 @@ fn dictation_start_ends_manager_call_first() {
     d.effects.clear();
     d.execute("voice.dictate");
     assert!(d.ui.manager.call.is_some(), "call stays active");
-    assert!(!manager_calls(&d).iter().any(|(path, _)| path == "/api/manager/stop"));
+    assert!(!manager_calls(&d)
+        .iter()
+        .any(|(path, _)| path == "/api/manager/stop"));
 }

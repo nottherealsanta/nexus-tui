@@ -123,8 +123,14 @@ fn dictation_for_a_question_is_inserted_into_its_details_not_the_composer_draft(
     a.ui.dictation.phase = Phase::Transcribing;
     a.ui.dictation.seconds = 0.1;
     a.ask_confirm();
-    assert!(a.ui.dictation.send_after, "Enter defers until transcription completes");
-    assert!(!a.effects.iter().any(|effect| matches!(effect, Effect::Api(ApiCall::Answer { .. }))));
+    assert!(
+        a.ui.dictation.send_after,
+        "Enter defers until transcription completes"
+    );
+    assert!(!a
+        .effects
+        .iter()
+        .any(|effect| matches!(effect, Effect::Api(ApiCall::Answer { .. }))));
     a.apply_done(ActionDone {
         call: ApiCall::VoiceTranscribe {
             generation,
@@ -185,10 +191,10 @@ fn submit_answers_shortcut_waits_for_dictation_then_submits_instead_of_advancing
     press(&mut a, &["ctrl+enter"]);
     assert_eq!(a.ui.dictation.phase, Phase::Stopping);
     assert!(a.ui.dictation.submit_answers_after);
-    assert!(!a.effects.iter().any(|effect| matches!(
-        effect,
-        Effect::Api(ApiCall::Answer { .. })
-    )));
+    assert!(!a
+        .effects
+        .iter()
+        .any(|effect| matches!(effect, Effect::Api(ApiCall::Answer { .. }))));
     a.ui.dictation.phase = Phase::Transcribing;
 
     a.apply_done(ActionDone {
@@ -254,10 +260,10 @@ fn submit_answers_does_not_submit_when_dictation_recognizes_no_speech() {
         }),
     });
     assert!(!a.ask_current().unwrap().sent);
-    assert!(!a.effects.iter().any(|effect| matches!(
-        effect,
-        Effect::Api(ApiCall::Answer { .. })
-    )));
+    assert!(!a
+        .effects
+        .iter()
+        .any(|effect| matches!(effect, Effect::Api(ApiCall::Answer { .. }))));
 }
 
 #[test]

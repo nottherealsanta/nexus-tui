@@ -424,15 +424,25 @@ mod tests {
     #[test]
     fn appearance_settings_have_shared_group_boundaries() {
         let m = Manifest::load();
-        let appearance = m.settings.section.iter().find(|s| s.id == "appearance").unwrap();
-        let groups: Vec<_> = appearance.row.iter().filter_map(|r| {
-            r.group.as_deref().map(|group| (r.id.as_str(), group))
-        }).collect();
-        assert_eq!(groups, [
-            ("appearance.theme", "Display"),
-            ("appearance.sidebar", "Workspace and timeline"),
-            ("appearance.session_scope", "Sessions"),
-        ]);
+        let appearance = m
+            .settings
+            .section
+            .iter()
+            .find(|s| s.id == "appearance")
+            .unwrap();
+        let groups: Vec<_> = appearance
+            .row
+            .iter()
+            .filter_map(|r| r.group.as_deref().map(|group| (r.id.as_str(), group)))
+            .collect();
+        assert_eq!(
+            groups,
+            [
+                ("appearance.theme", "Display"),
+                ("appearance.sidebar", "Workspace and timeline"),
+                ("appearance.session_scope", "Sessions"),
+            ]
+        );
     }
 
     #[test]

@@ -53,10 +53,7 @@ fn the_rail_follows_the_saved_order_and_hides_inactive_projects() {
     app.state.model.projects.get_mut("bravo").unwrap().position = Some(5);
     app.state.model.projects.get_mut("charlie").unwrap().status = Some("inactive".into());
     let first = app.current_project().unwrap();
-    assert_eq!(
-        app.rail_project_ids(),
-        vec![first, "bravo".to_string()]
-    );
+    assert_eq!(app.rail_project_ids(), vec![first, "bravo".to_string()]);
     // An older Core sends neither field: creation order, all current.
     for p in app.state.model.projects.values_mut() {
         p.position = None;

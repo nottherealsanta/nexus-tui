@@ -1301,11 +1301,13 @@ async fn execute(api: &CoreApi, call: &ApiCall) -> Result<Done, String> {
             kind,
             text,
             revision,
-        } => match api.save_manager_text(kind, text, revision).await.map_err(e)? {
+        } => match api
+            .save_manager_text(kind, text, revision)
+            .await
+            .map_err(e)?
+        {
             crate::api::ManagerSave::Saved(value) => done.manager_text = Some(value),
-            crate::api::ManagerSave::Conflict(conflict) => {
-                done.manager_conflict = Some(conflict)
-            }
+            crate::api::ManagerSave::Conflict(conflict) => done.manager_conflict = Some(conflict),
         },
         ApiCall::Usage | ApiCall::UsagePreview => {
             done.usage = Some(api.http.get("/api/usage", &[]).await.map_err(e)?);
@@ -1497,7 +1499,9 @@ async fn execute(api: &CoreApi, call: &ApiCall) -> Result<Done, String> {
                 "edit" => (
                     reqwest::Method::PATCH,
                     format!("{base}/{id}"),
-                    Some(json!({"text": parts.first().and_then(|p| p["text"].as_str()).unwrap_or("")})),
+                    Some(
+                        json!({"text": parts.first().and_then(|p| p["text"].as_str()).unwrap_or("")}),
+                    ),
                 ),
                 "remove" | "delete" => (reqwest::Method::DELETE, format!("{base}/{id}"), None),
                 "steer" => (
@@ -1572,9 +1576,15 @@ async fn execute(api: &CoreApi, call: &ApiCall) -> Result<Done, String> {
             message_id,
             key,
         } => {
-            let body = conflict(api.fork_message(session, message_id, key).await.map_err(e)?)?
-                .ok_or("no fork returned")?;
-            let id = body["session"]["id"].as_str().ok_or("Core returned an incomplete message fork response")?;
+            let body = conflict(
+                api.fork_message(session, message_id, key)
+                    .await
+                    .map_err(e)?,
+            )?
+            .ok_or("no fork returned")?;
+            let id = body["session"]["id"]
+                .as_str()
+                .ok_or("Core returned an incomplete message fork response")?;
             if !body["draft"]["compose"].is_object() {
                 return Err("Core returned an incomplete message fork response".into());
             }

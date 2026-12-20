@@ -1423,7 +1423,6 @@ mod tests {
         assert!(text.contains("unsupported diagram"));
     }
 
-
     #[test]
     fn mermaid_without_an_image_protocol_uses_text_or_source_never_a_raster() {
         let palette = Palette::from_theme(&Theme::new(Options::default())).with_images(false);
@@ -1434,7 +1433,10 @@ mod tests {
             .flat_map(|row| row.prefix.iter().chain(&row.spans))
             .map(|span| span.content.as_ref())
             .collect::<String>();
-        assert!(rows.iter().all(|row| row.image.is_none()), "no half-block raster");
+        assert!(
+            rows.iter().all(|row| row.image.is_none()),
+            "no half-block raster"
+        );
         assert!(text.contains("Start") && text.contains("Finish"), "{text}");
         assert!(text.contains("◇ mermaid · copy source"), "{text}");
         let mindmap = "```mermaid\nmindmap\n  root((Nexus))\n    Client\n    Core\n```";
@@ -1444,9 +1446,15 @@ mod tests {
             .flat_map(|row| row.prefix.iter().chain(&row.spans))
             .map(|span| span.content.as_ref())
             .collect::<String>();
-        assert!(rows.iter().all(|row| row.image.is_none()), "no half-block raster");
+        assert!(
+            rows.iter().all(|row| row.image.is_none()),
+            "no half-block raster"
+        );
         assert!(text.contains("◇ mermaid · copy source"), "{text}");
-        assert!(text.contains("mindmap") && text.contains("Client") && text.contains("Core"), "{text}");
+        assert!(
+            text.contains("mindmap") && text.contains("Client") && text.contains("Core"),
+            "{text}"
+        );
     }
     #[test]
     fn wrapped_link_segments_keep_their_destinations() {
