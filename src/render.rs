@@ -824,6 +824,38 @@ pub(crate) fn file_editor_area(r: Rect, finding: bool) -> Rect {
     )
 }
 
+fn manager_editor_parts(
+    m: &Modal,
+    main_top: u16,
+    content_x: u16,
+    content_w: u16,
+    note: &str,
+) -> (Vec<String>, Rect, u16) {
+    let note_lines = text::wrap(note.trim(), content_w as usize);
+    let top = main_top
+        .saturating_add(1)
+        .saturating_add(note_lines.len() as u16)
+        .saturating_add(1);
+    let buffer = Rect::new(
+        content_x,
+        top,
+        content_w,
+        m.hint_y.saturating_sub(top),
+    );
+    (note_lines, buffer, m.hint_y)
+}
+
+/// The Memory/Soul editor's CodeBuffer area for a frame of `size`.
+pub(crate) fn manager_editor_buffer_area(size: (u16, u16), note: &str) -> Rect {
+    let area = Rect::new(0, 0, size.0, size.1);
+    let m = Modal::of(settings_box(area));
+    let main_top = m.body.y.saturating_add(2);
+    let nav_w = 22u16.min(m.w.saturating_sub(24));
+    let content_x = m.x + nav_w + 2;
+    let content_w = m.w.saturating_sub(nav_w + 2);
+    manager_editor_parts(&m, main_top, content_x, content_w, note).1
+}
+
 /// `modified`, `saved`, or why a save would be refused, right-aligned in the header.
 fn edit_status(edit: &FileEdit) -> String {
     match (edit.saving, edit.stale, edit.dirty()) {
@@ -983,6 +1015,11 @@ fn cursor_position(app: &App, g: &Regions) -> Option<Position> {
     if app.ui.view == View::Settings {
         if app.ui.overlay.is_some() {
             return None;
+        }
+        if let Some(edit) = app.ui.manager_edit.as_ref() {
+            let note = app.manager_editor_note(edit.kind);
+            let area = manager_editor_buffer_area(app.size, &note);
+            return edit.buf.cursor(area).map(|(x, y)| Position::new(x, y));
         }
         let m = Modal::of(settings_box(g.area));
         let col = text::width(&app.ui.settings_search.text()) as u16;
@@ -9674,6 +9711,17 @@ fn draw_segments(
 }
 
 /// The value shown for a settings row, and whether it is live (wired).
+fn manager_text_count(text: Option<&crate::api::ManagerText>) -> String {
+    match text {
+        None => "loading\u{2026}".into(),
+        Some(text) if text.text.is_empty() => "Empty".into(),
+        Some(text) => format!(
+            "{} characters",
+            crate::app::thousands(text.text.chars().count())
+        ),
+    }
+}
+
 fn settings_value(cx: &Cx, row: &crate::manifest::Row) -> (String, bool) {
     let a = cx.app;
     if let Some(n) =
@@ -9720,6 +9768,8 @@ fn settings_value(cx: &Cx, row: &crate::manifest::Row) -> (String, bool) {
         "manager.enabled" | "manager.mode" | "manager.duplex_url" | "manager.live_warm"
         | "manager.effort" | "manager.model" => a.manager_setting_value(&row.id),
         "manager.privacy" => Some("enter".into()),
+        "manager.memory" => Some(manager_text_count(a.ui.manager_memory.as_ref())),
+        "manager.soul" => Some(manager_text_count(a.ui.manager_soul.as_ref())),
         "dictation.option_key" => Some(on_off(a.ui.option_key)),
         "dictation.wake" => Some(on_off(a.ui.wake)),
         "dictation.wake_nexus" => Some(on_off(a.ui.wake_nexus)),
@@ -9940,9 +9990,15 @@ fn draw_settings(cx: &Cx, buf: &mut Buffer, area: Rect, hits: &mut HitMap) {
     }
     let page = a.settings_open_page();
     let title = match page.as_deref() {
-        Some(p) => match p.strip_prefix("agents/") {
-            Some(name) => format!("Settings \u{203a} Agents \u{203a} {name}"),
-            None => {
+        Some(p) => {
+            if let Some(kind) = p.strip_prefix("manager/") {
+                let label = crate::ui::ManagerTextKind::from_key(kind)
+                    .map(|k| k.title())
+                    .unwrap_or(kind);
+                format!("Settings \u{203a} Manager \u{203a} {label}")
+            } else if let Some(name) = p.strip_prefix("agents/") {
+                format!("Settings \u{203a} Agents \u{203a} {name}")
+            } else {
                 let label = a
                     .manifest
                     .settings
@@ -9952,7 +10008,7 @@ fn draw_settings(cx: &Cx, buf: &mut Buffer, area: Rect, hits: &mut HitMap) {
                     .map_or(p.to_owned(), |s| s.label.clone());
                 format!("Settings \u{203a} {label}")
             }
-        },
+        }
         None => "Settings".into(),
     };
     let m = modal(cx, buf, area, r, &title, hits);
@@ -10184,6 +10240,60 @@ fn draw_settings(cx: &Cx, buf: &mut Buffer, area: Rect, hits: &mut HitMap) {
             cx.st("border.default", RAISED),
             1,
         );
+    }
+
+    if let Some(edit) = a.ui.manager_edit.as_ref() {
+        let note = a.manager_editor_note(edit.kind);
+        let (note_lines, buffer_area, status_y) =
+            manager_editor_parts(&m, main_top, content_x, content_w, &note);
+        put(
+            buf,
+            content_x,
+            main_top,
+            &truncate(edit.kind.title(), content_w as usize, cx.ell()),
+            cx.st(PRIMARY, RAISED).add_modifier(Modifier::BOLD),
+            content_w,
+        );
+        for (n, line) in note_lines.iter().enumerate() {
+            put(
+                buf,
+                content_x,
+                main_top + 1 + n as u16,
+                &truncate(line, content_w as usize, cx.ell()),
+                cx.st(MUTED, RAISED),
+                content_w,
+            );
+        }
+        edit.buf.render(buf, buffer_area, cx.t);
+        let count = edit.buf.text().chars().count();
+        let over = count > edit.limit;
+        let prefix = format!(
+            "{} / {}",
+            crate::app::thousands(count),
+            crate::app::thousands(edit.limit)
+        );
+        let rest = format!(
+            " \u{b7} {} \u{b7} ctrl+s save \u{b7} esc back",
+            edit.kind.applies_text(&edit.applies)
+        );
+        let px = put(
+            buf,
+            content_x,
+            status_y,
+            &truncate(&prefix, content_w as usize, cx.ell()),
+            cx.st(if over { "status.warning" } else { MUTED }, RAISED),
+            content_w,
+        );
+        let remaining = content_w.saturating_sub(px.saturating_sub(content_x));
+        put(
+            buf,
+            px,
+            status_y,
+            &truncate(&rest, remaining as usize, cx.ell()),
+            cx.st(MUTED, RAISED),
+            remaining,
+        );
+        return;
     }
 
     // Right: the section title and note, then the selected section or page.

@@ -880,6 +880,73 @@ impl FileEdit {
     }
 }
 
+/// Settings › Manager Memory or Soul.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ManagerTextKind {
+    Memory,
+    Soul,
+}
+
+impl ManagerTextKind {
+    pub fn from_key(key: &str) -> Option<Self> {
+        match key {
+            "memory" => Some(Self::Memory),
+            "soul" => Some(Self::Soul),
+            _ => None,
+        }
+    }
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Memory => "memory",
+            Self::Soul => "soul",
+        }
+    }
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Memory => "Memory",
+            Self::Soul => "Soul",
+        }
+    }
+
+    pub fn row_id(self) -> &'static str {
+        match self {
+            Self::Memory => "manager.memory",
+            Self::Soul => "manager.soul",
+        }
+    }
+
+    pub fn applies_text(self, applies: &str) -> &'static str {
+        match applies {
+            "next_voice_call" => "Applies from the next voice call",
+            "next_episode" => "Applies from the next episode",
+            _ => match self {
+                Self::Memory => "Applies from the next episode",
+                Self::Soul => "Applies from the next voice call",
+            },
+        }
+    }
+}
+
+/// The Memory/Soul editor over Settings (a full sub-page with a CodeBuffer).
+#[derive(Debug)]
+pub struct ManagerEdit {
+    pub kind: ManagerTextKind,
+    pub buf: crate::code_editor::CodeBuffer,
+    pub saved: String,
+    pub revision: String,
+    pub limit: usize,
+    pub applies: String,
+    pub saving: bool,
+}
+
+impl ManagerEdit {
+    pub fn dirty(&self) -> bool {
+        self.buf.text() != self.saved
+    }
+}
+
 /// A deferred action that a confirm dialog performs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Confirmed {
@@ -946,6 +1013,14 @@ pub enum Confirmed {
     },
     /// Read the file again and drop the unsaved text.
     ReloadEdit,
+    /// Settings › Manager editor: discard unsaved text and close.
+    DiscardManagerEdit,
+    /// Settings › Manager save raced a 409; reload or overwrite with the new revision.
+    ManagerTextConflict {
+        kind: ManagerTextKind,
+        text: String,
+        revision: String,
+    },
     /// A model or agent switch that would make the next request start cold (K9).
     /// Exactly one of `model` and `agent` is set.
     Switch {

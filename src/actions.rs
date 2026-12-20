@@ -455,6 +455,16 @@ pub enum ApiCall {
         content: String,
         revision: String,
     },
+    /// Read Settings › Manager Memory or Soul (`GET /api/manager/{kind}`).
+    ManagerText {
+        kind: String,
+    },
+    /// Write Settings › Manager Memory or Soul with the revision it was read at.
+    SaveManagerText {
+        kind: String,
+        text: String,
+        revision: String,
+    },
     /// Usage of every connected provider, with plan windows where reported (`GET /api/usage`).
     Usage,
     /// The rail Usage preview's cached read (`GET /api/usage`): never opens, closes or toasts over the modal.
@@ -664,8 +674,9 @@ impl ApiCall {
             | ApiCall::InspectorPanel { .. }
             | ApiCall::InspectorRecord { .. }
             | ApiCall::RefreshUsage
-            | ApiCall::RestartCore { .. } => "",
-            ApiCall::SaveFile { .. } => "Saved",
+            | ApiCall::RestartCore { .. }
+            | ApiCall::ManagerText { .. } => "",
+            ApiCall::SaveFile { .. } | ApiCall::SaveManagerText { .. } => "Saved",
         }
     }
 
@@ -724,6 +735,10 @@ pub struct Done {
     pub prompts: Option<Vec<String>>,
     /// The save's answer: the file's new revision.
     pub saved: Option<Value>,
+    /// Settings › Manager Memory/Soul GET or PUT answer.
+    pub manager_text: Option<crate::api::ManagerText>,
+    /// Settings › Manager Memory/Soul PUT raced a 409.
+    pub manager_conflict: Option<crate::api::ManagerTextConflict>,
     /// Core's `/api/usage`.
     pub usage: Option<Value>,
     pub inspection: Option<Value>,
@@ -1279,6 +1294,19 @@ async fn execute(api: &CoreApi, call: &ApiCall) -> Result<Done, String> {
                 Err(error) => return Err(e(error)),
             }
         }
+        ApiCall::ManagerText { kind } => {
+            done.manager_text = Some(api.manager_text(kind).await.map_err(e)?);
+        }
+        ApiCall::SaveManagerText {
+            kind,
+            text,
+            revision,
+        } => match api.save_manager_text(kind, text, revision).await.map_err(e)? {
+            crate::api::ManagerSave::Saved(value) => done.manager_text = Some(value),
+            crate::api::ManagerSave::Conflict(conflict) => {
+                done.manager_conflict = Some(conflict)
+            }
+        },
         ApiCall::Usage | ApiCall::UsagePreview => {
             done.usage = Some(api.http.get("/api/usage", &[]).await.map_err(e)?);
         }

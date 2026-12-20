@@ -9159,11 +9159,7 @@ fn settings_manager_voice_rows_show_and_patch_live() {
         assert!(all.contains(want), "missing {want:?}\n{all}");
     }
     assert!(!all.contains("LFM") && !all.contains("pipeline"), "{all}");
-    assert_eq!(
-        all.matches("unavailable").count(),
-        2,
-        "only the two action rows without a handler are disabled: {all}"
-    );
+    assert!(!all.contains("unavailable"), "{all}");
     // Rows: Manager on, Model, Effort, Mode, Nexus Full Duplex URL, Keep Codex voice warm, Memory, Soul, Privacy.
     let patched = |app: &mut nexus_tui::app::App, downs: usize, enum_row: bool| {
         app.effects.clear();
@@ -9212,7 +9208,7 @@ fn settings_manager_voice_rows_show_and_patch_live() {
         patched(&mut app, 2, true),
         Some(("manager.effort".into(), serde_json::json!("high")))
     );
-    // Memory and Soul actions have no handler yet: pressing Enter warns and changes nothing.
+    // Memory and Soul open their editors once loaded; before the GET reply they say so.
     app.ui.settings_row = 6;
     app.effects.clear();
     press(&mut app, &["enter"]);
@@ -9222,7 +9218,7 @@ fn settings_manager_voice_rows_show_and_patch_live() {
         .alerts
         .history
         .iter()
-        .any(|n| n.text.contains("Not available yet")));
+        .any(|n| n.text.contains("still loading")));
 }
 
 #[test]

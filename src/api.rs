@@ -979,6 +979,43 @@ impl<T> Outcome<T> {
     }
 }
 
+/// Settings › Manager free-text file (`GET`/`PUT /api/manager/{kind}`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ManagerText {
+    pub text: String,
+    pub revision: String,
+    pub limit: usize,
+    pub applies: String,
+}
+
+impl ManagerText {
+    fn from_value(value: &Value) -> Result<Self, Error> {
+        if !value.is_object() {
+            return Err(Error::Decode("manager text response is not an object".into()));
+        }
+        Ok(Self {
+            text: value["text"].as_str().unwrap_or_default().to_owned(),
+            revision: value["revision"].as_str().unwrap_or_default().to_owned(),
+            limit: value["limit"].as_u64().unwrap_or(8000) as usize,
+            applies: value["applies"].as_str().unwrap_or("next_episode").to_owned(),
+        })
+    }
+}
+
+/// The current text and revision from a `409 {error: "conflict"}` PUT.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ManagerTextConflict {
+    pub text: String,
+    pub revision: String,
+}
+
+/// A Settings › Manager save: the written file, or the 409 race.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ManagerSave {
+    Saved(ManagerText),
+    Conflict(ManagerTextConflict),
+}
+
 /// The endpoints the TUI uses, over an authenticated `Http`.
 #[derive(Clone)]
 pub struct CoreApi {
@@ -1740,6 +1777,59 @@ impl CoreApi {
     /// The model last selected anywhere (`{model, source}`), what a new session starts with; empty when none was ever chosen.
     pub async fn last_model(&self) -> Result<Value, Error> {
         self.http.get("/api/model/last", &[]).await
+    }
+
+    /// Settings › Manager Memory or Soul (`GET /api/manager/{kind}`).
+    pub async fn manager_text(&self, kind: &str) -> Result<ManagerText, Error> {
+        let value = self
+            .http
+            .get(&format!("/api/manager/{kind}"), &[])
+            .await?;
+        ManagerText::from_value(&value)
+    }
+
+    /// Write Settings › Manager Memory or Soul with the revision it was read at.
+    pub async fn save_manager_text(
+        &self,
+        kind: &str,
+        text: &str,
+        revision: &str,
+    ) -> Result<ManagerSave, Error> {
+        let body = json!({ "text": text, "revision": revision });
+        match self
+            .http
+            .call(
+                Method::PUT,
+                &format!("/api/manager/{kind}"),
+                &[],
+                Some(&body),
+                None,
+                None,
+            )
+            .await
+        {
+            Ok(reply) => Ok(ManagerSave::Saved(ManagerText::from_value(&reply.body)?)),
+            Err(Error::Api(error))
+                if error.status == 409
+                    && (error.code.as_deref() == Some("conflict")
+                        || error.body.get("error").and_then(Value::as_str) == Some("conflict")) =>
+            {
+                let text = error
+                    .body
+                    .get("text")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned();
+                let revision = error
+                    .body
+                    .get("revision")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned();
+                Ok(ManagerSave::Conflict(ManagerTextConflict { text, revision }))
+            }
+            Err(error) => Err(error),
+        }
     }
 
     /// Agents available to a project (`{agents, problems}`).

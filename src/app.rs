@@ -399,6 +399,19 @@ const NOT_WIRED: &str = "Not available yet.";
 /// Manager sessions take plain prompts only.
 pub const MANAGER_NO_STEER: &str = "Steer and queue are not available for Manager sessions";
 pub(crate) const READ_ONLY: &str = "Read-only until Core is connected again.";
+
+/// A count with comma thousands separators (`1240` -> `1,240`).
+pub(crate) fn thousands(n: usize) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, ch) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(ch);
+    }
+    out
+}
 /// Why the composer cannot take text while a question waits in this session.
 pub(crate) const QUESTION_LOCK: &str = "Answer the question above";
 pub(crate) const COMPACTING_LOCK: &str = "Compacting \u{b7} a new session opens soon";
@@ -1367,6 +1380,11 @@ pub struct Ui {
     pub settings_page_row: usize,
     /// The Agents page row to return to from a subagent's page.
     pub settings_page_back: usize,
+    /// Settings › Manager Memory and Soul, loaded on entering the section.
+    pub manager_memory: Option<crate::api::ManagerText>,
+    pub manager_soul: Option<crate::api::ManagerText>,
+    /// The Memory/Soul editor sub-page, when open.
+    pub manager_edit: Option<crate::ui::ManagerEdit>,
     /// The last `provider.login` state per provider: a pending sign-in shows its code on the Providers page.
     pub provider_logins: BTreeMap<String, Value>,
     /// Whether the picker of providers not yet connected is open, and its selected row.
@@ -2114,6 +2132,9 @@ impl App {
                 settings_page: None,
                 settings_page_row: 0,
                 settings_page_back: 0,
+                manager_memory: None,
+                manager_soul: None,
+                manager_edit: None,
                 provider_logins: BTreeMap::new(),
                 provider_connect_picker: false,
                 provider_connect_row: 0,
@@ -9334,6 +9355,7 @@ impl App {
                     self.ui.provider_detail = None;
                     self.ui.provider_connect_picker = false;
                     self.ui.mcp_detail = None;
+                    self.ui.manager_edit = None;
                 } else {
                     self.effects.push(Effect::Sync(SyncCommand::Config));
                     self.effects
@@ -9351,11 +9373,15 @@ impl App {
                     self.ui.settings_page_row = 0;
                     self.ui.settings_edit = None;
                     self.ui.settings_page = None;
+                    self.ui.manager_edit = None;
                     self.ui.provider_detail = None;
                     self.ui.provider_connect_picker = false;
                     self.ui.mcp_detail = None;
                     self.ui.focus = Focus::Timeline;
                     self.ui.drawer = None;
+                    if self.ui.settings_section == "manager" {
+                        self.refresh_manager_texts();
+                    }
                 }
             }
             "app.theme" => {
@@ -10633,6 +10659,20 @@ impl App {
         let Some(d) = self.ui.dialog.take() else {
             return;
         };
+        if let Confirmed::ManagerTextConflict {
+            kind,
+            text,
+            revision,
+        } = d.action.clone()
+        {
+            if yes {
+                self.overwrite_manager_edit(kind, &revision);
+            } else {
+                self.apply_restore(d.restore);
+                self.reload_manager_edit(kind, &text, &revision);
+            }
+            return;
+        }
         // Cancelling the running-terminal prompt of a group close abandons the close.
         if !yes && matches!(d.action, Confirmed::CloseTerminal(_)) {
             self.ui.groups.close_group_resume = None;
@@ -10805,6 +10845,11 @@ impl App {
                 self.apply_restore(restore);
                 self.reload_file();
             }
+            Confirmed::DiscardManagerEdit => {
+                self.apply_restore(restore);
+                self.close_manager_edit();
+            }
+            Confirmed::ManagerTextConflict { .. } => {}
             Confirmed::ForkMessage {
                 session,
                 message_id,
@@ -12242,6 +12287,69 @@ impl App {
     pub fn apply_done(&mut self, done: ActionDone) {
         self.timeline_revision
             .set(self.timeline_revision.get().wrapping_add(1));
+        if let ApiCall::ManagerText { kind } = &done.call {
+            if let Some(kind) = ManagerTextKind::from_key(kind) {
+                match &done.result {
+                    Ok(result) => {
+                        if let Some(text) = &result.manager_text {
+                            self.set_manager_text(kind, text.clone());
+                        }
+                    }
+                    Err(error) => self.toast(
+                        Level::Error,
+                        format!("Could not load Manager {}: {error}", kind.title().to_lowercase()),
+                    ),
+                }
+            }
+            return;
+        }
+        if let ApiCall::SaveManagerText { kind, .. } = &done.call {
+            if let Some(kind) = ManagerTextKind::from_key(kind) {
+                if let Some(edit) = self.ui.manager_edit.as_mut() {
+                    edit.saving = false;
+                }
+                match &done.result {
+                    Ok(result) if result.manager_conflict.is_some() => {
+                        let conflict = result.manager_conflict.clone().unwrap();
+                        if self
+                            .ui
+                            .manager_edit
+                            .as_ref()
+                            .is_some_and(|edit| edit.kind == kind)
+                        {
+                            let restore = self.restore_point();
+                            self.ui.dialog = Some(Dialog::new(
+                                "Changed elsewhere",
+                                vec![
+                                    "Changed elsewhere since you opened it.".into(),
+                                    "r reload · discard your edits and load the current text"
+                                        .into(),
+                                    "o overwrite · save your edits with the new revision".into(),
+                                ],
+                                "Reload (r)",
+                                "Overwrite (o)",
+                                false,
+                                Confirmed::ManagerTextConflict {
+                                    kind,
+                                    text: conflict.text,
+                                    revision: conflict.revision,
+                                },
+                                0,
+                                restore,
+                            ));
+                        }
+                    }
+                    Ok(result) => {
+                        if let Some(text) = &result.manager_text {
+                            self.set_manager_text(kind, text.clone());
+                        }
+                        self.finish_manager_save();
+                    }
+                    Err(error) => self.toast(Level::Error, format!("Save failed: {error}")),
+                }
+            }
+            return;
+        }
         if matches!(
             done.call,
             ApiCall::Automations { .. } | ApiCall::AutomationDetail { .. }
@@ -15284,7 +15392,7 @@ impl App {
             && self.ui.overlay.is_none()
             && self.ui.dialog.is_none()
             && self.ui.edit.is_none()
-            && self.settings_key(&name, ev.code, ev.modifiers)
+            && self.settings_key(&ev, &name)
         {
             return;
         }
@@ -15641,6 +15749,33 @@ impl App {
                 self.run_command(&cmd);
             }
             return;
+        }
+        if let Some(d) = self.ui.dialog.as_ref() {
+            match &d.action {
+                Confirmed::DiscardManagerEdit => match name {
+                    "y" | "Y" => {
+                        self.confirm_dialog(true);
+                        return;
+                    }
+                    "n" | "N" => {
+                        self.confirm_dialog(false);
+                        return;
+                    }
+                    _ => {}
+                },
+                Confirmed::ManagerTextConflict { .. } => match name {
+                    "r" | "R" => {
+                        self.confirm_dialog(false);
+                        return;
+                    }
+                    "o" | "O" => {
+                        self.confirm_dialog(true);
+                        return;
+                    }
+                    _ => {}
+                },
+                _ => {}
+            }
         }
         if let Some(Dialog {
             action:
@@ -18317,12 +18452,18 @@ impl App {
 
     /// Move the left rail to section `index` (in `settings_sections`).
     pub fn select_settings_section(&mut self, index: usize) {
-        if let Some(section) = self.settings_sections().get(index) {
-            self.ui.settings_section = section.id.clone();
+        let next = self.settings_sections().get(index).map(|s| s.id.clone());
+        if let Some(id) = next {
+            let changed = self.ui.settings_section != id;
+            self.ui.settings_section = id.clone();
             self.ui.settings_edit = None;
             self.ui.settings_page = None;
             self.ui.settings_page_row = 0;
             self.ui.settings_row = 0;
+            self.ui.manager_edit = None;
+            if changed && id == "manager" {
+                self.refresh_manager_texts();
+            }
         }
     }
 
@@ -18370,7 +18511,12 @@ impl App {
     }
 
     /// Navigation never changes a setting. Search keeps its own selection until a jump.
-    fn settings_key(&mut self, name: &str, code: KeyCode, mods: KeyModifiers) -> bool {
+    fn settings_key(&mut self, ev: &KeyEvent, name: &str) -> bool {
+        let code = ev.code;
+        let mods = ev.modifiers;
+        if self.ui.manager_edit.is_some() {
+            return self.manager_edit_key(ev, name);
+        }
         if self.ui.provider_detail.is_some() {
             return self.provider_detail_key(name, code);
         }
@@ -18656,6 +18802,8 @@ impl App {
                 | "manager.live_warm"
                 | "manager.effort"
                 | "manager.model"
+                | "manager.memory"
+                | "manager.soul"
                 | "manager.privacy"
                 | "dictation.option_key"
                 | "dictation.wake"
@@ -18675,6 +18823,221 @@ impl App {
                 | "about.inspector"
                 | "keybindings.list"
         )
+    }
+
+    /// Load Settings › Manager Memory and Soul when entering the Manager section.
+    fn refresh_manager_texts(&mut self) {
+        self.api(ApiCall::ManagerText {
+            kind: "memory".into(),
+        });
+        self.api(ApiCall::ManagerText {
+            kind: "soul".into(),
+        });
+    }
+
+    fn manager_text(&self, kind: ManagerTextKind) -> Option<&crate::api::ManagerText> {
+        match kind {
+            ManagerTextKind::Memory => self.ui.manager_memory.as_ref(),
+            ManagerTextKind::Soul => self.ui.manager_soul.as_ref(),
+        }
+    }
+
+    fn set_manager_text(&mut self, kind: ManagerTextKind, value: crate::api::ManagerText) {
+        match kind {
+            ManagerTextKind::Memory => self.ui.manager_memory = Some(value),
+            ManagerTextKind::Soul => self.ui.manager_soul = Some(value),
+        }
+    }
+
+    pub(crate) fn manager_editor_note(&self, kind: ManagerTextKind) -> String {
+        self.manifest
+            .settings_for_tui()
+            .into_iter()
+            .flat_map(|section| section.row)
+            .find(|row| row.id == kind.row_id())
+            .map(|row| row.note)
+            .unwrap_or_default()
+    }
+
+    fn open_manager_edit(&mut self, kind: ManagerTextKind) {
+        let Some(data) = self.manager_text(kind).cloned() else {
+            self.toast(
+                Level::Warning,
+                format!("{} is still loading", kind.title()),
+            );
+            return;
+        };
+        let path = format!("{}.md", kind.key());
+        let buf = match crate::code_editor::CodeBuffer::new(
+            &path,
+            &data.text,
+            false,
+            &self.theme,
+        ) {
+            Ok(buf) => buf,
+            Err(error) => {
+                self.toast(Level::Error, format!("Could not open editor: {error}"));
+                return;
+            }
+        };
+        self.ui.manager_edit = Some(ManagerEdit {
+            kind,
+            buf,
+            saved: data.text,
+            revision: data.revision,
+            limit: data.limit,
+            applies: data.applies,
+            saving: false,
+        });
+        self.ui.settings_page = Some(format!("manager/{}", kind.key()));
+        self.ui.settings_nav_focus = false;
+        self.ui.settings_edit = None;
+    }
+
+    fn close_manager_edit(&mut self) {
+        self.ui.manager_edit = None;
+        self.ui.settings_page = None;
+        self.ui.settings_section = "manager".into();
+        self.ui.settings_nav_focus = false;
+    }
+
+    fn save_manager_edit(&mut self) {
+        let Some(edit) = self.ui.manager_edit.as_ref() else {
+            return;
+        };
+        if edit.saving {
+            return;
+        }
+        if !edit.dirty() {
+            self.toast(Level::Info, "No unsaved changes");
+            return;
+        }
+        let kind = edit.kind;
+        let text = edit.buf.text();
+        let limit = edit.limit;
+        let revision = edit.revision.clone();
+        if text.chars().count() > limit {
+            self.toast(
+                Level::Warning,
+                format!("Over the {} character limit; not saved", thousands(limit)),
+            );
+            return;
+        }
+        if !self.writable() {
+            self.toast(Level::Warning, READ_ONLY);
+            return;
+        }
+        if let Some(edit) = self.ui.manager_edit.as_mut() {
+            edit.saving = true;
+        }
+        self.api(ApiCall::SaveManagerText {
+            kind: kind.key().into(),
+            text,
+            revision,
+        });
+    }
+
+    fn overwrite_manager_edit(&mut self, kind: ManagerTextKind, revision: &str) {
+        let Some(edit) = self.ui.manager_edit.as_ref() else {
+            return;
+        };
+        if edit.saving {
+            return;
+        }
+        let text = edit.buf.text();
+        let limit = edit.limit;
+        if text.chars().count() > limit {
+            self.toast(
+                Level::Warning,
+                format!("Over the {} character limit; not saved", thousands(limit)),
+            );
+            return;
+        }
+        if !self.writable() {
+            self.toast(Level::Warning, READ_ONLY);
+            return;
+        }
+        if let Some(edit) = self.ui.manager_edit.as_mut() {
+            edit.saving = true;
+        }
+        self.api(ApiCall::SaveManagerText {
+            kind: kind.key().into(),
+            text,
+            revision: revision.to_owned(),
+        });
+    }
+
+    fn reload_manager_edit(&mut self, kind: ManagerTextKind, text: &str, revision: &str) {
+        let meta = if let Some(edit) = self.ui.manager_edit.as_mut() {
+            if edit.kind != kind {
+                return;
+            }
+            edit.buf.set_text(text);
+            edit.saved = text.to_owned();
+            edit.revision = revision.to_owned();
+            edit.saving = false;
+            Some((edit.limit, edit.applies.clone()))
+        } else {
+            None
+        };
+        if let Some((limit, applies)) = meta {
+            self.set_manager_text(
+                kind,
+                crate::api::ManagerText {
+                    text: text.to_owned(),
+                    revision: revision.to_owned(),
+                    limit,
+                    applies,
+                },
+            );
+        }
+    }
+
+    fn finish_manager_save(&mut self) {
+        self.close_manager_edit();
+        self.toast(Level::Success, "Saved");
+    }
+
+    fn manager_edit_key(&mut self, ev: &KeyEvent, name: &str) -> bool {
+        let Some((kind, dirty)) = self
+            .ui
+            .manager_edit
+            .as_ref()
+            .map(|edit| (edit.kind, edit.dirty()))
+        else {
+            return false;
+        };
+        match name {
+            "esc" => {
+                if dirty {
+                    let restore = self.restore_point();
+                    self.ui.dialog = Some(Dialog::new(
+                        "Discard changes?",
+                        vec![
+                            "Your edits will be lost.".into(),
+                            "y discard · n keep editing".into(),
+                        ],
+                        "No",
+                        "Yes",
+                        true,
+                        Confirmed::DiscardManagerEdit,
+                        0,
+                        restore,
+                    ));
+                } else {
+                    self.close_manager_edit();
+                }
+            }
+            "ctrl+s" => self.save_manager_edit(),
+            _ => {
+                let note = self.manager_editor_note(kind);
+                let area = crate::render::manager_editor_buffer_area(self.size, &note);
+                if let Some(edit) = self.ui.manager_edit.as_ref() {
+                    edit.buf.key(*ev, area);
+                }
+            }
+        }
+        true
     }
 
     /// The row at selectable position `index`, when it can be changed.
@@ -19514,6 +19877,8 @@ impl App {
             }
             "manager.duplex_url" => self.manager_edit_duplex_url(),
             "manager.model" => self.manager_edit_model(),
+            "manager.memory" => self.open_manager_edit(ManagerTextKind::Memory),
+            "manager.soul" => self.open_manager_edit(ManagerTextKind::Soul),
             "tools.search_start" => self.run_command("search.start"),
             "tools.pwa_status" => {
                 if let Some(url) = self
@@ -23327,6 +23692,8 @@ impl ActionDone {
             | ApiCall::InspectorPanel { .. }
             | ApiCall::InspectorRecord { .. } => "Inspector failed to load",
             ApiCall::SaveFile { .. } => "Save failed",
+            ApiCall::ManagerText { .. } => "Could not load Manager text",
+            ApiCall::SaveManagerText { .. } => "Save failed",
             ApiCall::Shell { .. } => "Shell command failed",
         }
     }
