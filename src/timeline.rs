@@ -756,11 +756,18 @@ impl TurnMeta {
     }
 }
 
+#[derive(Clone, Hash)]
+struct MediaInfo {
+    name: String,
+    mime: String,
+    artifact: String,
+}
+
 struct Done {
     output: String,
     is_error: bool,
-    /// Images the tool returned (K8), one label each; a terminal cannot show them inline.
-    media: Vec<String>,
+    /// Images the tool returned (K8).
+    media: Vec<MediaInfo>,
     /// Claude's own subagent for this call (external worker), as read-only nested rows; empty for every other tool.
     side: Vec<String>,
     /// The exact unified diff Core computed for a line-range edit (user-only).
@@ -1807,12 +1814,11 @@ impl Builder<'_> {
                                 .map(|list| {
                                     list.iter()
                                         .map(|m| {
-                                            format!(
-                                                "image {} · {} · {}",
-                                                json_str(&m["name"]),
-                                                json_str(&m["mime"]),
-                                                json_str(&m["artifact"])
-                                            )
+                                            MediaInfo {
+                                                name: json_str(&m["name"]),
+                                                mime: json_str(&m["mime"]),
+                                                artifact: json_str(&m["artifact"]),
+                                            }
                                         })
                                         .collect()
                                 })
@@ -4161,6 +4167,51 @@ impl Builder<'_> {
             }
             self.blank();
         }
+        if !open {
+            let media: Vec<(&str, &MediaInfo)> = activity
+                .iter()
+                .filter_map(|item| match item {
+                    Activity::Tool { id, .. } => results
+                        .get(id)
+                        .map(|done| done.media.iter().map(move |m| (id.as_str(), m))),
+                    _ => None,
+                })
+                .flatten()
+                .collect();
+            if !media.is_empty() {
+                let indent = ACTIVITY_INDENT + 2;
+                if self.app.image_viewer.borrow().has_image_protocol() {
+                    let (width, rows) = crate::images::square_size(
+                        self.bw.saturating_sub(indent),
+                        crate::images::COMPOSER_THUMB_ROWS,
+                    );
+                    for (id, item) in media {
+                        let start = self.out.len();
+                        let key = format!("tool:{id}:{}", item.artifact);
+                        self.previews.push(crate::images::Preview {
+                            start,
+                            column: indent,
+                            width,
+                            rows,
+                            key,
+                            name: item.name.clone(),
+                            data_url: String::new(),
+                            artifact: Some(item.artifact.clone()),
+                        });
+                        for _ in 0..rows {
+                            self.blank();
+                        }
+                    }
+                } else {
+                    for (_, item) in media {
+                        self.line(vec![Span::styled(
+                            format!("{}▣ {}", " ".repeat(indent), item.name),
+                            self.meta(),
+                        )]);
+                    }
+                }
+            }
+        }
         activity.clear();
     }
 
@@ -4695,8 +4746,14 @@ impl Builder<'_> {
                             out.push((part, self.secondary()));
                         }
                     }
-                    for label in &d.media {
-                        for part in crate::diff::wrap_code(&format!("▣ {label}"), room) {
+                    for media in &d.media {
+                        for part in crate::diff::wrap_code(
+                            &format!(
+                                "▣ image {} · {} · {}",
+                                media.name, media.mime, media.artifact
+                            ),
+                            room,
+                        ) {
                             out.push((part, self.meta()));
                         }
                     }

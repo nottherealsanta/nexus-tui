@@ -1878,7 +1878,11 @@ fn palette_filters_fuzzily_and_shows_keys() {
     let mut a = app();
     press(&mut a, &["ctrl+p"]);
     let all = a.palette_items();
-    assert_eq!(all.len(), 197, "the manifest catalogue drives the list");
+    // 233 = 236 manifest commands this build can run, minus the 3 the TUI does
+    // not implement: app.start_daemon, copy.tool_input, file.open_editor
+    // (Rune has those). The TUI runs these that Rune does not:
+    // session.change_directory, session.child.open, sidebar.row_menu.
+    assert_eq!(all.len(), 233, "the manifest catalogue drives the list");
     let catalogue: Vec<_> = a.manifest.command.iter()
         .filter(|c| c.in_palette() && c.key_context.as_deref() != Some("dialog") && c.id != "palette.open" && !a.not_available(c))
         .collect();

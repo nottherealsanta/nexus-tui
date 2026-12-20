@@ -823,6 +823,8 @@ fn a_tool_image_is_named_in_the_open_tool() {
         }
     }
     rows(&mut a);
+    let collapsed = rows(&mut a).join("\n");
+    assert!(collapsed.contains("▣ shot.png"), "collapsed group keeps the image artifact: {collapsed}");
     a.ui.focus = Focus::Timeline;
     let group = a
         .blocks()
@@ -842,6 +844,33 @@ fn a_tool_image_is_named_in_the_open_tool() {
     let text = rows(&mut a).join("\n");
     assert!(text.contains("image shot.png"), "{text}");
     assert!(text.contains("image/png"), "{text}");
+}
+
+#[test]
+fn a_tool_image_stays_below_the_collapsed_group_summary() {
+    let mut a = app();
+    let call = serde_json::json!({"id": 72, "type": "message.added", "session_id": SESSION,
+        "cursor": "log_c915bfc9b6d826c4:72",
+        "data": {"id": "msg_12", "session_id": SESSION, "seq": 12, "created": 1793113412.0,
+                 "role": "assistant", "parts": [{"type": "tool_call", "id": "call_10", "name": "browser_screenshot", "arguments": "{}"}]}});
+    let result = serde_json::json!({"id": 73, "type": "message.added", "session_id": SESSION,
+        "cursor": "log_c915bfc9b6d826c4:73",
+        "data": {"id": "msg_13", "session_id": SESSION, "seq": 13, "created": 1793113413.0,
+                 "role": "tool", "parts": [{"type": "tool_result", "call_id": "call_10", "output": "saved",
+                 "is_error": false, "media": [{"artifact": "art_1", "mime": "image/png", "name": "screenshot.png"}]}]}});
+    for v in [call, result] {
+        if let Ok(nexus_tui::api::Frame::Event(e)) =
+            nexus_tui::api::Frame::from_value(v["type"].as_str().unwrap(), None, &v)
+        {
+            a.apply_sync(nexus_tui::sync::SyncMsg::Event(e));
+        }
+    }
+    let drawn = rows(&mut a);
+    let text = drawn.join("\n");
+    assert!(text.contains("1 tool"), "the group is collapsed: {text}");
+    let summary = drawn.iter().position(|r| r.contains("1 tool")).unwrap();
+    let artifact = drawn.iter().position(|r| r.contains("▣ screenshot.png")).unwrap_or_else(|| panic!("no artifact row: {text}"));
+    assert!(artifact > summary, "the artifact sits below the group summary: {text}");
 }
 
 #[test]

@@ -140,6 +140,12 @@ pub const WIRED: &[&str] = &[
     "mcp.configure",
     "terminal.open",
     "terminal.new",
+    "terminal.rename",
+    "terminal.attach",
+    "terminal.copy",
+    "terminal.close",
+    "terminal.focus_list",
+    "terminal.find",
     "terminal.acquire",
     "terminal.release",
     "layout.split_right",
@@ -168,6 +174,8 @@ pub const WIRED: &[&str] = &[
     "app.reconnect",
     "app.reload_window",
     "app.restart_core",
+    "app.sign_in",
+    "app.sign_out",
     "notifications.open",
     "notifications.mark_all_read",
     "alert.dismiss",
@@ -182,6 +190,34 @@ pub const WIRED: &[&str] = &[
     "sidebar.left.toggle",
     "sidebar.right.toggle",
     "inspector.toggle_panel",
+    "inspector.view_timing",
+    "inspector.view_conversation",
+    "inspector.view_steps",
+    "inspector.view_requests",
+    "inspector.view_raw",
+    "inspector.view_questions",
+    "inspector.refresh",
+    "inspector.live_toggle",
+    "inspector.session_next",
+    "inspector.session_prev",
+    "inspector.search",
+    "inspector.filter_kind",
+    "inspector.filter_status",
+    "inspector.filter_type",
+    "inspector.filter_clear",
+    "inspector.select_next",
+    "inspector.select_prev",
+    "inspector.expand",
+    "inspector.load_full",
+    "inspector.older",
+    "inspector.newer",
+    "inspector.copy",
+    "inspector.cache_info",
+    "inspector.zoom_in",
+    "inspector.zoom_out",
+    "inspector.pan_left",
+    "inspector.pan_right",
+    "inspector.fit",
     "sidebar.tab.sessions",
     "sidebar.tab.files",
     "copy.file_path",
@@ -252,12 +288,9 @@ pub const WIRED: &[&str] = &[
     "manager.stop",
     "manager.reopen_card",
     "manager.turn_cancel",
-    "manager.send",
     "manager.card_mic",
-    "manager.listen_cancel",
     "manager.speech_stop",
     "manager.card_dismiss",
-    "manager.card_pick",
     "recorder.open",
     "recorder.stop",
     "recorder.minimize",
@@ -289,6 +322,7 @@ pub const WIRED: &[&str] = &[
     "session.resources",
     "session.subagents",
     "session.worktree_info",
+    "session.btw",
     "turn.go_to",
     "composer.history_search",
     "model.change",
@@ -344,6 +378,8 @@ pub const WIRED: &[&str] = &[
     "waiting.prev",
     "waiting.focus",
     "waiting.options",
+    "waiting.scroll_up",
+    "waiting.scroll_down",
     "waiting.go_to",
 ];
 
@@ -9168,6 +9204,7 @@ impl App {
         match id {
             "terminal.open" => self.terminal_open_command(),
             "terminal.new" => self.terminal_new_command(),
+            "terminal.find" => self.terminal_find_open(),
             "terminal.rename" => {
                 if let Some(terminal) = self
                     .terminal_panel
@@ -10078,6 +10115,7 @@ impl App {
                     self.open_session(&first);
                 }
             }
+            _ if id.starts_with("inspector.") => self.inspector_command(id),
             _ => {}
         }
         // keep the wait cursor in range
