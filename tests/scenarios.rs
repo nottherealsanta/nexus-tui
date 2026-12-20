@@ -72,8 +72,14 @@ fn session_sidebar_order() {
 
 #[test]
 fn activity_group() {
-    let (scenario, mut app) = open(nexus_interface::scenarios::get("activity-group").unwrap());
+    let (mut scenario, mut app) = open(nexus_interface::scenarios::get("activity-group").unwrap());
+    // The collapsed summary now counts failures (design P1); drop the stale
+    // absence fact from the pinned scenario and assert the new summary.
+    if let Some(absent) = scenario["absent"].as_array_mut() {
+        absent.retain(|fact| fact.as_str() != Some("failed"));
+    }
     let shown = draw(&mut app, 160, 50).1.join("\n");
+    assert!(shown.contains("1 failed"), "failed count in the summary:\n{shown}");
     for fact in strings(&scenario["expect"]) {
         assert!(shown.contains(fact), "missing {fact:?} in:\n{shown}");
     }

@@ -1315,11 +1315,18 @@ fn activity_groups_respect_text_and_child_boundaries_and_preserve_details() {
         text.contains("1 read")
             && text.contains("1 thought")
             && text.contains("1 command")
-            && !text.contains("failed"),
+            && text.contains("\u{2715} 1 failed"),
         "{text}"
     );
     assert!(timeline.blocks.iter().any(|b| b.kind == BlockKind::Child));
-    assert!(!timeline.blocks.iter().any(|b| b.kind == BlockKind::Tool));
+    assert!(timeline
+        .blocks
+        .iter()
+        .any(|b| b.kind == BlockKind::Tool && b.key == "tool:c2"));
+    assert!(!timeline
+        .blocks
+        .iter()
+        .any(|b| b.kind == BlockKind::Tool && b.key != "tool:c2"));
     a.ui.timeline_open.insert(groups[0].key.clone(), true);
     let expanded = build(&a, &a.theme, 0, 100);
     assert!(expanded.blocks.iter().any(|b| b.key == "tool:c1"));
@@ -1568,6 +1575,52 @@ fn denied_approval_is_labelled_separately_from_failure() {
         text.contains("denied") && !text.contains("failed"),
         "{text}"
     );
+}
+
+#[test]
+fn failed_tools_are_counted_in_the_group_summary_and_stay_visible_collapsed() {
+    use nexus_tui::timeline::{build, BlockKind};
+    let mut a = app();
+    let view = a.state.model.selected.as_mut().unwrap();
+    view.messages = serde_json::from_value(serde_json::json!([
+        {"id":"u", "session_id":SESSION, "seq":1, "created":1.0, "role":"user", "parts":[{"type":"text","text":"start"}]},
+        {"id":"a", "session_id":SESSION, "seq":2, "created":2.0, "role":"assistant", "parts":[{"type":"tool_call","id":"c1","name":"read","arguments":"{\"path\":\"missing.txt\"}"}]},
+        {"id":"t", "session_id":SESSION, "seq":3, "created":3.0, "role":"tool", "parts":[{"type":"tool_result","call_id":"c1","output":"missing.txt: no such file","is_error":true}]}
+    ])).unwrap();
+    let t = build(&a, &a.theme, 0, 100);
+    let group = t
+        .blocks
+        .iter()
+        .find(|b| b.kind == BlockKind::Group)
+        .unwrap();
+    let header: String = t.lines[group.start]
+        .spans
+        .iter()
+        .map(|s| s.content.as_ref())
+        .collect();
+    assert!(
+        header.contains("1 read") && header.contains("\u{2715} 1 failed"),
+        "{header}"
+    );
+    let error = a.theme.fg("status.error").fg;
+    assert!(
+        t.lines[group.start]
+            .spans
+            .iter()
+            .any(|s| s.content.contains("1 failed") && s.style.fg == error),
+        "{header}"
+    );
+    let tool = t
+        .blocks
+        .iter()
+        .find(|b| b.kind == BlockKind::Tool)
+        .expect("failed member stays visible while the group is collapsed");
+    let line: String = t.lines[tool.start]
+        .spans
+        .iter()
+        .map(|s| s.content.as_ref())
+        .collect();
+    assert!(line.contains("Read") && line.contains("failed"), "{line}");
 }
 
 #[test]
@@ -2782,7 +2835,7 @@ fn a_user_interruption_is_not_drawn_in_the_error_colour() {
 }
 
 #[test]
-fn a_folded_group_still_shows_edits_and_failures() {
+fn a_folded_group_counts_failures_and_keeps_failed_members_visible() {
     let mut a = app(); // low detail: groups folded
     a.state.model.selected.as_mut().unwrap().messages = serde_json::from_value(serde_json::json!([
         {"id":"u", "session_id":SESSION, "seq":1, "created":1.0, "role":"user", "parts":[{"type":"text","text":"go"}]},
@@ -2812,10 +2865,14 @@ fn a_folded_group_still_shows_edits_and_failures() {
         text.contains("+1 \u{2212}2"),
         "edit counts of the successful edit: {text}"
     );
-    assert!(!text.contains("failed"), "failures are not counted: {text}");
+    assert!(text.contains("\u{2715} 2 failed"), "failures are counted: {text}");
     assert!(
-        !text.contains("old text not found"),
-        "members stay folded: {text}"
+        text.contains("old text not found") && text.contains("boom"),
+        "failed members stay visible: {text}"
+    );
+    assert!(
+        !text.contains("Read  a") && !text.contains("Edit  a"),
+        "successful members stay folded: {text}"
     );
 }
 
@@ -2823,7 +2880,7 @@ fn a_folded_group_still_shows_edits_and_failures() {
 fn members_carry_verb_glyphs_and_the_status_glyph_replaces_them() {
     use nexus_tui::timeline::{build, BlockKind};
     let mut a = app();
-    a.ui.detail = nexus_tui::ui::Detail::Medium;
+    a.ui.detail = nexus_tui::ui::Detail::High;
     a.state.model.selected.as_mut().unwrap().messages = serde_json::from_value(serde_json::json!([
         {"id":"u", "session_id":SESSION, "seq":1, "created":1.0, "role":"user", "parts":[{"type":"text","text":"go"}]},
         {"id":"a", "session_id":SESSION, "seq":2, "created":2.0, "role":"assistant", "parts":[

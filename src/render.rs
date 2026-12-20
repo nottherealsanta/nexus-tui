@@ -7810,32 +7810,44 @@ fn pending_model_label(old: &str, new: &str, arrow: &str, room: usize, ell: &str
 
 /// Compact context figures printed on the composer.
 struct ComposerUsage {
-    /// `11.1K (4.1%)`: the context in use and its share of the window.
+    /// `23%` when the window is known, otherwise `80 tok`.
     summary: String,
     /// Fill against the first tier until it is reached, then against the window.
     fraction: Option<f64>,
 }
 
-/// The latest request's input is an estimate of occupied context. Occupancy is
-/// shown against each price tier boundary and the window, as old Nexus did.
-fn composer_usage(cx: &Cx, session: &crate::api::Session) -> Option<ComposerUsage> {
-    let budget = cx.app.state.context.get(&session.id);
-    let input = budget
-        .and_then(|b| b["used"].as_u64())
-        .or_else(|| cx.app.state.model.selected.as_ref()?.latest_input())?;
-    let exact = budget.and_then(|b| b["exact"].as_bool()).unwrap_or(true);
-    let model = cx.app.effective_model(Some(session));
+/// Core's context reading for the viewed session (or the draft starting
+/// context): the same source Rune's composer meter reads.
+fn composer_usage(cx: &Cx, session: Option<&crate::api::Session>) -> Option<ComposerUsage> {
+    let (input, window, exact) = match session {
+        Some(session) => {
+            let reading = cx.app.state.context.get(&session.id)?;
+            (
+                reading["used"].as_u64()?,
+                reading["window"].as_u64().unwrap_or(0),
+                reading["exact"].as_bool().unwrap_or(true),
+            )
+        }
+        None => {
+            let reading = cx.app.draft_context()?;
+            (
+                reading["used"].as_u64()?,
+                reading["window"].as_u64().unwrap_or(0),
+                false,
+            )
+        }
+    };
+    if input == 0 {
+        return None;
+    }
+    let model = cx.app.effective_model(session);
     let entry = cx
         .app
         .state
         .models
         .iter()
         .find(|m| m["ref"].as_str() == Some(model.as_str()));
-    let window = match budget {
-        Some(b) => b["window"].as_u64(),
-        None => entry.and_then(|m| m["context"].as_u64()),
-    }
-    .filter(|&n| n > 0);
+    let window = (window > 0).then_some(window);
     let mut tiers: Vec<u64> = entry
         .and_then(|m| m["tiers"].as_array())
         .map(|tiers| tiers.iter().filter_map(Value::as_u64).collect())
@@ -7848,16 +7860,14 @@ fn composer_usage(cx: &Cx, session: &crate::api::Session) -> Option<ComposerUsag
         .filter(|&&tier| input < tier)
         .map(|&tier| input as f64 / tier as f64)
         .or_else(|| window.map(|window| input as f64 / window as f64));
-    let mut figures = vec![format!(
-        "{}{}",
-        if exact { "" } else { "~" },
-        text::count(input)
-    )];
-    figures.extend(tiers.iter().map(|tier| percent(input, *tier)));
-    if let Some(window) = window {
-        figures.push(percent(input, window));
-    }
-    let summary = figures.join(&cx.sep());
+    let prefix = if exact { "" } else { "~" };
+    let summary = match window {
+        Some(window) => format!(
+            "{prefix}{:.0}%",
+            (100.0 * input as f64 / window as f64).round()
+        ),
+        None => format!("{prefix}{} tok", text::count(input)),
+    };
     Some(ComposerUsage { summary, fraction })
 }
 
@@ -8613,7 +8623,7 @@ fn draw_composer(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
     let busy = a.viewed_id().is_some_and(|i| a.is_busy(i));
     let interrupted = a.term("session.interrupted").unwrap_or(false);
     let session = a.viewed();
-    let usage = session.and_then(|s| composer_usage(cx, s));
+    let usage = composer_usage(cx, session);
     let request_model = a
         .state
         .model
@@ -8662,24 +8672,10 @@ fn draw_composer(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
     } else {
         effort_owned.as_str()
     };
-    // Right block: `continue`, else the meter and the context
-    // figure (`0 · 0%` before anything is sent).
-    let (summary, fraction) = usage.as_ref().map_or_else(
-        || {
-            let window = a
-                .state
-                .models
-                .iter()
-                .find(|m| m["ref"].as_str() == Some(a.effective_model(session).as_str()))
-                .and_then(|m| m["context"].as_u64())
-                .filter(|&n| n > 0);
-            match window {
-                Some(_) => (format!("0{}0%", cx.sep()), Some(0.0)),
-                None => ("0".to_owned(), None),
-            }
-        },
-        |u| (u.summary.clone(), u.fraction),
-    );
+    // Right block: `continue`, else the context meter when Core has a reading.
+    let (summary, fraction) = usage
+        .as_ref()
+        .map_or_else(|| (String::new(), None), |u| (u.summary.clone(), u.fraction));
     let action = if interrupted && !busy {
         Some(("continue", Target::Continue))
     } else {
@@ -8864,7 +8860,7 @@ fn draw_composer(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
             cx.st(MUTED, card_bg),
             end.saturating_sub(x),
         );
-        if usage.is_some() || a.viewed_id().is_none() {
+        if usage.is_some() {
             let rect = Rect::new(summary_x, cy, rw, 1);
             hits.add(rect, Target::ComposerContext);
         }
@@ -9039,10 +9035,7 @@ fn draw_activity_line(cx: &Cx, buf: &mut Buffer, r: Rect) {
     let start = r.x + 3;
     let width = r.width.saturating_sub(6);
     let busy = cx.app.viewed_id().is_some_and(|id| cx.app.is_busy(id));
-    let usage = cx
-        .app
-        .viewed()
-        .and_then(|session| composer_usage(cx, session));
+    let usage = composer_usage(cx, cx.app.viewed());
     let fill = usage
         .and_then(|usage| usage.fraction)
         .unwrap_or(0.0)
@@ -11855,7 +11848,7 @@ fn context_budget(cx: &Cx, mark_estimate: bool) -> String {
     let approx = if mark_estimate && !exact { "~" } else { "" };
     let used_text = context_count(used);
     if window == 0 {
-        return format!("{approx}{used_text} tokens{}window unknown", cx.sep());
+        return format!("{approx}{used_text} tok{}window unknown", cx.sep());
     }
     let pct = (100.0 * used as f64 / window as f64).round();
     format!(
