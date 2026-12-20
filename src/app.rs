@@ -4454,6 +4454,29 @@ impl App {
             .collect()
     }
 
+    /// Open a Resources popup above a location-line chip; clicking the same chip closes it.
+    fn open_resource_chip(&mut self, kind: crate::ui::ResourceKind, target: &Target) {
+        if let Some(Overlay {
+            kind: OverlayKind::Resources { kind: open_kind, anchor: Some(_), .. },
+            ..
+        }) = &self.ui.overlay
+        {
+            if *open_kind == kind {
+                self.close_overlay();
+                return;
+            }
+        }
+        let anchor = self.hits.rect_of(target);
+        self.effects.push(Effect::Sync(SyncCommand::Resources));
+        self.open_overlay(OverlayKind::Resources {
+            top: 0,
+            kind,
+            selected: 0,
+            open: None,
+            anchor,
+        });
+    }
+
     /// The entries a modal of `kind` lists, given its kernel and shell count.
     fn resource_total(&self, kind: crate::ui::ResourceKind, kernels_and_jobs: usize) -> usize {
         if kind == crate::ui::ResourceKind::Subagents {
@@ -9609,6 +9632,7 @@ impl App {
                     kind: crate::ui::ResourceKind::All,
                     selected: 0,
                     open: None,
+                    anchor: None,
                 });
             }
             "session.worktree_info" => {
@@ -16140,11 +16164,12 @@ impl App {
                 kind,
                 selected,
                 open,
+                anchor,
                 ..
             }) => {
                 let (kernels, jobs) = self.resource_entries(*kind);
                 let extra = open.filter(|o| o == selected).map_or(0, |index| {
-                    crate::render::resource_overflow(self, area, *kind, index)
+                    crate::render::resource_overflow(self, area, *kind, index, *anchor)
                 });
                 (
                     self.resource_total(*kind, kernels.len() + jobs.len()),
@@ -22149,32 +22174,14 @@ impl App {
             Target::ComposerWorktreeInfo => self.run_command("session.worktree_info"),
             Target::WorktreeCopy(which) => self.copy_worktree_value(which),
             Target::ComposerResources => {
-                self.effects.push(Effect::Sync(SyncCommand::Resources));
-                self.open_overlay(OverlayKind::Resources {
-                    top: 0,
-                    kind: crate::ui::ResourceKind::Kernels,
-                    selected: 0,
-                    open: None,
-                });
+                self.open_resource_chip(crate::ui::ResourceKind::Kernels, &Target::ComposerResources)
             }
             Target::ComposerBrowserTabs => {
-                self.effects.push(Effect::Sync(SyncCommand::Resources));
-                self.open_overlay(OverlayKind::Resources {
-                    top: 0,
-                    kind: crate::ui::ResourceKind::Browser,
-                    selected: 0,
-                    open: None,
-                });
+                self.open_resource_chip(crate::ui::ResourceKind::Browser, &Target::ComposerBrowserTabs)
             }
             Target::ComposerSubagents => self.open_details(true),
             Target::ComposerShells => {
-                self.effects.push(Effect::Sync(SyncCommand::Resources));
-                self.open_overlay(OverlayKind::Resources {
-                    top: 0,
-                    kind: crate::ui::ResourceKind::Shells,
-                    selected: 0,
-                    open: None,
-                });
+                self.open_resource_chip(crate::ui::ResourceKind::Shells, &Target::ComposerShells)
             }
             Target::TerminalRename => self.execute("terminal.rename"),
             Target::TerminalReleaseControl => self.execute("terminal.release"),

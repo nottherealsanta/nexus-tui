@@ -11063,6 +11063,22 @@ impl Modal {
             hint_y: r.bottom().saturating_sub(2),
         }
     }
+
+    /// A bordered popup anchored above a location-line chip.
+    fn popup(r: Rect) -> Self {
+        Self {
+            r,
+            x: r.x + 2,
+            w: r.width.saturating_sub(4),
+            body: Rect::new(
+                r.x + 2,
+                r.y + 1,
+                r.width.saturating_sub(4),
+                r.height.saturating_sub(3),
+            ),
+            hint_y: r.bottom().saturating_sub(2),
+        }
+    }
 }
 
 fn modal(cx: &Cx, buf: &mut Buffer, area: Rect, r: Rect, title: &str, hits: &mut HitMap) -> Modal {
@@ -11173,6 +11189,79 @@ fn palette_box(area: Rect) -> Rect {
     modal_box(area, MODAL_MEDIUM, 22)
 }
 
+/// The width of a Resources popup anchored above a location-line chip.
+fn resources_popup_width(area: Rect) -> u16 {
+    64.min(area.width.saturating_sub(2)).max(1)
+}
+
+/// Content width of a Resources list: the centred modal or the chip popup.
+fn resources_inner_width(area: Rect, anchor: Option<Rect>, switches: bool) -> usize {
+    let frame_w = match anchor {
+        Some(_) => resources_popup_width(area),
+        None => modal_box(area, MODAL_LARGE, 10).width,
+    };
+    (frame_w.saturating_sub(4) as usize)
+        .saturating_sub(entry_indent(switches))
+        .max(1)
+}
+
+/// Body rows shown in a Resources popup before it scrolls.
+fn resources_popup_page(area: Rect, anchor: Rect) -> usize {
+    (anchor.y.saturating_sub(area.y).min(40)).saturating_sub(3).max(1) as usize
+}
+
+/// The bordered frame of a Resources popup, anchored above a chip.
+fn resource_popup_frame(
+    cx: &Cx,
+    buf: &mut Buffer,
+    area: Rect,
+    anchor: Rect,
+    title: &str,
+    rows: usize,
+    hits: &mut HitMap,
+) -> Option<Rect> {
+    let bottom = anchor.y.min(area.bottom());
+    let max_h = bottom.saturating_sub(area.y);
+    if max_h < 4 {
+        return None;
+    }
+    let w = resources_popup_width(area);
+    let h = ((rows + 3) as u16).clamp(6, 40).min(max_h);
+    let max_x = area.right().saturating_sub(w).max(area.x);
+    let x = anchor.x.clamp(area.x, max_x).min(max_x);
+    let b = Rect::new(x, bottom - h, w, h);
+    clear(buf, b, cx.st(PRIMARY, RAISED));
+    hits.add(b, Target::Swallow);
+    let border = cx.t.border_set();
+    let style = cx.st("border.default", RAISED);
+    for x in b.x + 1..b.right().saturating_sub(1) {
+        put(buf, x, b.y, border.horizontal_top, style, 1);
+        put(buf, x, b.bottom() - 1, border.horizontal_bottom, style, 1);
+    }
+    for y in b.y + 1..b.bottom().saturating_sub(1) {
+        put(buf, b.x, y, border.vertical_left, style, 1);
+        put(buf, b.right() - 1, y, border.vertical_right, style, 1);
+    }
+    for (x, y, glyph) in [
+        (b.x, b.y, border.top_left),
+        (b.right() - 1, b.y, border.top_right),
+        (b.x, b.bottom() - 1, border.bottom_left),
+        (b.right() - 1, b.bottom() - 1, border.bottom_right),
+    ] {
+        put(buf, x, y, glyph, style, 1);
+    }
+    let room = b.width.saturating_sub(4);
+    put(
+        buf,
+        b.x + 2,
+        b.y,
+        &truncate(&format!(" {title} "), room as usize, cx.ell()),
+        cx.st(PRIMARY, RAISED).add_modifier(Modifier::BOLD),
+        room,
+    );
+    Some(b)
+}
+
 // ============================================================================
 // overlays and dialogs
 // ============================================================================
@@ -11180,6 +11269,26 @@ fn palette_box(area: Rect) -> Rect {
 fn draw_overlay(cx: &Cx, buf: &mut Buffer, area: Rect, o: &Overlay, hits: &mut HitMap) {
     let context_target = hits.rect_of(&Target::ComposerContext);
     hits.add(area, Target::Scrim);
+    if matches!(o.kind, OverlayKind::Resources { anchor: Some(_), .. }) {
+        // The location-line chips stay clickable above the scrim so they can
+        // switch or close the popup.
+        let chips: Vec<_> = hits
+            .all()
+            .iter()
+            .filter(|(_, t)| {
+                matches!(
+                    t,
+                    Target::ComposerResources
+                        | Target::ComposerShells
+                        | Target::ComposerBrowserTabs
+                )
+            })
+            .cloned()
+            .collect();
+        for (rect, target) in chips {
+            hits.add(rect, target);
+        }
+    }
     match &o.kind {
         OverlayKind::Inspector(i) => draw_inspector(cx, buf, area, i, hits),
         OverlayKind::Recorder => draw_recorder(cx, buf, area, hits),
@@ -11254,7 +11363,8 @@ fn draw_overlay(cx: &Cx, buf: &mut Buffer, area: Rect, o: &Overlay, hits: &mut H
             kind,
             selected,
             open,
-        } => draw_resources(cx, buf, area, *top, *kind, *selected, *open, hits),
+            anchor,
+        } => draw_resources(cx, buf, area, *top, *kind, *selected, *open, *anchor, hits),
         OverlayKind::Automations {
             all,
             selected,
@@ -14061,13 +14171,14 @@ fn draw_entry_list(
     top: usize,
     hints: &[(&str, &str)],
     image: Option<&EntryImage>,
+    anchor: Option<Rect>,
     hits: &mut HitMap,
 ) {
     let quiet = cx.st(MUTED, RAISED);
     let section = quiet.add_modifier(Modifier::BOLD);
     // The row (in `rows`, possibly above the first one drawn) where the open entry's image begins.
     let mut image_row: Option<i64> = None;
-    let room = modal_box(area, MODAL_LARGE, 10).width.saturating_sub(4) as usize;
+    let room = resources_inner_width(area, anchor, false);
     let mut rows: Vec<ListRow> = Vec::new();
     let (mut cursor_start, mut cursor_end) = (0, 0);
     let mut index = 0;
@@ -14157,8 +14268,19 @@ fn draw_entry_list(
             vec![Span::styled("Nothing here.", quiet)],
         ));
     }
-    let b = modal_box(area, MODAL_LARGE, (rows.len() + 6).clamp(10, 40) as u16);
-    let m = modal(cx, buf, area, b, title, hits);
+    let m = match anchor {
+        Some(anchor) => {
+            let Some(b) = resource_popup_frame(cx, buf, area, anchor, title, rows.len(), hits)
+            else {
+                return;
+            };
+            Modal::popup(b)
+        }
+        None => {
+            let b = modal_box(area, MODAL_LARGE, (rows.len() + 6).clamp(10, 40) as u16);
+            modal(cx, buf, area, b, title, hits)
+        }
+    };
     let h = m.body.height as usize;
     let first = cursor_end.saturating_sub(h).min(cursor_start);
     let selected_bg = cx.st(PRIMARY, SELECTED).bg;
@@ -14339,6 +14461,7 @@ pub(crate) fn resource_overflow(
     area: Rect,
     kind: crate::ui::ResourceKind,
     index: usize,
+    anchor: Option<Rect>,
 ) -> usize {
     let (kernels, jobs) = app.resource_entries(kind);
     let preview = if index >= kernels.len() + jobs.len() {
@@ -14346,9 +14469,13 @@ pub(crate) fn resource_overflow(
     } else {
         0
     };
+    let page = match anchor {
+        Some(anchor) => resources_popup_page(area, anchor),
+        None => entry_page(area),
+    };
     resource_details(app, kind, index).map_or(0, |text| {
-        (plain_rows(&text, entry_list_inner(area, false)).len() + preview)
-            .saturating_sub(entry_page(area))
+        (plain_rows(&text, resources_inner_width(area, anchor, false)).len() + preview)
+            .saturating_sub(page)
     })
 }
 
@@ -14363,6 +14490,7 @@ fn draw_resources(
     kind: crate::ui::ResourceKind,
     selected: usize,
     open: Option<usize>,
+    anchor: Option<Rect>,
     hits: &mut HitMap,
 ) {
     use crate::ui::ResourceKind;
@@ -14548,7 +14676,7 @@ fn draw_resources(
     hints.push(("esc", "close"));
     let mut body = open
         .and_then(|index| resource_details(cx.app, kind, index))
-        .map(|text| plain_rows(&text, entry_list_inner(area, false)))
+        .map(|text| plain_rows(&text, resources_inner_width(area, anchor, false)))
         .unwrap_or_default();
     // An open browser tab shows its latest screenshot under its details.
     let mut image = None;
@@ -14583,11 +14711,16 @@ fn draw_resources(
         ResourceKind::Subagents => "Subagents",
         ResourceKind::All => "Kernels, shells and browser tabs",
     };
+    let title = if anchor.is_some() {
+        format!("{title} · {total}")
+    } else {
+        title.to_owned()
+    };
     draw_entry_list(
         cx,
         buf,
         area,
-        title,
+        &title,
         &blocks,
         selected.min(total.saturating_sub(1)),
         open,
@@ -14595,6 +14728,7 @@ fn draw_resources(
         top,
         &hints,
         image.as_ref(),
+        anchor,
         hits,
     );
 }
@@ -15021,6 +15155,7 @@ fn draw_automations(
         &body,
         top,
         &hints,
+        None,
         None,
         hits,
     );

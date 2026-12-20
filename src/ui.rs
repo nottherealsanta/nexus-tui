@@ -5,6 +5,8 @@ use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::time::{Duration, Instant};
 
+use ratatui::layout::Rect;
+
 use crate::composer::Composer;
 use crate::recorder_view::{
     CapturePhase, CoreInput, FailureInput, Page, ProvisionalInput, RecentRecording, SegmentInput,
@@ -692,6 +694,8 @@ pub enum OverlayKind {
         selected: usize,
         /// The entry whose details are open under it.
         open: Option<usize>,
+        /// The location-line chip it opens above; None centres the overlay.
+        anchor: Option<Rect>,
     },
     /// Automations of this project (or all projects), as an entry list (plan 56).
     Automations {

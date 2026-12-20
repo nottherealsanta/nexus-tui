@@ -484,3 +484,81 @@ fn the_strip_counts_child_sessions_and_the_list_opens_one() {
         "the child has no children"
     );
 }
+
+#[test]
+fn a_chip_opens_a_popup_anchored_above_the_location_line() {
+    let mut app = with_resources();
+    draw(&mut app, 160, 50);
+    let chip = app.hits.rect_of(&Target::ComposerShells).unwrap();
+    click(&mut app, chip.x, chip.y);
+    let (_, rows) = draw(&mut app, 160, 50);
+    let title_row = rows
+        .iter()
+        .position(|row| row.contains("Shells · 2"))
+        .expect("the popup title is in the border");
+    let bottom_row = rows
+        .iter()
+        .position(|row| row.contains('╰'))
+        .expect("the popup has a bottom border");
+    assert_eq!(bottom_row as u16 + 1, chip.y, "popup sits above the chip");
+    assert!(title_row < bottom_row as usize, "{title_row} {bottom_row}");
+    let left = rows[title_row].chars().position(|c| c == '╭').unwrap() as u16;
+    let chip_x = chip.x;
+    assert!(
+        left >= chip_x.saturating_sub(64) && left <= chip_x,
+        "left={left} chip_x={chip_x}"
+    );
+    assert!(!rows.join("\n").contains("Kernels (1)"), "filtered to shells");
+}
+
+#[test]
+fn clicking_the_same_chip_closes_it_and_another_switches_kind() {
+    let mut app = with_tabs();
+    draw(&mut app, 160, 50);
+    let shells = app.hits.rect_of(&Target::ComposerShells).unwrap();
+    click(&mut app, shells.x, shells.y);
+    let shown = draw(&mut app, 160, 50).1.join("\n");
+    assert!(shown.contains("Shells · 2"), "{shown}");
+    let shells = app.hits.rect_of(&Target::ComposerShells).unwrap();
+    click(&mut app, shells.x, shells.y);
+    let shown = draw(&mut app, 160, 50).1.join("\n");
+    assert!(
+        !shown.contains("Shells · 2"),
+        "clicking the same chip closes it: {shown}"
+    );
+    let tabs = app.hits.rect_of(&Target::ComposerBrowserTabs).unwrap();
+    click(&mut app, tabs.x, tabs.y);
+    let shown = draw(&mut app, 160, 50).1.join("\n");
+    assert!(shown.contains("Browser tabs · 2"), "{shown}");
+    let kernels = app.hits.rect_of(&Target::ComposerResources).unwrap();
+    click(&mut app, kernels.x, kernels.y);
+    let (_, rows) = draw(&mut app, 160, 50);
+    let shown = rows.join("\n");
+    assert!(shown.contains("Kernels · 1"), "{shown}");
+    assert!(!shown.contains("Browser tabs · 2"), "{shown}");
+    let title = rows.iter().position(|r| r.contains("Kernels · 1")).unwrap();
+    let chip = app.hits.rect_of(&Target::ComposerResources).unwrap();
+    let left = rows[title].chars().position(|c| c == '╭').unwrap() as u16;
+    assert!(left <= chip.x && chip.x - left < 64);
+    click(&mut app, 2, 2);
+    let shown = draw(&mut app, 160, 50).1.join("\n");
+    assert!(
+        !shown.contains("Kernels · 1"),
+        "outside click closes the popup: {shown}"
+    );
+}
+
+#[test]
+fn session_resources_stays_centered() {
+    let mut app = with_tabs();
+    app.execute("session.resources");
+    let (_, rows) = draw(&mut app, 160, 50);
+    let row = rows
+        .iter()
+        .position(|r| r.contains("Kernels, shells and browser tabs"))
+        .unwrap();
+    let x = rows[row].chars().position(|c| c == 'K').unwrap();
+    // Centred MODAL_LARGE (88 wide) on 160: x = 36, content starts at x + 2.
+    assert_eq!(x, 38, "{}", rows[row]);
+    assert!(!rows[row].contains('╭'));
+}
