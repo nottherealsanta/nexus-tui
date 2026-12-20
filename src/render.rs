@@ -316,6 +316,7 @@ fn render_frame(frame: &mut Frame, app: &mut App) {
     let tab_rects;
     let tab_tips: Vec<(Rect, String)>;
     let mut timeline_screen = None;
+    let mut turn_details_geometry = None;
     let mut metrics = (0usize, 0usize, None::<usize>, false);
     let timeline = if session_page {
         let a: &App = app;
@@ -469,6 +470,17 @@ fn render_frame(frame: &mut Frame, app: &mut App) {
                 rail.height,
             );
             draw_rail_popup(&cx, buf, rail, limit);
+        }
+        if a.ui.overlay.is_none()
+            && a.ui.dialog.is_none()
+            && a.ui.edit.is_none()
+            && a.ui.drawer.is_none()
+            && a.ui.view == View::Session
+        {
+            if let Some(t) = &timeline {
+                turn_details_geometry =
+                    draw_turn_details(&cx, buf, area, &mut hits, t);
+            }
         }
         if a.ui.view == View::Settings {
             draw_settings(&cx, buf, area, &mut hits);
@@ -644,6 +656,15 @@ fn render_frame(frame: &mut Frame, app: &mut App) {
         frame.set_cursor_position(p);
     }
     app.hits = hits;
+    match turn_details_geometry {
+        Some((anchor, rect)) => {
+            if let Some(popover) = app.ui.turn_details.as_mut() {
+                popover.anchor = anchor;
+                popover.rect = rect;
+            }
+        }
+        None => app.ui.turn_details = None,
+    }
     app.ui.right_scroll_limit = right_scroll_limit;
     app.ui.right_top = app.ui.right_top.min(right_scroll_limit);
     app.ui.groups.tab_rects = tab_rects;
@@ -11255,25 +11276,15 @@ fn resources_popup_page(area: Rect, anchor: Rect) -> usize {
     (anchor.y.saturating_sub(area.y).min(40)).saturating_sub(3).max(1) as usize
 }
 
-/// The bordered frame of a Resources popup, anchored above a chip.
-fn resource_popup_frame(
+/// Draws the shared raised bordered popover frame with a bold title line.
+fn draw_popup_frame(
     cx: &Cx,
     buf: &mut Buffer,
-    area: Rect,
-    anchor: Rect,
+    b: Rect,
     title: &str,
     title_note: Option<&str>,
-    rows: usize,
     hits: &mut HitMap,
-) -> Option<Rect> {
-    let bottom = anchor.y.min(area.bottom());
-    let max_h = bottom.saturating_sub(area.y);
-    if max_h < 4 {
-        return None;
-    }
-    let (x, w) = resources_popup_geometry(area, anchor);
-    let h = ((rows + 3) as u16).clamp(6, 40).min(max_h);
-    let b = Rect::new(x, bottom - h, w, h);
+) {
     clear(buf, b, cx.st(PRIMARY, RAISED));
     hits.add(b, Target::Swallow);
     let border = cx.t.border_set();
@@ -11316,7 +11327,103 @@ fn resource_popup_frame(
             );
         }
     }
+}
+
+/// The bordered frame of a Resources popup, anchored above a chip.
+fn resource_popup_frame(
+    cx: &Cx,
+    buf: &mut Buffer,
+    area: Rect,
+    anchor: Rect,
+    title: &str,
+    title_note: Option<&str>,
+    rows: usize,
+    hits: &mut HitMap,
+) -> Option<Rect> {
+    let bottom = anchor.y.min(area.bottom());
+    let max_h = bottom.saturating_sub(area.y);
+    if max_h < 4 {
+        return None;
+    }
+    let (x, w) = resources_popup_geometry(area, anchor);
+    let h = ((rows + 3) as u16).clamp(6, 40).min(max_h);
+    let b = Rect::new(x, bottom - h, w, h);
+    draw_popup_frame(cx, buf, b, title, title_note, hits);
     Some(b)
+}
+
+/// The anchored Turn details popover: right-aligned with the footer, placed
+/// above or below as space allows, without a scrim or layout shift.
+fn draw_turn_details(
+    cx: &Cx,
+    buf: &mut Buffer,
+    area: Rect,
+    hits: &mut HitMap,
+    timeline: &crate::timeline::Timeline,
+) -> Option<(Rect, Rect)> {
+    let a = cx.app;
+    let popover = a.ui.turn_details.as_ref()?;
+    if a.viewed_id() != Some(popover.session_id.as_str()) {
+        return None;
+    }
+    let bi = timeline
+        .blocks
+        .iter()
+        .position(|b| b.key == popover.block_key)?;
+    let anchor = hits.rect_of(&Target::Block(bi))?;
+    let mut lines = popover.text.lines();
+    let title = lines
+        .next()
+        .unwrap_or("Turn details")
+        .trim()
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .to_owned();
+    let rows: Vec<&str> = lines.collect();
+    let hints = [("c", "copy"), ("esc", "close")];
+    let sep_w = width(&cx.sep());
+    let hint_w = width("c copy") + sep_w + width("esc close");
+    let content_w = rows
+        .iter()
+        .map(|row| width(row))
+        .chain([width(&title)])
+        .max()
+        .unwrap_or(0)
+        .max(hint_w);
+    let w = (content_w + 4).min(usize::from(area.width.saturating_sub(2).max(1))) as u16;
+    let desired = ((rows.len() + 3) as u16).clamp(4, 40);
+    let above = anchor.y.saturating_sub(area.y);
+    let below = area.bottom().saturating_sub(anchor.bottom());
+    let (y, h) = if above >= desired {
+        (anchor.y - desired, desired)
+    } else if below >= desired {
+        (anchor.bottom(), desired)
+    } else if above >= below && above >= 4 {
+        (anchor.y - above, desired.min(above))
+    } else if below >= 4 {
+        (anchor.bottom(), desired.min(below))
+    } else {
+        return None;
+    };
+    let x = anchor
+        .right()
+        .saturating_sub(w)
+        .clamp(area.x, area.right().saturating_sub(w).max(area.x));
+    let rect = Rect::new(x, y, w, h);
+    draw_popup_frame(cx, buf, rect, &title, None, hits);
+    let m = Modal::popup(rect);
+    for (i, row) in rows.iter().take(m.body.height as usize).enumerate() {
+        put(
+            buf,
+            m.x,
+            m.body.y + i as u16,
+            &truncate(row, m.w as usize, cx.ell()),
+            cx.st(PRIMARY, RAISED),
+            m.w,
+        );
+    }
+    hint_row(cx, buf, &m, &hints);
+    Some((anchor, rect))
 }
 
 // ============================================================================

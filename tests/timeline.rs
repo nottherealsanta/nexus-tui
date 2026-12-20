@@ -1137,7 +1137,7 @@ fn a_user_band_folds_only_from_its_left_edge() {
 #[test]
 fn footer_shows_usage_without_hover_and_click_reveals_details() {
     use nexus_tui::timeline::BlockKind;
-    use nexus_tui::ui::{OverlayKind, Target};
+    use nexus_tui::ui::Target;
     let mut a = app();
     rich_footer(&mut a);
     rows(&mut a);
@@ -1153,9 +1153,124 @@ fn footer_shows_usage_without_hover_and_click_reveals_details() {
     assert!(text.contains("500r"), "{text}");
     assert!(!text.contains("Turn details"), "{text}");
     click(&mut a, rect.right() - 2, rect.y);
-    assert!(
-        matches!(a.ui.overlay.as_ref().map(|o| &o.kind), Some(OverlayKind::ContextDetail { text, .. }) if text.contains("Reasoning: 500 tokens"))
+    let shown = rows(&mut a).join("\n");
+    assert!(a.ui.overlay.is_none(), "Turn details is a popover, not a modal");
+    assert_eq!(
+        shown.matches("Turn details").count(),
+        1,
+        "one Turn details title: {shown}"
     );
+    assert!(shown.contains("Reasoning: 500 tokens"), "{shown}");
+    assert!(shown.contains("Cached input: 4.0K tokens (33%)"), "{shown}");
+    assert!(shown.contains("c copy"), "{shown}");
+}
+
+#[test]
+fn turn_details_popover_is_anchored_without_shifting_and_closes_on_leave_or_outside_click() {
+    use crossterm::event::{KeyModifiers, MouseEvent, MouseEventKind};
+    use nexus_tui::app::Effect;
+    use nexus_tui::timeline::BlockKind;
+    use nexus_tui::ui::Target;
+    let mut a = app();
+    rich_footer(&mut a);
+    rows(&mut a);
+    let before_total = a.ui.timeline_total;
+    let before_blocks: Vec<_> = a
+        .blocks()
+        .iter()
+        .map(|b| (b.key.clone(), b.start, b.end))
+        .collect();
+    let before_timeline = a.regions.timeline;
+    let footer = a
+        .blocks()
+        .iter()
+        .position(|b| b.kind == BlockKind::Footer)
+        .unwrap();
+    let anchor = a.hits.rect_of(&Target::Block(footer)).unwrap();
+    click(&mut a, anchor.right() - 2, anchor.y);
+    let after_rows = rows(&mut a);
+    assert!(a.ui.overlay.is_none(), "not a modal");
+    let popover = a.ui.turn_details.clone().expect("popover open");
+    let rect = popover.rect;
+    assert!(rect.width > 0 && rect.height > 0);
+    assert_eq!(rect.right(), anchor.right(), "right-aligned with the footer");
+    assert!(
+        rect.bottom() == anchor.y || rect.y == anchor.bottom(),
+        "adjacent to the footer: anchor={anchor:?} popover={rect:?}"
+    );
+    assert_eq!(a.ui.timeline_total, before_total, "timeline does not shift");
+    assert_eq!(a.regions.timeline, before_timeline);
+    let after_blocks: Vec<_> = a
+        .blocks()
+        .iter()
+        .map(|b| (b.key.clone(), b.start, b.end))
+        .collect();
+    assert_eq!(after_blocks, before_blocks, "timeline blocks stay put");
+    let shown = after_rows.join("\n");
+    assert_eq!(shown.matches("Turn details").count(), 1, "{shown}");
+    assert!(shown.contains("Reasoning: 500 tokens"), "{shown}");
+    assert!(shown.contains("Cached input: 4.0K tokens (33%)"), "{shown}");
+
+    let move_mouse = |a: &mut nexus_tui::app::App, x: u16, y: u16| {
+        a.handle_mouse(MouseEvent {
+            kind: MouseEventKind::Moved,
+            column: x,
+            row: y,
+            modifiers: KeyModifiers::NONE,
+        });
+    };
+    // Moving from the footer into the popover keeps it open.
+    move_mouse(&mut a, anchor.right() - 2, anchor.y);
+    assert!(a.ui.turn_details.is_some(), "footer keeps it open");
+    move_mouse(&mut a, rect.x + 1, rect.y + 1);
+    assert!(a.ui.turn_details.is_some(), "popover keeps it open");
+    // Leaving both closes it.
+    move_mouse(&mut a, 0, 0);
+    assert!(a.ui.turn_details.is_none(), "leaving both closes it");
+
+    // Keyboard opens it again; Esc closes it; c copies the details.
+    a.ui.focus = Focus::Timeline;
+    a.ui.timeline_sel = Some(footer);
+    a.ui.timeline_sel_key = Some(a.blocks()[footer].key.clone());
+    rows(&mut a);
+    press(&mut a, &["enter"]);
+    rows(&mut a);
+    assert!(a.ui.turn_details.is_some(), "Enter opens it");
+    a.effects.clear();
+    press(&mut a, &["c"]);
+    assert!(
+        a.effects
+            .iter()
+            .any(|e| matches!(e, Effect::Copy(text) if text.contains("Reasoning: 500 tokens"))),
+        "c copies the details: {:?}",
+        a.effects
+    );
+    assert!(a.ui.turn_details.is_some(), "c keeps the popover open");
+    press(&mut a, &["esc"]);
+    assert!(a.ui.turn_details.is_none(), "Esc closes it");
+
+    // An outside click closes the popover and still reaches the UI beneath.
+    rows(&mut a);
+    press(&mut a, &["enter"]);
+    let after_rows = rows(&mut a);
+    let rect = a.ui.turn_details.as_ref().unwrap().rect;
+    assert!(after_rows.join("\n").contains("Turn details"));
+    let (target_idx, target_x, target_y) = a
+        .blocks()
+        .iter()
+        .enumerate()
+        .find_map(|(i, b)| {
+            if b.kind == BlockKind::Footer {
+                return None;
+            }
+            let r = a.hits.rect_of(&Target::Block(i))?;
+            let (x, y) = (r.x + 2, r.y);
+            (!nexus_tui::layout::contains(rect, x, y)).then_some((i, x, y))
+        })
+        .expect("a timeline block outside the popover");
+    click(&mut a, target_x, target_y);
+    assert!(a.ui.turn_details.is_none(), "outside click closes it");
+    assert_eq!(a.ui.timeline_sel, Some(target_idx), "click reaches the timeline");
 }
 
 #[test]

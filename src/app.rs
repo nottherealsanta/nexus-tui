@@ -1486,6 +1486,8 @@ pub struct Ui {
     pub timeline_sel_key: Option<String>,
     /// Blocks of the last drawn timeline (selection and clicks use them).
     pub timeline_blocks: Vec<crate::timeline::Block>,
+    /// The open anchored Turn details popover, when a turn footer is active.
+    pub turn_details: Option<crate::ui::TurnDetailsPopover>,
     /// Selected switch row in the starting-context inventory.
     pub context_cursor: usize,
     /// The open skills/MCP dialog came from `/skills` or `/mcp`, so it switches a started
@@ -2185,6 +2187,7 @@ impl App {
                 timeline_sel: None,
                 timeline_sel_key: None,
                 timeline_blocks: Vec::new(),
+                turn_details: None,
                 context_cursor: 0,
                 context_switch: false,
                 launch_dir: None,
@@ -5369,6 +5372,7 @@ impl App {
     }
 
     pub fn open_overlay(&mut self, kind: OverlayKind) {
+        self.ui.turn_details = None;
         let restore = match self.ui.overlay.take() {
             Some(o) => o.restore,
             None => self.restore_point(),
@@ -15033,6 +15037,24 @@ impl App {
             return;
         }
         let Some(name) = name else { return };
+        if self.ui.turn_details.is_some()
+            && self.ui.overlay.is_none()
+            && self.ui.dialog.is_none()
+            && self.ui.edit.is_none()
+        {
+            if name == "esc" {
+                self.ui.turn_details = None;
+                return;
+            }
+            if name == "c" && self.ui.focus == Focus::Timeline {
+                if let Some(popover) = &self.ui.turn_details {
+                    let text = popover.text.clone();
+                    self.effects.push(Effect::Copy(text));
+                    self.toast(Level::Success, "Copied");
+                }
+                return;
+            }
+        }
         // A terminal tab in front whose screen does not have the keys: c / r take
         // and release control, Enter hands the keys to the screen.
         if self.terminal_live()
@@ -16855,11 +16877,10 @@ impl App {
 
     /// Enter/Space or a click on the selected block.
     fn activate_block(&mut self) {
-        let Some(b) = self
+        let Some((idx, b)) = self
             .ui
             .timeline_sel
-            .and_then(|i| self.ui.timeline_blocks.get(i))
-            .cloned()
+            .and_then(|i| self.ui.timeline_blocks.get(i).map(|b| (i, b.clone())))
         else {
             return;
         };
@@ -16917,6 +16938,30 @@ impl App {
                     text: b.target.clone().unwrap_or_default(),
                     top: 0,
                 });
+                return;
+            }
+            if b.kind == crate::timeline::BlockKind::Footer {
+                if let Some(text) = b.target.clone() {
+                    let open = self.ui.turn_details.as_ref().is_some_and(|d| {
+                        d.block_key == b.key
+                            && self.viewed_id() == Some(d.session_id.as_str())
+                    });
+                    if open {
+                        self.ui.turn_details = None;
+                    } else {
+                        let anchor = self
+                            .hits
+                            .rect_of(&Target::Block(idx))
+                            .unwrap_or_default();
+                        self.ui.turn_details = Some(crate::ui::TurnDetailsPopover {
+                            session_id: self.viewed_id().unwrap_or_default().to_owned(),
+                            block_key: b.key.clone(),
+                            text,
+                            anchor,
+                            rect: Rect::default(),
+                        });
+                    }
+                }
                 return;
             }
             if let Some(text) = b.target.clone() {
@@ -21114,6 +21159,14 @@ impl App {
             }
         };
         self.mouse = Some((ev.column, ev.row));
+        if ev.kind == MouseEventKind::Moved && self.ui.turn_details.is_some() {
+            let keep = self.ui.turn_details.as_ref().is_some_and(|d| {
+                contains(d.rect, ev.column, ev.row) || contains(d.anchor, ev.column, ev.row)
+            });
+            if !keep {
+                self.ui.turn_details = None;
+            }
+        }
         let tab = match self.hits.at(ev.column, ev.row) {
             Some(Target::GroupTab(group, index) | Target::GroupTabClose(group, index)) => {
                 Some((*group, *index))
@@ -21249,6 +21302,12 @@ impl App {
         }
         match ev.kind {
             MouseEventKind::Down(MouseButton::Left) => {
+                if self.ui.turn_details.as_ref().is_some_and(|d| {
+                    !contains(d.rect, ev.column, ev.row)
+                        && !contains(d.anchor, ev.column, ev.row)
+                }) {
+                    self.ui.turn_details = None;
+                }
                 if self.terminal_live()
                     && self.ui.overlay.is_none()
                     && self.ui.dialog.is_none()

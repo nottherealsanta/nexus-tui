@@ -298,7 +298,10 @@ from the first line of the agent's prompt body, the project's `AGENTS.md` when t
 it, and the selected agent's tool list or the default tools. Counts read `~N` with "estimated"
 on hover. Finished-turn footers show model, tool count, input, output and reasoning
 tokens, cached input percentage, elapsed time and recorded finish time. Click the
-footer or select it in the timeline and press Enter for further details including effort. Hovering or focusing it shows
+footer or select it in the timeline and press Enter for an anchored Turn details popover
+(right-aligned with the footer, above or below as space allows) listing effort, reasoning,
+cached input and speed; it closes on Esc, an outside click, or when the pointer leaves both
+the footer and the popover, and `c` copies its text. Hovering or focusing the footer shows
 `copy` (the last assistant message, raw Markdown) and `copy all` (the complete turn), on a row of their own above the
 stats when the width leaves no room beside them; their shared format is in
 [Timeline copying](https://github.com/nottherealsanta/nexus/blob/main/docs/timeline-copy.md). Running turns have no footer. Missing usage is
@@ -643,8 +646,10 @@ counts. Durations read `0.4s`, `4.2s`, `1m 05s`, `1h 02m`. Activity groups fold 
 `3 thoughts, 50 commands, 8 tools, 9 reads` with `+N −M` and `✕ N failed`; a live group is
 `Working` (shimmer) over its newest five members and `… N earlier`. The status line
 below the composer reads `Working · 25s · 610 tok/s` while the running request reports speed
-(the `tok/s` suffix is muted, cleared on a new request or turn end). Expanded turn details
-add `Speed: 83 tok/s`, weighted across requests that report both output tokens and `output_tps`. Group markers are `⏷` open and `⏵` closed (ASCII `v` and `>`); the marker
+(the `tok/s` suffix is muted, cleared on a new request or turn end). The anchored Turn details
+popover (opened from the footer by Enter or click) lists Effort, Reasoning, Cached input and
+Speed, with `Speed: 83 tok/s` weighted across requests that report both output tokens and
+`output_tps`; it shows `c copy` and `esc close` and does not dim or block the rest of the UI. Group markers are `⏷` open and `⏵` closed (ASCII `v` and `>`); the marker
 flashes the accent for six frames when it finishes (not with reduced motion).
 A parent's `fork` call (PLAN.md section 10, F6) is a minor task run like a tool
 call, so it is a tool member, not a child card: `Fork ‹title›` in its activity

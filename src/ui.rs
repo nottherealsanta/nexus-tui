@@ -845,6 +845,17 @@ pub struct Overlay {
     pub restore: Restore,
 }
 
+/// The anchored Turn details popover; `anchor` is the footer's rect and
+/// `rect` the popover's last drawn rect, for leave and outside-click checks.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TurnDetailsPopover {
+    pub session_id: String,
+    pub block_key: String,
+    pub text: String,
+    pub anchor: Rect,
+    pub rect: Rect,
+}
+
 /// The built-in editor over the open file (K10): the text being edited and the revision it was read at.
 #[derive(Debug)]
 pub struct FileEdit {
