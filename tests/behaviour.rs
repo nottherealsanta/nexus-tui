@@ -2766,6 +2766,26 @@ fn searching_for_a_page_then_entering_opens_that_page() {
 }
 
 #[test]
+fn appearance_groups_do_not_change_setting_navigation() {
+    let mut a = app();
+    a.execute("app.settings");
+    a.ui.settings_section = "appearance".into();
+    let items = a.settings_items();
+    let headings: Vec<_> = items.iter().filter_map(|item| match item {
+        SettingsItem::Heading(label) => Some(label.as_str()),
+        _ => None,
+    }).collect();
+    assert_eq!(headings, ["Appearance", "Display", "Workspace and timeline", "Sessions"]);
+    let rows = a.settings_rows();
+    assert!(rows.iter().all(|i| matches!(items[*i], SettingsItem::Row { .. })));
+    assert!(matches!(&items[rows[0]], SettingsItem::Row { row, .. } if row.id == "appearance.theme"));
+    let (_, frame) = draw(&mut a, 170, 50);
+    let screen = frame.join("\n");
+    assert!(screen.contains("Display"), "{screen}");
+    assert!(screen.contains("Workspace and timeline"), "{screen}");
+}
+
+#[test]
 fn the_tools_grid_edits_with_enter_then_left_right_and_toggles_with_enter() {
     let mut a = app();
     a.state.config = Some(serde_json::json!({

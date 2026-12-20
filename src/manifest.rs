@@ -205,6 +205,7 @@ pub struct Section {
 pub struct Row {
     pub id: String,
     pub label: String,
+    pub group: Option<String>,
     pub kind: String,
     pub scope: Option<String>,
     #[serde(default = "both")]
@@ -418,6 +419,20 @@ mod tests {
             .map(|t| t.id.as_str())
             .collect();
         assert_eq!(tabs, ["sessions", "files", "git"]);
+    }
+
+    #[test]
+    fn appearance_settings_have_shared_group_boundaries() {
+        let m = Manifest::load();
+        let appearance = m.settings.section.iter().find(|s| s.id == "appearance").unwrap();
+        let groups: Vec<_> = appearance.row.iter().filter_map(|r| {
+            r.group.as_deref().map(|group| (r.id.as_str(), group))
+        }).collect();
+        assert_eq!(groups, [
+            ("appearance.theme", "Display"),
+            ("appearance.sidebar", "Workspace and timeline"),
+            ("appearance.session_scope", "Sessions"),
+        ]);
     }
 
     #[test]

@@ -257,6 +257,8 @@ pub struct DictationUi {
     pub anchor: usize,
     /// Enter was pressed: send the draft once the transcript is in.
     pub send_after: bool,
+    /// A direct ask submit waits for dictation, then submits the full answer set.
+    pub submit_answers_after: bool,
     /// Remaining 125 ms ticks of the listening field's fade after capture closes.
     pub fade_left: u8,
     pub seconds: f64,
@@ -283,6 +285,7 @@ impl Default for DictationUi {
             preview: String::new(),
             anchor: 0,
             send_after: false,
+            submit_answers_after: false,
             fade_left: 0,
             seconds: 0.0,
             level: 0.0,
@@ -301,6 +304,7 @@ impl DictationUi {
     pub fn begin(&mut self, draft_key: String) -> u64 {
         self.anchor = 0;
         self.send_after = false;
+        self.submit_answers_after = false;
         self.plain = false;
         self.keep_final_on_edit = false;
         self.generation = self.generation.wrapping_add(1);
@@ -322,6 +326,7 @@ impl DictationUi {
             self.fade_left = 4;
         }
         self.send_after = false;
+        self.submit_answers_after = false;
         self.keep_final_on_edit = false;
         self.generation = self.generation.wrapping_add(1);
         self.phase = Phase::Idle;

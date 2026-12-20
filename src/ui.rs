@@ -1563,6 +1563,9 @@ pub enum Target {
     Swallow,
     /// Outside an overlay: clicking closes it.
     Scrim,
+    /// Outside a text edit or confirmation dialog.
+    EditScrim,
+    DialogScrim,
     /// Row `i` of the composer's completion popup.
     CompletionRow(usize),
     /// A row of the settings list, by index into `App::settings_items`.

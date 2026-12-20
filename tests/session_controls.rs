@@ -391,10 +391,11 @@ fn one_free_text_question_is_focused_and_sends_on_enter_without_a_review() {
     // Options come first (plan 47): the arrows and space work at once; typing moves into the line.
     assert!(!current.field(), "the options have focus");
     let rows = draw(&mut app, 120, 36).1;
+    assert_eq!(rows.join("\n").matches("Add more details here").count(), 1);
     let y = rows
         .iter()
-        .position(|row| row.contains("Add context"))
-        .expect("the composer's slot is the context line");
+        .rposition(|row| row.contains("Add more details here"))
+        .expect("the composer's slot is the details line");
     assert!(
         y as u16 >= app.regions.composer.y,
         "it sits in the composer's slot"
@@ -444,14 +445,10 @@ fn the_draft_is_locked_and_survives_the_question() {
         "free answer plus paste"
     );
     app.run_command("composer.queue");
+    app.run_command("composer.steer");
+    app.run_command("composer.interrupt_send");
+    assert!(sent_answers(&app).is_empty());
     app.run_command("session.send");
-    assert_eq!(app.composer_ref().expanded_text(), draft);
-    assert!(!app
-        .effects
-        .iter()
-        .any(|effect| matches!(effect, Effect::Api(ApiCall::Prompt { .. }))));
-
-    press(&mut app, &["enter"]);
     assert_eq!(
         sent_answers(&app),
         vec![
@@ -459,22 +456,26 @@ fn the_draft_is_locked_and_survives_the_question() {
         ]
     );
     assert_eq!(app.composer_ref().expanded_text(), draft);
+    assert!(!app
+        .effects
+        .iter()
+        .any(|effect| matches!(effect, Effect::Api(ApiCall::Prompt { .. }))));
+    assert_eq!(app.composer_ref().expanded_text(), draft);
 }
 
 #[test]
-fn a_short_terminal_keeps_the_context_line_in_the_card() {
+fn a_short_terminal_keeps_question_details_in_the_composer() {
     let mut app = app();
     app.size = (120, 18);
     ask(&mut app, scenario_question());
     let all = joined(&draw(&mut app, 120, 18).1);
-    assert!(!nexus_tui::render::ask_docked(&app));
-    // The line is the card's last row and scrolls into view, as before.
+    assert!(nexus_tui::render::ask_docked(&app));
     assert!(all.contains("pgup/dn scroll"), "{all}");
     for _ in 0..4 {
         press(&mut app, &["pagedown"]);
     }
     let all = joined(&draw(&mut app, 120, 18).1);
-    assert!(all.contains("Add context"), "{all}");
+    assert!(all.contains("Add more details here"), "{all}");
 }
 
 #[test]
@@ -782,6 +783,37 @@ fn two_questions_keep_the_step_through_and_review_flow() {
             {"question_id": "db", "selected": ["pg"], "text": null},
             {"question_id": "notes", "selected": [], "text": "a note"}
         ])]
+    );
+}
+
+#[test]
+fn question_details_survive_back_navigation_and_send_advances() {
+    let mut app = app();
+    let composer_draft = "Keep normal draft";
+    app.composer().set_text(composer_draft);
+    ask(
+        &mut app,
+        serde_json::json!([
+            {"id": "first", "question": "First?"},
+            {"id": "second", "question": "Second?"}
+        ]),
+    );
+    typing(&mut app, "first details");
+    app.run_command("session.send");
+    assert_eq!(app.ask_current().unwrap().page, 1);
+    typing(&mut app, "second details");
+    press(&mut app, &["alt+left"]);
+    assert_eq!(app.ask_current().unwrap().page, 0);
+    assert_eq!(
+        app.ask_current().unwrap().pick().unwrap().input.expanded_text(),
+        "first details"
+    );
+    assert_eq!(app.composer_ref().expanded_text(), composer_draft);
+    press(&mut app, &["alt+right"]);
+    assert_eq!(app.ask_current().unwrap().page, 1);
+    assert_eq!(
+        app.ask_current().unwrap().pick().unwrap().input.expanded_text(),
+        "second details"
     );
 }
 

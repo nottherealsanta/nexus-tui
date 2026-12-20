@@ -317,8 +317,8 @@ fn question_card_marks_single_and_multiple_choice_and_offers_free_text() {
     assert!(all.contains("• 2 SQLite"), "{all}");
     assert!(!all.contains("[•]"), "{all}");
     assert!(!all.contains("waiting on you · 0:00"), "{all}");
-    // The composer's slot is the context line now.
-    assert!(all.contains("Add context"), "{all}");
+    // Question details use the composer placeholder, with no duplicate hint above it.
+    assert_eq!(all.matches("Add more details here").count(), 1, "{all}");
     assert!(!all.contains("Answer the question above"), "{all}");
     assert!(all.contains("space/enter next"), "{all}");
     press(&mut app, &["enter"]);

@@ -184,12 +184,13 @@ fn undo_clear_and_colour_keys() {
 }
 
 #[test]
-fn a_stray_click_beside_the_modal_keeps_the_drawing() {
+fn a_click_beside_the_modal_cancels_the_drawing() {
     let mut app = app_with_image();
     open(&mut app);
     drag(&mut app);
     click(&mut app, 0, 0);
-    assert_eq!(annotation(&app).unwrap().strokes.len(), 1);
+    assert!(annotation(&app).is_none());
+    assert_eq!(app.composer_ref().images[0].data_url, source());
 }
 
 #[test]

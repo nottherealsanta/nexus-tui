@@ -252,6 +252,8 @@ pub enum ApiCall {
     Speak {
         session: String,
     },
+    /// Play a made-up sentence in the chosen voice; a second call while it plays stops it.
+    SpeakPreview,
     /// Summarise the session and start a continued one (`/handoff`).
     Handoff {
         session: String,
@@ -564,6 +566,7 @@ impl ApiCall {
             ApiCall::ForkMessage { .. } => "Forked from message",
             ApiCall::Continue { .. } => "Continuing",
             ApiCall::Speak { .. } => "Finished speaking",
+            ApiCall::SpeakPreview => "",
             ApiCall::Handoff { .. } => "Handed off to a new session",
             ApiCall::Btw { .. } | ApiCall::BtwState { .. } | ApiCall::ContextEntry { .. } => "",
             ApiCall::SpeakStop => "Stopped speaking",
@@ -1532,6 +1535,11 @@ async fn execute(api: &CoreApi, call: &ApiCall) -> Result<Done, String> {
         }
         ApiCall::Speak { session } => {
             crate::speech::speak(&api.http, session).await?;
+        }
+        ApiCall::SpeakPreview => {
+            if !crate::speech::stop_local() {
+                crate::speech::preview(&api.http).await?;
+            }
         }
         ApiCall::Handoff { session } => {
             let body = api

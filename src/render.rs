@@ -493,6 +493,7 @@ fn render_frame(frame: &mut Frame, app: &mut App) {
             }
         }
         if let Some(e) = &a.ui.edit {
+            hits.add(area, Target::EditScrim);
             let title = match &e.target {
                 crate::ui::EditTarget::RenameSession { .. } => "Rename session",
                 _ => &e.label,
@@ -7622,14 +7623,10 @@ fn ask_hint_list(
     (hints, submit)
 }
 
-/// The question's context line sits in the composer panel when the terminal is tall enough; a
-/// short one keeps it in the card (and the composer shrinks to nothing).
+/// A pending question uses the regular composer as its details field.
 pub fn ask_docked(app: &App) -> bool {
-    app.ask_current().is_some() && app.size.1 >= ASK_DOCK_MIN_ROWS
+    app.ask_current().is_some()
 }
-
-/// Terminal rows from which a question's context line replaces the composer input.
-const ASK_DOCK_MIN_ROWS: u16 = 20;
 
 /// Display parts of a `provider/id` model reference. The catalog name wins over
 /// the id; the id is the fallback for a model the catalog no longer lists.
@@ -8330,9 +8327,8 @@ fn draw_composer(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
         "surface.composer_unfocused"
     };
     let base = cx.st(PRIMARY, card_bg);
-    let comp_view = match ask.as_ref().and_then(|c| c.pick()) {
-        Some(pick) => std::borrow::Cow::Owned(pick.input.clone()),
-        None if ask.is_some() => std::borrow::Cow::Owned(crate::composer::Composer::new()),
+    let comp_view = match ask.as_ref() {
+        Some(c) => std::borrow::Cow::Owned(a.ask_input_view(c)),
         None => a.composer_view(),
     };
     let comp = &*comp_view;
@@ -8354,26 +8350,6 @@ fn draw_composer(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
             Target::Composer
         },
     );
-    if ask.is_some() {
-        // One dock: the card's fill and heavy rail run on through the context line and the
-        // status row, closing the gap row between the two panels.
-        // The same colour as the card's rail: violet for a multi-select, white on the review page.
-        let token = match ask.as_ref() {
-            Some(c) if c.review() => PRIMARY,
-            Some(c) if c.multiple() => MULTI,
-            _ => ACCENT,
-        };
-        let rail = if a.ui.focus == Focus::Waiting {
-            cx.st(token, card_bg).add_modifier(Modifier::BOLD)
-        } else {
-            cx.st(token, card_bg)
-        };
-        let top = panel.y.saturating_sub(1);
-        clear(buf, Rect::new(panel.x, top, panel.width, 1), base);
-        for y in top..panel.bottom() - 1 {
-            put(buf, panel.x, y, cx.t.structure("rail_heavy"), rail, 1);
-        }
-    }
     card_edge(
         cx,
         buf,
@@ -8414,7 +8390,7 @@ fn draw_composer(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
         hits,
     );
     let listening = a.composer_dictation_phase() == crate::dictation::Phase::Recording;
-    if ask.is_none() && listening && comp.is_empty() && a.ui.dictation.preview.trim().is_empty() {
+    if listening && comp.is_empty() && a.ui.dictation.preview.trim().is_empty() {
         put(
             buf,
             inner.x,
@@ -8425,7 +8401,7 @@ fn draw_composer(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
         );
     }
     // input
-    if comp.is_empty() && !(listening && ask.is_none()) {
+    if comp.is_empty() && !listening {
         let ph = if !a.writable() {
             match a.state.connection {
                 // The draft is kept and goes out once Core is back (D18).
@@ -8437,13 +8413,8 @@ fn draw_composer(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
                 }
                 _ => format!("Disconnected {} read-only", cx.t.structure("separator")),
             }
-        } else if let Some(c) = &ask {
-            let text = if c.options().is_empty() {
-                "Type your answer\u{2026}"
-            } else {
-                "Add context\u{2026}"
-            };
-            text.replace('\u{2026}', cx.ell())
+        } else if ask.is_some() {
+            "Add more details here".to_owned()
         } else if a.viewed_id().is_some_and(|id| a.handing_off(id)) {
             COMPACTING_LOCK.to_owned()
         } else if a.question_pending() {
@@ -8600,7 +8571,7 @@ fn draw_composer(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
         ""
     };
     let send_label = "[Send]";
-    // Labeled, state-aware send actions (Send idle; Steer, Queue, Interrupt while busy) once there is
+    // Labeled, state-aware send actions (Send idle; Interrupt, Queue, Steer while busy) once there is
     // something to send. Their keys come from the manifest; a click runs the same command.
     let send_actions: Vec<(&str, &str)> = if action.is_none()
         && !dictation_actions
@@ -8616,9 +8587,9 @@ fn draw_composer(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
             Vec::new()
         } else {
             vec![
-                ("[Steer]", "composer.steer"),
-                ("[Queue]", "composer.queue"),
                 ("[Interrupt]", "composer.interrupt_send"),
+                ("[Queue]", "composer.queue"),
+                ("[Steer]", "composer.steer"),
             ]
         }
     } else {
@@ -9758,6 +9729,14 @@ fn settings_value(cx: &Cx, row: &crate::manifest::Row) -> (String, bool) {
             .as_ref()
             .and_then(|c| c["values"]["browser"]["always_allow_user"].as_bool())
             .map(on_off),
+        "dictation.tts_voice" => Some(
+            a.state
+                .config
+                .as_ref()
+                .and_then(|c| c["values"]["speech"]["voice"].as_str())
+                .unwrap_or("default")
+                .to_owned(),
+        ),
         "browser.engine"
         | "browser.user_browser"
         | "browser.user_browser_path"
@@ -15458,8 +15437,15 @@ fn draw_dialog(
     scroll: Option<usize>,
     hits: &mut HitMap,
 ) {
-    // modal: swallow everything underneath
-    hits.add(area, Target::Swallow);
+    // Blocking dialogs have no cancel action.
+    hits.add(
+        area,
+        if buttons.is_some() {
+            Target::DialogScrim
+        } else {
+            Target::Swallow
+        },
+    );
     let w = MODAL_SMALL.min(area.width.saturating_sub(4));
     let inner = w.saturating_sub(4) as usize;
     let error_text = buttons.and_then(|(_, _, _, _, _, _, e)| e);

@@ -64,6 +64,15 @@ fn header_rate(header: &[u8]) -> Option<u32> {
 
 /// Speak the latest answer of `session`, returning when it has been played or stopped.
 pub async fn speak(http: &Http, session: &str) -> Result<(), String> {
+    speak_request(http, json!({ "session_id": session })).await
+}
+
+/// Speak a made-up sentence in the chosen voice (Settings, "Test the assistant voice").
+pub async fn preview(http: &Http) -> Result<(), String> {
+    speak_request(http, json!({ "preview": true })).await
+}
+
+async fn speak_request(http: &Http, request: serde_json::Value) -> Result<(), String> {
     let stop = Arc::new(AtomicBool::new(false));
     if let Ok(mut current) = CURRENT.lock() {
         if current.is_some() {
@@ -71,7 +80,7 @@ pub async fn speak(http: &Http, session: &str) -> Result<(), String> {
         }
         *current = Some(stop.clone());
     }
-    let result = run(http, &json!({ "session_id": session }), &stop).await;
+    let result = run(http, &request, &stop).await;
     if let Ok(mut current) = CURRENT.lock() {
         *current = None;
     }

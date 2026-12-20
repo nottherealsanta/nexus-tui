@@ -122,6 +122,13 @@ pub const CORE_UPDATE_TITLE: &str = "Nexus Core update ready";
 pub const CORE_UPDATE_BODY: &str = "Nexus Core is running older code than is on disk. Restart Core to load it; running turns are interrupted and are not resumed automatically.";
 pub const CORE_UPDATE_ACTION: &str = "Restart Core";
 
+/// The assistant voices, as in `dictation.tts_voice` of the manifest and Core's `nexus/voice/voices.py`.
+const TTS_VOICES: [&str; 26] = [
+    "default", "Zoey", "Juniper", "Everly", "Harper", "Hadley", "Delia", "Easton", "Micah", "Trevor", "Russell",
+    "Preston", "Miles", "Maeve", "Freya", "Pippa", "Elodie-Rose", "Imogen", "Lottie", "Bryony", "Alfie", "Hugh",
+    "Edwin", "Spencer", "Toby", "Teddy",
+];
+
 pub const WIRED: &[&str] = &[
     "tools.configure",
     "skills.configure",
@@ -267,6 +274,7 @@ pub const WIRED: &[&str] = &[
     "voice.remove_stt",
     "voice.download_tts",
     "voice.remove_tts",
+    "voice.test_tts",
     "session.send",
     "composer.steer",
     "composer.queue",
@@ -3689,6 +3697,22 @@ impl App {
         })
     }
 
+    fn ask_dictation_key(id: &str, page: usize) -> String {
+        format!("ask:{id}:{page}")
+    }
+
+    /// The details input displayed in the composer, including live dictation preview.
+    pub fn ask_input_view(&self, cur: &AskCurrent) -> Composer {
+        let input = cur.pick().map(|pick| pick.input.clone()).unwrap_or_default();
+        if self.ui.dictation.draft_key == Self::ask_dictation_key(&cur.wait.id, cur.page)
+            && !self.ui.dictation.preview.is_empty()
+        {
+            input.with_inserted(self.ui.dictation.anchor, &self.ui.dictation.preview)
+        } else {
+            input
+        }
+    }
+
     /// Start the draft for a question the first time it is shown, focusing the
     /// answer field when the question asks for a string (a free-text option or
     /// a question with no options).
@@ -3941,6 +3965,18 @@ impl App {
         let Some(cur) = self.ask_current() else {
             return;
         };
+        use crate::dictation::Phase;
+        match self.composer_dictation_phase() {
+            Phase::Idle => {}
+            Phase::Recording => {
+                self.ui.dictation.send_after = true;
+                return self.stop_dictation_with(true);
+            }
+            _ => {
+                self.ui.dictation.send_after = true;
+                return;
+            }
+        }
         if !self.writable() {
             return self.toast(Level::Warning, READ_ONLY);
         }
@@ -3998,6 +4034,19 @@ impl App {
         }
         if cur.sent {
             return;
+        }
+        use crate::dictation::Phase;
+        match self.composer_dictation_phase() {
+            Phase::Idle => {}
+            Phase::Recording => {
+                self.ui.dictation.submit_answers_after = true;
+                self.stop_dictation_with(false);
+                return;
+            }
+            _ => {
+                self.ui.dictation.submit_answers_after = true;
+                return;
+            }
         }
         let picks = cur.picks.clone();
         let problem = cur.questions.iter().enumerate().find_map(|(i, q)| {
@@ -4534,6 +4583,17 @@ impl App {
                     || self.sidebar_snippet(&s.id).is_some()
             })
             .collect();
+        // Match Rune's active statuses: working, waiting for input, or waiting on a child.
+        // Failed sessions are finished unless they are themselves waiting for input.
+        let active_sessions: std::collections::HashSet<String> = sessions
+            .iter()
+            .filter(|s| {
+                s.status.as_deref() == Some("blocked")
+                    || self.session_waiting(&s.id)
+                    || (!self.ui.failed_sessions.contains(&s.id) && self.is_busy(&s.id))
+            })
+            .map(|s| s.id.clone())
+            .collect();
         sessions.sort_by(|a, b| {
             let recency = |s: &Session| s.last_user_message_at.unwrap_or(s.created);
             let project_order = |s: &Session| {
@@ -4549,6 +4609,11 @@ impl App {
             project_order(a).cmp(&project_order(b)).then_with(|| {
                 a.archived
                     .cmp(&b.archived)
+                    .then_with(|| {
+                        active_sessions
+                            .contains(&b.id)
+                            .cmp(&active_sessions.contains(&a.id))
+                    })
                     .then_with(|| recency(b).total_cmp(&recency(a)))
                     .then_with(|| a.id.cmp(&b.id))
             })
@@ -7717,9 +7782,16 @@ impl App {
             self.toast(Level::Warning, READ_ONLY);
             return;
         }
-        self.ui.focus = Focus::Composer;
-        let generation = self.ui.dictation.begin(self.draft_key());
-        self.ui.dictation.anchor = self.composer_ref().before_cursor().len();
+        let ask = self.ask_current();
+        self.ui.focus = if ask.is_some() { Focus::Waiting } else { Focus::Composer };
+        let (key, anchor) = ask.and_then(|cur| {
+            Some((
+                Self::ask_dictation_key(&cur.wait.id, cur.page),
+                cur.pick()?.input.before_cursor().len(),
+            ))
+        }).unwrap_or_else(|| (self.draft_key(), self.composer_ref().before_cursor().len()));
+        let generation = self.ui.dictation.begin(key);
+        self.ui.dictation.anchor = anchor;
         self.api(ApiCall::VoiceStatus { generation });
     }
 
@@ -7760,7 +7832,10 @@ impl App {
     }
 
     pub(crate) fn composer_dictation_phase(&self) -> crate::dictation::Phase {
-        if self.ui.dictation.draft_key == self.draft_key() {
+        let ask_key = self.ask_current().map(|cur| Self::ask_dictation_key(&cur.wait.id, cur.page));
+        if self.ui.dictation.draft_key == self.draft_key()
+            || ask_key.as_deref() == Some(self.ui.dictation.draft_key.as_str())
+        {
             self.ui.dictation.phase
         } else {
             crate::dictation::Phase::Idle
@@ -7769,7 +7844,7 @@ impl App {
 
     fn send_dictation(&mut self) {
         use crate::dictation::Phase;
-        if !self.writable() || self.question_pending() {
+        if !self.writable() {
             return;
         }
         match self.composer_dictation_phase() {
@@ -9542,6 +9617,7 @@ impl App {
                 }
             }
             "session.speak_stop" => self.api(ApiCall::SpeakStop),
+            "voice.test_tts" => self.api(ApiCall::SpeakPreview),
             "session.handoff" => {
                 if let Some(id) = self.viewed_id().map(str::to_owned) {
                     self.api(ApiCall::Handoff { session: id });
@@ -10806,6 +10882,12 @@ impl App {
     }
 
     fn send_mode_confirmed(&mut self, requested: Option<&str>, resume: bool) {
+        if self.ask_current().is_some() {
+            if requested.is_none() || requested == Some("send") {
+                return self.ask_confirm();
+            }
+            return;
+        }
         if self.viewing_archived_manager() {
             return;
         }
@@ -13425,13 +13507,28 @@ impl App {
                     let key = self.ui.dictation.draft_key.clone();
                     let at = self.ui.dictation.anchor;
                     let seconds = self.ui.dictation.seconds;
-                    let draft = self.ui.drafts.entry(key).or_default();
-                    if self.ui.dictation.plain {
-                        draft.insert_at(at, text.trim());
+                    let ask_target = key.strip_prefix("ask:").and_then(|rest| {
+                        let (id, page) = rest.rsplit_once(':')?;
+                        Some((id.to_owned(), page.parse::<usize>().ok()?))
+                    });
+                    if let Some((id, page)) = ask_target {
+                        if let Some(pick) = self.ui.asks.get_mut(&id).and_then(|draft| draft.picks.get_mut(page)) {
+                            if self.ui.dictation.plain {
+                                pick.input.insert_at(at, text.trim());
+                            } else {
+                                pick.input.insert_transcript(at, &text, seconds);
+                            }
+                            inserted = true;
+                        }
                     } else {
-                        draft.insert_transcript(at, &text, seconds);
+                        let draft = self.ui.drafts.entry(key).or_default();
+                        if self.ui.dictation.plain {
+                            draft.insert_at(at, text.trim());
+                        } else {
+                            draft.insert_transcript(at, &text, seconds);
+                        }
+                        inserted = true;
                     }
-                    inserted = true;
                 } else {
                     self.toast(Level::Info, "No speech was recognized");
                 }
@@ -13445,9 +13542,24 @@ impl App {
         self.ui.dictation.preview.clear();
         self.ui.dictation.final_wav = None;
         self.ui.dictation.pacer.finish();
+        let submit_answers = std::mem::take(&mut self.ui.dictation.submit_answers_after);
         let send = std::mem::take(&mut self.ui.dictation.send_after);
-        if send && inserted && self.ui.dictation.draft_key == self.draft_key() {
-            self.send();
+        let same_ask = self.ask_current().is_some_and(|cur| {
+            self.ui
+                .dictation
+                .draft_key
+                .starts_with(&format!("ask:{}:", cur.wait.id))
+        });
+        if submit_answers && same_ask && inserted {
+            self.ask_submit();
+        } else if send && inserted {
+            if self.ask_current().is_some_and(|cur| {
+                self.ui.dictation.draft_key == Self::ask_dictation_key(&cur.wait.id, cur.page)
+            }) {
+                self.ask_confirm();
+            } else if self.ui.dictation.draft_key == self.draft_key() {
+                self.send();
+            }
         }
     }
 
@@ -17928,6 +18040,9 @@ impl App {
                 if !self.settings_row_visible(&row) {
                     continue;
                 }
+                if let Some(group) = &row.group {
+                    out.push(SettingsItem::Heading(group.clone()));
+                }
                 out.push(SettingsItem::Row {
                     row: Box::new(row),
                     section_reason: section.unavailable_reason.clone(),
@@ -18283,6 +18398,8 @@ impl App {
                 | "dictation.stt_download"
                 | "dictation.stt_remove"
                 | "dictation.tts_model"
+                | "dictation.tts_voice"
+                | "dictation.tts_test"
                 | "dictation.tts_download"
                 | "dictation.tts_remove"
                 | "about.versions"
@@ -18409,6 +18526,13 @@ impl App {
                         .and_then(|v| v["browser"]["always_allow_user"].as_bool())
                         .unwrap_or(false),
                 ),
+            ),
+            "dictation.tts_voice" => pair(
+                &TTS_VOICES,
+                values
+                    .and_then(|v| v["speech"]["voice"].as_str())
+                    .unwrap_or("default")
+                    .to_owned(),
             ),
             "browser.engine" => pair(
                 &["auto", "cef", "chrome-for-testing", "system"],
@@ -18608,6 +18732,7 @@ impl App {
                 }),
             ),
             "browser.engine" => self.patch_config_value("browser.engine", json!(chosen)),
+            "dictation.tts_voice" => self.patch_config_value("speech.voice", json!(chosen)),
             "tools.default_permission" => {
                 self.patch_config_value("defaults.permission", json!(chosen))
             }
@@ -19037,6 +19162,7 @@ impl App {
             | "agents.default_root"
             | "tools.default_permission"
             | "browser.engine"
+            | "dictation.tts_voice"
             | "browser.open_links"
             | "workers.antigravity"
             | "appearance.sidebar"
@@ -19100,6 +19226,7 @@ impl App {
             "dictation.stt_download" => self.run_command("voice.download_stt"),
             "dictation.stt_remove" => self.run_command("voice.remove_stt"),
             "dictation.tts_download" => self.run_command("voice.download_tts"),
+            "dictation.tts_test" => self.run_command("voice.test_tts"),
             "dictation.tts_remove" => self.run_command("voice.remove_tts"),
             "appearance.details" => {
                 self.ui.right_open = !self.ui.right_open;
@@ -21422,6 +21549,8 @@ impl App {
                 }
             }
             Target::Swallow => {}
+            Target::EditScrim => self.execute("text_edit.cancel"),
+            Target::DialogScrim => self.dialog_button(0),
             Target::Onboarding(t) => self.onboarding_click(t),
             // The Manager's own targets are taken by `manager_mouse` before a click gets here.
             Target::ManagerScrim
@@ -21443,7 +21572,7 @@ impl App {
                 } else if self.ui.mcp_detail.is_some() {
                     self.ui.mcp_detail = None;
                 } else if self.annotation_mut().is_some() {
-                    // A stray click must not throw the drawing away.
+                    self.annotate_key("esc");
                 } else if self.ui.manager.context.is_some() {
                     self.ui.manager.context = None;
                 } else if self.recorder_modal() {
@@ -22699,7 +22828,7 @@ impl ActionDone {
             ApiCall::Prompt { .. } | ApiCall::NewAndPrompt { .. } => "Send failed",
             ApiCall::ForkMessage { .. } => "Fork failed",
             ApiCall::Continue { .. } => "Continue failed",
-            ApiCall::Speak { .. } => "Speak failed",
+            ApiCall::Speak { .. } | ApiCall::SpeakPreview => "Speak failed",
             ApiCall::Handoff { .. } => "Handoff failed",
             ApiCall::Btw { .. } | ApiCall::BtwState { .. } => "Side question failed",
             ApiCall::ContextEntry { .. } => "Could not load the details",

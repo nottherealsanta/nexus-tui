@@ -508,6 +508,28 @@ fn terminal_attachment_automatically_requests_control() {
 }
 
 #[test]
+fn outside_click_cancels_edit_and_confirmation_without_clicking_through() {
+    let mut app = with_turn(opts(Mode::Dark, Tier::TrueColor), (120, 36));
+    open_terminal(&mut app, "t1", "Terminal", "running");
+    app.execute("terminal.rename");
+    draw(&mut app, 120, 36);
+    assert_eq!(app.hits.at(0, 0), Some(&Target::EditScrim));
+    click(&mut app, 0, 0);
+    assert!(app.ui.edit.is_none());
+    assert!(!app
+        .effects
+        .iter()
+        .any(|e| matches!(e, Effect::Api(ApiCall::TerminalRename { .. }))));
+
+    app.execute("session.delete");
+    assert!(app.ui.dialog.is_some());
+    draw(&mut app, 120, 36);
+    assert_eq!(app.hits.at(0, 0), Some(&Target::DialogScrim));
+    click(&mut app, 0, 0);
+    assert!(app.ui.dialog.is_none());
+}
+
+#[test]
 fn terminal_rename_edits_the_selected_tab() {
     let mut app = with_turn(opts(Mode::Dark, Tier::TrueColor), (120, 36));
     open_terminal(&mut app, "t1", "Terminal", "running");
@@ -3276,7 +3298,7 @@ fn long_question_content_scrolls_and_drafts_survive_pages() {
         press(&mut app, &["pagedown"]);
     }
     let end = draw(&mut app, 80, 24);
-    assert!(joined(&end.1).contains("Add context"));
+    assert!(joined(&end.1).contains("Add more details here"));
     if let Ok(dir) = std::env::var("NEXUS_QUESTION_SHOTS") {
         let (fg, bg) = nexus_tui::svg::page_colors(false);
         std::fs::write(
@@ -3294,7 +3316,7 @@ fn long_question_content_scrolls_and_drafts_survive_pages() {
         "sequence afterward",
         "Pause and wait",
         "explicit decision",
-        "Add context",
+        "Add more details here",
     ] {
         assert!(seen.contains(text), "missing {text}: {seen}");
     }
@@ -3333,7 +3355,6 @@ fn question_card_can_scroll_on_a_short_terminal() {
     }
     assert!(seen.contains("of question."), "{seen}");
     assert!(seen.contains("sentinel."), "{seen}");
-    assert!(seen.contains("Add context"), "{seen}");
 }
 
 #[test]
@@ -8661,6 +8682,71 @@ fn sidebar_sessions_are_flat_recent_and_label_every_worktree() {
         ["a1", "b1", "main", "detached", "a2", "old-a", "old-b"]
     );
     assert!(entries.iter().all(|e| e.tree.is_none()));
+}
+
+#[test]
+fn sidebar_shows_active_sessions_before_finished_within_archived_groups() {
+    let mut app = with_turn(opts(Mode::Dark, Tier::TrueColor), (120, 48));
+    let template = app.state.model.sessions[SESSION].clone();
+    app.state.model.sessions.clear();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs_f64();
+    let day = 86_400.0;
+    for (id, title, recency, archived, status) in [
+        ("old-working", "Old working", now - 7.0 * day, false, Some("busy")),
+        ("old-waiting", "Old waiting", now - 6.0 * day, false, None),
+        ("old-blocked", "Old blocked", now - 10.0 * day, false, Some("blocked")),
+        ("new-finished", "New finished", now, false, None),
+        ("failed-busy", "Failed", now - day, false, Some("busy")),
+        ("archived-working", "Archived working", now, true, Some("busy")),
+        ("archived-finished", "Archived finished", now - day, true, None),
+    ] {
+        let mut session = template.clone();
+        session.id = id.into();
+        session.title = title.into();
+        session.created = recency;
+        session.last_user_message_at = Some(recency);
+        session.archived = archived;
+        session.status = status.map(str::to_owned);
+        app.state.model.sessions.insert(session.id.clone(), session);
+    }
+    app.ui.failed_sessions.insert("failed-busy".into());
+    app.state.model.approvals.insert(
+        "approval".into(),
+        serde_json::from_value(serde_json::json!({
+            "id": "approval", "session_id": "old-waiting", "tool": "bash"
+        }))
+        .unwrap(),
+    );
+    app.clear_busy_cache();
+    app.ui.show_archived = true;
+
+    let entries = app.side_entries();
+    assert_eq!(
+        entries.iter().map(|entry| entry.id.as_str()).collect::<Vec<_>>(),
+        [
+            "old-waiting",
+            "old-working",
+            "old-blocked",
+            "new-finished",
+            "failed-busy",
+            "archived-working",
+            "archived-finished",
+        ]
+    );
+
+    // Verify the visible sidebar, including its date headings, keeps the same order:
+    // a newer finished row must not leapfrog older working/waiting rows.
+    let (_, rows) = draw(&mut app, 120, 48);
+    let text = rows.join("\n");
+    assert!(text.contains("Earlier") && text.contains("Today"), "{text}");
+    let working = text.find("Old working").expect("working row is rendered");
+    let waiting = text.find("Old waiting").expect("waiting row is rendered");
+    let blocked = text.find("Old blocked").expect("blocked row is rendered");
+    let finished = text.find("New finished").expect("finished row is rendered");
+    assert!(waiting < working && working < blocked && blocked < finished, "{text}");
 }
 
 /// The read-only source view: no editor buffer, drawn as numbered source.

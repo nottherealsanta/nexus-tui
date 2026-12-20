@@ -227,8 +227,8 @@ leaves the list), a toast says it was already sent and the edited text stays in 
 draft; nothing is resent. Up and down move a row within the queued group only (disabled on the first and last
 queued row), and remove asks before deleting it. The keyboard path is unchanged: Enter edits, Backspace
 removes, `s` promotes a queued row, Shift+↑/↓ moves. With text in the composer the footer's right side offers
-labeled `[Send]` (idle) or `[Steer] [Queue] [Interrupt]` (busy); a click runs `session.send`,
-`composer.steer`, `composer.queue` or `composer.interrupt_send`, whose keys come from the manifest. The draft,
+labeled `[Send]` (idle) or `[Interrupt] [Queue] [Steer]` (busy); a click runs `session.send`,
+`composer.interrupt_send`, `composer.queue` or `composer.steer`, whose keys come from the manifest. The draft,
 caret and focus survive streaming, status updates and reconnects, and cancelling the inline model/agent/effort
 list keeps focus in the composer. Up from an empty composer selects the last pending row;
 on a held queue, `n` or the shared **Send next** control releases the next input.
@@ -1031,10 +1031,10 @@ at a time with `+N more`; a click, or Enter on the focused toast (`F6` to it), o
 the full text in a modal (`c` copies, Esc closes), and the notifications modal opens the
 same text for an entry. The `↓ N new · end` pill sits on the row above the composer card.
 The card also answers `ask` questions and takes the keys on arrival. Questions, option labels
-and previews wrap fully, and Page Up/Page Down scroll the card. **A question replaces the
-composer** (plan 47): the card and the composer's input are one dock under one rail, and the
-composer's input line is the answer's "add context" line (`Add context…`, or `Type your
-answer…` when the question has no options), with its own text per question. The options have
+and previews wrap fully, and Page Up/Page Down scroll the card. The question sits above the
+normal composer, whose placeholder says **Add more details here**. Type or dictate in the composer to
+answer or add context; the text is kept separately for each question and the ordinary composer
+draft is preserved. The options have
 the keys first: Up/Down move, and a single-choice answer follows the highlight, using a bare
 `•` for the selected option and no square brackets; Space and Enter
 both go on (`space/enter send`, `next` or `review`). A multi-select draws checkboxes and `Select all that apply`: arrows
