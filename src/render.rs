@@ -1260,9 +1260,6 @@ fn heights(app: &App, w: u16) -> Heights {
             1
         };
     }
-    if app.ask_current().is_some() && app.size.1 < 20 {
-        composer = composer.min(3);
-    }
     Heights {
         heading: u16::from(
             !app.narrow() && app.ui.view != View::Settings && app.viewed_root().is_some(),
@@ -8177,7 +8174,7 @@ fn draw_composer(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
         clear(buf, card, cx.st(MUTED, PANEL));
         // The `Q`/`S` marker sits one cell in from the card edge, one cell of air before the text.
         let mark_x = composer_inner_with(composer, cx.app.composer_ref().images.len()).x - 1;
-        let input_x = mark_x + 1;
+        let input_x = mark_x + 2;
         let end = card.right().saturating_sub(2);
         if held && card.width >= 15 {
             let label = "Send next";

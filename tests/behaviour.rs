@@ -5378,15 +5378,15 @@ fn browser_show_window_setting_is_off_by_default_and_patches_core() {
         [
             "browser.chromium",
             "browser.download",
-            "browser.status",
+            "browser.show_window",
+            "browser.clear",
             "browser.open_links",
+            "browser.status",
             "browser.engine",
             "browser.always_allow_user",
             "browser.user_browser",
             "browser.user_browser_path",
-            "browser.user_browser_profile",
-            "browser.show_window",
-            "browser.clear"
+            "browser.user_browser_profile"
         ]
     );
     let at = rows

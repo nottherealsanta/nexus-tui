@@ -239,8 +239,13 @@ fn zmx_scenario(data: &str) {
         app.execute("turn.unfold_all");
         let shown = draw(&mut app, 160, 50).1.join("\n");
         for fact in strings(&scenario["expect_open"]) {
+            // Since 24d77af tool rows title-case snake_case names (`run_command` → `Run Command`).
+            let title_cased = fact.contains('_') && !fact.chars().any(|c| c.is_uppercase());
+            let titled = fact.split('_').filter(|w| !w.is_empty())
+                .map(|w| { let mut cs = w.chars(); cs.next().map(|c| c.to_uppercase().collect::<String>() + cs.as_str()).unwrap_or_default() })
+                .collect::<Vec<_>>().join(" ");
             assert!(
-                shown.contains(fact),
+                shown.contains(fact) || (title_cased && shown.contains(&titled)),
                 "missing {fact:?} when open in:\n{shown}"
             );
         }
