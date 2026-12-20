@@ -2951,6 +2951,7 @@ impl App {
                 full: None,
                 markdown: true,
                 fetch: Some("skill"),
+                skill: true,
             };
         }
         if let Some(name) = item.key.strip_prefix("mcp:") {
@@ -2993,6 +2994,7 @@ impl App {
                 full: facts,
                 markdown: false,
                 fetch: Some("mcp"),
+                skill: false,
             };
         }
         let definition = self
@@ -3036,6 +3038,7 @@ impl App {
             )),
             markdown: false,
             fetch: None,
+            skill: false,
         }
     }
 
@@ -5831,6 +5834,14 @@ impl App {
             path,
             reveal: false,
         });
+    }
+
+    /// Show a skill's SKILL.md in the system file manager through Core.
+    fn reveal_skill_location(&mut self, name: String) {
+        let Some(project) = self.current_project() else {
+            return;
+        };
+        self.api(ApiCall::SkillReveal { name, project });
     }
 
     /// Show a file or folder of the explorer's root (empty: the root itself) in the system file manager.
@@ -12426,6 +12437,27 @@ impl App {
                         Ok(result) => result.file_watch_status.unwrap_or_default(),
                         Err(_) => "disconnected".into(),
                     };
+                }
+                return;
+            }
+            ApiCall::SkillReveal { name, .. } => {
+                match done.result {
+                    Ok(result) => {
+                        let path = result.answer.as_deref().unwrap_or_default();
+                        let label = path
+                            .rsplit('/')
+                            .next()
+                            .filter(|part| !part.is_empty())
+                            .unwrap_or(&name);
+                        self.toast(
+                            Level::Info,
+                            format!("Showed {label} in the file manager"),
+                        );
+                    }
+                    Err(error) => self.toast(
+                        Level::Error,
+                        format!("Could not open the file manager: {error}"),
+                    ),
                 }
                 return;
             }
@@ -22085,6 +22117,7 @@ impl App {
             }
             Target::ContextEntry(index) => self.select_context_entry(index),
             Target::ContextDetailPane => {}
+            Target::ContextOpenLocation(name) => self.reveal_skill_location(name),
             Target::ContextToggle(index) => self.toggle_context_item(index),
             Target::ContextInfo(index)
                 if !self.context_fixed() && index == self.context_items().len() =>
@@ -23133,7 +23166,8 @@ impl ActionDone {
             | ApiCall::ProjectGitAction { .. } => "Git operation failed",
             ApiCall::FileMutation { .. }
             | ApiCall::FileCount { .. }
-            | ApiCall::FileOpenSystem { .. } => "File operation failed",
+            | ApiCall::FileOpenSystem { .. }
+            | ApiCall::SkillReveal { .. } => "File operation failed",
             ApiCall::TerminalList { .. }
             | ApiCall::TerminalCreate { .. }
             | ApiCall::TerminalRename { .. }

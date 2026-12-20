@@ -93,6 +93,11 @@ pub enum ApiCall {
         session: Option<String>,
         path: String,
     },
+    /// Show a skill's SKILL.md in the file manager (on Core's machine).
+    SkillReveal {
+        name: String,
+        project: String,
+    },
     /// Hand a workspace file to the system's default application (on Core's machine).
     FileOpenSystem {
         project: String,
@@ -548,7 +553,9 @@ impl ApiCall {
             | ApiCall::ProjectGitLive { .. } => "",
             ApiCall::ProjectGitAction { .. } => "Git updated",
             ApiCall::FileMutation { .. } => "File updated",
-            ApiCall::FileCount { .. } | ApiCall::FileOpenSystem { .. } => "",
+            ApiCall::FileCount { .. }
+            | ApiCall::FileOpenSystem { .. }
+            | ApiCall::SkillReveal { .. } => "",
             ApiCall::TerminalList { .. }
             | ApiCall::TerminalCreate { .. }
             | ApiCall::TerminalRename { .. }
@@ -937,6 +944,22 @@ async fn execute(api: &CoreApi, call: &ApiCall) -> Result<Done, String> {
                 )
                 .await
                 .map_err(e)?;
+        }
+        ApiCall::SkillReveal { name, project } => {
+            let value = api
+                .http
+                .call(
+                    reqwest::Method::POST,
+                    &format!("/api/skill/{name}/reveal"),
+                    &[("project", project.clone())],
+                    None,
+                    None,
+                    None,
+                )
+                .await
+                .map_err(e)?
+                .body;
+            done.answer = value["path"].as_str().map(str::to_owned);
         }
         ApiCall::FileOpenSystem {
             project,

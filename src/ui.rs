@@ -232,6 +232,8 @@ pub struct ContextEntry {
     pub markdown: bool,
     /// `skill` or `mcp`: where to ask Core for the full text.
     pub fetch: Option<&'static str>,
+    /// This entry is a skill, so its SKILL.md can be shown in the file manager.
+    pub skill: bool,
 }
 
 /// What this client's capture controller is doing, for the recorder UI.
@@ -1437,6 +1439,8 @@ pub enum Target {
     ContextToggle(usize),
     /// The list modal's detail pane; the wheel scrolls it.
     ContextDetailPane,
+    /// The `Open location` control on a skill's detail name row: reveal SKILL.md.
+    ContextOpenLocation(String),
     /// The name of a tool, skill or MCP server in the context: show what it is.
     ContextInfo(usize),
     ContextPreview {

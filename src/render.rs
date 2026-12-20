@@ -15331,6 +15331,8 @@ fn context_pane_widths(area: Rect) -> (u16, u16) {
     (left, body_width.saturating_sub(left + 2))
 }
 
+const CONTEXT_OPEN_LOCATION: &str = "Open location";
+
 /// The detail pane: the name, its facts, the full description, then the
 /// definition (a tool's parameters schema, a skill's Markdown, a server's facts).
 fn context_entry_rows(
@@ -15338,8 +15340,18 @@ fn context_entry_rows(
     entry: &crate::ui::ContextEntry,
     inner: usize,
 ) -> Vec<Vec<Span<'static>>> {
+    let reserve = if entry.skill && inner > CONTEXT_OPEN_LOCATION.len() + 1 {
+        CONTEXT_OPEN_LOCATION.len() + 1
+    } else {
+        0
+    };
+    let name = if reserve > 0 {
+        truncate(&entry.name, inner - reserve, "\u{2026}")
+    } else {
+        entry.name.clone()
+    };
     let mut rows = vec![vec![Span::styled(
-        entry.name.clone(),
+        name,
         theme.fg(PRIMARY).add_modifier(Modifier::BOLD),
     )]];
     if !entry.meta.is_empty() {
@@ -15481,6 +15493,9 @@ fn draw_context_entries(
             for (i, row) in rows.iter().skip(top).take(height).enumerate() {
                 draw_spans(cx, buf, m.x, m.body.y + i as u16, row, m.w);
             }
+            if entry.skill && top == 0 {
+                draw_context_open_location(cx, buf, m.x, m.body.y, m.w, &entry.name, hits);
+            }
         }
         context_hint_row(
             cx,
@@ -15550,6 +15565,9 @@ fn draw_context_entries(
             for (i, row) in rows.iter().skip(top).take(height).enumerate() {
                 draw_spans(cx, buf, right_x, m.body.y + i as u16, row, right);
             }
+            if entry.skill && top == 0 {
+                draw_context_open_location(cx, buf, right_x, m.body.y, right, &entry.name, hits);
+            }
         }
     }
 
@@ -15562,6 +15580,28 @@ fn draw_context_entries(
     }
     hints.push(("esc", "close"));
     context_hint_row(cx, buf, &m, &hints, count);
+}
+
+fn draw_context_open_location(
+    cx: &Cx,
+    buf: &mut Buffer,
+    x: u16,
+    y: u16,
+    width: u16,
+    name: &str,
+    hits: &mut HitMap,
+) {
+    let label_width = text::width(CONTEXT_OPEN_LOCATION) as u16;
+    if width <= label_width + 1 {
+        return;
+    }
+    let rect = Rect::new(x + width - label_width, y, label_width, 1);
+    let mut style = cx.st(SECONDARY, RAISED);
+    if cx.hovered(rect) {
+        style = style.add_modifier(Modifier::UNDERLINED);
+    }
+    put(buf, rect.x, rect.y, CONTEXT_OPEN_LOCATION, style, rect.width);
+    hits.add(rect, Target::ContextOpenLocation(name.to_owned()));
 }
 
 fn draw_alert_detail(
@@ -15921,6 +15961,7 @@ mod tests {
             full,
             markdown: true,
             fetch: None,
+            skill: false,
         };
         let text = |rows: Vec<Vec<Span<'static>>>| {
             rows.iter()

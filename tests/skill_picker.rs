@@ -159,3 +159,35 @@ fn inline_skill_name_is_a_switch_below_the_overflow_limit() {
     );
     assert!(app.ui.overlay.is_none());
 }
+
+#[test]
+fn open_location_label_reveals_skill_through_core() {
+    let mut app = setup(12);
+    open_picker(&mut app);
+    let (_, rows) = draw(&mut app, 170, 50);
+    let y = rows
+        .iter()
+        .position(|row| row.contains("Open location"))
+        .expect("skill detail has an Open location label");
+    assert!(
+        rows[y].contains("accessibility"),
+        "label sits on the detail name row: {}",
+        rows[y]
+    );
+    let x = rows[y].find("Open location").unwrap();
+    app.effects.clear();
+    let project = app.current_project().unwrap();
+    click(&mut app, x as u16, y as u16);
+    assert!(
+        app.effects.iter().any(|effect| matches!(
+            effect,
+            nexus_tui::app::Effect::Api(nexus_tui::actions::ApiCall::SkillReveal {
+                name,
+                project: call_project,
+            }) if name == "accessibility" && call_project == &project
+        )),
+        "clicking Open location asks Core to reveal the skill: {:?}",
+        app.effects
+    );
+    screenshot(&mut app, "open-location");
+}
