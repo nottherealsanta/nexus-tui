@@ -2534,12 +2534,26 @@ fn draw_usage_preview(cx: &Cx, buf: &mut Buffer, r: Rect, limit: Rect, band: Rec
         "No usage reported"
     };
     let label_w = lines.iter().map(|l| width(&l.label)).max().unwrap_or(0);
-    let body_w = lines
+    let cell_w: [usize; 3] = std::array::from_fn(|i| {
+        lines.iter().map(|l| width(&l.cells[i])).max().unwrap_or(0)
+    });
+    let reserve_w = lines
         .iter()
-        .map(|l| label_w + 2 + width(&l.text()))
+        .filter_map(|l| l.reserve.as_ref().map(|(t, _)| width(t)))
         .max()
-        .unwrap_or_else(|| width(empty))
-        .max(width("Provider usage"));
+        .unwrap_or(0);
+    let tail_w = lines.iter().map(|l| width(&l.tail)).max().unwrap_or(0);
+    let mut body_w = label_w;
+    for cw in cell_w {
+        body_w += 2 + cw;
+    }
+    if reserve_w > 0 {
+        body_w += 2 + reserve_w;
+    }
+    if tail_w > 0 {
+        body_w += 2 + tail_w;
+    }
+    let body_w = body_w.max(width(empty)).max(width("Provider usage"));
     let max = limit.right().saturating_sub(r.right() + 1).min(70) as usize;
     if max < 10 {
         return;
@@ -2579,39 +2593,42 @@ fn draw_usage_preview(cx: &Cx, buf: &mut Buffer, r: Rect, limit: Rect, band: Rec
         .take(pop.height.saturating_sub(3) as usize)
     {
         let y = pop.y + 2 + i as u16;
-        let x = put(buf, pop.x + 2, y, &line.label, cx.st(PRIMARY, bg), w - 3);
-        let x = pop.x + 2 + (label_w as u16 + 2).max(x - pop.x - 2);
-        let room = (pop.right()).saturating_sub(x + 1);
         let base = cx.st(if line.error { MUTED } else { PRIMARY }, bg);
-        let x = put(
-            buf,
-            x,
-            y,
-            &truncate(&line.before, room as usize, cx.ell()),
-            base,
-            room,
-        );
-        let room = (pop.right()).saturating_sub(x + 1);
-        let x = match &line.reserve {
-            Some((text, level)) => put(
-                buf,
-                x,
-                y,
-                &truncate(text, room as usize, cx.ell()),
-                cx.st(level_token(*level), bg),
-                room,
-            ),
-            None => x,
-        };
-        let room = (pop.right()).saturating_sub(x + 1);
+        let mut x = pop.x + 2;
         put(
             buf,
             x,
             y,
-            &truncate(&line.after, room as usize, cx.ell()),
-            base,
-            room,
+            &truncate(&line.label, label_w, cx.ell()),
+            cx.st(PRIMARY, bg),
+            label_w as u16,
         );
+        x += label_w as u16;
+        for (i, cell) in line.cells.iter().enumerate() {
+            x += 2;
+            let padded = format!("{:>width$}", truncate(cell, cell_w[i], cx.ell()), width = cell_w[i]);
+            put(buf, x, y, &padded, base, cell_w[i] as u16);
+            x += cell_w[i] as u16;
+            if i == 1 && reserve_w > 0 {
+                x += 2;
+                if let Some((text, level)) = &line.reserve {
+                    let padded = format!("{:>width$}", truncate(text, reserve_w, cx.ell()), width = reserve_w);
+                    put(buf, x, y, &padded, cx.st(level_token(*level), bg), reserve_w as u16);
+                }
+                x += reserve_w as u16;
+            }
+        }
+        if tail_w > 0 {
+            let room = pop.right().saturating_sub(x + 3);
+            put(
+                buf,
+                x + 2,
+                y,
+                &truncate(&line.tail, room as usize, cx.ell()),
+                base,
+                room,
+            );
+        }
     }
 }
 
@@ -12006,9 +12023,14 @@ fn draw_projects_overview(
     hint_row(cx, buf, &m, &hints);
 }
 
+fn usage_box(area: Rect, rows: &[crate::usage::Row]) -> Rect {
+    let want = (rows.len() + 6).clamp(9, u16::MAX as usize) as u16;
+    paint::modal_rect_capped(area, MODAL_LARGE, want, 100)
+}
+
 /// `/usage`: provider groups and aligned limit-window table.
 pub(crate) fn usage_scroll_max(area: Rect, rows: &[crate::usage::Row]) -> usize {
-    let b = modal_box(area, MODAL_LARGE, (rows.len() + 6).clamp(9, 30) as u16);
+    let b = usage_box(area, rows);
     let body = Modal::of(b).body.height as usize;
     let header = usize::from(matches!(rows.first(), Some(crate::usage::Row::Header)));
     rows.len()
@@ -12025,7 +12047,7 @@ fn draw_usage(
     hits: &mut HitMap,
 ) {
     use crate::usage::Row;
-    let b = modal_box(area, MODAL_LARGE, (rows.len() + 6).clamp(9, 30) as u16);
+    let b = usage_box(area, rows);
     let m = modal(cx, buf, area, b, "Provider usage", hits);
     let label_w = m.w.saturating_sub(48);
     let bx = m.x + label_w;

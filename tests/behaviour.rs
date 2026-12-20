@@ -5687,8 +5687,13 @@ fn rail_usage_button_sits_above_add_previews_on_hover_and_opens_the_modal() {
     let (_, rows) = draw(&mut app, 120, 36);
     let text = rows.join("\n");
     assert!(text.contains("◔"), "{text}");
-    assert!(text.contains("5h 0% · wk 76% +26% · 2 resets"), "{text}");
-    assert!(text.contains("wk 32% -25%"), "{text}");
+    for expected in ["5h 0%", "wk 76%", "+26%", "2 resets", "wk 32%", "-25%", "mo 91%", "timed out"] {
+        assert!(text.contains(expected), "missing {expected}: {text}");
+    }
+    for name in ["ChatGPT (Codex)", "Claude (Agent SDK)", "OpenCode Go"] {
+        let line = text.lines().find(|l| l.contains(name)).expect("preview row");
+        assert!(!line.contains('·'), "separators are gone: {line}");
+    }
     assert!(text.contains("OpenCode Go"), "{text}");
     assert!(text.contains("timed out"), "{text}");
     shot("tui-rail-usage-hover.txt", &text);

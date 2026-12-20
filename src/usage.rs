@@ -194,23 +194,38 @@ pub fn reserve_level(value: Option<f64>) -> Level {
     }
 }
 
-/// One rail-preview line: `before`, the weekly reserve (coloured by level), then `after`.
+/// One rail-preview row: five-hour, weekly and monthly cells, the weekly reserve and a tail.
 pub struct Preview {
     pub label: String,
-    pub before: String,
+    pub cells: [String; 3],
     pub reserve: Option<(String, Level)>,
-    pub after: String,
+    pub tail: String,
     pub error: bool,
 }
 
 impl Preview {
+    /// The row as plain text, columns separated by two spaces.
     pub fn text(&self) -> String {
-        let reserve = self.reserve.as_ref().map_or("", |(t, _)| t.as_str());
-        format!("{}{}{}", self.before, reserve, self.after)
+        let reserve = self.reserve.as_ref().map_or("", |(t, _)| t.as_str()).trim();
+        let cells: Vec<&str> = self.cells.iter().map(String::as_str).filter(|s| !s.is_empty()).collect();
+        let mut out = format!("{}  {}", self.label, cells.first().copied().unwrap_or(""));
+        if !reserve.is_empty() {
+            out.push(' ');
+            out.push_str(reserve);
+        }
+        for cell in cells.iter().skip(1) {
+            out.push_str("  ");
+            out.push_str(cell);
+        }
+        if !self.tail.is_empty() {
+            out.push_str("  ");
+            out.push_str(&self.tail);
+        }
+        out
     }
 }
 
-/// One compact line per provider for the rail's hover popup: remaining budget of the gating windows.
+/// One aligned table row per provider for the rail's hover popup: fixed window columns.
 pub fn preview(usage: &Value, now: f64) -> Vec<Preview> {
     let mut out = Vec::new();
     for p in usage["providers"].as_array().into_iter().flatten() {
@@ -223,56 +238,51 @@ pub fn preview(usage: &Value, now: f64) -> Vec<Preview> {
             let short: String = error.chars().take(40).collect();
             out.push(Preview {
                 label,
-                before: short,
+                cells: ["—".into(), String::new(), String::new()],
                 reserve: None,
-                after: String::new(),
+                tail: short,
                 error: true,
             });
             continue;
         }
-        let mut parts = Vec::new();
-        let (mut weekly, mut reserve) = (None, None);
-        for (kind, tag) in [("five_hour", "5h"), ("weekly", "wk"), ("monthly", "mo")] {
+        let cells: [String; 3] = ["five_hour", "weekly", "monthly"].map(|kind| {
+            let tag = match kind {
+                "five_hour" => "5h",
+                "weekly" => "wk",
+                _ => "mo",
+            };
             let found = p["windows"].as_array().into_iter().flatten().find(|w| {
                 !hidden_window(w)
                     && w["kind"].as_str() == Some(kind)
                     && w["used_percent"].as_f64().is_some()
             });
-            let Some(w) = found else { continue };
-            parts.push(format!(
+            found.map_or_else(String::new, |w| format!(
                 "{tag} {}",
                 percent_left(w["used_percent"].as_f64())
-            ));
-            if kind == "weekly" {
-                let value = reserve_value(w, now);
-                if value.is_some() {
-                    weekly = Some(parts.len());
-                    reserve = Some((format!(" {}", reserve_text(value)), reserve_level(value)));
-                }
-            }
-        }
-        if let Some(n) = p
+            ))
+        });
+        let reserve = p["windows"].as_array().into_iter().flatten().find(|w| {
+            !hidden_window(w)
+                && w["kind"].as_str() == Some("weekly")
+                && w["used_percent"].as_f64().is_some()
+        }).and_then(|w| {
+            let value = reserve_value(w, now);
+            value.map(|v| (reserve_text(Some(v)), reserve_level(Some(v))))
+        });
+        let tail = p
             .get("reset_credits")
             .and_then(|c| c["available"].as_f64())
             .filter(|n| *n > 0.0)
-        {
-            parts.push(format!("{} resets", n as u64));
+            .map_or_else(String::new, |n| format!("{} resets", n as u64));
+        let mut cells = cells;
+        if cells.iter().all(String::is_empty) {
+            cells[0] = "—".into();
         }
-        if parts.is_empty() {
-            continue;
-        }
-        let split = weekly.unwrap_or(parts.len());
-        let before = parts[..split].join(" · ");
-        let after = if split < parts.len() {
-            format!(" · {}", parts[split..].join(" · "))
-        } else {
-            String::new()
-        };
         out.push(Preview {
             label,
-            before,
+            cells,
             reserve,
-            after,
+            tail,
             error: false,
         });
     }
