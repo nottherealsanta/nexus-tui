@@ -2520,7 +2520,7 @@ fn selected_session_row_takes_the_gray_fill_and_no_bar() {
         })
         .expect("the selected session row") as u16;
     let left = app.regions.left.expect("sidebar");
-    let active = app.theme.bg("interactive.row_selected");
+    let active = app.theme.bg("interactive.sidebar_selected");
     let sidebar = app.theme.bg("surface.sidebar");
     assert_ne!(
         active.bg, sidebar.bg,
@@ -6138,7 +6138,7 @@ fn session_rows_follow_d03_at_sidebar_widths_22_28_and_34() {
         // The open session carries the active block on both lines, not on the spacer (PLAN 15.5).
         let band = buf[(w / 2, (title_y + 1) as u16)].bg;
         assert_eq!(band, buf[(w / 2, title_y as u16)].bg, "{w}: band vs header");
-        assert_eq!(band, Color::Rgb(0x36, 0x36, 0x36), "{w}: selected fill");
+        assert_eq!(band, Color::Rgb(0x22, 0x22, 0x22), "{w}: selected fill");
         assert_eq!(
             buf[(w / 2, (title_y + 2) as u16)].bg,
             Color::Rgb(0x14, 0x14, 0x14),
@@ -6370,7 +6370,7 @@ fn the_keyboard_row_is_not_the_viewed_session_fill() {
 
     let (buf, rows) = draw(&mut app, 120, 36);
     let focus = app.theme.color("interactive.focus").unwrap();
-    let viewed_fill = app.theme.color("interactive.row_selected").unwrap();
+    let viewed_fill = app.theme.color("interactive.sidebar_selected").unwrap();
     let sidebar = app.theme.color("surface.sidebar").unwrap();
     let left = app.regions.left.expect("sidebar");
     let side_y = |rows: &[String], needle: &str| {
@@ -6555,18 +6555,18 @@ fn the_rail_marks_the_open_project_with_the_selection_band() {
         .expect("rail item for the open project");
     assert_eq!(
         Some(buf[(band.x + 1, band.y + 1)].bg),
-        app.theme.bg("interactive.row_selected").bg
+        app.theme.bg("interactive.sidebar_selected").bg
     );
     app.mouse = Some((band.x + 2, band.y + 1));
     let (buf, _) = draw(&mut app, 120, 36);
     for y in band.y..=band.y + 2 {
         assert_eq!(
             Some(buf[(band.x + 1, y)].bg),
-            app.theme.bg("interactive.row_selected").bg
+            app.theme.bg("interactive.sidebar_selected").bg
         );
         assert_eq!(
             Some(buf[(band.right() - 2, y)].bg),
-            app.theme.bg("interactive.row_selected").bg
+            app.theme.bg("interactive.sidebar_selected").bg
         );
         assert_ne!(buf[(band.x, y)].symbol(), "▏", "no left bar");
     }

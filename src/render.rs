@@ -32,10 +32,12 @@ const SECONDARY: &str = "text.secondary";
 const MUTED: &str = "text.muted";
 const ACCENT: &str = "interactive.accent";
 const MULTI: &str = "interactive.multi";
-/// The active sidebar block (selected project tile, selected session row) and its left bar.
+/// The keyboard-focused rail tile, the subagent back strip and hover fills in the left sidebar.
 const ACTIVE: &str = "interactive.active";
 /// The one selected/focused fill: a neutral gray across the whole row, button or option.
 const SELECTED: &str = "interactive.row_selected";
+/// The selected project tile and session rows in the left sidebar.
+const SIDEBAR_SELECTED: &str = "interactive.sidebar_selected";
 const HIGHLIGHT: &str = "text.highlight";
 
 struct Cx<'a> {
@@ -2342,7 +2344,7 @@ fn draw_rail(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
                 let chosen = selected || focused;
                 let lifted = chosen || hovered;
                 let bg = if chosen {
-                    SELECTED
+                    SIDEBAR_SELECTED
                 } else if lifted {
                     ACTIVE
                 } else {
@@ -3891,6 +3893,15 @@ fn selected_fill(cx: &Cx) -> Style {
     }
 }
 
+fn sidebar_selected_fill(cx: &Cx) -> Style {
+    let s = cx.st(PRIMARY, SIDEBAR_SELECTED);
+    Style {
+        bg: s.bg,
+        add_modifier: s.add_modifier & Modifier::REVERSED,
+        ..Style::default()
+    }
+}
+
 fn row_style(cx: &Cx, selected: bool, hover: bool) -> Style {
     if selected {
         cx.st(PRIMARY, SELECTED)
@@ -4331,11 +4342,11 @@ fn draw_sessions(cx: &Cx, buf: &mut Buffer, r: Rect, focused: bool, hits: &mut H
                 let first = matches!(v, SRow::Title(_));
                 let selected = viewed == Some(s.id.as_str());
                 let cursor_row = focused && i == cursor;
-                // The viewed session always keeps the gray fill (`interactive.row_selected`).
+                // The viewed session always keeps the gray fill (`interactive.sidebar_selected`).
                 // While the sidebar has focus, the keyboard cursor takes the focus colour
                 // over its text; on the viewed row that is orange text on the gray fill.
                 let bg = if selected {
-                    selected_fill(cx)
+                    sidebar_selected_fill(cx)
                 } else {
                     Style::default()
                 };
@@ -4540,7 +4551,7 @@ fn draw_subagents_section(cx: &Cx, buf: &mut Buffer, list: Rect, hits: &mut HitM
     let on_parent = viewed == root;
     let parent_focused = cursor == Some(entries_len);
     let bg = if on_parent {
-        selected_fill(cx)
+        sidebar_selected_fill(cx)
     } else {
         Style::default()
     };
@@ -4574,7 +4585,7 @@ fn draw_subagents_section(cx: &Cx, buf: &mut Buffer, list: Rect, hits: &mut HitM
         let selected = viewed == id;
         let focused_row = cursor == Some(entries_len + 1 + i);
         let bg = if selected {
-            selected_fill(cx)
+            sidebar_selected_fill(cx)
         } else {
             Style::default()
         };
