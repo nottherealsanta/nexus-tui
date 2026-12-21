@@ -11865,7 +11865,7 @@ fn draw_overlay(cx: &Cx, buf: &mut Buffer, area: Rect, o: &Overlay, hits: &mut H
         OverlayKind::Help { top } => draw_help(cx, buf, area, *top, hits),
         OverlayKind::ContextDetail { title, text, top } => {
             if cx.app.ui.btw.is_some() {
-                draw_context_doc(cx, buf, area, title, text, *top, hits)
+                draw_btw_modal(cx, buf, area, *top, hits)
             } else {
                 draw_context_detail(cx, buf, area, title, text, *top, hits)
             }
@@ -15941,6 +15941,500 @@ fn draw_spans(cx: &Cx, buf: &mut Buffer, x: u16, y: u16, spans: &[Span<'static>]
         }
         let style = surface.patch(span.style);
         at = put(buf, at, y, span.content.as_ref(), style, x + room - at);
+    }
+}
+
+fn btw_width(area: Rect) -> u16 {
+    ((u32::from(area.width) * 90 / 100).min(86) as u16)
+        .min(area.width.saturating_sub(4))
+        .max(20)
+}
+
+fn btw_wrap_into(
+    rows: &mut Vec<Vec<Span<'static>>>,
+    text_value: &str,
+    style: Style,
+    inner: usize,
+    lead: &str,
+    cont: &str,
+) {
+    for line in text_value.split('\n') {
+        if line.trim().is_empty() {
+            rows.push(Vec::new());
+            continue;
+        }
+        let lead_w = width(lead);
+        let cont_w = width(cont);
+        let wrapped = text::wrap(line, inner.saturating_sub(lead_w.max(cont_w)).max(1));
+        for (i, part) in wrapped.into_iter().enumerate() {
+            let prefix = if i == 0 { lead } else { cont };
+            rows.push(vec![Span::styled(format!("{prefix}{part}"), style)]);
+        }
+    }
+}
+
+fn btw_left_right(
+    left: Vec<Span<'static>>,
+    right: Vec<Span<'static>>,
+    inner: usize,
+) -> Vec<Span<'static>> {
+    let lw: usize = left.iter().map(|s| width(&s.content)).sum();
+    let rw: usize = right.iter().map(|s| width(&s.content)).sum();
+    let gap = inner.saturating_sub(lw + rw).max(1);
+    let mut out = left;
+    out.push(Span::raw(" ".repeat(gap)));
+    out.extend(right);
+    out
+}
+
+fn btw_status(t: &Theme, app: &App, run: &crate::btw::Btw) -> Vec<Span<'static>> {
+    let error = run.error_message();
+    let (glyph, label, token) = if error.is_some() {
+        (t.status("error").0.to_owned(), "Failed", "status.error")
+    } else if run.running {
+        (t.spinner(app.frame).to_owned(), "Running", "status.info")
+    } else {
+        (t.status("done").0.to_owned(), "Finished", "status.success")
+    };
+    let chip = t.style(token, "surface.band").add_modifier(Modifier::BOLD);
+    let meta = t.style(MUTED, "surface.band");
+    vec![
+        Span::styled(format!(" {glyph} {label} "), chip),
+        Span::styled(
+            format!(" {} · {}/10 calls ", run.elapsed_text(), run.calls),
+            meta,
+        ),
+    ]
+}
+
+fn btw_copy_action(t: &Theme) -> Vec<Span<'static>> {
+    vec![Span::styled(
+        " Copy answer ".to_owned(),
+        t.style(SECONDARY, "surface.band"),
+    )]
+}
+
+fn btw_verb(name: &str) -> &'static str {
+    match name {
+        "bash" => "Shell",
+        "read" => "Read",
+        "edit" | "patch" => "Edit",
+        "write" => "Write",
+        "code" => "Code",
+        "ask" => "Ask",
+        "web_search" => "Search",
+        "web_fetch" => "Fetch",
+        "firecrawl" => "Firecrawl",
+        "fork" => "Fork",
+        "browser_exec" => "Browser",
+        "browser_screenshot" => "Screenshot",
+        "mcp_call" => "MCP call",
+        "mcp_tool_search" => "MCP Tool Search",
+        _ => "Tool",
+    }
+}
+
+fn btw_tool_spans(t: &Theme, app: &App, tool: &crate::btw::ToolRow) -> Vec<Span<'static>> {
+    let failed = tool.state == "refused or failed";
+    let running = tool.state == "running";
+    let (mark, token) = if running {
+        (t.spinner(app.frame).to_owned(), "status.info")
+    } else if failed {
+        (t.status("error").0.to_owned(), "status.error")
+    } else {
+        (t.status("done").0.to_owned(), MUTED)
+    };
+    let verb = btw_verb(&tool.name);
+    let mut spans = vec![
+        Span::styled("  ", t.style(MUTED, RAISED)),
+        Span::styled(format!("{mark} "), t.style(token, RAISED)),
+        Span::styled(
+            format!("{verb} "),
+            t.style(if failed { "status.error" } else { SECONDARY }, RAISED),
+        ),
+    ];
+    if !tool.arg.is_empty() {
+        spans.push(Span::styled(tool.arg.clone(), t.style(MUTED, RAISED)));
+    }
+    if tool.nested {
+        spans.push(Span::styled(" · nested", t.style("text.faint", RAISED)));
+    }
+    if running {
+        spans.push(Span::styled(" · running", t.style("status.info", RAISED)));
+    } else if failed {
+        spans.push(Span::styled(" · failed", t.style("status.error", RAISED)));
+    }
+    spans
+}
+
+/// Timeline-like rows for the inherited prefix and side transcript folds: user rail, assistant prose,
+/// and compact tool rows, never JSON.
+fn btw_message_rows(t: &Theme, messages: &[Value], inner: usize) -> Vec<Vec<Span<'static>>> {
+    let mut rows = Vec::new();
+    let primary = t.style(PRIMARY, RAISED);
+    let secondary = t.style(SECONDARY, RAISED);
+    let muted = t.style(MUTED, RAISED);
+    let faint = t.style("text.faint", RAISED);
+    let success = t.style("status.success", RAISED);
+    let meta = t.style(MUTED, RAISED).add_modifier(Modifier::BOLD);
+    for message in messages {
+        let role = message["role"].as_str().unwrap_or("message");
+        let parts = message["parts"].as_array().cloned().unwrap_or_default();
+        for part in parts {
+            match part["type"].as_str().unwrap_or("") {
+                "text" => {
+                    let body = part["text"].as_str().unwrap_or_default();
+                    if body.trim().is_empty() {
+                        continue;
+                    }
+                    match role {
+                        "user" => btw_wrap_into(&mut rows, body, primary, inner, "▌ ", "▌ "),
+                        "assistant" => btw_wrap_into(&mut rows, body, primary, inner, "  ", "  "),
+                        "system" => {
+                            rows.push(vec![Span::styled("  SYSTEM", meta)]);
+                            btw_wrap_into(&mut rows, body, muted, inner, "  ", "  ");
+                        }
+                        "tool" => btw_wrap_into(
+                            &mut rows,
+                            &crate::text::truncate(
+                                body.lines().next().unwrap_or_default(),
+                                inner.saturating_sub(6),
+                                "…",
+                            ),
+                            secondary,
+                            inner,
+                            "  ↳ ",
+                            "    ",
+                        ),
+                        other => {
+                            rows.push(vec![Span::styled(
+                                format!("  {}", other.to_uppercase()),
+                                meta,
+                            )]);
+                            btw_wrap_into(&mut rows, body, secondary, inner, "  ", "  ");
+                        }
+                    }
+                }
+                "tool_call" => {
+                    let name = part["name"].as_str().unwrap_or("tool");
+                    let args = part["arguments"].as_str().unwrap_or("");
+                    let arg = btw_tool_arg(name, args);
+                    let verb = btw_verb(name);
+                    let mut spans = vec![
+                        Span::styled("  ", muted),
+                        Span::styled(format!("{} ", t.status("done").0), success),
+                        Span::styled(format!("{verb} "), secondary),
+                    ];
+                    if !arg.is_empty() {
+                        spans.push(Span::styled(arg, muted));
+                    }
+                    rows.push(spans);
+                }
+                "tool_result" => {
+                    let out = part["output"].as_str().unwrap_or_default();
+                    let first = out.lines().next().unwrap_or_default();
+                    if !first.trim().is_empty() {
+                        let line = crate::text::truncate(first, inner.saturating_sub(6), "…");
+                        rows.push(vec![Span::styled(format!("  ↳ {line}"), faint)]);
+                    }
+                }
+                _ => {}
+            }
+        }
+        if !rows.is_empty() {
+            rows.push(Vec::new());
+        }
+    }
+    if rows.last().is_some_and(|r| r.is_empty()) {
+        rows.pop();
+    }
+    if rows.is_empty() {
+        rows.push(vec![Span::styled("  No message bodies to show.", muted)]);
+    }
+    rows
+}
+
+fn btw_tool_arg(name: &str, args: &str) -> String {
+    let v: Value = serde_json::from_str(args).unwrap_or(Value::Null);
+    if !v.is_object() {
+        return String::new();
+    }
+    let st = |k: &str| {
+        v.get(k)
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned()
+    };
+    let first = |s: &str| {
+        s.lines()
+            .next()
+            .unwrap_or_default()
+            .chars()
+            .take(48)
+            .collect::<String>()
+    };
+    match name {
+        "read" | "edit" | "write" | "patch" => st("path"),
+        "bash" => first(&st("command")),
+        "grep" | "web_search" => [st("pattern"), st("query"), st("path")]
+            .into_iter()
+            .filter(|x| !x.is_empty())
+            .collect::<Vec<_>>()
+            .join(" "),
+        "web_fetch" | "firecrawl" => st("url"),
+        "code" => first(&st("code")),
+        _ => ["pattern", "path", "query", "url", "name"]
+            .iter()
+            .find_map(|k| v.get(*k).and_then(Value::as_str))
+            .unwrap_or_default()
+            .chars()
+            .take(48)
+            .collect(),
+    }
+}
+
+fn btw_answer_rows(
+    t: &Theme,
+    run: &crate::btw::Btw,
+    inner: usize,
+    indent: &str,
+) -> Vec<Vec<Span<'static>>> {
+    if let Some(error) = run.error_message() {
+        let mut rows = Vec::new();
+        rows.push(vec![Span::styled(
+            format!("{} {} Side question failed", indent, t.status("error").0),
+            t.style("status.error", RAISED).add_modifier(Modifier::BOLD),
+        )]);
+        btw_wrap_into(
+            &mut rows,
+            &error,
+            t.style("status.error", RAISED),
+            inner,
+            &format!("{indent}  "),
+            &format!("{indent}  "),
+        );
+        return rows;
+    }
+    let answer = run.final_answer();
+    if answer.trim().is_empty() {
+        return vec![vec![Span::styled(
+            format!("{indent}Waiting for the answer…"),
+            t.style(MUTED, RAISED),
+        )]];
+    }
+    let markdown = markdown_rows(t, &answer, inner.saturating_sub(width(indent)));
+    markdown
+        .into_iter()
+        .map(|line| {
+            if indent.is_empty() {
+                line
+            } else {
+                let mut out = vec![Span::raw(indent.to_owned())];
+                out.extend(line);
+                out
+            }
+        })
+        .collect()
+}
+
+fn btw_folds(t: &Theme, run: &crate::btw::Btw, inner: usize) -> Vec<Vec<Span<'static>>> {
+    let secondary = t.style(SECONDARY, RAISED);
+    let accent = t.style(ACCENT, RAISED);
+    let meta = t.style(MUTED, RAISED);
+    let inherited_label = format!(
+        "Inherited context · {} {}",
+        run.inherited,
+        if run.inherited == 1 {
+            "message"
+        } else {
+            "messages"
+        }
+    );
+    let transcript_label = format!(
+        "Side transcript · {} {}",
+        run.messages.len(),
+        if run.messages.len() == 1 {
+            "message"
+        } else {
+            "messages"
+        }
+    );
+    let inherited = format!("{} {inherited_label} [i]", t.fold(run.inherited_open));
+    let transcript = format!("{} {transcript_label} [c]", t.fold(run.context_open));
+    let mut rows = vec![vec![
+        Span::styled(
+            inherited,
+            if run.inherited_open {
+                accent
+            } else {
+                secondary
+            },
+        ),
+        Span::styled("     ", meta),
+        Span::styled(
+            transcript,
+            if run.context_open { accent } else { secondary },
+        ),
+    ]];
+    if run.inherited_open {
+        rows.push(Vec::new());
+        let messages = run.inherited_messages();
+        rows.extend(
+            btw_message_rows(t, &messages, inner.saturating_sub(2))
+                .into_iter()
+                .map(|mut r| {
+                    let mut out = vec![Span::styled("│ ", meta)];
+                    out.append(&mut r);
+                    out
+                }),
+        );
+    }
+    if run.context_open {
+        rows.push(Vec::new());
+        rows.extend(
+            btw_message_rows(t, &run.messages, inner.saturating_sub(2))
+                .into_iter()
+                .map(|mut r| {
+                    let mut out = vec![Span::styled("│ ", meta)];
+                    out.append(&mut r);
+                    out
+                }),
+        );
+    }
+    rows
+}
+
+fn btw_rows(t: &Theme, app: &App, run: &crate::btw::Btw, inner: usize) -> Vec<Vec<Span<'static>>> {
+    let faint = t.style("text.faint", RAISED);
+    let accent = t.style(ACCENT, RAISED);
+    let meta = t.style(MUTED, RAISED).add_modifier(Modifier::BOLD);
+    let strong = t.style(PRIMARY, RAISED).add_modifier(Modifier::BOLD);
+    let mut rows: Vec<Vec<Span<'static>>> = Vec::new();
+    let tools = run.tool_rows();
+    rows.push(btw_left_right(
+        vec![Span::styled("SIDE QUESTION", meta)],
+        btw_status(t, app, run),
+        inner,
+    ));
+    rows.push(Vec::new());
+    btw_wrap_into(&mut rows, &run.question, strong, inner, "", "");
+    rows.push(Vec::new());
+    let mut answer_header = vec![Span::styled("ANSWER", meta)];
+    if run.error_message().is_none() {
+        answer_header = btw_left_right(answer_header, btw_copy_action(t), inner);
+    }
+    rows.push(answer_header);
+    rows.extend(btw_answer_rows(t, run, inner, ""));
+    if !tools.is_empty() {
+        rows.push(Vec::new());
+        if run.running {
+            for tool in &tools {
+                rows.push(btw_tool_spans(t, app, tool));
+            }
+        } else {
+            let label = format!(
+                "{} {} tool call{} · finished",
+                t.fold(run.tools_open),
+                tools.len(),
+                if tools.len() == 1 { "" } else { "s " }
+            );
+            rows.push(vec![Span::styled(
+                label,
+                if run.tools_open {
+                    accent
+                } else {
+                    t.style(SECONDARY, RAISED)
+                },
+            )]);
+            if run.tools_open {
+                for tool in &tools {
+                    rows.push(btw_tool_spans(t, app, tool));
+                }
+            }
+        }
+    }
+    rows.push(Vec::new());
+    rows.push(vec![Span::styled("─".repeat(inner.min(120)), faint)]);
+    rows.push(Vec::new());
+    rows.extend(btw_folds(t, run, inner));
+    rows
+}
+
+fn btw_layout(
+    area: Rect,
+    t: &Theme,
+    app: &App,
+    run: &crate::btw::Btw,
+) -> (Rect, Vec<Vec<Span<'static>>>) {
+    let width = btw_width(area);
+    let inner = width.saturating_sub(4) as usize;
+    let rows = btw_rows(t, app, run, inner.max(1));
+    let max_h = ((u32::from(area.height) * 85 / 100) as u16).max(8);
+    let height = (rows.len() as u16 + 6).clamp(8, max_h);
+    let rect = paint::modal_rect_capped(area, width, height, 85);
+    (rect, rows)
+}
+
+pub(crate) fn btw_max(area: Rect, app: &App) -> usize {
+    let Some(run) = app.ui.btw.as_ref() else {
+        return 0;
+    };
+    let (rect, rows) = btw_layout(area, &app.theme, app, run);
+    let body = Modal::of(rect).body.height as usize;
+    rows.len().saturating_sub(body)
+}
+
+fn draw_btw_modal(cx: &Cx, buf: &mut Buffer, area: Rect, top: usize, hits: &mut HitMap) {
+    let Some(run) = cx.app.ui.btw.as_ref() else {
+        return;
+    };
+    let (rect, rows) = btw_layout(area, cx.t, cx.app, run);
+    let m = modal(cx, buf, area, rect, "Side question", hits);
+    let body_h = m.body.height as usize;
+    let top = top.min(rows.len().saturating_sub(body_h));
+    for (i, row) in rows.iter().skip(top).take(body_h).enumerate() {
+        draw_spans(cx, buf, m.x, m.body.y + i as u16, row, m.w);
+    }
+    draw_modal_scroll_bar(cx, buf, m.body, top, rows.len());
+    // Quiet footer: what the side run did not do on the left, keys on the right.
+    let quiet = cx.st(MUTED, RAISED);
+    let note = "Not added to the session's context";
+    put(buf, m.x, m.hint_y, note, quiet, m.w);
+    let has_tools = !run.tool_rows().is_empty();
+    let hints = if run.running {
+        "esc close & cancel · ↑↓ scroll"
+    } else if has_tools {
+        "esc close · y copy · i · c · t"
+    } else {
+        "esc close · y copy · i · c"
+    };
+    let hw = width(hints) as u16;
+    if hw + width(note) as u16 + 4 <= m.w {
+        put(
+            buf,
+            m.r.right().saturating_sub(2 + hw),
+            m.hint_y,
+            hints,
+            quiet,
+            hw,
+        );
+    } else {
+        let fitted = crate::text::truncate(
+            hints,
+            m.w.saturating_sub(width(note) as u16 + 2) as usize,
+            "…",
+        );
+        let fw = width(&fitted) as u16;
+        if width(note) as u16 + fw + 2 <= m.w {
+            put(
+                buf,
+                m.r.right().saturating_sub(2 + fw),
+                m.hint_y,
+                &fitted,
+                quiet,
+                fw,
+            );
+        }
     }
 }
 

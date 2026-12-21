@@ -87,7 +87,7 @@ fn side_question_stream_and_inherited_context_are_separate_from_the_parent() {
         },
         result: Ok(Done {
             answer: Some("ses_btw".into()),
-            btw_context: Some("inherited prefix proof".into()),
+            btw_context: Some(r#"{"messages":[{"role":"user","parts":[{"type":"text","text":"inherited prefix proof"}]}]}"#.into()),
             ..Done::default()
         }),
     });

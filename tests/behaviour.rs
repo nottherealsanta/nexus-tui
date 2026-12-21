@@ -4575,8 +4575,8 @@ fn btw_answer_opens_in_an_overlay_without_touching_the_timeline() {
     let text = rows.join("\n");
     assert!(text.contains("Side question"), "{text}");
     assert!(text.contains("It is 4747."));
-    assert!(text.contains("1/10 tool calls"));
-    assert!(text.contains("Not added to the session's context."));
+    assert!(text.contains("1/10 calls"));
+    assert!(text.contains("Not added to the session's context"));
     press(&mut a, &["esc"]);
     assert!(a.ui.overlay.is_none());
     assert_eq!(draw(&mut a, 110, 34).1.join("\n"), before);
