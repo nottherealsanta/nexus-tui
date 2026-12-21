@@ -32,7 +32,7 @@ static DIAG_LOG: OnceLock<PathBuf> = OnceLock::new();
 static LISTENER_GENERATION: AtomicU64 = AtomicU64::new(1);
 
 /// Point the persistent `[wake]` / `[manager-audio]` diagnostics at
-/// `<home>/logs/tui-audio.log`. Without it (tests, `--once`) only stderr sees them.
+/// `<home>/logs/tui-audio.log`. Without it (tests, `--once`) they are dropped.
 pub fn init_log(home: &Path) {
     let _ = DIAG_LOG.set(home.join("logs").join("tui-audio.log"));
 }
@@ -67,7 +67,7 @@ fn civil_from_days(z: i64) -> (i64, i64, i64) {
 }
 
 fn write_diag(full: &str) {
-    eprintln!("{full}");
+    // The TUI owns the terminal: stderr output would be drawn over the screen.
     let Some(path) = DIAG_LOG.get() else {
         return;
     };
@@ -86,7 +86,7 @@ fn write_diag(full: &str) {
     }
 }
 
-/// One `[wake]` diagnostic line (also echoed to stderr).
+/// One `[wake]` diagnostic line (written to the audio log only).
 pub fn wake_log(line: impl AsRef<str>) {
     let line = line.as_ref();
     let full = if line.starts_with("[wake]") {
