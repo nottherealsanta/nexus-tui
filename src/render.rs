@@ -712,6 +712,7 @@ fn render_frame(frame: &mut Frame, app: &mut App) {
             app.ui.scroll = Scroll::default();
         }
     }
+    app.flush_path_link_requests();
     app.clear_busy_cache();
 }
 
@@ -15893,15 +15894,22 @@ fn context_modal_box(area: Rect) -> Rect {
 }
 
 /// The Markdown rows of a document at the large modal's inner width.
-fn context_doc_rows(area: Rect, theme: &Theme, text: &str) -> Vec<Vec<Span<'static>>> {
+fn context_doc_rows(
+    area: Rect,
+    palette: &crate::markdown::Palette,
+    text: &str,
+) -> Vec<Vec<Span<'static>>> {
     let inner = context_modal_box(area).width.saturating_sub(4) as usize;
-    markdown_rows(theme, text, inner)
+    markdown_rows(palette, text, inner)
 }
 
 /// Markdown wrapped at `inner` cells, continuation lines indented under their prefix.
-fn markdown_rows(theme: &Theme, text: &str, inner: usize) -> Vec<Vec<Span<'static>>> {
-    let palette = crate::markdown::Palette::from_theme(theme);
-    crate::markdown::lines(text, &palette, inner.max(1))
+fn markdown_rows(
+    palette: &crate::markdown::Palette,
+    text: &str,
+    inner: usize,
+) -> Vec<Vec<Span<'static>>> {
+    crate::markdown::lines(text, palette, inner.max(1))
         .into_iter()
         .flat_map(|row| {
             let prefix_width: usize = row
@@ -15925,8 +15933,8 @@ fn markdown_rows(theme: &Theme, text: &str, inner: usize) -> Vec<Vec<Span<'stati
         .collect()
 }
 
-pub(crate) fn context_doc_max(area: Rect, theme: &Theme, text: &str) -> usize {
-    let rows = context_doc_rows(area, theme, text);
+pub(crate) fn context_doc_max(area: Rect, palette: &crate::markdown::Palette, text: &str) -> usize {
+    let rows = context_doc_rows(area, palette, text);
     let body = context_modal_box(area).height.saturating_sub(6) as usize;
     rows.len().saturating_sub(body)
 }
@@ -16195,6 +16203,7 @@ fn btw_tool_arg(name: &str, args: &str) -> String {
 
 fn btw_answer_rows(
     t: &Theme,
+    palette: &crate::markdown::Palette,
     run: &crate::btw::Btw,
     inner: usize,
     indent: &str,
@@ -16222,7 +16231,7 @@ fn btw_answer_rows(
             t.style(MUTED, RAISED),
         )]];
     }
-    let markdown = markdown_rows(t, &answer, inner.saturating_sub(width(indent)));
+    let markdown = markdown_rows(palette, &answer, inner.saturating_sub(width(indent)));
     markdown
         .into_iter()
         .map(|line| {
@@ -16324,7 +16333,8 @@ fn btw_rows(t: &Theme, app: &App, run: &crate::btw::Btw, inner: usize) -> Vec<Ve
         answer_header = btw_left_right(answer_header, btw_copy_action(t), inner);
     }
     rows.push(answer_header);
-    rows.extend(btw_answer_rows(t, run, inner, ""));
+    let palette = app.markdown_palette(true);
+    rows.extend(btw_answer_rows(t, &palette, run, inner, ""));
     if !tools.is_empty() {
         rows.push(Vec::new());
         if run.running {
@@ -16447,7 +16457,8 @@ fn draw_context_doc(
     top: usize,
     hits: &mut HitMap,
 ) {
-    let rows = context_doc_rows(area, cx.t, text);
+    let palette = cx.app.markdown_palette(true);
+    let rows = context_doc_rows(area, &palette, text);
     let b = context_modal_box(area);
     let m = modal(cx, buf, area, b, title, hits);
     let h = m.body.height as usize;
@@ -16481,6 +16492,7 @@ const CONTEXT_OPEN_LOCATION: &str = "Open location";
 /// definition (a tool's parameters schema, a skill's Markdown, a server's facts).
 fn context_entry_rows(
     theme: &Theme,
+    palette: &crate::markdown::Palette,
     entry: &crate::ui::ContextEntry,
     inner: usize,
 ) -> Vec<Vec<Span<'static>>> {
@@ -16521,7 +16533,7 @@ fn context_entry_rows(
     }
     match &entry.full {
         None => rows.push(vec![Span::styled("Loading\u{2026}", theme.fg(MUTED))]),
-        Some(full) if entry.markdown => rows.extend(markdown_rows(theme, full, inner)),
+        Some(full) if entry.markdown => rows.extend(markdown_rows(palette, full, inner)),
         Some(full) => rows.extend(plain_rows(full, inner)),
     }
     rows
@@ -16551,8 +16563,9 @@ pub(crate) fn context_entry_scroll_max(
     } else {
         context_pane_widths(area).1 as usize
     };
+    let palette = crate::markdown::Palette::from_theme(theme);
     entries.get(cursor).map_or(0, |entry| {
-        context_entry_rows(theme, entry, inner.max(1))
+        context_entry_rows(theme, &palette, entry, inner.max(1))
             .len()
             .saturating_sub(height)
     })
@@ -16632,7 +16645,8 @@ fn draw_context_entries(
         // Narrow detail page: the selected entry full-width, Esc goes back.
         hits.add(m.body, Target::ContextDetailPane);
         if let Some(entry) = entries.get(cursor) {
-            let rows = context_entry_rows(cx.t, entry, m.w as usize);
+            let palette = cx.app.markdown_palette(true);
+            let rows = context_entry_rows(cx.t, &palette, entry, m.w as usize);
             let top = top.min(rows.len().saturating_sub(height));
             for (i, row) in rows.iter().skip(top).take(height).enumerate() {
                 draw_spans(cx, buf, m.x, m.body.y + i as u16, row, m.w);
@@ -16704,7 +16718,8 @@ fn draw_context_entries(
         let pane = Rect::new(right_x, m.body.y, right, m.body.height);
         hits.add(pane, Target::ContextDetailPane);
         if let Some(entry) = entries.get(cursor) {
-            let rows = context_entry_rows(cx.t, entry, right as usize);
+            let palette = cx.app.markdown_palette(true);
+            let rows = context_entry_rows(cx.t, &palette, entry, right as usize);
             let top = top.min(rows.len().saturating_sub(height));
             for (i, row) in rows.iter().skip(top).take(height).enumerate() {
                 draw_spans(cx, buf, right_x, m.body.y + i as u16, row, right);
@@ -17121,8 +17136,10 @@ mod tests {
                 .collect::<Vec<_>>()
                 .join("\n")
         };
+        let palette = crate::markdown::Palette::from_theme(&theme);
         let loaded = text(context_entry_rows(
             &theme,
+            &palette,
             &entry(Some(
                 "## Description\n\nReview CSS.\n\n## SKILL.md\n\nbody".into(),
             )),
@@ -17133,7 +17150,7 @@ mod tests {
             1,
             "the fetched Description is the only copy: {loaded}"
         );
-        let loading = text(context_entry_rows(&theme, &entry(None), 60));
+        let loading = text(context_entry_rows(&theme, &palette, &entry(None), 60));
         assert_eq!(
             loading.matches("Review CSS.").count(),
             1,
@@ -17141,7 +17158,7 @@ mod tests {
         );
         let mut mcp = entry(Some("State: on\nDescription: Review CSS.".into()));
         mcp.markdown = false;
-        let mcp = text(context_entry_rows(&theme, &mcp, 60));
+        let mcp = text(context_entry_rows(&theme, &palette, &mcp, 60));
         assert_eq!(
             mcp.matches("Review CSS.").count(),
             1,

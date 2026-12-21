@@ -285,11 +285,16 @@ fn clipped_line(look: &Look) -> Line {
 }
 
 /// A markdown body as lines of `w` cells. Rows that would be images are left out.
-fn markdown_lines(look: &Look, text: &str, w: usize, tint: Option<&str>) -> Vec<Line> {
-    let palette = markdown::Palette::from_theme(look.t).with_images(false);
+fn markdown_lines(
+    look: &Look,
+    palette: &markdown::Palette,
+    text: &str,
+    w: usize,
+    tint: Option<&str>,
+) -> Vec<Line> {
     let base = look.st(PRIMARY);
     let mut out: Vec<Line> = Vec::new();
-    for row in markdown::lines(text, &palette, w) {
+    for row in markdown::lines(text, palette, w) {
         if row.blank {
             out.push(Vec::new());
             continue;
@@ -334,11 +339,12 @@ fn build(app: &App, look: &Look, card: &Value, w: usize, selected: usize) -> Bui
     let mut rows: Vec<RowHit> = Vec::new();
     let mut choices: Vec<ChoiceHit> = Vec::new();
     let t = look.t;
+    let palette = app.markdown_palette(false);
     let ell = look.ell().to_owned();
     match card["type"].as_str().unwrap_or("") {
         "markdown" => {
             let text = card["markdown"].as_str().unwrap_or("");
-            lines.extend(markdown_lines(look, text, w, None));
+            lines.extend(markdown_lines(look, &palette, text, w, None));
             if card["clipped"].as_bool() == Some(true) {
                 lines.push(clipped_line(look));
             }
@@ -697,7 +703,7 @@ fn build(app: &App, look: &Look, card: &Value, w: usize, selected: usize) -> Bui
                 None => {
                     // The renderer rejected it: the source, in a code block, as the timeline does.
                     let fenced = format!("```\n{source}\n```");
-                    lines.extend(markdown_lines(look, &fenced, w, None));
+                    lines.extend(markdown_lines(look, &palette, &fenced, w, None));
                 }
             }
             if card["clipped"].as_bool() == Some(true) {
@@ -713,6 +719,7 @@ fn build(app: &App, look: &Look, card: &Value, w: usize, selected: usize) -> Bui
             let rail = t.structure("rail").to_owned();
             for line in markdown_lines(
                 look,
+                &palette,
                 card["markdown"].as_str().unwrap_or(""),
                 w.saturating_sub(2),
                 Some(SECONDARY),
@@ -738,6 +745,7 @@ fn build(app: &App, look: &Look, card: &Value, w: usize, selected: usize) -> Bui
         "note" => {
             lines.extend(markdown_lines(
                 look,
+                &palette,
                 card["markdown"].as_str().unwrap_or(""),
                 w,
                 None,

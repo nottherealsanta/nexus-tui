@@ -11,7 +11,7 @@ use ratatui::{
 };
 use std::{
     cell::RefCell,
-    collections::{hash_map::DefaultHasher, HashMap},
+    collections::{hash_map::DefaultHasher, HashMap, HashSet},
     hash::{Hash, Hasher},
     rc::Rc,
 };
@@ -38,7 +38,110 @@ pub struct Palette {
     /// Colours for the shared PNG raster, taken from the raw theme tokens so
     /// the image is the same in every terminal colour tier.
     diagram: nexus_mermaid::svg::Theme,
+    path_links: Option<PathLinks>,
 }
+/// Whether Core found an inline-code path candidate in the workspace.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PathKind {
+    File,
+    Dir,
+    Missing,
+}
+
+type PathKey = (String, Option<String>, String);
+
+/// App-lifetime results of `POST /api/project/{id}/files/exists`, plus the
+/// batches queued while rendering. Unknown paths stay plain code until known.
+#[derive(Default)]
+pub struct PathLinkCache {
+    entries: HashMap<PathKey, PathKind>,
+    pending: HashSet<PathKey>,
+    queued: Vec<PathKey>,
+    revision: u64,
+}
+
+impl PathLinkCache {
+    pub fn set(&mut self, project: &str, session: Option<&str>, path: &str, kind: PathKind) {
+        let key = (project.to_owned(), session.map(str::to_owned), path.to_owned());
+        self.pending.remove(&key);
+        self.entries.insert(key, kind);
+        self.revision = self.revision.wrapping_add(1);
+    }
+
+    /// Record a successful batch reply; unknown keys in the reply are missing.
+    pub fn finish(
+        &mut self,
+        project: &str,
+        session: Option<&str>,
+        requested: &[String],
+        result: Option<&HashMap<String, PathKind>>,
+    ) {
+        for path in requested {
+            let kind = result
+                .and_then(|map| map.get(path).copied())
+                .unwrap_or(PathKind::Missing);
+            let key = (project.to_owned(), session.map(str::to_owned), path.clone());
+            self.pending.remove(&key);
+            self.entries.insert(key, kind);
+        }
+        self.revision = self.revision.wrapping_add(1);
+    }
+
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    pub fn take_requests(&mut self) -> Vec<(String, Option<String>, Vec<String>)> {
+        let queued = std::mem::take(&mut self.queued);
+        let mut groups: Vec<(String, Option<String>, Vec<String>)> = Vec::new();
+        for (project, session, path) in queued {
+            if let Some((_, _, paths)) = groups
+                .iter_mut()
+                .find(|(p, s, _)| *p == project && *s == session)
+            {
+                paths.push(path);
+            } else {
+                groups.push((project, session, vec![path]));
+            }
+        }
+        groups
+    }
+
+    fn exists_link(
+        &mut self,
+        project: Option<&str>,
+        session: Option<&str>,
+        path: &str,
+    ) -> bool {
+        let Some(project) = project else {
+            return false;
+        };
+        let key = (
+            project.to_owned(),
+            session.map(str::to_owned),
+            path.to_owned(),
+        );
+        match self.entries.get(&key) {
+            Some(PathKind::File | PathKind::Dir) => true,
+            Some(PathKind::Missing) => false,
+            None => {
+                if self.pending.insert(key.clone()) {
+                    self.queued.push(key);
+                }
+                false
+            }
+        }
+    }
+}
+
+/// The path-existence cache and workspace scope a [`Palette`] consults.
+#[derive(Clone)]
+pub struct PathLinks {
+    pub cache: Rc<RefCell<PathLinkCache>>,
+    pub project: Option<String>,
+    pub session: Option<String>,
+}
+
 impl Palette {
     pub fn from_theme(theme: &Theme) -> Self {
         let color = |name| theme.color(name).unwrap_or(Color::Reset);
@@ -84,12 +187,38 @@ impl Palette {
                 ]
                 .map(raw),
             },
+            path_links: None,
         }
     }
 
     pub fn with_images(mut self, images: bool) -> Self {
         self.images = images;
         self
+    }
+
+    pub fn with_path_links(
+        mut self,
+        cache: Rc<RefCell<PathLinkCache>>,
+        project: Option<String>,
+        session: Option<String>,
+    ) -> Self {
+        self.path_links = Some(PathLinks {
+            cache,
+            project,
+            session,
+        });
+        self
+    }
+
+    fn path_link_exists(&self, path: &str) -> bool {
+        let Some(links) = &self.path_links else {
+            return false;
+        };
+        links.cache.borrow_mut().exists_link(
+            links.project.as_deref(),
+            links.session.as_deref(),
+            path,
+        )
     }
 
     /// Every input (colour or glyph choice) that changes rendered Markdown.
@@ -108,6 +237,11 @@ impl Palette {
         self.ascii.hash(&mut h);
         self.mono.hash(&mut h);
         self.images.hash(&mut h);
+        if let Some(links) = &self.path_links {
+            links.cache.borrow().revision().hash(&mut h);
+            links.project.hash(&mut h);
+            links.session.hash(&mut h);
+        }
         let d = &self.diagram;
         for value in [
             &d.background,
@@ -476,7 +610,7 @@ impl<'a> Walker<'a> {
             style = style.fg(color).add_modifier(Modifier::BOLD);
         }
         if !self.links.is_empty() {
-            style = style.fg(self.p.blue).add_modifier(Modifier::UNDERLINED);
+            style = style.fg(self.p.text).add_modifier(Modifier::UNDERLINED);
         }
         style
     }
@@ -1289,12 +1423,21 @@ pub fn lines(text: &str, p: &Palette, width: usize) -> Vec<Row> {
                         style = style.add_modifier(Modifier::BOLD);
                     }
                     let link = if w.links.is_empty() {
-                        code_span_link(&value)
+                        code_span_link(&value).filter(|destination| {
+                            if destination.starts_with("http://")
+                                || destination.starts_with("https://")
+                            {
+                                true
+                            } else {
+                                let (path, _) = split_line_column(destination.trim());
+                                p.path_link_exists(path.trim_end_matches('/'))
+                            }
+                        })
                     } else {
                         None
                     };
                     if let Some(destination) = link {
-                        style = style.fg(p.blue).add_modifier(Modifier::UNDERLINED);
+                        style = style.fg(p.text).add_modifier(Modifier::UNDERLINED);
                         w.cur_links.push((w.cur.len(), destination));
                     }
                     w.text(&format!(" {value} "), style);
@@ -1617,7 +1760,18 @@ mod tests {
     #[test]
     fn code_span_links_are_recorded_and_styled() {
         let theme = Theme::new(Options::default());
-        let palette = Palette::from_theme(&theme);
+        let cache = Rc::new(RefCell::new(PathLinkCache::default()));
+        cache
+            .borrow_mut()
+            .set("p", None, "src/ui.rs", PathKind::File);
+        cache
+            .borrow_mut()
+            .set("p", None, "Cargo.toml", PathKind::File);
+        let palette = Palette::from_theme(&theme).with_path_links(
+            cache,
+            Some("p".into()),
+            None,
+        );
         let rows = lines(
             "See `src/ui.rs:1820` and `Cargo.toml`, not `cargo check`.",
             &palette,
@@ -1639,7 +1793,7 @@ mod tests {
             .iter()
             .find(|span| span.content.contains("src/ui.rs:1820"))
             .unwrap();
-        assert_eq!(link.style.fg, theme.color("status.info"));
+        assert_eq!(link.style.fg, theme.color("text.primary"));
         assert_eq!(link.style.bg, theme.color("surface.panel"));
         assert!(link.style.add_modifier.contains(Modifier::UNDERLINED));
         let plain = row
@@ -1648,6 +1802,98 @@ mod tests {
             .find(|span| span.content.contains("cargo check"))
             .unwrap();
         assert_eq!(plain.style.fg, theme.color("text.primary"));
+    }
+
+    #[test]
+    fn code_span_path_links_require_an_existing_path() {
+        let theme = Theme::new(Options::default());
+        let cache = Rc::new(RefCell::new(PathLinkCache::default()));
+        cache
+            .borrow_mut()
+            .set("p", None, "src/a.rs", PathKind::File);
+        cache
+            .borrow_mut()
+            .set("p", None, "reports", PathKind::Dir);
+        cache
+            .borrow_mut()
+            .set("p", None, "/btw", PathKind::Missing);
+        let palette = Palette::from_theme(&theme).with_path_links(
+            cache.clone(),
+            Some("p".into()),
+            None,
+        );
+        let rows = lines(
+            "`src/a.rs` `reports/` `/btw` `missing/file.rs` `https://example.com/x` `unknown/dir`",
+            &palette,
+            100,
+        );
+        let destinations: Vec<&str> = rows
+            .iter()
+            .flat_map(|row| row.links.iter())
+            .map(|(_, destination)| destination.as_str())
+            .collect();
+        assert_eq!(
+            destinations,
+            ["src/a.rs", "reports/", "https://example.com/x"],
+            "existing file/dir and URLs link; missing and unknown paths do not"
+        );
+        let url = rows
+            .iter()
+            .flat_map(|row| row.spans.iter())
+            .find(|span| span.content.contains("https://example.com/x"))
+            .unwrap();
+        assert_eq!(url.style.fg, theme.color("text.primary"));
+        assert!(url.style.add_modifier.contains(Modifier::UNDERLINED));
+        let missing = rows
+            .iter()
+            .flat_map(|row| row.spans.iter())
+            .find(|span| span.content.contains("/btw"))
+            .unwrap();
+        assert!(!missing.style.add_modifier.contains(Modifier::UNDERLINED));
+        assert_eq!(missing.style.fg, theme.color("text.primary"));
+    }
+
+    #[test]
+    fn code_span_unknown_paths_are_batched_once_with_suffix_stripped() {
+        let theme = Theme::new(Options::default());
+        let cache = Rc::new(RefCell::new(PathLinkCache::default()));
+        let palette = Palette::from_theme(&theme).with_path_links(
+            cache.clone(),
+            Some("p".into()),
+            Some("s".into()),
+        );
+        let _ = lines(
+            "`src/a.rs:12` `src/a.rs:12:4` `src/b.rs:9` `src/a.rs` `src/a.rs`",
+            &palette,
+            100,
+        );
+        let _ = lines("`src/a.rs:1` `src/b.rs`", &palette, 100);
+        let requests = cache.borrow_mut().take_requests();
+        assert_eq!(
+            requests,
+            vec![(
+                "p".to_owned(),
+                Some("s".to_owned()),
+                vec![
+                    "src/a.rs".to_owned(),
+                    "src/b.rs".to_owned(),
+                ],
+            )],
+            "each unique path is queued once with its line suffix stripped"
+        );
+        assert!(cache.borrow_mut().take_requests().is_empty());
+        let _ = lines("`src/a.rs:99`", &palette, 100);
+        assert!(
+            cache.borrow_mut().take_requests().is_empty(),
+            "pending paths are not requested again"
+        );
+        cache
+            .borrow_mut()
+            .finish("p", Some("s"), &["src/a.rs".to_owned()], Some(&HashMap::from([
+                ("src/a.rs".to_owned(), PathKind::File),
+            ])));
+        let rows = lines("`src/a.rs:99`", &palette, 100);
+        assert_eq!(rows[0].links.len(), 1);
     }
 
     #[test]
@@ -1674,7 +1920,7 @@ mod tests {
         assert!(text.iter().any(|t| t.trim_start() == "◦ two"));
         let link = rows.last().unwrap();
         let site = link.spans.iter().find(|s| s.content == "site").unwrap();
-        assert_eq!(site.style.fg, theme.color("status.info"));
+        assert_eq!(site.style.fg, theme.color("text.primary"));
         assert!(site.style.add_modifier.contains(Modifier::UNDERLINED));
         let all = row_text(link);
         assert!(all.contains("(https://a.test)"), "{all}");

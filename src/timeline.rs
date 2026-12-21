@@ -5224,8 +5224,9 @@ impl Builder<'_> {
     }
 
     fn markdown_body(&mut self, text: &str, parent_key: &str, full_text: &str, cache: bool) {
-        let palette = crate::markdown::Palette::from_theme(self.t)
-            .with_images(self.app.image_viewer.borrow().has_image_protocol());
+        let palette = self
+            .app
+            .markdown_palette(self.app.image_viewer.borrow().has_image_protocol());
         let key = MarkdownKey {
             text: hash_str(text),
             text_len: text.len(),

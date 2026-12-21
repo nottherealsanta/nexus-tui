@@ -231,9 +231,15 @@ fn mouse_click(a: &mut nexus_tui::app::App, x: u16, y: u16, ctrl: bool) {
 #[test]
 fn code_span_files_open_at_the_line_and_missing_files_say_not_found() {
     use nexus_tui::app::Effect;
-    use nexus_tui::file_info::FileError;
     use nexus_tui::sync::{Command, SyncMsg};
     let mut a = message_app("See `src/ui.rs:1820` and `missing/none.rs`.", None);
+    let project = a.current_project().unwrap();
+    a.path_links
+        .borrow_mut()
+        .set(&project, None, "src/ui.rs", nexus_tui::markdown::PathKind::File);
+    a.path_links
+        .borrow_mut()
+        .set(&project, None, "missing/none.rs", nexus_tui::markdown::PathKind::Missing);
     let rect = link_rect(&mut a, "src/ui.rs:1820");
     mouse_click(&mut a, rect.x, rect.y, false);
     assert!(a.ui.file_open);
@@ -259,34 +265,20 @@ fn code_span_files_open_at_the_line_and_missing_files_say_not_found() {
     );
 
     let mut b = message_app("Open `missing/none.rs`.", None);
-    let rect = link_rect(&mut b, "missing/none.rs");
-    mouse_click(&mut b, rect.x, rect.y, false);
-    b.apply_sync(SyncMsg::Files {
-        project,
-        session: None,
-        path: "missing/none.rs".into(),
-        file: true,
-        data: Err(FileError {
-            message: "HTTP 404: [Errno 2] No such file or directory".into(),
-            info: None,
-        }),
-    });
-    let drawn = rows(&mut b);
+    let project = b.current_project().unwrap();
+    b.path_links
+        .borrow_mut()
+        .set(&project, None, "missing/none.rs", nexus_tui::markdown::PathKind::Missing);
+    draw(&mut b, 120, 36);
     assert!(
-        drawn
-            .iter()
-            .any(|row| row.to_lowercase().contains("file not found")),
-        "the file view shows the missing file: {}",
-        drawn.join("\n")
+        b.hits
+            .rect_of(&nexus_tui::ui::Target::MarkdownLink(
+                "missing/none.rs".into()
+            ))
+            .is_none(),
+        "a missing inline path is not a link"
     );
-    assert!(
-        b.ui.alerts
-            .toasts
-            .last()
-            .is_some_and(|toast| { toast.text.to_lowercase().contains("file not found") }),
-        "{:?}",
-        b.ui.alerts.toasts
-    );
+    assert!(!b.ui.file_open);
 }
 
 #[test]
@@ -294,6 +286,10 @@ fn ctrl_click_on_a_file_uses_the_system_app_and_falls_back_to_the_file_view() {
     use nexus_tui::actions::{ActionDone, ApiCall};
     use nexus_tui::app::Effect;
     let mut a = message_app("Open `src/rows.rs:12`.", None);
+    let project = a.current_project().unwrap();
+    a.path_links
+        .borrow_mut()
+        .set(&project, None, "src/rows.rs", nexus_tui::markdown::PathKind::File);
     let rect = link_rect(&mut a, "src/rows.rs:12");
     mouse_click(&mut a, rect.x, rect.y, true);
     let call = a
@@ -320,6 +316,33 @@ fn ctrl_click_on_a_file_uses_the_system_app_and_falls_back_to_the_file_view() {
         .toasts
         .last()
         .is_some_and(|toast| { toast.text.contains("opened in the file view") }));
+}
+
+#[test]
+fn unconfirmed_inline_paths_are_plain_and_do_nothing_on_click() {
+    let mut a = message_app("Run `/btw` or `src/unknown.rs` here.", None);
+    let drawn = draw(&mut a, 120, 36).1;
+    assert!(!drawn.iter().any(|row| row.contains("/btw") && !row.contains("Run")));
+    let (y, row) = drawn
+        .iter()
+        .enumerate()
+        .find(|(_, row)| row.contains("/btw"))
+        .unwrap();
+    let x = row.find("/btw").unwrap() as u16;
+    mouse_click(&mut a, x + 1, y as u16, false);
+    assert!(!a.ui.file_open);
+    assert!(a
+        .effects
+        .iter()
+        .all(|effect| !matches!(
+            effect,
+            nexus_tui::app::Effect::Sync(nexus_tui::sync::Command::Files { .. })
+                | nexus_tui::app::Effect::Api(nexus_tui::actions::ApiCall::FileOpenSystem { .. })
+        )));
+    assert!(a
+        .hits
+        .rect_of(&nexus_tui::ui::Target::MarkdownLink("/btw".into()))
+        .is_none());
 }
 
 #[test]

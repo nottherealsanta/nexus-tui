@@ -1637,6 +1637,8 @@ pub struct App {
     pub timeline_selection: Option<(String, crate::selection::TimelineSelection)>,
     /// Rendered message bodies, keyed by content/width/theme (timeline.rs).
     pub layout: std::cell::RefCell<crate::timeline::LayoutCache>,
+    /// Workspace path existence for inline-code links, shared across renderers.
+    pub path_links: std::rc::Rc<std::cell::RefCell<crate::markdown::PathLinkCache>>,
     /// Bumped whenever a sync message may change the timeline's model inputs.
     pub timeline_revision: std::cell::Cell<u64>,
     /// Last built timeline and the key it was built for.
@@ -2305,6 +2307,9 @@ impl App {
             timeline_drag: None,
             timeline_selection: None,
             layout: std::cell::RefCell::new(crate::timeline::LayoutCache::default()),
+            path_links: std::rc::Rc::new(std::cell::RefCell::new(
+                crate::markdown::PathLinkCache::default(),
+            )),
             timeline_revision: std::cell::Cell::new(0),
             timeline_cache: std::cell::RefCell::new(None),
             busy_cache: std::cell::RefCell::new(None),
@@ -5763,6 +5768,31 @@ impl App {
             }
         }
         project.and_then(|p| self.state.model.projects.get(&p).map(|p| p.path.clone()))
+    }
+
+    /// A Markdown palette that checks inline-code paths against this workspace.
+    pub(crate) fn markdown_palette(&self, images: bool) -> crate::markdown::Palette {
+        crate::markdown::Palette::from_theme(&self.theme)
+            .with_images(images)
+            .with_path_links(
+                self.path_links.clone(),
+                self.current_project(),
+                self.files_session(),
+            )
+    }
+
+    /// Queue one Core existence check per scope for paths seen while rendering.
+    pub(crate) fn flush_path_link_requests(&mut self) {
+        let groups = self.path_links.borrow_mut().take_requests();
+        for (project, session, paths) in groups {
+            for chunk in paths.chunks(500) {
+                self.api(ApiCall::PathsExist {
+                    project: project.clone(),
+                    session: session.clone(),
+                    paths: chunk.to_vec(),
+                });
+            }
+        }
     }
 
     /// The Files root header (DESIGN_PLAN.md D16): the checkout's name, its
@@ -12433,6 +12463,41 @@ impl App {
     pub fn apply_done(&mut self, done: ActionDone) {
         self.timeline_revision
             .set(self.timeline_revision.get().wrapping_add(1));
+        if let ApiCall::PathsExist {
+            project,
+            session,
+            paths,
+        } = &done.call
+        {
+            let parsed = match &done.result {
+                Ok(result) => result
+                    .path_exists
+                    .as_ref()
+                    .and_then(|value| value["paths"].as_object())
+                    .map(|map| {
+                        map.iter()
+                            .filter_map(|(path, kind)| match kind.as_str() {
+                                Some("file") => {
+                                    Some((path.clone(), crate::markdown::PathKind::File))
+                                }
+                                Some("dir") => {
+                                    Some((path.clone(), crate::markdown::PathKind::Dir))
+                                }
+                                _ => None,
+                            })
+                            .collect::<HashMap<String, crate::markdown::PathKind>>()
+                    }),
+                Err(_) => None,
+            };
+            self.path_links.borrow_mut().finish(
+                project,
+                session.as_deref(),
+                paths,
+                parsed.as_ref(),
+            );
+            self.layout.borrow_mut().clear();
+            return;
+        }
         if let ApiCall::ManagerText { kind } = &done.call {
             if let Some(kind) = ManagerTextKind::from_key(kind) {
                 match &done.result {
@@ -14718,8 +14783,8 @@ impl App {
                     .unwrap_or("")
                     .to_owned()
             });
-        let palette = crate::markdown::Palette::from_theme(&self.theme)
-            .with_images(self.image_viewer.borrow().has_image_protocol());
+        let images = self.image_viewer.borrow().has_image_protocol();
+        let palette = self.markdown_palette(images);
         self.layout.borrow_mut().document(&content, width, &palette)
     }
 
@@ -16651,7 +16716,8 @@ impl App {
                 *top = (*top as isize + delta).clamp(0, max as isize) as usize;
             }
             Some(OverlayKind::ContextDoc { text, top, .. }) => {
-                let max = crate::render::context_doc_max(area, &self.theme, text);
+                let palette = crate::markdown::Palette::from_theme(&self.theme);
+                let max = crate::render::context_doc_max(area, &palette, text);
                 *top = (*top as isize + delta).clamp(0, max as isize) as usize;
             }
             Some(OverlayKind::SubagentDone { text, top, .. }) => {
@@ -23755,6 +23821,7 @@ impl ActionDone {
             | ApiCall::FileCount { .. }
             | ApiCall::FileOpenSystem { .. }
             | ApiCall::SkillReveal { .. } => "File operation failed",
+            ApiCall::PathsExist { .. } => "",
             ApiCall::TerminalList { .. }
             | ApiCall::TerminalCreate { .. }
             | ApiCall::TerminalRename { .. }

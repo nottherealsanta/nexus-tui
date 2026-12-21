@@ -98,6 +98,12 @@ pub enum ApiCall {
         name: String,
         project: String,
     },
+    /// Test inline-code path candidates for link rendering (`/files/exists`).
+    PathsExist {
+        project: String,
+        session: Option<String>,
+        paths: Vec<String>,
+    },
     /// Hand a workspace file to the system's default application (on Core's machine).
     FileOpenSystem {
         project: String,
@@ -568,6 +574,7 @@ impl ApiCall {
             ApiCall::ProjectGitAction { .. } => "Git updated",
             ApiCall::FileMutation { .. } => "File updated",
             ApiCall::FileCount { .. }
+            | ApiCall::PathsExist { .. }
             | ApiCall::FileOpenSystem { .. }
             | ApiCall::SkillReveal { .. } => "",
             ApiCall::TerminalList { .. }
@@ -716,6 +723,8 @@ pub struct Done {
     pub git_live: Option<Value>,
     pub file_watch_status: Option<String>,
     pub file_count: Option<u64>,
+    /// Reply to `PathsExist`: `{"paths": {"<path>": "file"|"dir"|"missing"}}`.
+    pub path_exists: Option<Value>,
     pub terminals: Option<Vec<crate::terminal_api::TerminalResource>>,
     pub terminal: Option<crate::terminal_api::TerminalResource>,
     pub terminal_busy: Option<bool>,
@@ -980,6 +989,30 @@ async fn execute(api: &CoreApi, call: &ApiCall) -> Result<Done, String> {
                 .map_err(e)?
                 .body;
             done.answer = value["path"].as_str().map(str::to_owned);
+        }
+        ApiCall::PathsExist {
+            project,
+            session,
+            paths,
+        } => {
+            let mut body = json!({"paths": paths});
+            if let Some(session) = session {
+                body["session"] = json!(session);
+            }
+            done.path_exists = Some(
+                api.http
+                    .call(
+                        reqwest::Method::POST,
+                        &format!("/api/project/{project}/files/exists"),
+                        &[],
+                        Some(&body),
+                        None,
+                        None,
+                    )
+                    .await
+                    .map_err(e)?
+                    .body,
+            );
         }
         ApiCall::FileOpenSystem {
             project,
