@@ -645,7 +645,10 @@ fn clicking_a_kernel_opens_and_fetches_its_details_once() {
     draw(&mut app, 160, 50);
     app.execute("session.resources");
     draw(&mut app, 160, 50);
-    assert!(kernel_fetches(&app).is_empty(), "nothing fetched before opening");
+    assert!(
+        kernel_fetches(&app).is_empty(),
+        "nothing fetched before opening"
+    );
     press(&mut app, &["enter"]);
     assert_eq!(kernel_fetches(&app), vec!["krn_1".to_owned()]);
     let shown = draw(&mut app, 160, 50).1.join("\n");
@@ -677,13 +680,22 @@ fn clicking_a_kernel_opens_and_fetches_its_details_once() {
     ] {
         assert!(shown.contains(expected), "missing {expected:?}: {shown}");
     }
-    assert!(!shown.contains("print(score)"), "only the first code line: {shown}");
-    assert!(!shown.contains("line two"), "only the first error line: {shown}");
+    assert!(
+        !shown.contains("print(score)"),
+        "only the first code line: {shown}"
+    );
+    assert!(
+        !shown.contains("line two"),
+        "only the first error line: {shown}"
+    );
     // Closing and reopening uses the cached detail.
     press(&mut app, &["enter"]);
     app.effects.clear();
     press(&mut app, &["enter"]);
-    assert!(kernel_fetches(&app).is_empty(), "cached kernel is not fetched again");
+    assert!(
+        kernel_fetches(&app).is_empty(),
+        "cached kernel is not fetched again"
+    );
     // A kernel without the wall-clock field says so rather than inventing a time.
     let mut old = kernel_data();
     old.as_object_mut().unwrap().remove("last_used_at");
@@ -699,10 +711,15 @@ fn clicking_a_kernel_opens_and_fetches_its_details_once() {
         data: Err("Core is restarting".into()),
     });
     let shown = draw(&mut app, 160, 50).1.join("\n");
-    assert!(shown.contains("Could not read the kernel: Core is restarting"), "{shown}");
+    assert!(
+        shown.contains("Could not read the kernel: Core is restarting"),
+        "{shown}"
+    );
     // A kernel that leaves the live list loses its cached details.
     app.apply_sync(nexus_tui::sync::SyncMsg::Resources {
-        kernels: Ok(vec![json!({"id": "krn_2", "created_by": SESSION, "created": 9.0, "cell_count": 0})]),
+        kernels: Ok(vec![
+            json!({"id": "krn_2", "created_by": SESSION, "created": 9.0, "cell_count": 0}),
+        ]),
         jobs: Ok(vec![]),
         tabs: Ok(vec![]),
     });
@@ -723,7 +740,10 @@ fn the_single_kernel_chip_opens_its_details_and_caches_them() {
     });
     let shown = draw(&mut app, 160, 50).1.join("\n");
     assert!(shown.contains("Kernels · 1"), "{shown}");
-    assert!(shown.contains("[delete]") && shown.contains("d delete kernel"), "{shown}");
+    assert!(
+        shown.contains("[delete]") && shown.contains("d delete kernel"),
+        "{shown}"
+    );
     assert!(shown.contains("In [4] ok 1.2s"), "{shown}");
     // Closing and reopening the chip keeps the fetched details.
     let chip = app.hits.rect_of(&Target::ComposerResources).unwrap();
@@ -751,8 +771,15 @@ fn deleting_a_kernel_confirms_first_then_calls_core() {
         app.ui.dialog.as_ref().map(|d| &d.action),
         Some(Confirmed::DeleteKernel(id)) if id == "krn_1"
     ));
-    assert_eq!(app.ui.dialog.as_ref().unwrap().button, 0, "Cancel is the default");
-    assert!(kernel_deletes(&app).is_empty(), "nothing deleted before the answer");
+    assert_eq!(
+        app.ui.dialog.as_ref().unwrap().button,
+        0,
+        "Cancel is the default"
+    );
+    assert!(
+        kernel_deletes(&app).is_empty(),
+        "nothing deleted before the answer"
+    );
     press(&mut app, &["enter"]);
     assert!(app.ui.dialog.is_none());
     assert!(kernel_deletes(&app).is_empty());
@@ -771,4 +798,3 @@ fn deleting_a_kernel_confirms_first_then_calls_core() {
     assert_eq!(kernel_deletes(&app), vec!["krn_1".to_owned()]);
     assert!(app.ui.dialog.is_none());
 }
-

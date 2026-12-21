@@ -80,7 +80,10 @@ fn opening_a_new_session_creates_a_tab_at_once_that_keeps_text_and_picks() {
     app.execute("session.new");
     draw(&mut app, 160, 48);
     assert_eq!(app.viewed_id(), None);
-    assert!(app.groups().contains(&blank), "the New session tab opens immediately");
+    assert!(
+        app.groups().contains(&blank),
+        "the New session tab opens immediately"
+    );
     assert_eq!(app.groups().find(&blank).len(), 1);
     assert_eq!(app.active_tab(), Some(blank.clone()));
     app.ui.focus = nexus_tui::ui::Focus::Composer;
@@ -95,7 +98,10 @@ fn opening_a_new_session_creates_a_tab_at_once_that_keeps_text_and_picks() {
     app.open_session(SESSION);
     draw(&mut app, 160, 48);
     assert_eq!(app.viewed_id(), Some(SESSION));
-    assert!(app.groups().contains(&blank), "the New session tab is still in the strip");
+    assert!(
+        app.groups().contains(&blank),
+        "the New session tab is still in the strip"
+    );
     assert_eq!(app.composer_ref().text(), "existing session draft");
     // Back to the New session tab: its text and picks are kept.
     let (g, i) = app.groups().find(&blank)[0];
@@ -137,7 +143,10 @@ fn opening_a_new_session_creates_a_tab_at_once_that_keeps_text_and_picks() {
     draw(&mut app, 160, 48);
     assert!(app.groups().contains(&blank));
     assert_eq!(app.composer_ref().text(), "new session draft");
-    assert_eq!(app.ui.draft.model, None, "a fresh draft forgets the closed picks");
+    assert_eq!(
+        app.ui.draft.model, None,
+        "a fresh draft forgets the closed picks"
+    );
 }
 
 #[test]
@@ -192,7 +201,10 @@ fn a_project_without_sessions_opens_with_a_new_session_tab_first_on_the_left() {
     let key = app.ui.groups.key.clone().unwrap();
     let saved = app.layouts_to_save();
     let layout = saved.get(&key).unwrap();
-    assert_eq!(layout.draft.as_ref().map(|d| d.text.as_str()), Some("startup draft"));
+    assert_eq!(
+        layout.draft.as_ref().map(|d| d.text.as_str()),
+        Some("startup draft")
+    );
 }
 
 #[test]
@@ -206,7 +218,10 @@ fn new_session_without_typing_creates_a_tab_that_stays() {
     assert_eq!(app.active_tab(), Some(blank.clone()));
     app.open_session(SESSION);
     draw(&mut app, 160, 48);
-    assert!(app.groups().contains(&blank), "switching away keeps the tab");
+    assert!(
+        app.groups().contains(&blank),
+        "switching away keeps the tab"
+    );
     assert_eq!(app.viewed_id(), Some(SESSION));
     let (g, i) = app.groups().find(&blank)[0];
     app.click(Target::GroupTab(g, i));
@@ -298,7 +313,11 @@ fn the_new_session_tab_text_and_picks_are_saved_and_restored_on_restart() {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let mut app = with_turn(opts(Mode::Dark, Tier::TrueColor), (160, 48));
-    app.apply_prefs(&dir, nexus_tui::prefs::load(&dir), nexus_tui::prefs::Overrides::default());
+    app.apply_prefs(
+        &dir,
+        nexus_tui::prefs::load(&dir),
+        nexus_tui::prefs::Overrides::default(),
+    );
     draw(&mut app, 160, 48);
     let blank = Tab::session(String::new());
     app.execute("session.new");

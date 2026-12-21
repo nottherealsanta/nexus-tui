@@ -5117,10 +5117,7 @@ fn empty_state(cx: &Cx) -> EmptyState {
                         if n == 1 { " was" } else { "s were" }
                     ));
                 }
-                plain(
-                    &format!("New session in {}", p.name),
-                    body,
-                )
+                plain(&format!("New session in {}", p.name), body)
             } else {
                 plain("New session", vec!["Add a project to start.".into()])
             }
@@ -15062,9 +15059,7 @@ pub(crate) fn resource_details(
                     lines.push("Recent cells:".to_owned());
                     for cell in cells.iter().rev().take(4).rev() {
                         let number = cell["number"].as_u64().unwrap_or(0);
-                        let error = cell["error"]
-                            .as_str()
-                            .filter(|e| !e.trim().is_empty());
+                        let error = cell["error"].as_str().filter(|e| !e.trim().is_empty());
                         let duration = cell["duration_s"].as_f64();
                         let status = if error.is_some() {
                             "error"
@@ -15086,10 +15081,7 @@ pub(crate) fn resource_details(
                             .unwrap_or("");
                         lines.push(format!("    {first}"));
                         if let Some(err) = error {
-                            lines.push(format!(
-                                "    {}",
-                                err.lines().next().unwrap_or("").trim()
-                            ));
+                            lines.push(format!("    {}", err.lines().next().unwrap_or("").trim()));
                         }
                     }
                 }
@@ -15340,7 +15332,9 @@ fn draw_resources(
                 })
                 .unwrap_or_else(|| id.clone());
             let agent = ses.map(|s| s.agent.clone()).unwrap_or_default();
-            let model = ses.map(|s| cx.app.effective_model(Some(s))).unwrap_or_default();
+            let model = ses
+                .map(|s| cx.app.effective_model(Some(s)))
+                .unwrap_or_default();
             let age = ses.map(|s| text::age(now, s.updated)).unwrap_or_default();
             let mut detail = vec![agent, model];
             if *carried {

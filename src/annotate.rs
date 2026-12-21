@@ -538,7 +538,10 @@ mod tests {
             );
             let cx = area.x + (area.width - fitted.width) / 2;
             let cy = area.y + (area.height - fitted.height) / 2;
-            assert!(fitted.x.abs_diff(cx) <= 1 && fitted.y.abs_diff(cy) <= 1, "{natural:?} not centred");
+            assert!(
+                fitted.x.abs_diff(cx) <= 1 && fitted.y.abs_diff(cy) <= 1,
+                "{natural:?} not centred"
+            );
         }
     }
 

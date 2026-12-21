@@ -135,10 +135,9 @@ fn context_more_opens_tabbed_details_and_subagents() {
         .any(|e| matches!(e, Effect::Sync(Command::ContextBreakdown(id)) if id == SESSION)));
     press(&mut app, &["right"]);
     assert!(app.ui.right_inspector, "right selects the Inspector tab");
-    assert!(app
-        .effects
-        .iter()
-        .any(|e| matches!(e, Effect::Api(ApiCall::InspectorPanel { session }) if session == SESSION)));
+    assert!(app.effects.iter().any(
+        |e| matches!(e, Effect::Api(ApiCall::InspectorPanel { session }) if session == SESSION)
+    ));
 }
 
 #[test]

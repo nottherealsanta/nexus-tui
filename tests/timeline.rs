@@ -4424,11 +4424,23 @@ fn a_working_child_card_counts_up_with_the_clock_and_a_finished_one_stays_fixed(
 
     let meta_at = |a: &nexus_tui::app::App, now: f64| -> String {
         let t = build_at(a, &a.theme, 0, 100, now);
-        let card = t.blocks.iter().find(|b| b.kind == BlockKind::Child).unwrap();
+        let card = t
+            .blocks
+            .iter()
+            .find(|b| b.kind == BlockKind::Child)
+            .unwrap();
         line_text(&t.lines[card.start + 1])
     };
-    assert!(meta_at(&a, 105.0).contains("5.0s"), "{}", meta_at(&a, 105.0));
-    assert!(meta_at(&a, 108.0).contains("8.0s"), "{}", meta_at(&a, 108.0));
+    assert!(
+        meta_at(&a, 105.0).contains("5.0s"),
+        "{}",
+        meta_at(&a, 105.0)
+    );
+    assert!(
+        meta_at(&a, 108.0).contains("8.0s"),
+        "{}",
+        meta_at(&a, 108.0)
+    );
     let c = a.state.model.sessions.get_mut("ses_child").unwrap();
     c.status = Some("idle".into());
     c.updated = 110.0;

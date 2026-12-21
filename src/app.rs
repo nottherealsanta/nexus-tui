@@ -4607,7 +4607,10 @@ impl App {
     /// Open the Subagents resources popover above its chip (or the centred list when the chip is not shown).
     fn open_subagents_resources(&mut self) {
         if self.hits.rect_of(&Target::ComposerSubagents).is_some() {
-            self.open_resource_chip(crate::ui::ResourceKind::Subagents, &Target::ComposerSubagents);
+            self.open_resource_chip(
+                crate::ui::ResourceKind::Subagents,
+                &Target::ComposerSubagents,
+            );
             return;
         }
         self.effects.push(Effect::Sync(SyncCommand::Resources));
@@ -4754,7 +4757,9 @@ impl App {
             let target = if index == 0 {
                 self.viewed_root()
             } else {
-                self.view_subagents().get(index - 1).map(|(id, ..)| id.clone())
+                self.view_subagents()
+                    .get(index - 1)
+                    .map(|(id, ..)| id.clone())
             };
             if let Some(id) = target {
                 self.close_overlay();
@@ -4762,9 +4767,8 @@ impl App {
             }
             return;
         }
-        let Some(OverlayKind::Resources {
-            selected, open, ..
-        }) = self.ui.overlay.as_ref().map(|o| &o.kind)
+        let Some(OverlayKind::Resources { selected, open, .. }) =
+            self.ui.overlay.as_ref().map(|o| &o.kind)
         else {
             return;
         };
@@ -10413,7 +10417,8 @@ impl App {
                     self.api(call);
                     return;
                 }
-                self.effects.push(Effect::Sync(SyncCommand::ContextBreakdown(id.to_owned())));
+                self.effects
+                    .push(Effect::Sync(SyncCommand::ContextBreakdown(id.to_owned())));
             }
         }
     }
@@ -21468,9 +21473,8 @@ impl App {
             self.ui.right_chosen = true;
             self.ui.right_open = v;
         }
-        match prefs.ui.right_section.as_deref() {
-            Some("inspector") => self.ui.right_inspector = true,
-            _ => {}
+        if let Some("inspector") = prefs.ui.right_section.as_deref() {
+            self.ui.right_inspector = true;
         }
         if let Some(v) = prefs.ui.scrollbar {
             self.ui.scrollbar = v;

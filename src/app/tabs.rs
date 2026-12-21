@@ -227,7 +227,12 @@ impl App {
         crate::groups::DraftState {
             text: composer.map(|c| c.text()).unwrap_or_default(),
             pastes: composer
-                .map(|c| c.pastes().iter().map(|(m, t)| ((*m).to_owned(), (*t).to_owned())).collect())
+                .map(|c| {
+                    c.pastes()
+                        .iter()
+                        .map(|(m, t)| ((*m).to_owned(), (*t).to_owned()))
+                        .collect()
+                })
                 .unwrap_or_default(),
             agent: self.ui.draft.agent.clone(),
             model: self.ui.draft.model.clone(),
@@ -242,7 +247,11 @@ impl App {
     pub(super) fn store_current_draft(&mut self) {
         if self.viewed_id().is_none()
             && self.ui.view == View::Session
-            && self.ui.groups.layout.contains(&GTab::session(String::new()))
+            && self
+                .ui
+                .groups
+                .layout
+                .contains(&GTab::session(String::new()))
         {
             let project = self
                 .ui
@@ -279,13 +288,20 @@ impl App {
                 if !d.text.is_empty() || !d.pastes.is_empty() {
                     let c = self.ui.drafts.entry(key.clone()).or_default();
                     if c.is_empty() && c.images.is_empty() {
-                        let pastes: Vec<(&str, &str)> =
-                            d.pastes.iter().map(|(m, t)| (m.as_str(), t.as_str())).collect();
+                        let pastes: Vec<(&str, &str)> = d
+                            .pastes
+                            .iter()
+                            .map(|(m, t)| (m.as_str(), t.as_str()))
+                            .collect();
                         c.set_text_with_pastes(&d.text, &pastes);
                     }
                 }
                 let no_images = self.ui.drafts.get(&key).is_none_or(|c| c.images.is_empty());
-                self.ui.groups.draft_images_lost = if d.images > 0 && no_images { d.images } else { 0 };
+                self.ui.groups.draft_images_lost = if d.images > 0 && no_images {
+                    d.images
+                } else {
+                    0
+                };
             }
             None => {
                 self.ui.draft = Draft::default();
@@ -512,10 +528,7 @@ impl App {
             self.ui.view = View::Session;
         }
         for tab in self.ui.groups.layout.tabs() {
-            if tab.kind == Kind::Session
-                && !tab.id.is_empty()
-                && !self.ui.tabs.contains(&tab.id)
-            {
+            if tab.kind == Kind::Session && !tab.id.is_empty() && !self.ui.tabs.contains(&tab.id) {
                 self.ui.tabs.push(tab.id.clone());
             }
         }
