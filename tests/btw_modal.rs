@@ -26,11 +26,10 @@ fn btw_modal_renders_all_states() {
         btw.session = Some("ses_btw".into());
         btw.inherited_context = inherited_context.to_owned();
         btw.snapshot(state);
-        let text = btw.detail();
         a.ui.btw = Some(btw);
         a.open_overlay(nexus_tui::ui::OverlayKind::ContextDetail {
             title: "Side question".into(),
-            text,
+            text: String::new(),
             top: 0,
         });
         let (buf, rows) = draw(&mut a, 140, 50);

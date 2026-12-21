@@ -11269,8 +11269,8 @@ impl App {
                                 self.ui.btw =
                                     Some(crate::btw::Btw::new(id.clone(), arg.to_owned()));
                                 self.open_overlay(OverlayKind::ContextDetail {
-                                    title: format!("Side question · {arg}"),
-                                    text: self.ui.btw.as_ref().unwrap().detail(),
+                                    title: "Side question".into(),
+                                    text: String::new(),
                                     top: 0,
                                 });
                                 self.api(ApiCall::Btw {
@@ -11770,15 +11770,7 @@ impl App {
         }
         if let SyncMsg::Event(event) = &msg {
             if let Some(btw) = self.ui.btw.as_mut() {
-                if btw.event(event) {
-                    if let Some(Overlay {
-                        kind: OverlayKind::ContextDetail { text, .. },
-                        ..
-                    }) = self.ui.overlay.as_mut()
-                    {
-                        *text = btw.detail();
-                    }
-                }
+                btw.event(event);
             }
             if event.session_id.is_some()
                 && !matches!(
@@ -13203,13 +13195,6 @@ impl App {
                         btw.refreshing = false;
                     }
                 }
-                if let Some(Overlay {
-                    kind: OverlayKind::ContextDetail { text, .. },
-                    ..
-                }) = self.ui.overlay.as_mut()
-                {
-                    *text = btw.detail();
-                }
             }
             return;
         }
@@ -13232,13 +13217,6 @@ impl App {
                         btw.finished = Some(std::time::Instant::now());
                         btw.error = Some(error.clone());
                         btw.answer = format!("Side question failed: {error}");
-                        if let Some(Overlay {
-                            kind: OverlayKind::ContextDetail { text, .. },
-                            ..
-                        }) = self.ui.overlay.as_mut()
-                        {
-                            *text = btw.detail();
-                        }
                     }
                 }
             }
@@ -16223,11 +16201,10 @@ impl App {
                     _ => btw.tools_open = !btw.tools_open,
                 }
                 if let Some(Overlay {
-                    kind: OverlayKind::ContextDetail { text, top, .. },
+                    kind: OverlayKind::ContextDetail { top, .. },
                     ..
                 }) = self.ui.overlay.as_mut()
                 {
-                    *text = btw.detail();
                     *top = 0;
                 }
                 return true;

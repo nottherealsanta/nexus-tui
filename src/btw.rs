@@ -345,39 +345,4 @@ impl Btw {
             })
             .unwrap_or_default()
     }
-
-    pub fn detail(&self) -> String {
-        let inherited = if self.inherited_open {
-            format!("\n\n```json\n{}\n```", self.inherited_context)
-        } else {
-            String::new()
-        };
-        let mut transcript = String::new();
-        for m in &self.messages {
-            transcript.push_str(&format!(
-                "\n\n**{}**\n\n",
-                m["role"].as_str().unwrap_or("message")
-            ));
-            for p in m["parts"].as_array().into_iter().flatten() {
-                if p["type"] == "text" {
-                    transcript.push_str(p["text"].as_str().unwrap_or(""));
-                } else {
-                    transcript.push_str(&format!(
-                        "\n```json\n{}\n```\n",
-                        serde_json::to_string_pretty(p).unwrap_or_default()
-                    ));
-                }
-            }
-        }
-        let answers = self
-            .messages
-            .iter()
-            .filter(|m| m["role"] == "assistant")
-            .flat_map(|m| m["parts"].as_array().into_iter().flatten())
-            .filter(|p| p["type"] == "text")
-            .filter_map(|p| p["text"].as_str())
-            .collect::<Vec<_>>()
-            .join("\n\n");
-        format!("Inherited context · {} messages · [i] {}{}\n\nRead-only side question · {}/10 tool calls · {}\n\n{}\n\n{}\n\n{}\n\nContext · [c] {}{}\n\nNot added to the session's context.", self.inherited, if self.inherited_open { "collapse" } else { "expand" }, inherited, self.calls, if self.running { "Running…" } else { "Finished" }, self.tool_order.iter().filter_map(|id| self.tools.get(id).cloned()).collect::<Vec<_>>().join("\n"), answers, self.answer, if self.context_open { "collapse" } else { "expand" }, if self.context_open { transcript } else { String::new() })
-    }
 }
