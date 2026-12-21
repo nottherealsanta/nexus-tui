@@ -456,23 +456,23 @@ fn the_strip_counts_child_sessions_and_the_list_opens_one() {
     app.state.model.sessions.insert(done.id.clone(), done);
     let (_, rows) = draw(&mut app, 160, 50);
     let strip = rows.iter().find(|row| row.contains("kernel")).unwrap();
-    assert!(strip.contains("2 subagents"), "{strip:?}");
+    assert!(strip.contains("1/2 subagents"), "{strip:?}");
     let chip = app
         .hits
         .rect_of(&Target::ComposerSubagents)
         .expect("clickable");
     click(&mut app, chip.x + 1, chip.y);
     let shown = draw(&mut app, 160, 50).1.join("\n");
-    assert!(shown.contains("Subagents · 2"), "{shown}");
+    assert!(shown.contains("Subagents · 1/2"), "{shown}");
     assert!(
         shown.contains("Scout the repo") && shown.contains("Finished scan"),
         "{shown}"
     );
-    assert!(shown.contains("parent session"), "{shown}");
+    assert!(!shown.contains("parent session"), "{shown}");
     assert!(shown.contains("scout"), "{shown}");
     assert!(!shown.contains("Kernels (1)"), "{shown}");
-    // The parent/back row is first; the first child is one step down.
-    press(&mut app, &["down", "enter"]);
+    // No parent/back row: selection starts on the first child.
+    press(&mut app, &["enter"]);
     assert_eq!(app.viewed_id(), Some("ses_child"));
     // The chip counts the whole tree, so it stays on a child view; opening it returns to the tree.
     let (_, rows) = draw(&mut app, 160, 50);
@@ -480,8 +480,33 @@ fn the_strip_counts_child_sessions_and_the_list_opens_one() {
     assert!(app.hits.rect_of(&Target::ComposerSubagents).is_some());
     app.execute("session.subagents");
     let shown = draw(&mut app, 160, 50).1.join("\n");
-    assert!(shown.contains("Subagents · 2"), "{shown}");
-    assert!(shown.contains("parent session"), "{shown}");
+    assert!(shown.contains("Subagents · 1/2"), "{shown}");
+    assert!(!shown.contains("parent session"), "{shown}");
+}
+
+#[test]
+fn the_subagents_chip_and_header_show_zero_working() {
+    let mut app = with_resources();
+    for id in ["ses_one", "ses_two"] {
+        let mut child = app.state.model.sessions[SESSION].clone();
+        child.id = id.into();
+        child.parent_id = Some(SESSION.into());
+        child.title = format!("Child {id}");
+        child.agent = "scout".into();
+        child.status = Some("done".into());
+        app.state.model.sessions.insert(child.id.clone(), child);
+    }
+    let (_, rows) = draw(&mut app, 160, 50);
+    let strip = rows.iter().find(|row| row.contains("kernel")).unwrap();
+    assert!(strip.contains("0/2 subagents"), "{strip:?}");
+    let chip = app
+        .hits
+        .rect_of(&Target::ComposerSubagents)
+        .expect("clickable");
+    click(&mut app, chip.x + 1, chip.y);
+    let shown = draw(&mut app, 160, 50).1.join("\n");
+    assert!(shown.contains("Subagents · 0/2"), "{shown}");
+    assert!(!shown.contains("parent session"), "{shown}");
 }
 
 #[test]

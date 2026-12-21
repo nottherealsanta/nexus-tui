@@ -9197,11 +9197,21 @@ fn draw_strip(cx: &Cx, buf: &mut Buffer, r: Rect, start: u16, hits: &mut HitMap)
             Target::ComposerBrowserTabs,
         ));
     }
-    let total = a.view_subagents().len();
+    let subagents = a.view_subagents();
+    let total = subagents.len();
     if total > 0 {
+        let working = subagents
+            .iter()
+            .filter(|(_, _, status, _)| {
+                matches!(
+                    *status,
+                    "Working" | "Waiting on child" | "Waiting for approval" | "Waiting for answer"
+                )
+            })
+            .count();
         parts.push((
             format!(
-                "{total} {}",
+                "{working}/{total} {}",
                 if total == 1 { "subagent" } else { "subagents" }
             ),
             Target::ComposerSubagents,
@@ -15235,16 +15245,16 @@ fn draw_resources(
     } else {
         Vec::new()
     };
+    let working = subagents
+        .iter()
+        .filter(|(_, _, status, _)| {
+            matches!(
+                *status,
+                "Working" | "Waiting on child" | "Waiting for approval" | "Waiting for answer"
+            )
+        })
+        .count();
     if kind == ResourceKind::Subagents {
-        let working = subagents
-            .iter()
-            .filter(|(_, _, status, _)| {
-                matches!(
-                    *status,
-                    "Working" | "Waiting on child" | "Waiting for approval" | "Waiting for answer"
-                )
-            })
-            .count();
         let heading = if working > 0 {
             format!("Subagents ({}) · {working} working", subagents.len())
         } else {
@@ -15255,35 +15265,6 @@ fn draw_resources(
         }
         if subagents.is_empty() {
             blocks.push(ListBlock::Note(Span::styled("No subagents.", quiet)));
-        }
-        if let Some(root) = cx.app.viewed_root() {
-            if !subagents.is_empty() {
-                let title = cx
-                    .app
-                    .state
-                    .model
-                    .sessions
-                    .get(&root)
-                    .map(|s| {
-                        if s.title.trim().is_empty() {
-                            "Untitled".to_owned()
-                        } else {
-                            s.title.clone()
-                        }
-                    })
-                    .unwrap_or_else(|| root.clone());
-                let up = if cx.t.opts.ascii { "^" } else { "↑" };
-                blocks.push(ListBlock::Entry(ListEntry {
-                    marker: None,
-                    toggle: None,
-                    name: format!("{up} {title}"),
-                    meta: vec![Span::styled(" · parent session", quiet)],
-                    description: String::new(),
-                    action: None,
-                    action_extra: None,
-                    target: Target::ResourceEntry(0),
-                }));
-            }
         }
         let now = now_secs();
         for (index, (id, depth, status, carried)) in subagents.iter().enumerate() {
@@ -15331,7 +15312,7 @@ fn draw_resources(
                 description: detail.join(&format!(" {}", cx.sep())),
                 action: None,
                 action_extra: None,
-                target: Target::ResourceEntry(index + 1),
+                target: Target::ResourceEntry(index),
             }));
             let _ = live;
         }
@@ -15366,11 +15347,7 @@ fn draw_resources(
             }));
         }
     }
-    let total = kernels.len()
-        + jobs.len()
-        + tabs.len()
-        + subagents.len()
-        + usize::from(kind == ResourceKind::Subagents && !subagents.is_empty());
+    let total = kernels.len() + jobs.len() + tabs.len() + subagents.len();
     let mut hints = Vec::new();
     if total > 0 {
         hints.push((updown(cx), "move"));
@@ -15444,7 +15421,7 @@ fn draw_resources(
         ResourceKind::Shells => ("Shells".to_owned(), None),
         ResourceKind::Browser => ("Browser tabs".to_owned(), None),
         ResourceKind::Subagents if anchor.is_some() => {
-            (format!("Subagents · {}", subagents.len()), None)
+            (format!("Subagents · {working}/{}", subagents.len()), None)
         }
         ResourceKind::Subagents => ("Subagents".to_owned(), None),
         ResourceKind::All => ("Kernels, shells and browser tabs".to_owned(), None),

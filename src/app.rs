@@ -4670,8 +4670,7 @@ impl App {
     /// The entries a modal of `kind` lists, given its kernel and shell count.
     fn resource_total(&self, kind: crate::ui::ResourceKind, kernels_and_jobs: usize) -> usize {
         if kind == crate::ui::ResourceKind::Subagents {
-            let n = self.view_subagents().len();
-            return if n == 0 { 0 } else { n + 1 };
+            return self.view_subagents().len();
         }
         kernels_and_jobs + self.resource_tabs(kind).len()
     }
@@ -4754,13 +4753,7 @@ impl App {
         }) = self.ui.overlay.as_ref().map(|o| &o.kind)
         {
             let index = index.unwrap_or(*selected);
-            let target = if index == 0 {
-                self.viewed_root()
-            } else {
-                self.view_subagents()
-                    .get(index - 1)
-                    .map(|(id, ..)| id.clone())
-            };
+            let target = self.view_subagents().get(index).map(|(id, ..)| id.clone());
             if let Some(id) = target {
                 self.close_overlay();
                 self.open_session(&id);
