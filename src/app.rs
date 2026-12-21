@@ -12480,9 +12480,7 @@ impl App {
                                 Some("file") => {
                                     Some((path.clone(), crate::markdown::PathKind::File))
                                 }
-                                Some("dir") => {
-                                    Some((path.clone(), crate::markdown::PathKind::Dir))
-                                }
+                                Some("dir") => Some((path.clone(), crate::markdown::PathKind::Dir)),
                                 _ => None,
                             })
                             .collect::<HashMap<String, crate::markdown::PathKind>>()

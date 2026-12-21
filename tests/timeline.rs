@@ -234,12 +234,18 @@ fn code_span_files_open_at_the_line_and_missing_files_say_not_found() {
     use nexus_tui::sync::{Command, SyncMsg};
     let mut a = message_app("See `src/ui.rs:1820` and `missing/none.rs`.", None);
     let project = a.current_project().unwrap();
-    a.path_links
-        .borrow_mut()
-        .set(&project, None, "src/ui.rs", nexus_tui::markdown::PathKind::File);
-    a.path_links
-        .borrow_mut()
-        .set(&project, None, "missing/none.rs", nexus_tui::markdown::PathKind::Missing);
+    a.path_links.borrow_mut().set(
+        &project,
+        None,
+        "src/ui.rs",
+        nexus_tui::markdown::PathKind::File,
+    );
+    a.path_links.borrow_mut().set(
+        &project,
+        None,
+        "missing/none.rs",
+        nexus_tui::markdown::PathKind::Missing,
+    );
     let rect = link_rect(&mut a, "src/ui.rs:1820");
     mouse_click(&mut a, rect.x, rect.y, false);
     assert!(a.ui.file_open);
@@ -266,9 +272,12 @@ fn code_span_files_open_at_the_line_and_missing_files_say_not_found() {
 
     let mut b = message_app("Open `missing/none.rs`.", None);
     let project = b.current_project().unwrap();
-    b.path_links
-        .borrow_mut()
-        .set(&project, None, "missing/none.rs", nexus_tui::markdown::PathKind::Missing);
+    b.path_links.borrow_mut().set(
+        &project,
+        None,
+        "missing/none.rs",
+        nexus_tui::markdown::PathKind::Missing,
+    );
     draw(&mut b, 120, 36);
     assert!(
         b.hits
@@ -287,9 +296,12 @@ fn ctrl_click_on_a_file_uses_the_system_app_and_falls_back_to_the_file_view() {
     use nexus_tui::app::Effect;
     let mut a = message_app("Open `src/rows.rs:12`.", None);
     let project = a.current_project().unwrap();
-    a.path_links
-        .borrow_mut()
-        .set(&project, None, "src/rows.rs", nexus_tui::markdown::PathKind::File);
+    a.path_links.borrow_mut().set(
+        &project,
+        None,
+        "src/rows.rs",
+        nexus_tui::markdown::PathKind::File,
+    );
     let rect = link_rect(&mut a, "src/rows.rs:12");
     mouse_click(&mut a, rect.x, rect.y, true);
     let call = a
@@ -322,7 +334,9 @@ fn ctrl_click_on_a_file_uses_the_system_app_and_falls_back_to_the_file_view() {
 fn unconfirmed_inline_paths_are_plain_and_do_nothing_on_click() {
     let mut a = message_app("Run `/btw` or `src/unknown.rs` here.", None);
     let drawn = draw(&mut a, 120, 36).1;
-    assert!(!drawn.iter().any(|row| row.contains("/btw") && !row.contains("Run")));
+    assert!(!drawn
+        .iter()
+        .any(|row| row.contains("/btw") && !row.contains("Run")));
     let (y, row) = drawn
         .iter()
         .enumerate()
@@ -331,14 +345,11 @@ fn unconfirmed_inline_paths_are_plain_and_do_nothing_on_click() {
     let x = row.find("/btw").unwrap() as u16;
     mouse_click(&mut a, x + 1, y as u16, false);
     assert!(!a.ui.file_open);
-    assert!(a
-        .effects
-        .iter()
-        .all(|effect| !matches!(
-            effect,
-            nexus_tui::app::Effect::Sync(nexus_tui::sync::Command::Files { .. })
-                | nexus_tui::app::Effect::Api(nexus_tui::actions::ApiCall::FileOpenSystem { .. })
-        )));
+    assert!(a.effects.iter().all(|effect| !matches!(
+        effect,
+        nexus_tui::app::Effect::Sync(nexus_tui::sync::Command::Files { .. })
+            | nexus_tui::app::Effect::Api(nexus_tui::actions::ApiCall::FileOpenSystem { .. })
+    )));
     assert!(a
         .hits
         .rect_of(&nexus_tui::ui::Target::MarkdownLink("/btw".into()))

@@ -62,7 +62,11 @@ pub struct PathLinkCache {
 
 impl PathLinkCache {
     pub fn set(&mut self, project: &str, session: Option<&str>, path: &str, kind: PathKind) {
-        let key = (project.to_owned(), session.map(str::to_owned), path.to_owned());
+        let key = (
+            project.to_owned(),
+            session.map(str::to_owned),
+            path.to_owned(),
+        );
         self.pending.remove(&key);
         self.entries.insert(key, kind);
         self.revision = self.revision.wrapping_add(1);
@@ -107,12 +111,7 @@ impl PathLinkCache {
         groups
     }
 
-    fn exists_link(
-        &mut self,
-        project: Option<&str>,
-        session: Option<&str>,
-        path: &str,
-    ) -> bool {
+    fn exists_link(&mut self, project: Option<&str>, session: Option<&str>, path: &str) -> bool {
         let Some(project) = project else {
             return false;
         };
@@ -1767,11 +1766,7 @@ mod tests {
         cache
             .borrow_mut()
             .set("p", None, "Cargo.toml", PathKind::File);
-        let palette = Palette::from_theme(&theme).with_path_links(
-            cache,
-            Some("p".into()),
-            None,
-        );
+        let palette = Palette::from_theme(&theme).with_path_links(cache, Some("p".into()), None);
         let rows = lines(
             "See `src/ui.rs:1820` and `Cargo.toml`, not `cargo check`.",
             &palette,
@@ -1811,17 +1806,10 @@ mod tests {
         cache
             .borrow_mut()
             .set("p", None, "src/a.rs", PathKind::File);
-        cache
-            .borrow_mut()
-            .set("p", None, "reports", PathKind::Dir);
-        cache
-            .borrow_mut()
-            .set("p", None, "/btw", PathKind::Missing);
-        let palette = Palette::from_theme(&theme).with_path_links(
-            cache.clone(),
-            Some("p".into()),
-            None,
-        );
+        cache.borrow_mut().set("p", None, "reports", PathKind::Dir);
+        cache.borrow_mut().set("p", None, "/btw", PathKind::Missing);
+        let palette =
+            Palette::from_theme(&theme).with_path_links(cache.clone(), Some("p".into()), None);
         let rows = lines(
             "`src/a.rs` `reports/` `/btw` `missing/file.rs` `https://example.com/x` `unknown/dir`",
             &palette,
@@ -1874,10 +1862,7 @@ mod tests {
             vec![(
                 "p".to_owned(),
                 Some("s".to_owned()),
-                vec![
-                    "src/a.rs".to_owned(),
-                    "src/b.rs".to_owned(),
-                ],
+                vec!["src/a.rs".to_owned(), "src/b.rs".to_owned(),],
             )],
             "each unique path is queued once with its line suffix stripped"
         );
@@ -1887,11 +1872,12 @@ mod tests {
             cache.borrow_mut().take_requests().is_empty(),
             "pending paths are not requested again"
         );
-        cache
-            .borrow_mut()
-            .finish("p", Some("s"), &["src/a.rs".to_owned()], Some(&HashMap::from([
-                ("src/a.rs".to_owned(), PathKind::File),
-            ])));
+        cache.borrow_mut().finish(
+            "p",
+            Some("s"),
+            &["src/a.rs".to_owned()],
+            Some(&HashMap::from([("src/a.rs".to_owned(), PathKind::File)])),
+        );
         let rows = lines("`src/a.rs:99`", &palette, 100);
         assert_eq!(rows[0].links.len(), 1);
     }
