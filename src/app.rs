@@ -13229,6 +13229,8 @@ impl App {
                     {
                         btw.running = false;
                         btw.synced = true;
+                        btw.finished = Some(std::time::Instant::now());
+                        btw.error = Some(error.clone());
                         btw.answer = format!("Side question failed: {error}");
                         if let Some(Overlay {
                             kind: OverlayKind::ContextDetail { text, .. },
@@ -16203,12 +16205,22 @@ impl App {
             self.open_details();
             return true;
         }
-        if matches!(name, "i" | "c") {
+        if name == "y" {
+            if let Some(btw) = self.ui.btw.as_ref() {
+                let text = btw.final_answer();
+                if !text.trim().is_empty() && btw.error_message().is_none() {
+                    self.effects.push(Effect::Copy(text));
+                    self.toast(Level::Success, "Copied");
+                }
+                return true;
+            }
+        }
+        if matches!(name, "i" | "c" | "t") {
             if let Some(btw) = self.ui.btw.as_mut() {
-                if name == "i" {
-                    btw.inherited_open = !btw.inherited_open;
-                } else {
-                    btw.context_open = !btw.context_open;
+                match name {
+                    "i" => btw.inherited_open = !btw.inherited_open,
+                    "c" => btw.context_open = !btw.context_open,
+                    _ => btw.tools_open = !btw.tools_open,
                 }
                 if let Some(Overlay {
                     kind: OverlayKind::ContextDetail { text, top, .. },
@@ -16613,6 +16625,7 @@ impl App {
             }
             _ => (0, 0),
         };
+        let btw_scroll_max = self.ui.btw.as_ref().map(|_| crate::render::btw_max(area, self));
         match self.ui.overlay.as_mut().map(|o| &mut o.kind) {
             Some(OverlayKind::Resources {
                 selected,
@@ -16652,7 +16665,7 @@ impl App {
                 page.top = (page.top as isize + delta).max(0) as usize;
             }
             Some(OverlayKind::ContextDetail { text, top, .. }) => {
-                let max = crate::render::context_detail_max(area, text);
+                let max = btw_scroll_max.unwrap_or_else(|| crate::render::context_detail_max(area, text));
                 *top = (*top as isize + delta).clamp(0, max as isize) as usize;
             }
             Some(OverlayKind::ContextDoc { text, top, .. }) => {
