@@ -1500,7 +1500,7 @@ pub enum Target {
     /// A provider's usage page, opened in the browser.
     OpenUrl(String),
     SideRow(usize),
-    /// A row of the sidebar's Subagents section (or its parent row): opens that session.
+    /// A row of the sidebar's Subagents section: opens that session.
     SubagentRow(String),
     /// The left sidebar's inner edge: drag to resize.
     SidebarEdge,

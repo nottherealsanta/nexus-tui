@@ -6271,7 +6271,7 @@ fn subagents_section_lists_direct_children_with_nested_grandchildren_and_statuse
 }
 
 #[test]
-fn subagents_section_opens_a_child_in_one_click_and_the_parent_row_returns() {
+fn subagents_section_opens_a_child_in_one_click_and_has_no_root_row() {
     let mut a = subagent_tree();
     let (_, text) = draw(&mut a, 120, 36);
     let all = text.join("\n");
@@ -6279,19 +6279,18 @@ fn subagents_section_opens_a_child_in_one_click_and_the_parent_row_returns() {
     assert!(all.contains("3 active"), "{all}");
     assert!(all.contains("Waiting for approval"), "{all}");
     assert!(all.contains("Finished"), "{all}");
+    assert!(
+        a.hits
+            .rect_of(&Target::SubagentRow(SESSION.into()))
+            .is_none(),
+        "the root agent has no row in the Subagents section"
+    );
     let rect = a
         .hits
         .rect_of(&Target::SubagentRow("sub_wait".into()))
         .expect("child row has a hit");
     click(&mut a, rect.x + 2, rect.y);
     assert_eq!(a.viewed_id(), Some("sub_wait"));
-    draw(&mut a, 120, 36);
-    let parent = a
-        .hits
-        .rect_of(&Target::SubagentRow(SESSION.into()))
-        .expect("parent row stays");
-    click(&mut a, parent.x + 2, parent.y);
-    assert_eq!(a.viewed_id(), Some(SESSION));
 }
 
 #[test]
@@ -6316,7 +6315,7 @@ fn subagents_section_is_reachable_and_openable_by_keyboard() {
     draw(&mut a, 120, 36);
     let entries = a.side_entries().len();
     a.ui.cursor.insert(Tab::Sessions, 0);
-    // alt+h focuses the sidebar, then Down through the session rows reaches the parent row.
+    // alt+h focuses the sidebar, then Down through the session rows reaches the first child row.
     press(&mut a, &["alt+h"]);
     assert_eq!(a.ui.focus, Focus::Sidebar);
     for _ in 0..entries {
@@ -6326,8 +6325,8 @@ fn subagents_section_is_reachable_and_openable_by_keyboard() {
     press(&mut a, &["enter"]);
     assert_eq!(
         a.viewed_id(),
-        Some(SESSION),
-        "the parent row returns to the parent"
+        Some("sub_done"),
+        "Enter opens the first child row"
     );
     // Opening a session puts focus in the composer; alt+h brings it back to the sidebar.
     press(&mut a, &["alt+h", "down"]);
@@ -6335,15 +6334,12 @@ fn subagents_section_is_reachable_and_openable_by_keyboard() {
     press(&mut a, &["enter"]);
     assert_eq!(
         a.viewed_id(),
-        Some("sub_done"),
+        Some("sub_busy"),
         "Enter opens the focused child row"
     );
-    draw(&mut a, 120, 36);
     let text = draw(&mut a, 120, 36).1.join("\n");
     assert!(text.contains("Finished"), "{text}");
-    // Up from the first child reaches the parent row and returns to the parent.
+    // Up from a child moves to the previous child, never to a root row.
     press(&mut a, &["alt+h", "up"]);
     assert_eq!(a.cursor(Tab::Sessions), entries);
-    press(&mut a, &["enter"]);
-    assert_eq!(a.viewed_id(), Some(SESSION));
 }
