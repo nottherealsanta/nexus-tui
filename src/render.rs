@@ -15127,6 +15127,27 @@ pub(crate) fn resource_overflow(
     })
 }
 
+/// The subagents popover's time: how long a working or waiting child has been running
+/// (`2m 05s`), or how long since an idle, finished or failed child's last activity
+/// (`3m ago`, `just now`).
+pub(crate) fn subagent_when(
+    live: bool,
+    ses: Option<&crate::api::Session>,
+    now: f64,
+) -> Option<String> {
+    let ses = ses?;
+    if live {
+        let start = crate::timeline::child_run_start(ses);
+        if start <= 0.0 {
+            return None;
+        }
+        Some(crate::timeline::fmt_duration((now - start).max(0.0)))
+    } else {
+        let when = text::ago(now, ses.updated);
+        (!when.is_empty()).then_some(when)
+    }
+}
+
 /// Live kernels and background shells of the viewed session tree, as an entry
 /// list: Enter opens an entry's details under it; `s` stops a running shell.
 #[allow(clippy::too_many_arguments)]
@@ -15283,19 +15304,18 @@ fn draw_resources(
             let model = ses
                 .map(|s| cx.app.effective_model(Some(s)))
                 .unwrap_or_default();
-            let age = ses.map(|s| text::age(now, s.updated)).unwrap_or_default();
-            let mut detail = vec![agent, model];
-            if *carried {
-                detail.push(cx.app.manifest.ui_text("subagent.carried", &[]));
-            }
-            if !age.is_empty() {
-                detail.push(format!("{age} ago"));
-            }
-            detail.retain(|p| !p.is_empty());
             let live = matches!(
                 *status,
                 "Working" | "Waiting on child" | "Waiting for approval" | "Waiting for answer"
             );
+            let mut detail = vec![agent, model];
+            if *carried {
+                detail.push(cx.app.manifest.ui_text("subagent.carried", &[]));
+            }
+            if let Some(when) = subagent_when(live, ses, now) {
+                detail.push(when);
+            }
+            detail.retain(|p| !p.is_empty());
             let token = match *status {
                 "Failed" => "status.error",
                 "Waiting for approval" | "Waiting for answer" => "status.warning",
@@ -17403,5 +17423,62 @@ mod tests {
         let tight = heading_metadata(&parts, 12, " · ", "·", "…");
         assert!(tight.contains('…'), "{tight:?}");
         assert_eq!(heading_metadata(&parts, 0, " · ", "·", "…"), "");
+    }
+}
+
+#[cfg(test)]
+mod subagent_time_tests {
+    use super::subagent_when;
+    use crate::api::Session;
+
+    fn ses(created: f64, updated: f64, last_user: f64, run_started: Option<f64>) -> Session {
+        serde_json::from_value(serde_json::json!({
+            "id": "c",
+            "created": created,
+            "updated": updated,
+            "last_user_message_at": last_user,
+            "run_started_at": run_started
+        }))
+        .unwrap()
+    }
+
+    fn line(status: &str, live: bool, s: &Session, now: f64) -> String {
+        let mut parts = vec!["build".to_owned(), "codex/gpt-6.3-astra".to_owned()];
+        if let Some(when) = subagent_when(live, Some(s), now) {
+            parts.push(when);
+        }
+        format!("{status} · {}", parts.join(" · "))
+    }
+
+    #[test]
+    fn subagent_popover_shows_running_time_while_live_and_just_now_or_ago_when_done() {
+        let running = ses(100.0, 130.0, 130.0, Some(100.0));
+        assert_eq!(
+            line("Working", true, &running, 225.0),
+            "Working · build · codex/gpt-6.3-astra · 2m 05s"
+        );
+        assert_eq!(
+            line("Working", true, &running, 227.0),
+            "Working · build · codex/gpt-6.3-astra · 2m 07s"
+        );
+        assert_eq!(
+            line("Waiting on child", true, &running, 161.5),
+            "Waiting on child · build · codex/gpt-6.3-astra · 1m 02s"
+        );
+        let recent = ses(900.0, 980.0, 950.0, Some(950.0));
+        assert_eq!(
+            line("Finished", false, &recent, 1000.0),
+            "Finished · build · codex/gpt-6.3-astra · just now"
+        );
+        let older = ses(700.0, 820.0, 800.0, Some(800.0));
+        assert_eq!(
+            line("Finished", false, &older, 1000.0),
+            "Finished · build · codex/gpt-6.3-astra · 3m ago"
+        );
+        let legacy = ses(100.0, 125.0, 120.0, None);
+        assert_eq!(
+            line("Working", true, &legacy, 125.0),
+            "Working · build · codex/gpt-6.3-astra · 5.0s"
+        );
     }
 }

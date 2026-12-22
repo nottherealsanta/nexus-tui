@@ -1303,6 +1303,13 @@ fn estimate(chars: usize) -> u64 {
 }
 
 /// `0.4s`, `4.2s`, `12s`, `1m 05s`, `1h 02m` (DESIGN_PLAN.md D05); never `<1 s`.
+/// A child card's run start: the latest prompt turn (Core's `run_started_at`), falling back to
+/// the latest user message or session creation on older Core.
+pub(crate) fn child_run_start(c: &crate::api::Session) -> f64 {
+    c.run_started_at
+        .unwrap_or_else(|| c.created.max(c.last_user_message_at.unwrap_or(0.0)))
+}
+
 pub(crate) fn fmt_duration(secs: f64) -> String {
     let s = if secs.is_finite() { secs.max(0.0) } else { 0.0 };
     if s < 9.95 {
@@ -4896,10 +4903,11 @@ impl Builder<'_> {
             bits.extend(model);
             // Only the current or most recently finished run shows a duration; an earlier card for
             // a child that was continued stays quiet, and a zero-length run shows no `0.0s`. A run
-            // starts at its latest prompt (`last_user_message_at`), not session creation, so a
-            // continuation counts from its own turn; a fork's inherited messages predate the
-            // session. A busy run counts up to the clock; a finished one stays at its final `updated`.
-            let start = c.created.max(c.last_user_message_at.unwrap_or(0.0));
+            // starts at its latest prompt turn (`run_started_at`), so a steer does not restart it;
+            // older Core falls back to the latest user message or session creation. A fork's
+            // inherited messages predate the session. A busy run counts up to the clock; a finished
+            // one stays at its final `updated`.
+            let start = child_run_start(c);
             if !stale && start > 0.0 {
                 let end = if busy {
                     // A busy child's elapsed time reads the clock every frame.
@@ -5883,8 +5891,8 @@ fn patch_arg(patch: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        band_meta, fmt_count, fmt_duration, format_clock, line_count, parse_subagent_notice,
-        patch_arg, plain_preview, set_time_format, use_24h,
+        band_meta, child_run_start, fmt_count, fmt_duration, format_clock, line_count,
+        parse_subagent_notice, patch_arg, plain_preview, set_time_format, use_24h,
     };
 
     #[test]
@@ -6002,6 +6010,24 @@ mod tests {
             assert_eq!(fmt_duration(secs), want, "{secs}");
         }
         assert!(!fmt_duration(0.01).contains('<'));
+    }
+
+    #[test]
+    fn child_run_start_prefers_run_started_at_and_falls_back_for_older_core() {
+        let steered: crate::api::Session = serde_json::from_value(serde_json::json!({
+            "id": "c", "created": 100.0, "updated": 120.0, "last_user_message_at": 120.0, "run_started_at": 110.0
+        })).unwrap();
+        assert_eq!(child_run_start(&steered), 110.0);
+        let legacy: crate::api::Session = serde_json::from_value(serde_json::json!({
+            "id": "old", "created": 100.0, "updated": 120.0, "last_user_message_at": 120.0
+        }))
+        .unwrap();
+        assert_eq!(child_run_start(&legacy), 120.0);
+        let fresh: crate::api::Session = serde_json::from_value(serde_json::json!({
+            "id": "new", "created": 100.0, "updated": 100.0, "run_started_at": null
+        }))
+        .unwrap();
+        assert_eq!(child_run_start(&fresh), 100.0);
     }
 
     #[test]

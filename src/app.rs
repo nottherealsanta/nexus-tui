@@ -14540,6 +14540,21 @@ impl App {
             self.ui.overlay.as_ref().map(|o| &o.kind),
             Some(OverlayKind::Resources { .. })
         );
+        if matches!(
+            self.ui.overlay.as_ref().map(|o| &o.kind),
+            Some(OverlayKind::Resources {
+                kind: crate::ui::ResourceKind::Subagents,
+                ..
+            })
+        ) && self.view_subagents().iter().any(|(_, _, status, _)| {
+            matches!(
+                *status,
+                "Working" | "Waiting on child" | "Waiting for approval" | "Waiting for answer"
+            )
+        }) {
+            // A live subagent's popover duration counts up on the tick.
+            changed = true;
+        }
         let busy_tree = self.viewed_id().is_some_and(|id| self.is_busy(id));
         if (busy_tree || resources_open)
             && self

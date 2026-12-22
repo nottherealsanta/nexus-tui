@@ -270,6 +270,9 @@ pub struct Session {
     /// Recency for the sidebar, independent of metadata and agent activity.
     #[serde(default)]
     pub last_user_message_at: Option<f64>,
+    /// Start of the latest prompt-started turn; absent on older Core.
+    #[serde(default)]
+    pub run_started_at: Option<f64>,
     /// Set when this session is a fork of its parent (PLAN 10); `null` or
     /// absent otherwise (older daemons never send it).
     #[serde(default, deserialize_with = "fork_info")]
