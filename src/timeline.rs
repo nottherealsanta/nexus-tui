@@ -1302,7 +1302,6 @@ fn estimate(chars: usize) -> u64 {
     (chars as u64).div_ceil(4)
 }
 
-/// `0.4s`, `4.2s`, `12s`, `1m 05s`, `1h 02m` (DESIGN_PLAN.md D05); never `<1 s`.
 /// A child card's run start: the latest prompt turn (Core's `run_started_at`), falling back to
 /// the latest user message or session creation on older Core.
 pub(crate) fn child_run_start(c: &crate::api::Session) -> f64 {
@@ -1310,6 +1309,7 @@ pub(crate) fn child_run_start(c: &crate::api::Session) -> f64 {
         .unwrap_or_else(|| c.created.max(c.last_user_message_at.unwrap_or(0.0)))
 }
 
+/// `0.4s`, `4.2s`, `12s`, `1m 05s`, `1h 02m` (DESIGN_PLAN.md D05); never `<1 s`.
 pub(crate) fn fmt_duration(secs: f64) -> String {
     let s = if secs.is_finite() { secs.max(0.0) } else { 0.0 };
     if s < 9.95 {
