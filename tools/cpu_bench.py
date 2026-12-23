@@ -67,10 +67,6 @@ def seed_extra(home: Path) -> dict:
     live_dir = ws / "live"
     live_dir.mkdir(exist_ok=True)
     live, _ = st.project_for_path(str(live_dir), "live")
-    hidden = st.create_session(live, title="Hidden Stream", agent="build", model="mock/context_pressure")
-    visible = st.create_session(live, title="Visible Stream", agent="build", model="mock/context_pressure")
-    result["hidden"] = hidden.id
-    result["visible"] = visible.id
     result["live_project"] = live.id
     projects = []
     for p in range(9):
@@ -93,7 +89,7 @@ def seed_extra(home: Path) -> dict:
             st.create_session(project, title=f"Task {p_index}-{j:03d}: seeded session", agent="build",
                               model="codex/gpt-6.1-terra")
             n += 1
-    result["sessions"] = n + 2
+    result["sessions"] = n
     st.db.commit()
     st.db.execute("update project set updated = ? where id = ?", (time.time(), live.id))
     st.db.commit()
@@ -440,16 +436,22 @@ def navigate(tui: Tui, scenario: str):
 def run_once(binary: str, label: str, scenario: str, core: Core, home: Path, info: dict,
              warm: float, measure: float, rusage: Rusage, debug_dir: Path | None):
     streamer = None
+    session = None
     tui = Tui(binary, home)
     try:
+        if scenario in ("c", "d"):
+            title = "Hidden Stream" if scenario == "c" else "Visible Stream"
+            status, data = core.api("POST", "/api/session", {
+                "project": info["live_project"], "title": title, "agent": "build",
+                "model": "mock/context_pressure",
+            })
+            if status not in (200, 201) or not isinstance(data, dict):
+                raise RuntimeError(f"could not create {title}: {status} {data}")
+            session = data["id"]
         tui.start()
         navigate(tui, scenario)
-        if scenario == "c":
-            streamer = Streamer(core, info["hidden"])
-            streamer.start()
-            time.sleep(0.5)
-        elif scenario == "d":
-            streamer = Streamer(core, info["visible"])
+        if session is not None:
+            streamer = Streamer(core, session)
             streamer.start()
             time.sleep(0.5)
         tui.wait(warm)
@@ -478,6 +480,12 @@ def run_once(binary: str, label: str, scenario: str, core: Core, home: Path, inf
         if streamer:
             streamer.interrupt()
         tui.stop()
+        if session is not None:
+            for _ in range(50):
+                status, _ = core.api("DELETE", f"/api/session/{session}")
+                if status in (204, 404):
+                    break
+                time.sleep(0.05)
 
 
 def fmt_spread(values):
@@ -525,10 +533,9 @@ def main():
     try:
         info = seed_root(root, core)
         core.start()
-        for key in ("hidden", "visible"):
-            status, _ = core.api("GET", f"/api/session/{info[key]}")
-            if status != 200:
-                raise RuntimeError(f"seeded session {key} missing ({status})")
+        status, _ = core.api("GET", f"/api/project/{info['live_project']}")
+        if status != 200:
+            raise RuntimeError(f"seeded live project missing ({status})")
         scenarios = [s.strip() for s in args.scenarios.split(",") if s.strip()]
         debug_dir = Path(args.debug_raw) if args.debug_raw else None
         if debug_dir:
