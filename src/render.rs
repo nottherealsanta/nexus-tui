@@ -204,6 +204,7 @@ fn render_frame(frame: &mut Frame, app: &mut App) {
     // `is_busy` is called from the session list and project rail once per
     // entry; compute its answer for the whole model once per frame.
     app.refresh_busy_cache();
+    app.clear_rail_counts();
     // The tree of groups follows the project, the sessions and the focused tab.
     app.groups_reconcile();
     let mut right_scroll_limit = 0;
@@ -2207,23 +2208,7 @@ fn rail_activity(a: &App, project: &str) -> (usize, f64) {
 }
 
 fn rail_counts(a: &App, project: &str) -> [usize; 4] {
-    let mut counts = [0; 4];
-    for s in a
-        .state
-        .model
-        .sessions
-        .values()
-        .filter(|s| s.project_id == project && s.parent_id.is_none() && !s.archived)
-    {
-        let index = match a.session_state(&s.id) {
-            "needs input" => 0,
-            "finished" => 1,
-            "running" => 2,
-            _ => 3,
-        };
-        counts[index] += 1;
-    }
-    counts
+    a.frame_rail_counts(project)
 }
 
 fn rail_count(n: usize) -> String {

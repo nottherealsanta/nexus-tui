@@ -8613,6 +8613,55 @@ fn project_rail_counts_keep_their_corners_when_others_are_zero() {
     assert_eq!(buf[(right, band.y + 2)].symbol(), "6");
 }
 #[test]
+fn an_off_screen_session_updates_its_rail_count_at_once() {
+    let mut app = with_turn(opts(Mode::Dark, Tier::TrueColor), (120, 50));
+    let template = app.state.model.sessions[SESSION].clone();
+    let mut project = app.state.model.projects[&template.project_id].clone();
+    project.id = "prj_other".into();
+    project.name = "other".into();
+    app.state.model.projects.insert(project.id.clone(), project);
+    let mut hidden = template.clone();
+    hidden.id = "ses_off".into();
+    hidden.project_id = "prj_other".into();
+    hidden.parent_id = None;
+    hidden.archived = false;
+    hidden.status = None;
+    app.state.model.sessions.insert(hidden.id.clone(), hidden);
+    let index = app
+        .rail_project_ids()
+        .iter()
+        .position(|id| id == "prj_other")
+        .expect("the other project tile");
+    let (buf, _) = draw(&mut app, 120, 50);
+    let band = app.hits.rect_of(&Target::RailProject(index)).unwrap();
+    let (left, right) = (band.x + 1, band.right() - 2);
+    assert_eq!(buf[(right, band.y + 2)].symbol(), "1", "idle count");
+
+    // The session starts running off-screen: the running tile count updates
+    // on the very next frame.
+    app.state
+        .model
+        .running
+        .insert("ses_off".into(), "trn_off".into());
+    let (buf, _) = draw(&mut app, 120, 50);
+    let band = app.hits.rect_of(&Target::RailProject(index)).unwrap();
+    assert_eq!(buf[(left, band.y + 2)].symbol(), "1", "running count");
+    assert_eq!(buf[(right, band.y + 2)].symbol(), " ", "idle count cleared");
+
+    // It finishes off-screen (unread): the finished count updates at once.
+    app.state.model.running.remove("ses_off");
+    app.ui.unread_sessions.insert("ses_off".into());
+    let (buf, _) = draw(&mut app, 120, 50);
+    let band = app.hits.rect_of(&Target::RailProject(index)).unwrap();
+    assert_eq!(buf[(right, band.y)].symbol(), "1", "finished count");
+    assert_eq!(
+        buf[(left, band.y + 2)].symbol(),
+        " ",
+        "running count cleared"
+    );
+}
+
+#[test]
 fn the_rail_popup_sits_beside_the_rail_with_the_sidebar_open_or_closed() {
     for open in [true, false] {
         let mut app = with_turn(opts(Mode::Dark, Tier::TrueColor), (120, 36));

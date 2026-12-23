@@ -1617,6 +1617,8 @@ pub struct App {
     pub timeline_cache: std::cell::RefCell<Option<(u64, std::rc::Rc<crate::timeline::Timeline>)>>,
     /// Busy sessions and their ancestors, computed once per frame for `is_busy`.
     busy_cache: std::cell::RefCell<Option<std::collections::HashSet<String>>>,
+    /// Rail tile counts, computed once per frame in one pass over the sessions.
+    rail_counts_cache: std::cell::RefCell<Option<std::collections::HashMap<String, [usize; 4]>>>,
     /// The new-session starting-context rows and the key they were built for:
     /// assembling them clones the draft plan, catalog and every inventory row.
     pub preview_cache: std::cell::RefCell<Option<(u64, std::rc::Rc<Vec<crate::paint::CtxRow>>)>>,
@@ -2277,6 +2279,7 @@ impl App {
             timeline_revision: std::cell::Cell::new(0),
             timeline_cache: std::cell::RefCell::new(None),
             busy_cache: std::cell::RefCell::new(None),
+            rail_counts_cache: std::cell::RefCell::new(None),
             preview_cache: std::cell::RefCell::new(None),
             preview_builds: std::cell::Cell::new(0),
             timeline_builds: std::cell::Cell::new(0),
@@ -2382,6 +2385,39 @@ impl App {
     pub fn refresh_busy_cache(&self) {
         self.busy_cache.replace(Some(self.busy_set()));
     }
+
+    /// The rail tile counts for one project, computed once per frame for all
+    /// projects in a single pass over the sessions (`render` clears it first).
+    pub fn frame_rail_counts(&self, project: &str) -> [usize; 4] {
+        if let Some(map) = self.rail_counts_cache.borrow().as_ref() {
+            return map.get(project).copied().unwrap_or([0; 4]);
+        }
+        let mut map: std::collections::HashMap<String, [usize; 4]> =
+            std::collections::HashMap::new();
+        for s in self
+            .state
+            .model
+            .sessions
+            .values()
+            .filter(|s| s.parent_id.is_none() && !s.archived)
+        {
+            let index = match self.session_state(&s.id) {
+                "needs input" => 0,
+                "finished" => 1,
+                "running" => 2,
+                _ => 3,
+            };
+            map.entry(s.project_id.clone()).or_default()[index] += 1;
+        }
+        let counts = map.get(project).copied().unwrap_or([0; 4]);
+        *self.rail_counts_cache.borrow_mut() = Some(map);
+        counts
+    }
+
+    pub fn clear_rail_counts(&self) {
+        self.rail_counts_cache.replace(None);
+    }
+
 
     pub fn clear_busy_cache(&self) {
         self.busy_cache.replace(None);
