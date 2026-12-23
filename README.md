@@ -489,7 +489,8 @@ diff with several files gets a `path  +a −r` header per file.
 The Files tab (DESIGN_PLAN D16) is a lazy tree under a root header: the checkout's name in
 capitals (bold) and `⌥ branch` muted at the right. With several checkouts the header shows `▾`
 and a click or `files.root_toggle` switches between the project and the open session's
-worktree. Folders expand one level at a time, each level has a `│` guide in `border.default`,
+worktree. Folder rows show `›` when collapsed and `⌄` when expanded (`>` and `v` in ASCII).
+Folders expand one level at a time, each level has a `│` guide in `border.default`,
 folders are bold, ignored entries are muted and can be hidden, and Git status letters are
 right-aligned and coloured (`M` warning, `A` and `?` success, `D` error). Enter opens the
 editable, syntax-highlighted source as a tab of the focused group (the group's body; no modal, no dimmed page). The first

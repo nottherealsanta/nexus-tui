@@ -1668,7 +1668,7 @@ fn files_tree_expands_with_git_marks_and_hides_ignored() {
     });
     let (_, rows) = draw(&mut app, 120, 36);
     let all = joined(&rows);
-    assert!(all.contains("\u{25b8} src"), "{all}");
+    assert!(all.contains("› src"), "{all}");
     assert!(
         !all.contains(".git"),
         "the repository metadata is never a tree row"
@@ -1703,7 +1703,7 @@ fn files_tree_expands_with_git_marks_and_hides_ignored() {
     });
     let (_, rows) = draw(&mut app, 120, 36);
     let all = joined(&rows);
-    assert!(all.contains("\u{25be} src"), "{all}");
+    assert!(all.contains("⌄ src"), "{all}");
     let child = rows.iter().find(|row| row.contains("b.rs")).unwrap();
     // one indent guide per ancestor, then the row indented under its folder
     assert!(
@@ -1715,11 +1715,7 @@ fn files_tree_expands_with_git_marks_and_hides_ignored() {
         "child has an indent guide: {child:?}"
     );
     assert!(
-        col_of(child, "b.rs")
-            > col_of(
-                rows.iter().find(|r| r.contains("\u{25be} src")).unwrap(),
-                "src"
-            ),
+        col_of(child, "b.rs") > col_of(rows.iter().find(|r| r.contains("⌄ src")).unwrap(), "src"),
         "child is indented: {child:?}"
     );
 
@@ -7386,12 +7382,7 @@ fn the_files_root_header_and_indent_guides_follow_d16() {
     let deep = rows.iter().position(|r| r.contains("deep")).unwrap();
     // (the selected row carries the focus bar in column 0)
     let guides = |row: &str| row.chars().skip(7).take(4).collect::<String>();
-    assert_eq!(
-        guides(&rows[deep]),
-        "\u{2502} \u{25be} ",
-        "{:?}",
-        rows[deep]
-    );
+    assert_eq!(guides(&rows[deep]), "│ ⌄ ", "{:?}", rows[deep]);
 
     // Git letters take their status colour through git_marker.
     let a = rows.iter().position(|r| r.contains("a.rs")).unwrap();
