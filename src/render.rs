@@ -3036,7 +3036,7 @@ fn draw_files(cx: &Cx, buf: &mut Buffer, r: Rect, focused: bool, hits: &mut HitM
             );
         }
         let marker = match entry.kind.as_str() {
-            "directory" => cx.t.fold(entry.expanded),
+            "directory" => paint::disclosure(entry.expanded, cx.t.opts.ascii),
             "error" => cx.t.status("error").0,
             _ => " ",
         };

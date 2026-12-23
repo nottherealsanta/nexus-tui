@@ -633,7 +633,15 @@ pub fn context_rows(sections: &[CtxSection], total: u64, layout: &CtxLayout) -> 
     rows
 }
 
-/// A switch's marker: a full circle when on, an empty one when off.
+pub fn disclosure(open: bool, ascii: bool) -> &'static str {
+    match (open, ascii) {
+        (false, false) => "›",
+        (true, false) => "⌄",
+        (false, true) => ">",
+        (true, true) => "v",
+    }
+}
+
 /// The new-session worktree switch (plan 48), before the total. `index` follows the last
 /// inventory switch. The label keeps its heading emphasis in both states. When on it
 /// shows what the nudge costs; the `›` opens the notice the agent would receive.
@@ -665,12 +673,13 @@ pub fn worktree_rows(
         ));
     }
     row.push((
-        format!("  {}", if layout.ascii { ">" } else { "\u{203a}" }),
+        format!("  {}", disclosure(false, layout.ascii)),
         CtxRole::Detail,
     ));
     vec![clip_row(row, layout)]
 }
 
+/// A switch's marker: a full circle when on, an empty one when off.
 fn switch_marker(on: bool, ascii: bool) -> &'static str {
     match (on, ascii) {
         (true, false) => "\u{25cf} ",
