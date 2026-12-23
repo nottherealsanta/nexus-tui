@@ -366,3 +366,146 @@ async fn manager_memory_reads_saves_and_returns_the_409_body() {
         json!({"text": "mine", "revision": "r2"})
     );
 }
+
+#[tokio::test]
+async fn handoff_stop_posts_the_drawn_handoff_id_and_returns_core_truth() {
+    let (url, seen) = server(vec![
+        Some((200, vec![], r#"{"id":"hnd_1","status":"stopped"}"#.into())),
+        Some((
+            404,
+            vec![],
+            r#"{"error":"no handoff hnd_gone on session ses_1"}"#.into(),
+        )),
+        Some((
+            409,
+            vec![],
+            r#"{"error":"automatic handoffs cannot be stopped","code":"handoff_auto"}"#.into(),
+        )),
+    ])
+    .await;
+    let done = actions::run(
+        Some(api(&url)),
+        ApiCall::HandoffStop {
+            session: "ses_1".into(),
+            handoff_id: "hnd_1".into(),
+        },
+    )
+    .await;
+    assert_eq!(done.call.done_label(), "");
+    assert_eq!(
+        done.result.unwrap().handoff_reply,
+        Some(json!({"id":"hnd_1","status":"stopped"}))
+    );
+
+    let done = actions::run(
+        Some(api(&url)),
+        ApiCall::HandoffStop {
+            session: "ses_1".into(),
+            handoff_id: "hnd_gone".into(),
+        },
+    )
+    .await;
+    assert_eq!(
+        done.result.unwrap().handoff_reply,
+        Some(json!({"status":"gone"}))
+    );
+
+    let done = actions::run(
+        Some(api(&url)),
+        ApiCall::HandoffStop {
+            session: "ses_1".into(),
+            handoff_id: "hnd_auto".into(),
+        },
+    )
+    .await;
+    assert!(
+        done.result.is_err(),
+        "stopping an automatic handoff is reported, not hidden"
+    );
+
+    let seen = seen.lock().unwrap();
+    assert!(seen[0]
+        .request_line
+        .starts_with("POST /api/session/ses_1/handoff/hnd_1/stop "));
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&seen[0].body).unwrap(),
+        json!({})
+    );
+    assert!(seen[1]
+        .request_line
+        .starts_with("POST /api/session/ses_1/handoff/hnd_gone/stop "));
+    assert!(seen[2]
+        .request_line
+        .starts_with("POST /api/session/ses_1/handoff/hnd_auto/stop "));
+}
+
+#[tokio::test]
+async fn handoff_remove_forgets_only_the_stopped_entry_and_stays_idempotent() {
+    let (url, seen) = server(vec![
+        Some((200, vec![], r#"{"id":"hnd_1","status":"removed"}"#.into())),
+        Some((
+            404,
+            vec![],
+            r#"{"error":"no handoff hnd_2 on session ses_1"}"#.into(),
+        )),
+        Some((
+            409,
+            vec![],
+            r#"{"error":"only a stopped handoff can be removed","code":"handoff_not_stopped"}"#
+                .into(),
+        )),
+    ])
+    .await;
+    for (hid, want) in [
+        ("hnd_1", json!({"id":"hnd_1","status":"removed"})),
+        ("hnd_2", json!({"status":"removed"})),
+        ("hnd_3", json!({"status":"removed"})),
+    ] {
+        let done = actions::run(
+            Some(api(&url)),
+            ApiCall::HandoffRemove {
+                session: "ses_1".into(),
+                handoff_id: hid.into(),
+            },
+        )
+        .await;
+        assert_eq!(done.call.done_label(), "");
+        assert_eq!(done.result.unwrap().handoff_reply, Some(want));
+    }
+    let seen = seen.lock().unwrap();
+    assert!(seen[0]
+        .request_line
+        .starts_with("POST /api/session/ses_1/handoff/hnd_1/remove "));
+    assert!(seen[1]
+        .request_line
+        .starts_with("POST /api/session/ses_1/handoff/hnd_2/remove "));
+    assert!(seen[2]
+        .request_line
+        .starts_with("POST /api/session/ses_1/handoff/hnd_3/remove "));
+}
+
+#[tokio::test]
+async fn lost_handoff_race_409_handoff_stopped_is_not_an_error_toast() {
+    let (url, seen) = server(vec![Some((
+        409,
+        vec![],
+        r#"{"error":"handoff was stopped","code":"handoff_stopped"}"#.into(),
+    ))])
+    .await;
+    let done = actions::run(
+        Some(api(&url)),
+        ApiCall::Handoff {
+            session: "ses_1".into(),
+        },
+    )
+    .await;
+    let ok = done
+        .result
+        .expect("the stopped handoff is not reported as a failure");
+    assert!(ok.suppress_error, "no error toast for handoff_stopped");
+    assert!(ok.open.is_none());
+    let seen = seen.lock().unwrap();
+    assert!(seen[0]
+        .request_line
+        .starts_with("POST /api/session/ses_1/handoff "));
+}

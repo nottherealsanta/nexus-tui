@@ -380,6 +380,7 @@ mod tests {
                 "drawer",
                 "alert",
                 "dictation",
+                "handoff_stop",
                 "interrupt",
                 "editor",
                 "back",

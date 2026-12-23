@@ -302,6 +302,8 @@ pub const WIRED: &[&str] = &[
     "session.speak",
     "session.speak_stop",
     "session.handoff",
+    "session.handoff_stop",
+    "session.handoff_remove",
     "session.open_origin",
     "manager.talk",
     "manager.start",
@@ -426,6 +428,8 @@ const MUTATING: &[&str] = &[
     "session.speak",
     "session.speak_stop",
     "session.handoff",
+    "session.handoff_stop",
+    "session.handoff_remove",
     "session.btw",
     "voice.dictate",
     "search.start",
@@ -5124,6 +5128,10 @@ impl App {
             "has_turns" => self.messages().iter().any(|m| m.role == "user"),
             "session.idle" => has_session && !busy,
             "session.busy" => has_session && busy,
+            "session.handoff_active" => self.viewed().and_then(|s| s.user_handoff()).is_some(),
+            "session.handoff_stopped" => self
+                .viewed()
+                .is_some_and(|s| !s.stopped_handoffs.is_empty()),
             "dictation.recording" => {
                 self.composer_dictation_phase() == crate::dictation::Phase::Recording
             }
@@ -7488,6 +7496,44 @@ impl App {
     fn bump_timeline(&self) {
         self.timeline_revision
             .set(self.timeline_revision.get().wrapping_add(1));
+    }
+
+    /// Stop a user-started compaction before it creates a new session. The handoff id is the one drawn.
+    fn stop_handoff(&mut self, session: String, handoff_id: String) {
+        let Some(s) = self.state.model.sessions.get_mut(&session) else {
+            return;
+        };
+        if !s.mark_handoff_stopping(&handoff_id, true) {
+            return;
+        }
+        self.bump_timeline();
+        self.api(ApiCall::HandoffStop {
+            session,
+            handoff_id,
+        });
+    }
+
+    /// Remove only one stopped compaction entry from the timeline. The handoff id is the one drawn.
+    fn remove_handoff(&mut self, session: String, handoff_id: String) {
+        if !self
+            .state
+            .model
+            .sessions
+            .get(&session)
+            .is_some_and(|s| s.stopped_handoffs.iter().any(|h| h.id == handoff_id))
+        {
+            return;
+        }
+        self.api(ApiCall::HandoffRemove {
+            session,
+            handoff_id,
+        });
+    }
+
+    fn parse_handoff_target(target: &str) -> Option<(&str, &str, &str)> {
+        let (kind, rest) = target.split_once(':')?;
+        let (session, handoff_id) = rest.split_once('\n')?;
+        Some((kind, session, handoff_id))
     }
 
     fn start_continue(&mut self, id: &str) {
@@ -9935,6 +9981,39 @@ impl App {
             "session.handoff" => {
                 if let Some(id) = self.viewed_id().map(str::to_owned) {
                     self.api(ApiCall::Handoff { session: id });
+                }
+            }
+            "session.handoff_stop" => {
+                if let Some(id) = self.viewed_id().map(str::to_owned) {
+                    let h = self
+                        .viewed()
+                        .and_then(|s| s.user_handoff())
+                        .map(|h| (h.id.clone(), h.stopping()));
+                    if let Some((hid, false)) = h {
+                        self.stop_handoff(id, hid);
+                    }
+                }
+            }
+            "session.handoff_remove" => {
+                let selected = self
+                    .ui
+                    .timeline_sel
+                    .and_then(|i| self.ui.timeline_blocks.get(i))
+                    .and_then(|b| b.target.clone())
+                    .and_then(|t| {
+                        let (kind, session, handoff_id) = Self::parse_handoff_target(&t)?;
+                        (kind == "handoff-remove")
+                            .then(|| (session.to_owned(), handoff_id.to_owned()))
+                    });
+                let target = selected.or_else(|| {
+                    self.viewed().and_then(|s| {
+                        s.stopped_handoffs
+                            .last()
+                            .map(|h| (s.id.clone(), h.id.clone()))
+                    })
+                });
+                if let Some((session, handoff_id)) = target {
+                    self.remove_handoff(session, handoff_id);
                 }
             }
             "session.btw" => self.toast(Level::Info, "Usage: /btw your question"),
@@ -13524,6 +13603,110 @@ impl App {
             if mode == "send" {
                 self.ui.pending_turns.remove(session);
             }
+        }
+        if matches!(
+            done.call,
+            ApiCall::HandoffStop { .. } | ApiCall::HandoffRemove { .. }
+        ) {
+            let (session, handoff_id) = match &done.call {
+                ApiCall::HandoffStop {
+                    session,
+                    handoff_id,
+                }
+                | ApiCall::HandoffRemove {
+                    session,
+                    handoff_id,
+                } => (session.clone(), handoff_id.clone()),
+                _ => unreachable!(),
+            };
+            match done.result {
+                Ok(r) => {
+                    let status = r
+                        .handoff_reply
+                        .as_ref()
+                        .and_then(|v| v["status"].as_str())
+                        .unwrap_or("");
+                    match &done.call {
+                        ApiCall::HandoffStop { .. } => match status {
+                            "stopped" => {
+                                let started = self
+                                    .state
+                                    .model
+                                    .sessions
+                                    .get(&session)
+                                    .and_then(|s| s.handoff.as_ref())
+                                    .filter(|h| h.id == handoff_id)
+                                    .map(|h| h.started_at)
+                                    .unwrap_or(0.0);
+                                if let Some(s) = self.state.model.sessions.get_mut(&session) {
+                                    s.handoff_stopped(&handoff_id, started, now_secs());
+                                }
+                            }
+                            "completed" => {
+                                if let Some(s) = self.state.model.sessions.get_mut(&session) {
+                                    s.clear_handoff(Some(&handoff_id));
+                                }
+                                let reply_session =
+                                    r.handoff_reply.as_ref().and_then(|v| v.get("session"));
+                                let mut to = reply_session
+                                    .and_then(|x| {
+                                        x.get("id").and_then(Value::as_str).or_else(|| x.as_str())
+                                    })
+                                    .filter(|to| !to.is_empty())
+                                    .map(str::to_owned);
+                                if let Some(mut session) = reply_session.cloned().and_then(|v| {
+                                    serde_json::from_value::<crate::api::Session>(v).ok()
+                                }) {
+                                    session.normalize_handoff();
+                                    to = Some(session.id.clone());
+                                    let old = self.state.model.sessions.get(&session.id);
+                                    if !old.is_some_and(|o| session.revision < o.revision) {
+                                        if session.status.is_none() {
+                                            session.status = old
+                                                .and_then(|o| o.status.clone())
+                                                .or_else(|| Some("idle".into()));
+                                        }
+                                        self.state
+                                            .model
+                                            .sessions
+                                            .insert(session.id.clone(), session);
+                                    }
+                                }
+                                if let Some(to) = to {
+                                    self.open_session(&to);
+                                }
+                            }
+                            "failed" | "gone" => {
+                                if let Some(s) = self.state.model.sessions.get_mut(&session) {
+                                    s.clear_handoff(Some(&handoff_id));
+                                }
+                            }
+                            _ => {}
+                        },
+                        ApiCall::HandoffRemove { .. } if status == "removed" => {
+                            if let Some(s) = self.state.model.sessions.get_mut(&session) {
+                                s.handoff_removed(&handoff_id);
+                            }
+                        }
+                        ApiCall::HandoffRemove { .. } => {}
+                        _ => {}
+                    }
+                    self.bump_timeline();
+                }
+                Err(error) => {
+                    if let ApiCall::HandoffStop { .. } = &done.call {
+                        if let Some(s) = self.state.model.sessions.get_mut(&session) {
+                            s.mark_handoff_stopping(&handoff_id, false);
+                        }
+                        self.bump_timeline();
+                    }
+                    self.toast(Level::Error, format!("{name}: {error}"));
+                }
+            }
+            return;
+        }
+        if matches!(&done.result, Ok(r) if r.suppress_error) {
+            return;
         }
         match done.result {
             Ok(r) => {
@@ -17306,6 +17489,28 @@ impl App {
                 text: b.target.unwrap_or_default(),
                 top: 0,
             });
+            return;
+        }
+        if let Some((kind, session, handoff_id)) = b
+            .target
+            .as_deref()
+            .and_then(Self::parse_handoff_target)
+            .filter(|(kind, _, _)| matches!(*kind, "handoff-stop" | "handoff-remove"))
+        {
+            if kind == "handoff-stop" {
+                let stopping = self
+                    .state
+                    .model
+                    .sessions
+                    .get(session)
+                    .and_then(|s| s.user_handoff())
+                    .is_some_and(|h| h.id == handoff_id && h.stopping());
+                if !stopping {
+                    self.stop_handoff(session.to_owned(), handoff_id.to_owned());
+                }
+            } else {
+                self.remove_handoff(session.to_owned(), handoff_id.to_owned());
+            }
             return;
         }
         if b.kind == crate::timeline::BlockKind::Older && b.key == "older-messages" {
@@ -23851,6 +24056,8 @@ impl ActionDone {
             ApiCall::Continue { .. } => "Continue failed",
             ApiCall::Speak { .. } | ApiCall::SpeakPreview => "Speak failed",
             ApiCall::Handoff { .. } => "Handoff failed",
+            ApiCall::HandoffStop { .. } => "Could not stop compaction",
+            ApiCall::HandoffRemove { .. } => "Could not remove compaction entry",
             ApiCall::Btw { .. } | ApiCall::BtwState { .. } => "Side question failed",
             ApiCall::ContextEntry { .. } => "Could not load the details",
             ApiCall::SpeakStop => "Stop failed",

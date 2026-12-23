@@ -273,6 +273,16 @@ pub enum ApiCall {
     Handoff {
         session: String,
     },
+    /// Stop a user-started handoff before it creates a new session (Esc or the timeline Stop button).
+    HandoffStop {
+        session: String,
+        handoff_id: String,
+    },
+    /// Remove a stopped user-started handoff entry from the timeline.
+    HandoffRemove {
+        session: String,
+        handoff_id: String,
+    },
     /// A side question answered from the context so far (`/btw`).
     Btw {
         session: String,
@@ -596,6 +606,7 @@ impl ApiCall {
             ApiCall::Speak { .. } => "Finished speaking",
             ApiCall::SpeakPreview => "",
             ApiCall::Handoff { .. } => "Handed off to a new session",
+            ApiCall::HandoffStop { .. } | ApiCall::HandoffRemove { .. } => "",
             ApiCall::Btw { .. } | ApiCall::BtwState { .. } | ApiCall::ContextEntry { .. } => "",
             ApiCall::SpeakStop => "Stopped speaking",
             ApiCall::VoiceStatus { .. }
@@ -787,6 +798,10 @@ pub struct Done {
     /// Core's pending scheduled sends, or the record a write returned.
     pub scheduled_sends: Option<Value>,
     pub scheduled_send: Option<Value>,
+    /// The stop/remove handoff reply: `{id, status}` with the final truth.
+    pub handoff_reply: Option<Value>,
+    /// A reply the UI already explains (409 `handoff_stopped`), so no error toast is shown.
+    pub suppress_error: bool,
 }
 
 /// One write to an MCP server (Settings › MCP).
@@ -1644,7 +1659,7 @@ async fn execute(api: &CoreApi, call: &ApiCall) -> Result<Done, String> {
             }
         }
         ApiCall::Handoff { session } => {
-            let body = api
+            match api
                 .http
                 .call(
                     reqwest::Method::POST,
@@ -1655,9 +1670,67 @@ async fn execute(api: &CoreApi, call: &ApiCall) -> Result<Done, String> {
                     None,
                 )
                 .await
-                .map_err(e)?
-                .body;
-            done.open = body["to"].as_str().map(str::to_owned);
+            {
+                Ok(reply) => done.open = reply.body["to"].as_str().map(str::to_owned),
+                // Stopping the compaction is not a hand-off failure: the timeline says it stopped.
+                Err(crate::transport::Error::Api(err))
+                    if err.code.as_deref() == Some("handoff_stopped") =>
+                {
+                    done.suppress_error = true;
+                }
+                Err(e) => return Err(e.to_string()),
+            }
+        }
+        ApiCall::HandoffStop {
+            session,
+            handoff_id,
+        } => {
+            match api
+                .http
+                .call(
+                    reqwest::Method::POST,
+                    &format!("/api/session/{session}/handoff/{handoff_id}/stop"),
+                    &[],
+                    Some(&json!({})),
+                    None,
+                    None,
+                )
+                .await
+            {
+                Ok(reply) => done.handoff_reply = Some(reply.body),
+                Err(crate::transport::Error::Api(err)) if err.status == 404 => {
+                    done.handoff_reply = Some(json!({"status": "gone"}));
+                }
+                Err(e) => return Err(e.to_string()),
+            }
+        }
+        ApiCall::HandoffRemove {
+            session,
+            handoff_id,
+        } => {
+            match api
+                .http
+                .call(
+                    reqwest::Method::POST,
+                    &format!("/api/session/{session}/handoff/{handoff_id}/remove"),
+                    &[],
+                    Some(&json!({})),
+                    None,
+                    None,
+                )
+                .await
+            {
+                Ok(reply) => done.handoff_reply = Some(reply.body),
+                Err(crate::transport::Error::Api(err)) if err.status == 404 => {
+                    done.handoff_reply = Some(json!({"status": "removed"}));
+                }
+                Err(crate::transport::Error::Api(err))
+                    if err.code.as_deref() == Some("handoff_not_stopped") =>
+                {
+                    done.handoff_reply = Some(json!({"status": "removed"}));
+                }
+                Err(e) => return Err(e.to_string()),
+            }
         }
         ApiCall::BtwState { session, .. } => {
             done.btw_state = Some(
