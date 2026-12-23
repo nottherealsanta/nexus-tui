@@ -787,36 +787,91 @@ fn idle_ticks_reuse_the_timeline_but_animation_rebuilds() {
 }
 
 #[test]
-fn a_turn_in_another_session_does_not_rebuild_the_viewed_timeline() {
+fn a_turn_in_another_session_does_not_rebuild_the_viewed_timeline_or_advance_the_tick() {
     let (w, h) = (120u16, 36u16);
     let mut app = fresh();
     app.theme = app.theme.with(nexus_tui::theme::Options {
         reduced_motion: false,
         ..app.theme.opts
     });
+    let mut hidden = app.state.model.sessions[SESSION].clone();
+    hidden.id = "ses_hidden".into();
+    hidden.project_id = "prj_hidden".into();
+    hidden.parent_id = None;
+    hidden.status = None;
+    hidden.handing_off = false;
+    app.state.model.sessions.insert(hidden.id.clone(), hidden);
     let _ = render(&mut app, w, h);
-    // Another session becomes busy: the reducer bumps the revision, so the next
-    // draw rebuilds once (conservative, by design) while `tick` keeps advancing
-    // the animation frame for that turn.
+    // Another project's session becomes busy: the reducer bumps the timeline
+    // revision, so the next draw rebuilds once (conservative, by design), but
+    // nothing visible animates and `tick` leaves the frame alone.
     app.state
         .model
         .running
-        .insert("ses_other".into(), "trn_other".into());
+        .insert("ses_hidden".into(), "trn_hidden".into());
     app.invalidate_timeline();
     let _ = render(&mut app, w, h);
     let builds = app.timeline_builds.get();
+    let frame = app.frame;
     for _ in 0..4 {
-        app.tick(Instant::now());
+        assert!(
+            !app.tick(Instant::now()),
+            "a hidden running session is idle"
+        );
         let _ = render(&mut app, w, h);
     }
-    assert!(
-        app.frame > 0,
-        "the tick advances the frame for the other session"
+    assert_eq!(
+        app.frame, frame,
+        "the tick does not advance for a hidden turn"
     );
     assert_eq!(
         app.timeline_builds.get(),
         builds,
         "another session's spinner is not this timeline's input"
+    );
+
+    // The same session made visible (opened here) does need the tick.
+    app.open_session("ses_hidden");
+    app.effects.clear();
+    let _ = render(&mut app, w, h);
+    let frame = app.frame;
+    assert!(
+        app.tick(Instant::now()),
+        "a visible running session dirties the frame"
+    );
+    assert_eq!(app.frame, frame + 1, "the visible spinner advances");
+    let _ = render(&mut app, w, h);
+    assert_eq!(
+        app.timeline_builds.get(),
+        builds + 1,
+        "the visible timeline rebuilds for its spinner"
+    );
+}
+
+#[test]
+fn a_visible_sidebar_running_session_dirties_the_tick() {
+    let (w, h) = (120u16, 36u16);
+    let mut app = fresh();
+    app.theme = app.theme.with(nexus_tui::theme::Options {
+        reduced_motion: false,
+        ..app.theme.opts
+    });
+    app.ui.left_open = true;
+    app.ui.tab = nexus_tui::ui::Tab::Sessions;
+    let mut sibling = app.state.model.sessions[SESSION].clone();
+    sibling.id = "ses_visible".into();
+    sibling.parent_id = None;
+    sibling.status = None;
+    sibling.handing_off = false;
+    app.state.model.sessions.insert(sibling.id.clone(), sibling);
+    app.state
+        .model
+        .running
+        .insert("ses_visible".into(), "trn_visible".into());
+    let _ = render(&mut app, w, h);
+    assert!(
+        app.tick(Instant::now()),
+        "a running session row in the sidebar animates"
     );
 }
 

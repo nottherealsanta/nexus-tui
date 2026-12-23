@@ -14225,6 +14225,49 @@ impl App {
         }
     }
 
+    /// Whether any running mark, spinner, shimmer or elapsed-time text on
+    /// screen needs the next animation frame: the viewed timeline, a session
+    /// row in the visible sidebar, or the open subagent popover. Running
+    /// sessions elsewhere (another project, another sidebar tab, a hidden
+    /// overlay) do not animate this frame.
+    fn visible_activity(&self) -> bool {
+        let busy = |id: &str| self.is_busy(id) || self.handing_off(id);
+        if self.viewed_id().is_some_and(busy) {
+            return true;
+        }
+        let sidebar = if self.narrow() {
+            self.ui.drawer == Some(crate::ui::Side::Left)
+        } else {
+            self.ui.left_open
+        };
+        if sidebar && self.ui.tab == crate::ui::Tab::Sessions {
+            let current = self.current_project();
+            let general = self.ui.general;
+            let candidate = self.state.model.sessions.values().any(|s| {
+                s.parent_id.is_none()
+                    && (self.ui.show_archived || !s.archived)
+                    && general == s.is_manager()
+                    && (general
+                        || self.ui.scope_all
+                        || current.as_deref() == Some(s.project_id.as_str()))
+                    && busy(&s.id)
+            });
+            if candidate && self.side_entries().iter().any(|e| busy(&e.id)) {
+                return true;
+            }
+        }
+        matches!(
+            self.ui.overlay.as_ref().map(|o| &o.kind),
+            Some(OverlayKind::Resources {
+                kind: crate::ui::ResourceKind::Subagents,
+                ..
+            })
+        ) && self
+            .subagent_rows()
+            .iter()
+            .any(|(_, _, status)| matches!(*status, "Working" | "Waiting on child"))
+    }
+
     pub fn tick(&mut self, now: Instant) -> bool {
         self.clock = now;
         let confirmation_expired = self
@@ -14353,13 +14396,7 @@ impl App {
             && (recording
                 || self.ui.dictation.fade_left > 0
                 || self.ui.dialog.as_ref().is_some_and(|d| d.busy)
-                || !self.state.model.running.is_empty()
-                || self
-                    .state
-                    .model
-                    .sessions
-                    .values()
-                    .any(|s| s.status.as_deref() == Some("busy") || s.handing_off)
+                || self.visible_activity()
                 || !self.ui.group_flash.is_empty()
                 || matches!(
                     self.state.connection,
