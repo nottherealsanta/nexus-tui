@@ -1881,11 +1881,12 @@ fn palette_filters_fuzzily_and_shows_keys() {
     let mut a = app();
     press(&mut a, &["ctrl+p"]);
     let all = a.palette_items();
-    // 233 = 236 manifest commands this build can run, minus the 3 the TUI does
-    // not implement: app.start_daemon, copy.tool_input, file.open_editor
-    // (Rune has those). The TUI runs these that Rune does not:
-    // session.change_directory, session.child.open, sidebar.row_menu.
-    assert_eq!(all.len(), 233, "the manifest catalogue drives the list");
+    // 234 is the manifest catalogue this build can run (including the two
+    // timeline compaction commands added for plan 20). Unimplemented here:
+    // app.start_daemon, copy.tool_input, file.open_editor (Rune has those).
+    // The TUI runs these that Rune does not: session.change_directory,
+    // session.child.open, sidebar.row_menu.
+    assert_eq!(all.len(), 234, "the manifest catalogue drives the list");
     let catalogue: Vec<_> = a
         .manifest
         .command
