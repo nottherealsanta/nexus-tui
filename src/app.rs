@@ -1712,7 +1712,62 @@ fn session_structural_event(event: &crate::api::Event) -> bool {
     )
 }
 
+/// Events whose payload the post-apply global handler reads (notifications,
+/// automation, files, MCP, voice, recorder and approval/question ids).
+fn event_has_global_payload(kind: &str) -> bool {
+    matches!(
+        kind,
+        "automation.updated"
+            | "automation.fired"
+            | "automation.run_stopped"
+            | "automation.notified"
+            | "scheduled_send.updated"
+            | "skills.changed"
+            | "mcp.changed"
+            | "git.changed"
+            | "files.changed"
+            | "files.watch"
+            | "mcp.login"
+            | "mcp.connected"
+            | "mcp.disconnected"
+            | "mcp.failed"
+            | "voice.progress"
+            | "browser.install"
+            | "pwa.changed"
+            | "recorder.state"
+            | "recorder.segment"
+            | "recorder.deleted"
+            | "question.asked"
+            | "question.replied"
+            | "permission.asked"
+            | "permission.replied"
+            | "session.archived"
+    )
+}
+
+/// Events whose payload the attention block reads (unread/failed marks and
+/// terminal notifications).
+fn event_has_attention_payload(kind: &str) -> bool {
+    matches!(
+        kind,
+        "session.status"
+            | "session.error"
+            | "session.seen"
+            | "message.added"
+            | "turn_end"
+            | "permission.asked"
+            | "question.asked"
+    )
+}
+
 impl App {
+    /// A hidden session event that only updates its own cached view, plus a
+    /// hidden `turn_end` when terminal notifications are not set to all.
+    fn hidden_session_quiet_event(&self, event: &crate::api::Event) -> bool {
+        hidden_session_body_event(event)
+            || (event.kind == "turn_end" && self.ui.notify != Notify::All)
+    }
+
     /// Whether `event` belongs to the viewed session or its child tree (what
     /// the viewed timeline, child cards, waits and subagent chip reflect).
     fn event_in_view_tree(&self, event: &crate::api::Event) -> bool {
@@ -1752,7 +1807,7 @@ impl App {
                 {
                     return true;
                 }
-                !hidden_session_body_event(event)
+                !self.hidden_session_quiet_event(event)
             }
             _ => true,
         }
@@ -11683,7 +11738,7 @@ impl App {
             if event.session_id.is_some()
                 && !session_structural_event(event)
                 && !self.event_in_view_tree(event)
-                && hidden_session_body_event(event))
+                && self.hidden_session_quiet_event(event))
             && self.ui.btw.is_none()
             && !matches!(
                 self.ui.overlay.as_ref().map(|o| &o.kind),
@@ -11931,11 +11986,13 @@ impl App {
         }
         let project_before = self.current_project();
         let global_event = match &msg {
-            SyncMsg::Event(event) => Some((event.kind.clone(), event.data.clone())),
+            SyncMsg::Event(event) if event_has_global_payload(&event.kind) => {
+                Some((event.kind.clone(), event.data.clone()))
+            }
             _ => None,
         };
         let attention = match &msg {
-            SyncMsg::Event(event) => event
+            SyncMsg::Event(event) if event_has_attention_payload(&event.kind) => event
                 .session_id
                 .as_deref()
                 .and_then(|id| Some((self.root_session(id)?, id.to_owned())))
@@ -11943,7 +12000,15 @@ impl App {
             _ => None,
         };
         let preserve_side = matches!(&msg, SyncMsg::Snapshot { .. })
-            || matches!(&msg, SyncMsg::Event(event) if matches!(event.kind.as_str(), "worktree.listed" | "session.created" | "session.updated" | "session.deleted" | "session.archived" | "session.unarchived"));
+            || matches!(&msg, SyncMsg::Event(event) if matches!(event.kind.as_str(), "worktree.listed" | "session.created" | "session.deleted" | "session.archived" | "session.unarchived"))
+            || matches!(&msg, SyncMsg::Event(event) if event.kind == "session.updated" && {
+                let visible = self.ui.general || self.ui.scope_all || event.session_id.as_deref().is_none_or(|id| {
+                    self.state.model.sessions.get(id).is_none_or(|s| {
+                        self.current_project().as_deref() == Some(s.project_id.as_str())
+                    })
+                });
+                visible
+            });
         let focused_session = if preserve_side {
             self.refresh_busy_cache();
             let entries = self.side_entries();
