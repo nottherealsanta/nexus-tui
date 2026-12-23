@@ -1335,6 +1335,24 @@ fn hidden_session_deltas_do_not_draw_or_rebuild_the_viewed_timeline() {
 }
 
 #[test]
+fn an_open_btw_overlay_keeps_other_sessions_events_visible() {
+    let mut app = fresh();
+    add_session(&mut app, "ses_side", None, "side");
+    let _ = render(&mut app, 120, 36);
+    let delta = |id| {
+        SyncMsg::Event(event_for(
+            "ses_side",
+            id,
+            "text_delta",
+            json!({"type": "text_delta", "text": "x"}),
+        ))
+    };
+    assert!(!app.sync_msg_affects_view(&delta(3000)));
+    app.ui.btw = Some(nexus_tui::btw::Btw::new("ses_side".into(), "why?".into()));
+    assert!(app.sync_msg_affects_view(&delta(3001)));
+}
+
+#[test]
 fn hidden_session_lifecycle_and_approval_still_draw() {
     let mut app = fresh();
     add_session(&mut app, "ses_hidden", None, "hidden");

@@ -1407,6 +1407,32 @@ fn history_of_second(app: &App, from: &str, to: &str) -> nexus_tui::api::History
 }
 
 #[test]
+fn a_session_streaming_in_an_unfocused_group_draws_live() {
+    let mut app = two_sessions();
+    let history = history_of_second(&app, "Hello", "Greetings");
+    app.apply_sync(SyncMsg::History(Box::new(history)));
+    draw(&mut app, 160, 48);
+    let mut delta = events(TURN)
+        .into_iter()
+        .find(|e| e.kind == "text_delta")
+        .expect("the turn streams text");
+    delta.id += 20_000;
+    delta.cursor = None;
+    delta.session_id = Some("second".into());
+    delta.data["text"] = "PaneStream".into();
+    assert!(
+        app.apply_sync_tracked(SyncMsg::Event(delta)),
+        "text for a session another group shows needs a frame"
+    );
+    let (_, rows) = draw(&mut app, 160, 48);
+    assert!(
+        rows.join("\n").contains("PaneStream"),
+        "{}",
+        rows.join("\n")
+    );
+}
+
+#[test]
 fn an_unfocused_session_tab_shows_its_own_live_timeline() {
     let mut app = two_sessions();
     // The other group's session is watched and pinned.

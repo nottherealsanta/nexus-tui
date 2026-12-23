@@ -1768,22 +1768,34 @@ impl App {
             || (event.kind == "turn_end" && self.ui.notify != Notify::All)
     }
 
-    /// Whether `event` belongs to the viewed session or its child tree (what
-    /// the viewed timeline, child cards, waits and subagent chip reflect).
-    fn event_in_view_tree(&self, event: &crate::api::Event) -> bool {
+    /// Whether `event` belongs to a session tree on screen: the viewed one or
+    /// one an unfocused group shows (its timeline, child cards, waits and
+    /// subagent chip). An open /btw overlay or inspector can follow any
+    /// session, so every event counts while one is up.
+    fn event_on_screen(&self, event: &crate::api::Event) -> bool {
         let Some(sid) = event.session_id.as_deref() else {
             return true;
         };
-        let Some(viewed) = self.viewed_id() else {
-            return false;
-        };
-        if sid == viewed {
+        if self.ui.btw.is_some()
+            || matches!(
+                self.ui.overlay.as_ref().map(|o| &o.kind),
+                Some(OverlayKind::Inspector(_))
+            )
+        {
             return true;
         }
-        let Some(viewed_root) = self.root_session(viewed) else {
+        let shown = || {
+            self.viewed_id()
+                .into_iter()
+                .chain(self.ui.groups.watching.iter().map(String::as_str))
+        };
+        if shown().any(|id| id == sid) {
+            return true;
+        }
+        let Some(root) = self.root_session(sid) else {
             return false;
         };
-        self.root_session(sid).as_deref() == Some(viewed_root.as_str())
+        shown().any(|id| self.root_session(id).as_deref() == Some(root.as_str()))
     }
 
     /// Whether applying `msg` can change what the next frame shows.
@@ -1803,7 +1815,7 @@ impl App {
                 }
                 if event.session_id.is_none()
                     || session_structural_event(event)
-                    || self.event_in_view_tree(event)
+                    || self.event_on_screen(event)
                 {
                     return true;
                 }
@@ -1824,7 +1836,7 @@ impl App {
                 if event.session_id.is_none() || session_structural_event(event) {
                     return true;
                 }
-                self.event_in_view_tree(event)
+                self.event_on_screen(event)
             }
             _ => true,
         }
@@ -11737,13 +11749,8 @@ impl App {
         let hidden_body = matches!(&msg, SyncMsg::Event(event)
             if event.session_id.is_some()
                 && !session_structural_event(event)
-                && !self.event_in_view_tree(event)
-                && self.hidden_session_quiet_event(event))
-            && self.ui.btw.is_none()
-            && !matches!(
-                self.ui.overlay.as_ref().map(|o| &o.kind),
-                Some(OverlayKind::Inspector(_))
-            );
+                && !self.event_on_screen(event)
+                && self.hidden_session_quiet_event(event));
         if hidden_body {
             if let SyncMsg::Event(event) = &msg {
                 if let Some(sid) = event.session_id.as_deref() {

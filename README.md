@@ -772,9 +772,10 @@ immediately. Messages are judged against what is on screen: `wire_event`,
 `wire_response`, streaming text/reasoning/tool-argument deltas, tool output,
 tool-role message bodies and other session-local turn metadata (`usage`,
 `step_start`, `request_speed`, `wire_request`, `done`, `part_done`) for a
-session outside the viewed session tree still advance the reducer and that
+session outside every session tree on screen still advance the reducer and that
 session's cached view but need no frame or timeline rebuild. Events for the
-viewed tree (including its child cards, waits and subagent chip), changes to
+viewed tree (including its child cards, waits and subagent chip) or a tree an
+unfocused group shows, any event while /btw or the inspector is open, changes to
 any other session's status, title, unread mark or sidebar/rail row, approvals,
 questions, toasts, notifications and every unknown kind stay conservative. A
 finite burst's last visible state is drawn before the loop waits again, and an
