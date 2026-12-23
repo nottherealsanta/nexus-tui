@@ -23,6 +23,39 @@ pub const BATCH_BUDGET: Duration = Duration::from_millis(8);
 /// A bound even when reducer work is faster than the clock says.
 pub const MAX_BATCH_MESSAGES: usize = 64;
 
+/// Ceiling for frames caused by sync work or the shared tick. Input and
+/// auxiliary replies (terminal, image, done, dictation) still draw at once.
+pub const DRAW_RATE_HZ: u32 = 30;
+
+/// Minimum spacing between two paced (sync/tick) draws.
+pub const DRAW_INTERVAL: Duration = Duration::from_nanos(1_000_000_000 / DRAW_RATE_HZ as u64);
+
+/// Paces frames caused by streaming sync messages and ticks: the first dirty
+/// change after a quiet period draws at once, later changes coalesce until the
+/// next slot. The loop waits for [`FramePacer::deadline`] in its select so the
+/// last pending change always gets its frame.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct FramePacer {
+    next: Option<Instant>,
+}
+
+impl FramePacer {
+    /// Whether a sync/tick change may draw now.
+    pub fn ready(&self, now: Instant) -> bool {
+        self.next.is_none_or(|next| now >= next)
+    }
+
+    /// The deadline for a pending paced draw while its slot is still ahead.
+    pub fn deadline(&self, now: Instant) -> Option<Instant> {
+        self.next.filter(|next| now < *next)
+    }
+
+    /// Record a paced draw at `now`, opening the next slot one interval later.
+    pub fn drew(&mut self, now: Instant) {
+        self.next = Some(now + DRAW_INTERVAL);
+    }
+}
+
 /// Why a batch stopped extending.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BatchEnd {

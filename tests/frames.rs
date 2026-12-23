@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use common::*;
 use nexus_tui::api::{Event, Frame, History, Message};
-use nexus_tui::app::{sync_msg_affects_view, App};
+use nexus_tui::app::App;
 use nexus_tui::frames::{self, Applied, BatchEnd};
 use nexus_tui::program_status::Tracker;
 use nexus_tui::sync::{ResyncCause, SyncMsg};
@@ -24,12 +24,16 @@ use serde_json::{json, Value};
 const GEN: &str = "log_c915bfc9b6d826c4";
 
 fn event(id: i64, kind: &str, data: Value) -> Event {
+    event_for(SESSION, id, kind, data)
+}
+
+fn event_for(session: &str, id: i64, kind: &str, data: Value) -> Event {
     let v = json!({
         "id": id,
         "seq": id,
         "time": 1793113400.0 + id as f64,
         "type": kind,
-        "session_id": SESSION,
+        "session_id": session,
         "data": data,
         "cursor": format!("{GEN}:{id}"),
     });
@@ -253,7 +257,7 @@ fn wire_traffic_is_applied_but_does_not_change_the_view() {
         let events = a.state.events_applied;
         let effects = a.effects.clone();
 
-        assert!(!sync_msg_affects_view(&SyncMsg::Event(invisible.clone())));
+        assert!(!a.sync_msg_affects_view(&SyncMsg::Event(invisible.clone())));
         assert!(!a.apply_sync_tracked(SyncMsg::Event(invisible.clone())));
         b.apply_sync(SyncMsg::Event(invisible.clone()));
 
@@ -269,21 +273,22 @@ fn wire_traffic_is_applied_but_does_not_change_the_view() {
 
 #[test]
 fn every_other_message_and_unknown_kind_is_conservative() {
-    assert!(sync_msg_affects_view(&SyncMsg::Event(wire_request(50))));
-    assert!(sync_msg_affects_view(&SyncMsg::Event(event(
+    let a = fresh();
+    assert!(a.sync_msg_affects_view(&SyncMsg::Event(wire_request(50))));
+    assert!(a.sync_msg_affects_view(&SyncMsg::Event(event(
         51,
         "unknown.future_kind",
         json!({"x": 1})
     ))));
-    assert!(!sync_msg_affects_view(&SyncMsg::Event(event(
+    assert!(!a.sync_msg_affects_view(&SyncMsg::Event(event(
         52,
         "wire_event",
         json!({"type": "wire_event"})
     ))));
-    assert!(sync_msg_affects_view(&SyncMsg::Connection(
+    assert!(a.sync_msg_affects_view(&SyncMsg::Connection(
         nexus_tui::state::ConnectionState::Live
     )));
-    assert!(sync_msg_affects_view(&SyncMsg::Snapshot {
+    assert!(a.sync_msg_affects_view(&SyncMsg::Snapshot {
         snapshot: Box::new(snapshot()),
         cause: ResyncCause::Initial,
     }));
@@ -1291,4 +1296,257 @@ fn busy_answers_cover_descendants_and_leave_no_stale_cache() {
         .unwrap()
         .status = Some("idle".into());
     assert!(!app.is_busy("ses_root"));
+}
+
+fn add_session(app: &mut App, id: &str, parent: Option<&str>, title: &str) {
+    let template = app.state.model.sessions.values().next().unwrap().clone();
+    let mut session = template;
+    session.id = id.into();
+    session.parent_id = parent.map(str::to_owned);
+    session.title = title.into();
+    session.status = Some("idle".into());
+    app.state.model.sessions.insert(id.into(), session);
+}
+
+#[test]
+fn hidden_session_deltas_do_not_draw_or_rebuild_the_viewed_timeline() {
+    let mut app = fresh();
+    add_session(&mut app, "ses_hidden", None, "hidden");
+    let _ = render(&mut app, 120, 36);
+    let builds = app.timeline_builds.get();
+
+    for i in 0..1_000 {
+        let msg = SyncMsg::Event(event_for(
+            "ses_hidden",
+            2000 + i,
+            "text_delta",
+            json!({"type": "text_delta", "text": "x"}),
+        ));
+        assert!(!app.sync_msg_affects_view(&msg), "delta {i}");
+        assert!(!app.apply_sync_tracked(msg), "delta {i}");
+    }
+    assert_eq!(app.state.model.streaming["ses_hidden"].text.len(), 1_000);
+    let _ = render(&mut app, 120, 36);
+    assert_eq!(
+        app.timeline_builds.get(),
+        builds,
+        "hidden deltas must not bump the timeline revision"
+    );
+}
+
+#[test]
+fn hidden_session_lifecycle_and_approval_still_draw() {
+    let mut app = fresh();
+    add_session(&mut app, "ses_hidden", None, "hidden");
+    let mut updated = app.state.model.sessions["ses_hidden"].clone();
+    updated.title = "renamed".into();
+    updated.revision += 1;
+
+    let messages = [
+        SyncMsg::Event(event_for(
+            "ses_hidden",
+            3000,
+            "session.status",
+            json!({"status": "busy", "turn_id": "trn_h", "origin": "prompt"}),
+        )),
+        SyncMsg::Event(event_for(
+            "ses_hidden",
+            3001,
+            "session.status",
+            json!({"status": "idle", "turn_id": "trn_h"}),
+        )),
+        SyncMsg::Event(event_for(
+            "ses_hidden",
+            3002,
+            "session.updated",
+            serde_json::to_value(&updated).unwrap(),
+        )),
+        SyncMsg::Event(event_for(
+            "ses_hidden",
+            3003,
+            "permission.asked",
+            json!({"id": "ap_h", "session_id": "ses_hidden", "tool": "bash", "call_id": "c_h"}),
+        )),
+    ];
+    for msg in messages {
+        assert!(app.sync_msg_affects_view(&msg));
+        assert!(app.apply_sync_tracked(msg), "lifecycle event must draw");
+    }
+}
+
+#[test]
+fn switching_to_a_hidden_session_shows_its_current_streamed_text() {
+    let mut app = fresh();
+    add_session(&mut app, "ses_hidden", None, "hidden");
+    for (id, text) in [(4000, "hidden "), (4001, "needle")] {
+        let msg = SyncMsg::Event(event_for(
+            "ses_hidden",
+            id,
+            "text_delta",
+            json!({"type": "text_delta", "text": text}),
+        ));
+        assert!(!app.apply_sync_tracked(msg));
+    }
+    app.open_session("ses_hidden");
+    let timeline = app.timeline_for(85);
+    let text: String = timeline
+        .lines
+        .iter()
+        .map(|line| {
+            line.spans
+                .iter()
+                .map(|span| span.content.as_ref())
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        text.contains("hidden needle"),
+        "streamed text missing from timeline: {text}"
+    );
+}
+
+#[test]
+fn a_child_session_progress_still_updates_the_viewed_parent_card() {
+    let mut app = fresh();
+    add_session(&mut app, "ses_kid", Some(SESSION), "Kid");
+    app.state
+        .model
+        .sessions
+        .get_mut("ses_kid")
+        .unwrap()
+        .parent_call_id = Some("call_kid".into());
+    app.apply_sync(SyncMsg::Event(event(
+        5000,
+        "message.added",
+        json!({
+            "id": "msg_kid", "session_id": SESSION, "seq": 95,
+            "created": 1793113800.0, "role": "assistant",
+            "parts": [{
+                "type": "tool_call", "id": "call_kid", "name": "session",
+                "arguments": "{\"agent\":\"build\",\"title\":\"Kid\",\"prompt\":\"work\"}"
+            }]
+        }),
+    )));
+    app.effects.clear();
+    let idle = render(&mut app, 120, 36);
+
+    let builds = app.timeline_builds.get();
+    let status = SyncMsg::Event(event_for(
+        "ses_kid",
+        5001,
+        "session.status",
+        json!({"status": "busy", "turn_id": "trn_kid", "origin": "prompt"}),
+    ));
+    assert!(app.sync_msg_affects_view(&status));
+    assert!(app.apply_sync_tracked(status));
+    let _ = render(&mut app, 120, 36);
+    assert!(app.timeline_builds.get() > builds);
+    assert!(app.is_busy("ses_kid"));
+
+    let delta = SyncMsg::Event(event_for(
+        "ses_kid",
+        5002,
+        "text_delta",
+        json!({"type": "text_delta", "text": "progress"}),
+    ));
+    assert!(app.sync_msg_affects_view(&delta));
+    assert!(app.apply_sync_tracked(delta));
+
+    let busy = render(&mut app, 120, 36);
+    assert_ne!(idle, busy, "the parent's child card follows the child");
+}
+
+#[test]
+fn a_visible_burst_draws_at_most_31_frames_per_second_and_ends_current() {
+    let mut app = fresh();
+    let (w, h) = (120u16, 36u16);
+    let _ = render(&mut app, w, h);
+    let start = Instant::now();
+    let mut pacer = frames::FramePacer::default();
+    let mut dirty = false;
+    let mut draw_now = false;
+    let mut frames = 0;
+    for ms in 0..1_000u64 {
+        let text = if ms == 999 { " END" } else { "x " };
+        let msg = SyncMsg::Event(event_for(
+            SESSION,
+            6000 + ms as i64,
+            "text_delta",
+            json!({"type": "text_delta", "text": text}),
+        ));
+        dirty |= app.apply_sync_tracked(msg);
+        let now = start + Duration::from_millis(ms);
+        if dirty && (draw_now || pacer.ready(now)) {
+            let _ = render(&mut app, w, h);
+            if !draw_now {
+                pacer.drew(now);
+            }
+            dirty = false;
+            draw_now = false;
+            frames += 1;
+        }
+    }
+    if dirty {
+        // The deadline branch fires once the final slot is due.
+        let now = start + Duration::from_secs(1) + frames::DRAW_INTERVAL;
+        assert!(pacer.ready(now));
+        let _ = render(&mut app, w, h);
+        pacer.drew(now);
+        frames += 1;
+    }
+    assert!(frames <= 31, "burst drew {frames} frames");
+    assert!(app.state.model.streaming[SESSION].text.ends_with(" END"));
+    let rows = nexus_tui::render::buffer_rows(&render(&mut app, w, h));
+    assert!(
+        rows.iter().any(|row| row.contains("END")),
+        "last text on screen"
+    );
+}
+
+#[test]
+fn a_key_press_during_a_paced_burst_draws_without_waiting_for_the_slot() {
+    let mut app = fresh();
+    let (w, h) = (120u16, 36u16);
+    let _ = render(&mut app, w, h);
+    let t = Instant::now();
+    let mut pacer = frames::FramePacer::default();
+    let first = SyncMsg::Event(event_for(
+        SESSION,
+        7000,
+        "text_delta",
+        json!({"type": "text_delta", "text": "a"}),
+    ));
+    assert!(app.apply_sync_tracked(first));
+    assert!(pacer.ready(t));
+    let _ = render(&mut app, w, h);
+    pacer.drew(t);
+
+    let later = t + Duration::from_millis(1);
+    let second = SyncMsg::Event(event_for(
+        SESSION,
+        7001,
+        "text_delta",
+        json!({"type": "text_delta", "text": "b"}),
+    ));
+    assert!(app.apply_sync_tracked(second));
+    assert!(!pacer.ready(later), "sync is coalesced inside the slot");
+    assert_eq!(
+        pacer.deadline(later),
+        Some(t + frames::DRAW_INTERVAL),
+        "the select waits for the paced deadline"
+    );
+
+    app.handle_key(key("a"));
+    let mut dirty = true;
+    let mut draw_now = true;
+    let mut frames = 0;
+    if dirty && (draw_now || pacer.ready(later)) {
+        let _ = render(&mut app, w, h);
+        dirty = false;
+        draw_now = false;
+        frames += 1;
+    }
+    assert_eq!(frames, 1, "input draws at once during a paced burst");
+    assert!(!dirty && !draw_now);
 }

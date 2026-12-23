@@ -1685,24 +1685,96 @@ fn fuzzy(query: &str, text: &str) -> Option<i32> {
     best
 }
 
-/// Whether applying `msg` can change what the next frame shows.
-///
-/// Conservative by construction: every variant and every unknown event kind
-/// asks for a draw. Only raw provider traffic (`wire_event`, `wire_response`)
-/// is invisible — the reducer drops both from the selected view's scratch (so
-/// they never reach the timeline's diagnostics), `App::apply_sync` has no
-/// branch for them, and they produce no toast, alert, sidebar mark or effect.
-/// `wire_request` stays visible: its model feeds the composer and turn
-/// metadata. An invisible message is still applied, advancing the reducer's
-/// cursor and deduplication state; it just does not need a frame.
-pub fn sync_msg_affects_view(msg: &SyncMsg) -> bool {
-    match msg {
-        SyncMsg::Event(event) => !matches!(event.kind.as_str(), "wire_event" | "wire_response"),
-        _ => true,
+/// Event kinds whose payload for a session only feeds that session's own
+/// timeline or streaming checkpoint. For a session outside the viewed tree
+/// they change nothing on screen; every other kind stays conservative because
+/// it can move a sidebar mark, unread count, title, toast, notification or wait.
+fn hidden_session_body_event(event: &crate::api::Event) -> bool {
+    match event.kind.as_str() {
+        "wire_event" | "wire_response" | "wire_request" | "text_delta" | "reasoning_delta"
+        | "tool_args_delta" | "tool_call_started" | "tool_end" | "part_done" | "usage"
+        | "step_start" | "request_speed" | "done" => true,
+        "message.added" => event.data["role"].as_str() == Some("tool"),
+        _ => false,
     }
 }
 
+/// Events that add, remove or reshape session rows, so even an unknown/new
+/// session id can change the sidebar, rail or a viewed child card.
+fn session_structural_event(event: &crate::api::Event) -> bool {
+    matches!(
+        event.kind.as_str(),
+        "session.created"
+            | "session.updated"
+            | "session.deleted"
+            | "session.archived"
+            | "session.unarchived"
+    )
+}
+
 impl App {
+    /// Whether `event` belongs to the viewed session or its child tree (what
+    /// the viewed timeline, child cards, waits and subagent chip reflect).
+    fn event_in_view_tree(&self, event: &crate::api::Event) -> bool {
+        let Some(sid) = event.session_id.as_deref() else {
+            return true;
+        };
+        let Some(viewed) = self.viewed_id() else {
+            return false;
+        };
+        if sid == viewed {
+            return true;
+        }
+        let Some(viewed_root) = self.root_session(viewed) else {
+            return false;
+        };
+        self.root_session(sid).as_deref() == Some(viewed_root.as_str())
+    }
+
+    /// Whether applying `msg` can change what the next frame shows.
+    ///
+    /// Session-local streaming/body events (deltas, wire traffic, tool output
+    /// and tool-role messages) for a session outside the viewed tree are
+    /// invisible: they update the reducer and that session's cached view, but
+    /// nothing drawn. Everything for the viewed tree, every drawn value of
+    /// other sessions (status, title, unread, rail/sidebar rows, tabs) and every
+    /// unknown or conservative kind asks for a draw. Invisible messages are
+    /// still applied, advancing the reducer's cursor and deduplication state.
+    pub fn sync_msg_affects_view(&self, msg: &SyncMsg) -> bool {
+        match msg {
+            SyncMsg::Event(event) => {
+                if matches!(event.kind.as_str(), "wire_event" | "wire_response") {
+                    return false;
+                }
+                if event.session_id.is_none()
+                    || session_structural_event(event)
+                    || self.event_in_view_tree(event)
+                {
+                    return true;
+                }
+                !hidden_session_body_event(event)
+            }
+            _ => true,
+        }
+    }
+
+    /// Whether `msg` can change the viewed timeline. Other sessions' status,
+    /// title and unread changes redraw the shell but not this timeline.
+    fn sync_msg_affects_timeline(&self, msg: &SyncMsg) -> bool {
+        match msg {
+            SyncMsg::Event(event) => {
+                if matches!(event.kind.as_str(), "wire_event" | "wire_response") {
+                    return false;
+                }
+                if event.session_id.is_none() || session_structural_event(event) {
+                    return true;
+                }
+                self.event_in_view_tree(event)
+            }
+            _ => true,
+        }
+    }
+
     fn terminal_select(&mut self, index: usize) {
         if self.terminal_panel.input_busy || !self.terminal_panel.input_queue.is_empty() {
             self.toast(Level::Warning, "Wait for terminal input to be acknowledged");
@@ -11477,7 +11549,7 @@ impl App {
     /// The flag is computed before the message moves, so callers can batch
     /// without cloning. `apply_sync` itself always runs exactly once.
     pub fn apply_sync_tracked(&mut self, msg: SyncMsg) -> bool {
-        let affects_view = sync_msg_affects_view(&msg);
+        let affects_view = self.sync_msg_affects_view(&msg);
         self.apply_sync(msg);
         affects_view
     }
@@ -11607,6 +11679,30 @@ impl App {
                 return;
             }
         }
+        let hidden_body = matches!(&msg, SyncMsg::Event(event)
+            if event.session_id.is_some()
+                && !session_structural_event(event)
+                && !self.event_in_view_tree(event)
+                && hidden_session_body_event(event))
+            && self.ui.btw.is_none()
+            && !matches!(
+                self.ui.overlay.as_ref().map(|o| &o.kind),
+                Some(OverlayKind::Inspector(_))
+            );
+        if hidden_body {
+            if let SyncMsg::Event(event) = &msg {
+                if let Some(sid) = event.session_id.as_deref() {
+                    self.settle_pending(&event.kind, sid, &event.data);
+                }
+            }
+            self.state.apply(msg);
+            if self.state.resync_wanted.is_some() {
+                self.effects.push(Effect::Sync(SyncCommand::Resync));
+            }
+            self.finish_first_prompt();
+            return;
+        }
+        let timeline_changed = self.sync_msg_affects_timeline(&msg);
         if matches!(&msg, SyncMsg::Connection(state) if !state.is_live()) {
             self.ui.pending_messages.clear();
             for pending in self.ui.first_prompts.values_mut() {
@@ -11626,8 +11722,10 @@ impl App {
                 }
             }
         }
-        self.timeline_revision
-            .set(self.timeline_revision.get().wrapping_add(1));
+        if timeline_changed {
+            self.timeline_revision
+                .set(self.timeline_revision.get().wrapping_add(1));
+        }
         let preview_input = matches!(
             &msg,
             SyncMsg::Catalog { .. }
@@ -11846,13 +11944,16 @@ impl App {
         };
         let preserve_side = matches!(&msg, SyncMsg::Snapshot { .. })
             || matches!(&msg, SyncMsg::Event(event) if matches!(event.kind.as_str(), "worktree.listed" | "session.created" | "session.updated" | "session.deleted" | "session.archived" | "session.unarchived"));
-        let focused_session = preserve_side
-            .then(|| {
-                self.side_entries()
-                    .get(self.cursor(Tab::Sessions))
-                    .map(|entry| entry.id.clone())
-            })
-            .flatten();
+        let focused_session = if preserve_side {
+            self.refresh_busy_cache();
+            let entries = self.side_entries();
+            let index = self.ui.cursor.get(&Tab::Sessions).copied().unwrap_or(0);
+            let focused = entries.get(index).map(|entry| entry.id.clone());
+            self.clear_busy_cache();
+            focused
+        } else {
+            None
+        };
         let applied_before = self.state.events_applied;
         let snapshot = matches!(&msg, SyncMsg::Snapshot { .. });
         let question_asked = global_event
@@ -12335,15 +12436,21 @@ impl App {
             }
         }
         if preserve_side {
+            self.refresh_busy_cache();
             let entries = self.side_entries();
             let index = focused_session
                 .as_ref()
                 .and_then(|id| entries.iter().position(|entry| &entry.id == id))
                 .unwrap_or_else(|| {
-                    self.cursor(Tab::Sessions)
+                    self.ui
+                        .cursor
+                        .get(&Tab::Sessions)
+                        .copied()
+                        .unwrap_or(0)
                         .min(entries.len().saturating_sub(1))
                 });
             self.ui.cursor.insert(Tab::Sessions, index);
+            self.clear_busy_cache();
         }
         if let Some(id) = refresh {
             self.effects.push(Effect::Sync(SyncCommand::Worktrees(id)));

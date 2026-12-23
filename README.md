@@ -763,10 +763,22 @@ for all three, and reduced motion uses the static running mark.
 select; up to 64 queued sync messages then join it within an 8 ms soft budget
 (`src/frames.rs`). Ready input, a due tick (125 ms) and image/done/dictation
 replies are barriers, so input is always rendered before the next input and
-effects run in order between items. `wire_event` and `wire_response` still
-advance the reducer's cursor but need no frame; every other event kind is
-conservative. A finite burst's last visible state is drawn before the loop waits
-again, and an invisible-only burst does not clear a pending draw.
+effects run in order between items. Frames caused by sync messages or the tick
+are paced to at most 30 a second: the first dirty change after a quiet period
+draws at once, later ones coalesce until the next slot, and the select waits on
+that slot's deadline so the last pending change still gets its frame. Keyboard,
+mouse, paste, resize, focus, terminal-panel and auxiliary reply input draw
+immediately. Messages are judged against what is on screen: `wire_event`,
+`wire_response`, streaming text/reasoning/tool-argument deltas, tool output,
+tool-role message bodies and other session-local turn metadata (`usage`,
+`step_start`, `request_speed`, `wire_request`, `done`, `part_done`) for a
+session outside the viewed session tree still advance the reducer and that
+session's cached view but need no frame or timeline rebuild. Events for the
+viewed tree (including its child cards, waits and subagent chip), changes to
+any other session's status, title, unread mark or sidebar/rail row, approvals,
+questions, toasts, notifications and every unknown kind stay conservative. A
+finite burst's last visible state is drawn before the loop waits again, and an
+invisible-only burst does not clear a pending draw.
 Completion sounds check a session tree only on events that can change its busy
 state; wire diagnostics do not trigger this check.
 
@@ -778,8 +790,9 @@ Entries are FIFO-evicted under a 32 MiB cap, and the replay reports hits,
 misses and evictions. The built timeline itself is reused when only chrome
 changes (typing, scrolling, idle ticks, toasts); `App::timeline_for` hashes the
 model revision, viewed session, width, theme, focus/selection, fold/raw state,
-detail and animation phase, and conservative sync-message revisions keep child
-cards and waits from going stale. This is what keeps a 200-message draw near
+detail and animation phase; the revision advances only for messages that can
+change the viewed timeline, including its children's cards and waits. This is
+what keeps a 200-message draw near
 1 ms, a 1,000-message draw near 5 ms and chrome-only frames near 0.4–0.5 ms in
 the release build; `--bench ... --replay`
 measures it without a Core or PTY (results in
