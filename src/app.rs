@@ -1621,6 +1621,8 @@ pub struct App {
     busy_cache: std::cell::RefCell<Option<std::collections::HashSet<String>>>,
     /// Rail tile counts, computed once per frame in one pass over the sessions.
     rail_counts_cache: std::cell::RefCell<Option<std::collections::HashMap<String, [usize; 4]>>>,
+    /// Session descendant counts, computed once per frame in one pass.
+    descendants_cache: std::cell::RefCell<Option<std::collections::HashMap<String, usize>>>,
     /// The new-session starting-context rows and the key they were built for:
     /// assembling them clones the draft plan, catalog and every inventory row.
     pub preview_cache: std::cell::RefCell<Option<(u64, std::rc::Rc<Vec<crate::paint::CtxRow>>)>>,
@@ -2283,6 +2285,7 @@ impl App {
             timeline_cache: std::cell::RefCell::new(None),
             busy_cache: std::cell::RefCell::new(None),
             rail_counts_cache: std::cell::RefCell::new(None),
+            descendants_cache: std::cell::RefCell::new(None),
             preview_cache: std::cell::RefCell::new(None),
             preview_builds: std::cell::Cell::new(0),
             timeline_builds: std::cell::Cell::new(0),
@@ -2421,6 +2424,33 @@ impl App {
         self.rail_counts_cache.replace(None);
     }
 
+    pub fn clear_descendants(&self) {
+        self.descendants_cache.replace(None);
+    }
+
+    /// How many sessions descend from `id`, computed once per frame for every
+    /// session in one pass over the parent links (`render` clears it first).
+    pub fn frame_descendants(&self, id: &str) -> usize {
+        if let Some(map) = self.descendants_cache.borrow().as_ref() {
+            return map.get(id).copied().unwrap_or(0);
+        }
+        let sessions = &self.state.model.sessions;
+        let mut map: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+        for session in sessions.values() {
+            let mut current = session.parent_id.as_deref();
+            for _ in 0..17 {
+                let Some(parent) = current else { break };
+                let Some(ancestor) = sessions.get(parent) else {
+                    break;
+                };
+                *map.entry(ancestor.id.clone()).or_default() += 1;
+                current = ancestor.parent_id.as_deref();
+            }
+        }
+        let count = map.get(id).copied().unwrap_or(0);
+        *self.descendants_cache.borrow_mut() = Some(map);
+        count
+    }
 
     pub fn clear_busy_cache(&self) {
         self.busy_cache.replace(None);

@@ -205,6 +205,7 @@ fn render_frame(frame: &mut Frame, app: &mut App) {
     // entry; compute its answer for the whole model once per frame.
     app.refresh_busy_cache();
     app.clear_rail_counts();
+    app.clear_descendants();
     // The tree of groups follows the project, the sessions and the focused tab.
     app.groups_reconcile();
     let mut right_scroll_limit = 0;
@@ -4332,7 +4333,7 @@ fn draw_sessions(cx: &Cx, buf: &mut Buffer, r: Rect, focused: bool, hits: &mut H
                         close_hit = Some((x, s.id.clone()));
                     }
                 } else {
-                    let (left, meta) = session_detail(cx, s, a.descendants(&s.id));
+                    let (left, meta) = session_detail(cx, s, a.frame_descendants(&s.id));
                     let inner = rr.width.saturating_sub(4) as usize;
                     let mw = width(&meta);
                     let show_meta = mw > 0 && inner >= mw;
