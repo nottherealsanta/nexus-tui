@@ -254,14 +254,18 @@ impl Manifest {
         self.command.iter().find(|c| c.id == id)
     }
 
-    /// Settings sections as the TUI shows them (rows for other clients dropped).
+    /// Settings sections as the TUI shows them (rows for other clients dropped, and a section
+    /// whose rows are all for other clients is dropped too).
     pub fn settings_for_tui(&self) -> Vec<Section> {
         self.settings
             .section
             .iter()
-            .map(|s| Section {
-                row: s.row.iter().filter(|r| r.for_tui()).cloned().collect(),
-                ..s.clone()
+            .filter_map(|s| {
+                let row: Vec<Row> = s.row.iter().filter(|r| r.for_tui()).cloned().collect();
+                if !s.page && row.is_empty() {
+                    return None;
+                }
+                Some(Section { row, ..s.clone() })
             })
             .collect()
     }
@@ -392,7 +396,8 @@ mod tests {
     #[test]
     fn settings_order_is_fixed() {
         let m = Manifest::load();
-        let ids: Vec<&str> = m.settings.section.iter().map(|s| s.id.as_str()).collect();
+        let tui = m.settings_for_tui();
+        let ids: Vec<&str> = tui.iter().map(|s| s.id.as_str()).collect();
         assert_eq!(
             ids,
             [
@@ -451,5 +456,36 @@ mod tests {
         let a = &m.settings_for_tui()[0];
         assert!(a.row.iter().all(|r| r.id != "appearance.font_size"));
         assert!(a.row.iter().any(|r| r.id == "appearance.monochrome"));
+    }
+
+    #[test]
+    fn a_section_with_only_other_client_rows_is_dropped() {
+        let m = Manifest::load();
+        assert!(
+            m.settings.section.iter().any(|s| s.id == "editor"),
+            "the manifest has an editor section"
+        );
+        assert!(
+            m.settings_for_tui().iter().all(|s| s.id != "editor"),
+            "the TUI does not show it"
+        );
+        let editor_rows: Vec<&Row> = m
+            .settings
+            .section
+            .iter()
+            .find(|s| s.id == "editor")
+            .map(|s| s.row.iter().collect())
+            .unwrap_or_default();
+        assert!(
+            !editor_rows.is_empty() && editor_rows.iter().all(|r| !r.for_tui()),
+            "the editor section only has rows for other clients"
+        );
+        assert!(
+            m.settings_for_tui()
+                .iter()
+                .flat_map(|s| &s.row)
+                .all(|r| r.id != "editor.auto_save"),
+            "none of its rows reach the TUI"
+        );
     }
 }
