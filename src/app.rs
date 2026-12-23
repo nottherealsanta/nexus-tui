@@ -1613,6 +1613,8 @@ pub struct App {
     pub path_links: std::rc::Rc<std::cell::RefCell<crate::markdown::PathLinkCache>>,
     /// Bumped whenever a sync message may change the timeline's model inputs.
     pub timeline_revision: std::cell::Cell<u64>,
+    /// Bumped only when a sync message changes the new-session preview's inputs.
+    pub preview_revision: std::cell::Cell<u64>,
     /// Last built timeline and the key it was built for.
     pub timeline_cache: std::cell::RefCell<Option<(u64, std::rc::Rc<crate::timeline::Timeline>)>>,
     /// Busy sessions and their ancestors, computed once per frame for `is_busy`.
@@ -2277,6 +2279,7 @@ impl App {
                 crate::markdown::PathLinkCache::default(),
             )),
             timeline_revision: std::cell::Cell::new(0),
+            preview_revision: std::cell::Cell::new(0),
             timeline_cache: std::cell::RefCell::new(None),
             busy_cache: std::cell::RefCell::new(None),
             rail_counts_cache: std::cell::RefCell::new(None),
@@ -8634,6 +8637,8 @@ impl App {
             self.ui.draft = Draft::default();
             self.ui.draft_asked = None;
             self.state.draft_context = None;
+            self.preview_revision
+                .set(self.preview_revision.get().wrapping_add(1));
             self.ui.groups.draft_images_lost = 0;
             self.open_draft_tab();
         }
@@ -11532,9 +11537,10 @@ impl App {
 
     /// The key for the new-session starting-context preview.
     ///
-    /// Every sync message bumps `timeline_revision`, which covers the catalog,
-    /// the agent files, Core's draft plan and the project inventories; the
-    /// local draft switches and the layout parameters are hashed here. The
+    /// `preview_revision` bumps only on messages that change its own inputs:
+    /// the catalog and agent files, Core's draft plan, the project inventories
+    /// and project metadata. Local draft switches, the viewed session, the
+    /// current project and the layout parameters are hashed here. The
     /// instruction file is read once per path (`render.rs`), so the project in
     /// the key covers it.
     pub fn preview_key(
@@ -11547,7 +11553,7 @@ impl App {
     ) -> u64 {
         use std::hash::{Hash, Hasher};
         let mut h = std::collections::hash_map::DefaultHasher::new();
-        self.timeline_revision.get().hash(&mut h);
+        self.preview_revision.get().hash(&mut h);
         self.viewed_id().hash(&mut h);
         width.hash(&mut h);
         sep.hash(&mut h);
@@ -11592,6 +11598,24 @@ impl App {
         }
         self.timeline_revision
             .set(self.timeline_revision.get().wrapping_add(1));
+        let preview_input = matches!(
+            &msg,
+            SyncMsg::Catalog { .. }
+                | SyncMsg::Snapshot { .. }
+                | SyncMsg::DraftContext { .. }
+                | SyncMsg::SkillMcp { .. }
+        ) || matches!(
+            &msg,
+            SyncMsg::Event(event)
+                if matches!(
+                    event.kind.as_str(),
+                    "project.created" | "project.updated" | "project.deleted"
+                )
+        );
+        if preview_input {
+            self.preview_revision
+                .set(self.preview_revision.get().wrapping_add(1));
+        }
         if let SyncMsg::Recorder(update) = msg {
             self.recorder_update(update);
             return;

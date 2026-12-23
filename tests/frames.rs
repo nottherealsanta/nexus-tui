@@ -898,23 +898,65 @@ fn the_new_session_preview_is_built_once_per_state() {
         "typing and scrolling reuse the rows"
     );
 
-    // A sync message is a preview input (catalog, draft plan, inventories).
-    app.apply_sync(SyncMsg::Config(Ok(json!({"values": {}}))));
+    // An unrelated sync message does not rebuild the rows, even though it
+    // bumps the timeline revision.
+    app.apply_sync(SyncMsg::Event(event(
+        900,
+        "text_delta",
+        json!({"type": "text_delta", "text": "streamed elsewhere "}),
+    )));
+    let _ = render(&mut app, w, h);
+    assert_eq!(
+        app.preview_builds.get(),
+        base + 1,
+        "an unrelated event keeps the preview rows"
+    );
+
+    // Core's draft plan is the preview's own input: a new answer rebuilds.
+    let request = app.draft_request().expect("a draft request");
+    app.apply_sync(SyncMsg::DraftContext {
+        request,
+        data: Ok(json!({
+            "tools": [], "skills": [], "mcp": [], "parts": {}, "used": 12,
+            "snapshot": {"instructions": {"status": "missing"}}
+        })),
+    });
     let changed = render(&mut app, w, h);
-    assert_eq!(app.preview_builds.get(), base + 2, "new state, new rows");
-    assert_ne!(first, changed, "the frame follows the state");
+    assert_eq!(
+        app.preview_builds.get(),
+        base + 2,
+        "new draft plan, new rows"
+    );
+    assert_ne!(first, changed, "the frame follows the plan");
+
+    // The catalog (agent prompts and models) is a preview input too.
+    app.apply_sync(SyncMsg::Catalog {
+        models: vec![],
+        agents: vec![json!({"name": "build", "prompt": "Changed prompt."})],
+        source: "test".into(),
+        last_model: String::new(),
+        providers: vec![],
+        problems: vec![],
+    });
+    let relabeled = render(&mut app, w, h);
+    assert_eq!(
+        app.preview_builds.get(),
+        base + 3,
+        "a catalog change rebuilds"
+    );
+    assert_ne!(changed, relabeled, "the catalog change shows");
 
     // A draft switch is a preview input too.
     app.ui.draft.disabled_tools.push("bash".into());
     let toggled = render(&mut app, w, h);
-    assert_eq!(app.preview_builds.get(), base + 3, "a switch rebuilds");
-    assert_ne!(changed, toggled, "the switch shows");
+    assert_eq!(app.preview_builds.get(), base + 4, "a switch rebuilds");
+    assert_ne!(relabeled, toggled, "the switch shows");
 
     // A resize re-lays the rows out.
     let _ = render(&mut app, 96, 30);
     assert_eq!(
         app.preview_builds.get(),
-        base + 4,
+        base + 5,
         "width is a layout input"
     );
 }
