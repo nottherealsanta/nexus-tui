@@ -2724,14 +2724,23 @@ fn paste_message_shot() {
 #[test]
 fn every_vocabulary_term_is_known_to_this_client() {
     let a = app();
-    // The shared vocabulary also lists the Manager's terms, which only Rune's
-    // Manager control implements; the TUI has no Manager control.
+    // The shared vocabulary also lists terms that only Rune implements: the Manager's, and those
+    // used by nothing but Rune-only commands.
+    let rune_only = |term: &str| {
+        let mut users = a
+            .manifest
+            .command
+            .iter()
+            .filter(|c| c.when.iter().any(|w| w.trim_start_matches('!') == term))
+            .peekable();
+        users.peek().is_some() && users.all(|c| matches!(c.clients.as_str(), "rune" | "nsh"))
+    };
     for t in a
         .manifest
         .vocabulary
         .terms
         .iter()
-        .filter(|t| !t.starts_with("manager."))
+        .filter(|t| !t.starts_with("manager.") && !rune_only(t))
     {
         assert!(a.term(t).is_some(), "term {t} not implemented");
     }
