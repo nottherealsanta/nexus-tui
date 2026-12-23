@@ -247,6 +247,17 @@ pub struct SubagentNotice {
     pub state: String,
 }
 
+/// One compaction timeline entry built from the session's `handoff` / `stopped_handoffs`.
+#[derive(Clone)]
+struct CompactItem {
+    time: f64,
+    key: String,
+    text: String,
+    stopped: bool,
+    /// (button label, click/Enter target, disabled)
+    button: Option<(String, String, bool)>,
+}
+
 pub struct Timeline {
     pub lines: Vec<Rc<TLine>>,
     pub blocks: Vec<Block>,
@@ -1979,6 +1990,8 @@ impl Builder<'_> {
             /// Message index in `view.messages` and the message itself.
             Msg(usize, &'a crate::api::Message),
             Ev(&'a crate::api::Event),
+            /// A handoff/stopped compaction timeline entry, placed by its started time.
+            Compaction(CompactItem),
             /// Messages above this point have no turn summary.
             Floor,
         }
@@ -2062,6 +2075,90 @@ impl Builder<'_> {
             items.push((e.id, tail + i, 0, Item::Ev(e)));
         }
         items.sort_by_key(|(k, slot, rank, _)| (*k, *slot, *rank));
+        // Compaction entries sit where their started time falls among the timeline rows.
+        let mut compacts: Vec<CompactItem> = Vec::new();
+        if let Some(ses) = self.app.state.model.sessions.get(&view.session_id) {
+            if ses.handing_off && ses.handoff.is_none() {
+                compacts.push(CompactItem {
+                    time: 0.0,
+                    key: format!("compacting:{}", view.session_id),
+                    text: format!("Compacting{}a new session opens soon", self.sep()),
+                    stopped: false,
+                    button: None,
+                });
+            }
+            if let Some(h) = &ses.handoff {
+                let user = h.reason == "user" && !h.id.is_empty();
+                let target = format!("handoff-stop:{}\n{}", view.session_id, h.id);
+                let (text, button) = if user {
+                    if h.stopping() {
+                        (
+                            "Stopping…".to_owned(),
+                            Some(("Stop".to_owned(), target, true)),
+                        )
+                    } else {
+                        (
+                            format!("Compacting{}a new session opens soon", self.sep()),
+                            Some(("Stop".to_owned(), target, false)),
+                        )
+                    }
+                } else {
+                    (
+                        format!("Compacting{}a new session opens soon", self.sep()),
+                        None,
+                    )
+                };
+                compacts.push(CompactItem {
+                    time: h.started_at,
+                    key: format!("compacting:{}", view.session_id),
+                    text,
+                    stopped: false,
+                    button,
+                });
+            }
+            for h in &ses.stopped_handoffs {
+                compacts.push(CompactItem {
+                    time: h.started_at,
+                    key: format!("stopped-handoff:{}:{}", view.session_id, h.id),
+                    text: "Compaction stopped".to_owned(),
+                    stopped: true,
+                    button: Some((
+                        "Remove".to_owned(),
+                        format!("handoff-remove:{}\n{}", view.session_id, h.id),
+                        false,
+                    )),
+                });
+            }
+        }
+        compacts.sort_by(|a, b| {
+            let ta = if a.time > 0.0 { a.time } else { f64::INFINITY };
+            let tb = if b.time > 0.0 { b.time } else { f64::INFINITY };
+            ta.total_cmp(&tb)
+        });
+        let item_time = |item: &Item| match item {
+            Item::Msg(_, m) => Some(m.created),
+            Item::Ev(e) if e.time > 0.0 => Some(e.time),
+            _ => None,
+        };
+        let mut merged: Vec<(i64, usize, usize, Item)> =
+            Vec::with_capacity(items.len() + compacts.len());
+        let mut compact_at = 0usize;
+        for item in items {
+            let t = item_time(&item.3);
+            while compact_at < compacts.len()
+                && compacts[compact_at].time > 0.0
+                && t.is_some_and(|t| compacts[compact_at].time < t)
+            {
+                merged.push((0, 0, 0, Item::Compaction(compacts[compact_at].clone())));
+                compact_at += 1;
+            }
+            merged.push(item);
+        }
+        while compact_at < compacts.len() {
+            merged.push((0, 0, 0, Item::Compaction(compacts[compact_at].clone())));
+            compact_at += 1;
+        }
+        let items = merged;
 
         let mut turn_open = false;
         let mut turn_no = 0usize;
@@ -2304,6 +2401,17 @@ impl Builder<'_> {
                         self.diagnostic(&format!("diag:{}", e.id), e);
                     }
                 }
+                Item::Compaction(c) => {
+                    self.activity_group(&mut activity, &results, &traces, &waiting, busy, false);
+                    if turn_open && !folded {
+                        self.turn_footer(turn_no, &turns);
+                        self.blank();
+                    }
+                    turn_open = false;
+                    folded = false;
+                    self.turn = None;
+                    self.compacting_row(c);
+                }
                 Item::Floor => {
                     self.activity_group(&mut activity, &results, &traces, &waiting, busy, false);
                     if turn_open && !folded {
@@ -2388,7 +2496,6 @@ impl Builder<'_> {
             }
         }
         self.pending_row(view);
-        self.compacting_row(view);
         // Trim trailing blanks.
         while self.out.last().is_some_and(|l| l.spans.is_empty()) {
             self.out.pop();
@@ -2461,36 +2568,54 @@ impl Builder<'_> {
         });
     }
 
-    /// While the handoff summary is written the session takes nothing new: a braille wave and what comes next.
-    fn compacting_row(&mut self, view: &crate::reduce::SelectedView) {
-        if !self.app.handing_off(&view.session_id) {
-            return;
-        }
-        let moving = !self.t.opts.reduced_motion;
-        self.clocked.set(true);
-        if moving {
-            self.animated.set(true);
-        }
-        let secs = if moving {
-            self.frame as f32 * crate::theme::shimmer_motion().frame_ms as f32 / 1000.0
-        } else {
-            0.0
-        };
-        let wave: String = if self.t.opts.ascii {
-            self.t.spinner(self.frame).to_owned()
-        } else {
-            compacting_wave(secs)
-        };
+    /// A compaction entry from the session JSON: Compacting, Stopping…, or Compaction stopped, with its control.
+    fn compacting_row(&mut self, c: &CompactItem) {
         let style = self.st(PRIMARY, CANVAS);
         let secondary = self.secondary();
-        let text = format!("Compacting{}a new session opens soon", self.sep());
-        self.block("compacting", BlockKind::Group, self.turn, false, |b| {
-            b.line(vec![
-                Span::raw(" ".repeat(ACTIVITY_INDENT)),
-                Span::styled(format!("{wave}  "), style),
-                Span::styled(text, secondary),
-            ]);
+        let mark = if c.stopped {
+            Span::styled(format!("{}  ", self.t.status("done").0), self.meta())
+        } else {
+            let moving = !self.t.opts.reduced_motion;
+            self.clocked.set(true);
+            if moving {
+                self.animated.set(true);
+            }
+            let secs = if moving {
+                self.frame as f32 * crate::theme::shimmer_motion().frame_ms as f32 / 1000.0
+            } else {
+                0.0
+            };
+            let wave: String = if self.t.opts.ascii {
+                self.t.spinner(self.frame).to_owned()
+            } else {
+                compacting_wave(secs)
+            };
+            Span::styled(format!("{wave}  "), style)
+        };
+        let mut spans = vec![
+            Span::raw(" ".repeat(ACTIVITY_INDENT)),
+            mark,
+            Span::styled(c.text.clone(), secondary),
+        ];
+        if let Some((label, _, disabled)) = &c.button {
+            spans.push(Span::raw("  "));
+            spans.push(Span::styled(
+                label.clone(),
+                if *disabled {
+                    self.meta()
+                } else {
+                    self.primary()
+                },
+            ));
+        }
+        self.block(c.key.clone(), BlockKind::Group, None, false, |b| {
+            b.line(spans);
         });
+        if let Some((_, target, _)) = &c.button {
+            if let Some(block) = self.blocks.last_mut() {
+                block.target = Some(target.clone());
+            }
+        }
     }
 
     /// The folded row standing for a fork's inherited messages:

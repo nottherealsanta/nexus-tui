@@ -1881,10 +1881,9 @@ fn palette_filters_fuzzily_and_shows_keys() {
     let mut a = app();
     press(&mut a, &["ctrl+p"]);
     let all = a.palette_items();
-    // 219 = the manifest commands this build runs in the palette; Rune-only
-    // Manager commands, nsh-only commands and commands the TUI does not
-    // implement (app.start_daemon, copy.tool_input, file.open_editor) are out.
-    assert_eq!(all.len(), 219, "the manifest catalogue drives the list");
+    // 220 = the manifest commands this build runs in the palette. Out are the Rune-only Manager commands,
+    // nsh-only commands and those the TUI does not implement (app.start_daemon, copy.tool_input, file.open_editor).
+    assert_eq!(all.len(), 220, "the manifest catalogue drives the list");
     let catalogue: Vec<_> = a
         .manifest
         .command

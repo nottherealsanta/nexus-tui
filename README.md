@@ -1151,11 +1151,21 @@ manifest keys (`alt+z` fold all but last, `r` raw, `y` copy, `i` inspector).
 An export is written to `<Nexus home>/exports/<session>-<scope>-<utc>.<md|json>`
 and the success toast names the path.
 
+A user-started compaction (`/compact`, reason `user`) is a timeline entry reading
+`Compacting · a new session opens soon` with a **Stop** button; while cancellation is pending it reads
+`Stopping…` with the button disabled, and once Core confirms it stays in place reading
+`Compaction stopped` with the same button now **Remove**, which dismisses only that entry (kept from the
+session JSON across reopen/reconnect). Each button carries the handoff id drawn with the entry, so a stale
+action cannot touch another run or session. Automatic compaction has no controls or Esc rule, and older Core
+(only `handing_off`) keeps the plain row. The control is a timeline block: focus the timeline (`alt+k` or `F6`),
+move to the entry with Up/Down, and Enter/Space (or a click) presses it; completion winning the stop race
+shows the completed state, and the original `/handoff` request's `409 handoff_stopped` is not an error toast.
+
 **Esc** walks the manifest's chain once, top to bottom, and stops at the first
 rule that holds: overlay, dialog, inline edit, narrow drawer, focused alert,
-interrupt a running turn, (editor), back from a child, leave settings, refocus
-the composer. Esc never clears composer text. Overlays record the focus and
-scroll they replaced and give them back.
+stop a user-started compaction, interrupt a running turn, (editor), back from
+a child, leave settings, refocus the composer. Esc never clears composer text.
+Overlays record the focus and scroll they replaced and give them back.
 
 Read-only: anything but a live connection disables every mutating command with
 "Read-only until Core is connected again"; the last view stays visible and the

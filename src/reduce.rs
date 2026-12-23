@@ -374,6 +374,7 @@ impl Model {
                 let busy = self.running.contains_key(&session.id);
                 session.status = Some(if busy { "busy" } else { "idle" }.into());
             }
+            session.normalize_handoff();
             self.sessions.insert(session.id.clone(), session);
         }
         self.pinned = pinned
@@ -485,7 +486,14 @@ impl Model {
         if self.view_mut(&h.session_id).is_none() {
             return;
         }
-        if let (Some(full), Some(row)) = (h.session.take(), self.sessions.get_mut(&h.session_id)) {
+        if let (Some(mut full), Some(row)) =
+            (h.session.take(), self.sessions.get_mut(&h.session_id))
+        {
+            full.normalize_handoff();
+            // Reopening or reconnecting rebuilds the compaction entries from the session JSON.
+            row.handoff = full.handoff;
+            row.stopped_handoffs = full.stopped_handoffs;
+            row.handing_off = full.handing_off;
             // Snapshot rows omit `skills` and `mcp`, and carry the session's own `effort` where the full row
             // carries the effort the next turn runs with (the agent file's or `agents.efforts`): NSH shows the
             // full row, so the TUI takes these from it too (plan 06: `low`, not `default`).
@@ -739,6 +747,7 @@ impl Model {
                     if let Some(at) = old.and_then(|o| o.last_user_message_at) {
                         s.last_user_message_at = Some(at.max(s.last_user_message_at.unwrap_or(at)));
                     }
+                    s.normalize_handoff();
                     self.sessions.insert(s.id.clone(), s);
                 }
             }
@@ -762,9 +771,53 @@ impl Model {
                     }
                 }
             }
-            "session.handoff_started" | "session.handoff" | "session.handoff_failed" => {
+            "session.handoff_started" => {
                 if let Some(s) = sid.as_deref().and_then(|sid| self.sessions.get_mut(sid)) {
-                    s.handing_off = e.kind == "session.handoff_started";
+                    s.handoff = Some(crate::api::Handoff {
+                        id: str_field(&e.data, "handoff_id").unwrap_or_default(),
+                        reason: str_field(&e.data, "reason").unwrap_or_default(),
+                        status: "running".into(),
+                        started_at: e
+                            .data
+                            .get("started_at")
+                            .and_then(Value::as_f64)
+                            .unwrap_or(0.0),
+                    });
+                    s.handing_off = true;
+                }
+            }
+            "session.handoff_stopping" => {
+                if let Some(s) = sid.as_deref().and_then(|sid| self.sessions.get_mut(sid)) {
+                    s.mark_handoff_stopping(
+                        &str_field(&e.data, "handoff_id").unwrap_or_default(),
+                        true,
+                    );
+                }
+            }
+            "session.handoff_stopped" => {
+                if let Some(s) = sid.as_deref().and_then(|sid| self.sessions.get_mut(sid)) {
+                    s.handoff_stopped(
+                        &str_field(&e.data, "handoff_id").unwrap_or_default(),
+                        e.data
+                            .get("started_at")
+                            .and_then(Value::as_f64)
+                            .unwrap_or(0.0),
+                        e.data
+                            .get("stopped_at")
+                            .and_then(Value::as_f64)
+                            .unwrap_or(0.0),
+                    );
+                }
+            }
+            "session.handoff_removed" => {
+                if let Some(s) = sid.as_deref().and_then(|sid| self.sessions.get_mut(sid)) {
+                    s.handoff_removed(&str_field(&e.data, "handoff_id").unwrap_or_default());
+                }
+            }
+            "session.handoff" | "session.handoff_failed" => {
+                if let Some(s) = sid.as_deref().and_then(|sid| self.sessions.get_mut(sid)) {
+                    let hid = str_field(&e.data, "handoff_id");
+                    s.clear_handoff(hid.as_deref());
                 }
             }
             "session.status" => {

@@ -222,6 +222,37 @@ pub mod project_status {
     pub const INACTIVE: &str = "inactive";
 }
 
+/// The active handoff in session JSON (`handoff`): a user or automatic compaction writing its summary.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct Handoff {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub reason: String,
+    /// `running` or `stopping`.
+    #[serde(default)]
+    pub status: String,
+    #[serde(default)]
+    pub started_at: f64,
+}
+
+impl Handoff {
+    pub fn stopping(&self) -> bool {
+        self.status == "stopping"
+    }
+}
+
+/// One stopped user-started compaction kept in the timeline (`stopped_handoffs`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct StoppedHandoff {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub started_at: f64,
+    #[serde(default)]
+    pub stopped_at: f64,
+}
+
 /// A session as `Session` JSON or as a raw snapshot row.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Session {
@@ -263,6 +294,12 @@ pub struct Session {
     /// A handoff summary is being written: the session takes no new messages until the new session opens.
     #[serde(default)]
     pub handing_off: bool,
+    /// The active handoff (`handoff`); older Core only has `handing_off`, which becomes an empty-id handoff.
+    #[serde(default)]
+    pub handoff: Option<Handoff>,
+    /// Stopped handoffs still in the timeline, oldest first.
+    #[serde(default)]
+    pub stopped_handoffs: Vec<StoppedHandoff>,
     #[serde(default)]
     pub created: f64,
     #[serde(default)]
@@ -297,6 +334,75 @@ pub const MANAGER_DEFAULT_MODEL: &str = "copilot/gpt-6-luna";
 pub const MANAGER_DEFAULT_EFFORT: &str = "medium";
 
 impl Session {
+    /// Fill the new handoff fields from an older Core's `handing_off` flag, and keep `handing_off` in step.
+    pub fn normalize_handoff(&mut self) {
+        if self.handoff.is_none() && self.handing_off {
+            self.handoff = Some(Handoff {
+                id: String::new(),
+                reason: String::new(),
+                status: "running".into(),
+                started_at: 0.0,
+            });
+        }
+        self.handing_off = self.handoff.is_some();
+    }
+
+    /// The user-started handoff whose lifecycle the timeline and Esc can control.
+    pub fn user_handoff(&self) -> Option<&Handoff> {
+        self.handoff
+            .as_ref()
+            .filter(|h| h.reason == "user" && !h.id.is_empty())
+    }
+
+    pub fn mark_handoff_stopping(&mut self, id: &str, stopping: bool) -> bool {
+        match self
+            .handoff
+            .as_mut()
+            .filter(|h| h.id == id && h.reason == "user")
+        {
+            Some(h) => {
+                h.status = if stopping { "stopping" } else { "running" }.into();
+                true
+            }
+            None => false,
+        }
+    }
+
+    pub fn handoff_stopped(&mut self, id: &str, started_at: f64, stopped_at: f64) {
+        if !id.is_empty() && !self.stopped_handoffs.iter().any(|h| h.id == id) {
+            self.stopped_handoffs.push(StoppedHandoff {
+                id: id.to_owned(),
+                started_at,
+                stopped_at,
+            });
+            self.stopped_handoffs.sort_by(|a, b| {
+                a.started_at
+                    .total_cmp(&b.started_at)
+                    .then(a.stopped_at.total_cmp(&b.stopped_at))
+            });
+        }
+        if self.handoff.as_ref().is_some_and(|h| h.id == id) {
+            self.handoff = None;
+        }
+        self.handing_off = self.handoff.is_some();
+    }
+
+    pub fn handoff_removed(&mut self, id: &str) {
+        self.stopped_handoffs.retain(|h| h.id != id);
+    }
+
+    pub fn clear_handoff(&mut self, id: Option<&str>) {
+        match id.filter(|id| !id.is_empty()) {
+            Some(id) => {
+                if self.handoff.as_ref().is_some_and(|h| h.id == id) {
+                    self.handoff = None;
+                }
+            }
+            None => self.handoff = None,
+        }
+        self.handing_off = self.handoff.is_some();
+    }
+
     /// A Manager episode (`kind: "manager"`, no project).
     pub fn is_manager(&self) -> bool {
         self.extra.get("kind").and_then(Value::as_str) == Some("manager")
