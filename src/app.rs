@@ -14321,7 +14321,8 @@ impl App {
     /// sessions elsewhere (another project, another sidebar tab, a hidden
     /// overlay) do not animate this frame.
     fn visible_activity(&self) -> bool {
-        let busy = |id: &str| self.is_busy(id) || self.handing_off(id);
+        let busy_ids = self.busy_set();
+        let busy = |id: &str| busy_ids.contains(id) || self.handing_off(id);
         if self.viewed_id().is_some_and(busy) {
             return true;
         }
