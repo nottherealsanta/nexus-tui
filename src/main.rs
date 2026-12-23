@@ -568,7 +568,8 @@ impl Interactive {
 
     fn apply_tick(&mut self, now: Instant) -> std::io::Result<Applied> {
         let mut applied = Applied::dirty(self.app.tick(now));
-        let settled = self.settle(true)?;
+        // Ticks advance UI clocks; model and connection state only change on sync.
+        let settled = self.settle(false)?;
         applied.dirty |= settled.dirty;
         applied.halt = settled.halt;
         Ok(applied)
