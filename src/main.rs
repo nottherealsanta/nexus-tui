@@ -307,9 +307,11 @@ impl Interactive {
     /// Reconcile program status and run this item's effects, in order. Effects
     /// are the barrier between items; `halt` means the loop must exit now
     /// (Quit), and a suspend or external editor always asks for a redraw.
-    fn settle(&mut self) -> std::io::Result<Applied> {
+    fn settle(&mut self, reconcile_status: bool) -> std::io::Result<Applied> {
         let mut dirty = false;
-        nexus_tui::program_status::emit(self.program_status.reconcile(&self.app.state));
+        if reconcile_status {
+            nexus_tui::program_status::emit(self.program_status.reconcile(&self.app.state));
+        }
         self.app.persist_prefs();
         if self.option_key != self.app.ui.option_key {
             self.option_key = self.app.ui.option_key;
@@ -491,10 +493,38 @@ impl Interactive {
     fn apply_sync_item(&mut self, msg: SyncMsg) -> std::io::Result<Applied> {
         let snapshot = matches!(&msg, sync::SyncMsg::Snapshot { .. });
         let event = match &msg {
-            sync::SyncMsg::Event(event) if event.id > self.app.state.model.last_id => {
+            sync::SyncMsg::Event(event)
+                if event.id > self.app.state.model.last_id
+                    && matches!(event.kind.as_str(), "session.status" | "turn.summary") =>
+            {
                 Some(event.clone())
             }
             _ => None,
+        };
+        let reconcile_status = match &msg {
+            sync::SyncMsg::Event(event) => !matches!(
+                event.kind.as_str(),
+                "wire_event"
+                    | "wire_response"
+                    | "wire_request"
+                    | "text_delta"
+                    | "reasoning_delta"
+                    | "tool_args_delta"
+                    | "tool_call_started"
+                    | "tool_start"
+                    | "tool_end"
+                    | "part_done"
+                    | "message.added"
+                    | "step_start"
+                    | "usage"
+                    | "done"
+                    | "request_speed"
+                    | "turn_end"
+                    | "log.retention"
+                    | "session.seen"
+                    | "session.compacted"
+            ),
+            _ => true,
         };
         let mut applied = Applied::dirty(self.app.apply_sync_tracked(msg));
         if snapshot {
@@ -503,7 +533,7 @@ impl Interactive {
         if let Some(event) = event.filter(|event| self.app.state.model.last_id == event.id) {
             self.program_status.event(&event);
         }
-        let settled = self.settle()?;
+        let settled = self.settle(reconcile_status)?;
         applied.dirty |= settled.dirty;
         applied.halt = settled.halt;
         Ok(applied)
@@ -531,14 +561,14 @@ impl Interactive {
             Event::Resize(w, h) => self.app.set_size(w, h),
             _ => {}
         }
-        let mut applied = self.settle()?;
+        let mut applied = self.settle(true)?;
         applied.dirty = true;
         Ok(applied)
     }
 
     fn apply_tick(&mut self, now: Instant) -> std::io::Result<Applied> {
         let mut applied = Applied::dirty(self.app.tick(now));
-        let settled = self.settle()?;
+        let settled = self.settle(true)?;
         applied.dirty |= settled.dirty;
         applied.halt = settled.halt;
         Ok(applied)
@@ -550,14 +580,14 @@ impl Interactive {
         image: Result<nexus_tui::images::Clip, String>,
     ) -> std::io::Result<Applied> {
         self.app.apply_clipboard_paste(key, image);
-        let mut applied = self.settle()?;
+        let mut applied = self.settle(true)?;
         applied.dirty = true;
         Ok(applied)
     }
 
     fn apply_done(&mut self, done: ActionDone) -> std::io::Result<Applied> {
         self.app.apply_done(done);
-        let mut applied = self.settle()?;
+        let mut applied = self.settle(true)?;
         applied.dirty = true;
         Ok(applied)
     }
@@ -593,7 +623,7 @@ impl Interactive {
                 handle.retire();
             }
         }
-        let mut applied = self.settle()?;
+        let mut applied = self.settle(true)?;
         applied.dirty = true;
         Ok(applied)
     }
@@ -625,6 +655,8 @@ enum Signal {
     /// A frame of the detail page's playhead, only while a recording plays.
     Recorder,
     Tick,
+    /// The paced-draw slot for a pending sync or tick change.
+    Draw,
 }
 
 /// Ctrl-Q and Ctrl-C always work; resize is a terminal event, not input. All
@@ -992,11 +1024,24 @@ async fn run(
     let mut probe_open = true;
 
     let mut dirty = true;
+    let mut draw_now = true;
+    let mut pacer = frames::FramePacer::default();
     'main: loop {
-        if dirty {
+        let now = Instant::now();
+        if dirty && (draw_now || pacer.ready(now)) {
             inter.draw()?;
+            if !draw_now {
+                pacer.drew(now);
+            }
             dirty = false;
+            draw_now = false;
         }
+        let paced_deadline = (dirty && !draw_now)
+            .then(|| pacer.deadline(Instant::now()))
+            .flatten()
+            .map(tokio::time::Instant::from_std);
+        let paced_deadline_future = paced_deadline
+            .unwrap_or_else(|| tokio::time::Instant::now() + Duration::from_secs(3600));
         let splash_animating = inter
             .app
             .ui
@@ -1018,21 +1063,29 @@ async fn run(
             res = probe_rx.recv(), if probe_open => Signal::Probe(res),
             _ = splash_tick.tick(), if splash_animating => Signal::Splash,
             _ = recorder_tick.tick(), if recorder_animating => Signal::Recorder,
+            _ = tokio::time::sleep_until(paced_deadline_future), if paced_deadline.is_some() => Signal::Draw,
             _ = tick.tick() => Signal::Tick,
         };
         match signal {
-            Signal::SystemTheme(Some(mode)) => dirty |= inter.app.update_system_theme(mode),
+            Signal::SystemTheme(Some(mode)) => {
+                if inter.app.update_system_theme(mode) {
+                    dirty = true;
+                    draw_now = true;
+                }
+            }
             Signal::SystemTheme(None) => theme_open = false,
             Signal::Probe(Some(probe)) => {
                 inter.apply_probe(probe);
                 probe_open = false;
                 dirty = true;
+                draw_now = true;
             }
             Signal::Probe(None) => probe_open = false,
             Signal::Terminal(Some(event)) => {
                 inter.app.terminal_event(event);
-                let applied = inter.settle()?;
+                let applied = inter.settle(true)?;
                 dirty = true;
+                draw_now = true;
                 if applied.halt {
                     break 'main;
                 }
@@ -1041,6 +1094,9 @@ async fn run(
             Signal::Input(Some(ev)) => {
                 let applied = inter.apply_input(ev)?;
                 dirty |= applied.dirty;
+                if applied.dirty {
+                    draw_now = true;
+                }
                 if applied.halt {
                     break 'main;
                 }
@@ -1083,6 +1139,9 @@ async fn run(
             Signal::Image(Some((key, image))) => {
                 let applied = inter.apply_image(key, image)?;
                 dirty |= applied.dirty;
+                if applied.dirty {
+                    draw_now = true;
+                }
                 if applied.halt {
                     break 'main;
                 }
@@ -1091,6 +1150,9 @@ async fn run(
             Signal::Done(Some(done)) => {
                 let applied = inter.apply_done(*done)?;
                 dirty |= applied.dirty;
+                if applied.dirty {
+                    draw_now = true;
+                }
                 if applied.halt {
                     break 'main;
                 }
@@ -1099,15 +1161,25 @@ async fn run(
             Signal::Capture(Some(event)) => {
                 let applied = inter.apply_capture(event)?;
                 dirty |= applied.dirty;
+                if applied.dirty {
+                    draw_now = true;
+                }
                 if applied.halt {
                     break 'main;
                 }
             }
             Signal::Capture(None) => capture_open = false,
-            Signal::Splash => dirty = true,
-            Signal::Recorder => {
-                dirty |= inter.app.recorder_playback_tick(Instant::now());
+            Signal::Splash => {
+                dirty = true;
+                draw_now = true;
             }
+            Signal::Recorder => {
+                if inter.app.recorder_playback_tick(Instant::now()) {
+                    dirty = true;
+                    draw_now = true;
+                }
+            }
+            Signal::Draw => {}
             Signal::Tick => {
                 let applied = inter.apply_tick(Instant::now())?;
                 dirty |= applied.dirty;
