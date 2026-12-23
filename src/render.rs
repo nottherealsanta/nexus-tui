@@ -9742,6 +9742,8 @@ fn settings_value(cx: &Cx, row: &crate::manifest::Row) -> (String, bool) {
                 format!("{off} off")
             })
         }
+        "tools.ripgrep_status" => a.ripgrep_status_line(),
+        "tools.ripgrep_copy" => Some("enter".into()),
         "tools.search_status" => a.search_status_lines().into_iter().next(),
         "tools.pwa" => a.settings_segments(row).map(|(_, current)| current),
         "tools.pwa_status" => a.pwa_status_lines().into_iter().next(),
@@ -17334,6 +17336,42 @@ mod tests {
             cursor_position(&app, &app.regions).is_none(),
             "the file modal hides the page's caret"
         );
+    }
+
+    #[test]
+    fn ripgrep_status_and_copy_action_follow_core_and_copy_the_install_command() {
+        let mut app = splash_app();
+        let row = |id: &str| {
+            app.manifest
+                .settings_for_tui()
+                .into_iter()
+                .flat_map(|section| section.row)
+                .find(|row| row.id == id)
+                .unwrap_or_else(|| panic!("missing {id}"))
+        };
+        let status = row("tools.ripgrep_status");
+        let copy = row("tools.ripgrep_copy");
+        assert_eq!(app.ripgrep_status_line().as_deref(), Some("Loading…"));
+        assert!(!app.settings_row_visible(&copy));
+        app.ui.ripgrep_service = Some(serde_json::json!({
+            "id":"ripgrep","found":true,"path":"/opt/homebrew/bin/rg","version":"16.0.0","install_command":"brew install ripgrep"
+        }));
+        assert!(app.settings_row_visible(&status));
+        assert!(!app.settings_row_visible(&copy));
+        assert_eq!(
+            app.ripgrep_status_line().as_deref(),
+            Some("ripgrep 16.0.0 · /opt/homebrew/bin/rg")
+        );
+        app.ui.ripgrep_service = Some(serde_json::json!({
+            "id":"ripgrep","found":false,"path":null,"version":null,"install_command":"brew install ripgrep"
+        }));
+        assert!(app.settings_row_visible(&copy));
+        assert_eq!(
+            app.ripgrep_status_line().as_deref(),
+            Some("Not installed · using the slower built-in search")
+        );
+        app.execute("tools.copy_ripgrep");
+        assert!(app.effects.iter().any(|effect| matches!(effect, crate::app::Effect::Copy(text) if text == "brew install ripgrep")));
     }
 
     #[test]

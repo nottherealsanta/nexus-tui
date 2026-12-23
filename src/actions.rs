@@ -775,6 +775,7 @@ pub struct Done {
     /// Core's `/api/search/service` answer.
     pub search_service: Option<Value>,
     pub pwa_service: Option<Value>,
+    pub ripgrep_service: Option<Value>,
     /// Core's `/api/browser` answer.
     pub browser_status: Option<Value>,
     /// Core's answer for a new Nexus browser tab.
@@ -1844,6 +1845,10 @@ async fn execute(api: &CoreApi, call: &ApiCall) -> Result<Done, String> {
             done.pwa_service = services["services"]
                 .as_array()
                 .and_then(|rows| rows.iter().find(|row| row["id"] == "pwa"))
+                .cloned();
+            done.ripgrep_service = services["services"]
+                .as_array()
+                .and_then(|rows| rows.iter().find(|row| row["id"] == "ripgrep"))
                 .cloned();
         }
         ApiCall::BrowserStatus => {

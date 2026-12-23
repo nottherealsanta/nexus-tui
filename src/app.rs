@@ -151,6 +151,7 @@ const TTS_VOICES: [&str; 26] = [
 
 pub const WIRED: &[&str] = &[
     "tools.configure",
+    "tools.copy_ripgrep",
     "skills.configure",
     "mcp.configure",
     "terminal.open",
@@ -1467,6 +1468,7 @@ pub struct Ui {
     /// Last `/api/search/service` response, its error, and a start in flight.
     pub search_service: Option<Value>,
     pub pwa_service: Option<Value>,
+    pub ripgrep_service: Option<Value>,
     pub pwa_service_error: Option<String>,
     pub pwa_event_since_refresh: bool,
     pub search_service_error: Option<String>,
@@ -2343,6 +2345,7 @@ impl App {
                 voice_status_loading: false,
                 search_service: None,
                 pwa_service: None,
+                ripgrep_service: None,
                 pwa_service_error: None,
                 pwa_event_since_refresh: false,
                 search_service_error: None,
@@ -7785,6 +7788,9 @@ impl App {
         if command == "search.start" {
             return self.search_start_reason();
         }
+        if command == "tools.copy_ripgrep" {
+            return self.ripgrep_copy_reason();
+        }
         if command == "browser.download" {
             return self.browser_download_reason();
         }
@@ -7793,6 +7799,59 @@ impl App {
 
     pub(crate) fn refresh_search_service(&mut self) {
         self.api(ApiCall::SearchServiceStatus);
+    }
+
+    pub fn ripgrep_status_line(&self) -> Option<String> {
+        let Some(row) = self.ui.ripgrep_service.as_ref() else {
+            return Some("Loading…".into());
+        };
+        if row["found"].as_bool() == Some(true) {
+            let path = row["path"].as_str().unwrap_or("");
+            let version = row["version"].as_str().filter(|v| !v.is_empty());
+            return Some(match version {
+                Some(version) => format!("ripgrep {version} · {path}"),
+                None => format!("ripgrep · {path}"),
+            });
+        }
+        Some("Not installed · using the slower built-in search".into())
+    }
+
+    fn ripgrep_missing(&self) -> bool {
+        self.ui
+            .ripgrep_service
+            .as_ref()
+            .and_then(|row| row["found"].as_bool())
+            == Some(false)
+    }
+
+    pub fn ripgrep_copy_reason(&self) -> Option<String> {
+        let Some(row) = self.ui.ripgrep_service.as_ref() else {
+            return Some("ripgrep status is loading; open Settings to refresh it.".into());
+        };
+        if row["found"].as_bool() == Some(true) {
+            return Some("ripgrep is already installed.".into());
+        }
+        row["install_command"]
+            .as_str()
+            .filter(|command| !command.is_empty())
+            .map(|_| None)
+            .unwrap_or_else(|| Some("No install command is available.".into()))
+    }
+
+    fn copy_ripgrep_install_command(&mut self) {
+        let Some(command) = self
+            .ui
+            .ripgrep_service
+            .as_ref()
+            .filter(|row| row["found"].as_bool() == Some(false))
+            .and_then(|row| row["install_command"].as_str())
+            .filter(|command| !command.is_empty())
+            .map(str::to_owned)
+        else {
+            return;
+        };
+        self.effects.push(Effect::Copy(command));
+        self.toast(Level::Success, "Install command copied");
     }
 
     pub fn pwa_status_lines(&self) -> Vec<String> {
@@ -10107,6 +10166,7 @@ impl App {
             }
             "voice.dictate" => self.begin_dictation(),
             "search.start" => self.start_search_service(),
+            "tools.copy_ripgrep" => self.copy_ripgrep_install_command(),
             "browser.download" => self.ask_browser_download(),
             "browser.clear" => self.ask_browser_clear(),
             "voice.download_stt" => self.ask_voice_model_download(VoiceTarget::Stt),
@@ -13272,12 +13332,14 @@ impl App {
             ApiCall::PwaServiceStatus => {
                 match done.result {
                     Ok(done) => {
+                        self.ui.ripgrep_service = done.ripgrep_service;
                         if !self.ui.pwa_event_since_refresh {
                             self.ui.pwa_service = done.pwa_service;
                             self.ui.pwa_service_error = None;
                         }
                     }
                     Err(error) => {
+                        self.ui.ripgrep_service = None;
                         if !self.ui.pwa_event_since_refresh {
                             self.ui.pwa_service = None;
                             self.ui.pwa_service_error = Some(error);
@@ -19284,8 +19346,8 @@ impl App {
             .find(|r| r.id == id && self.settings_row_visible(r))
     }
 
-    pub fn settings_row_visible(&self, _row: &crate::manifest::Row) -> bool {
-        true
+    pub fn settings_row_visible(&self, row: &crate::manifest::Row) -> bool {
+        row.id != "tools.ripgrep_copy" || self.ripgrep_missing()
     }
 
     pub fn settings_wired(id: &str) -> bool {
@@ -19299,6 +19361,8 @@ impl App {
                 | "agents.default_root"
                 | "tools.default_permission"
                 | "tools.defaults"
+                | "tools.ripgrep_status"
+                | "tools.ripgrep_copy"
                 | "tools.search_status"
                 | "tools.pwa"
                 | "tools.pwa_status"
@@ -20094,6 +20158,9 @@ impl App {
         }
         match row.id.as_str() {
             "tools.defaults" => self.tools_grid_lines(),
+            "tools.ripgrep_status" => self
+                .ripgrep_status_line()
+                .map_or_else(|| vec!["Loading status…".into()], |line| vec![line]),
             "tools.search_status" => self.search_status_lines(),
             "tools.pwa_status" => {
                 let mut lines = self.pwa_status_lines();
@@ -20312,7 +20379,8 @@ impl App {
             | "dictation.tts_remove"
             | "browser.chromium"
             | "browser.download"
-            | "browser.clear" => {}
+            | "browser.clear"
+            | "tools.ripgrep_copy" => {}
             "appearance.timeline_detail" => self.set_detail(self.ui.detail.step(step)),
             "appearance.sidebar" => {
                 let _ = step;
@@ -20485,6 +20553,7 @@ impl App {
             "manager.memory" => self.open_manager_edit(ManagerTextKind::Memory),
             "manager.soul" => self.open_manager_edit(ManagerTextKind::Soul),
             "tools.search_start" => self.run_command("search.start"),
+            "tools.ripgrep_copy" => self.run_command("tools.copy_ripgrep"),
             "tools.pwa_status" => {
                 if let Some(url) = self
                     .ui
