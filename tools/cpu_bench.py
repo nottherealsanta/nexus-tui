@@ -275,6 +275,10 @@ class Tui:
         env["NEXUS10_HOME"] = str(self.home)
         env["NEXUS_TUI_NO_START"] = "1"
         env.pop("NEXUS10_REDUCED_MOTION", None)
+        # The mock streamer finishes several turns a second; completion cues
+        # would spawn audio-device threads whose CPU is host-dependent and not
+        # what this benchmark measures.
+        env["NEXUS_COMPLETION_SOUNDS"] = "off"
         env["TERM"] = "xterm-256color"
         env.pop("TERM_PROGRAM", None)
         tui_json = self.home / "tui.json"
