@@ -1321,3 +1321,14 @@ carry an action or report a blocked state (a failed Core restart) stay until dis
 as before. The header badge counts unread drawer entries; **Mark all read** marks them read and keeps the history. The Core update banner reads "Nexus Core update ready · Nexus Core is running older code
 than is on disk. Restart Core to load it; running turns are interrupted and are not resumed automatically."
 with a **Restart Core** action (same text in Rune).
+
+## CPU benchmark
+
+`tools/cpu_bench.py` measures a TUI binary's CPU use, frames and PTY bytes in a
+real 200x60 PTY against a scratch Core seeded with about ten projects and 1,500
+sessions (mock provider, `NEXUS10_DEV=1`). It runs four scenarios — idle with a
+session open, the new-session page idle, the new-session page while another
+project streams, and a visible streaming session — warming up 10 s and
+measuring 60 s per run, three runs each, and reports the median and spread.
+Pass binaries interleaved with `--bin label=path`; the scratch home and Core
+are always stopped and never touch `~/.nexus` or the running Core.
