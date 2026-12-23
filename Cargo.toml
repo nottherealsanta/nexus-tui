@@ -54,8 +54,3 @@ ratatui-code-editor = { path = "vendor/ratatui-code-editor", default-features = 
     "lang-typescript",
     "lang-yaml",
 ] }
-tokio-tungstenite = { version = "=0.28.0", default-features = false, features = ["connect", "rustls-tls-webpki-roots"] }
-
-[target.'cfg(target_os = "macos")'.dependencies]
-nexus-wake = { git = "https://github.com/nottherealsanta/nexus-wake", rev = "b3eb5439b9c6eb0d04b90dddb1cd6cc6cf7c9d97", default-features = false }
-nexus-voice = { git = "https://github.com/nottherealsanta/nexus-voice", rev = "1faf10640361d1605ad06521e901d0ad7764aa41" }

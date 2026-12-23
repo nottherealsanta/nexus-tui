@@ -403,11 +403,10 @@ fn draw_strip(
 /// message, read-only (no hits, no composer). Its title stands in until the
 /// history has loaded.
 /// An unfocused session group: its timeline above, its own composer below
-/// (none for the Manager's debug view or a body too short to hold both).
+/// (none for a body too short to hold both).
 pub(crate) fn peer_split(cx: &Cx, body: Rect, id: &str) -> (Rect, Option<Rect>) {
-    let manager = cx.app.ui.manager.debug_session.as_deref() == Some(id);
     let h = peer_composer_height(cx, body.width, id);
-    if manager || body.height < h + 3 || body.width < 16 {
+    if body.height < h + 3 || body.width < 16 {
         return (body, None);
     }
     let timeline = Rect::new(body.x, body.y, body.width, body.height - h);

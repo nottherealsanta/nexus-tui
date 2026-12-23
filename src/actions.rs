@@ -340,10 +340,6 @@ pub enum ApiCall {
         partial: bool,
         generation: u64,
     },
-    /// Duplex or live voice: Core opens its call, then this client opens the shared audio route.
-    ManagerLive {
-        stream_id: String,
-    },
     Interrupt {
         session: String,
     },
@@ -602,7 +598,6 @@ impl ApiCall {
             | ApiCall::VoicePrepare { .. }
             | ApiCall::VoiceSettingsStatus { .. }
             | ApiCall::VoiceTranscribe { .. }
-            | ApiCall::ManagerLive { .. }
             | ApiCall::Seen { .. }
             | ApiCall::Presence => "",
             ApiCall::SearchServiceStatus
@@ -1951,12 +1946,6 @@ async fn execute(api: &CoreApi, call: &ApiCall) -> Result<Done, String> {
                     .map_err(e)?
                     .body,
             );
-        }
-        ApiCall::ManagerLive { stream_id } => {
-            if stream_id.is_empty() {
-                return Err("Core is not connected, so the voice call could not start.".into());
-            }
-            crate::live::open(&api.http, stream_id).await?;
         }
         ApiCall::VoiceTranscribe { wav, partial, .. } => {
             let query = if *partial {

@@ -1739,7 +1739,7 @@ impl CaptureSource for MicrophoneCapture {
             return Ok(());
         }
         self.retire_thread();
-        // Acquire before spawning so a competing dictation/Manager capture
+        // Acquire before spawning so a competing dictation capture
         // fails without ever touching the device.
         let guard = acquire_mic(MicOwner::Recorder)?;
         self.level.store(0f32.to_bits(), Ordering::Relaxed);

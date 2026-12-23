@@ -8,8 +8,7 @@
 //! {"ui": {"left_width": 44, "left_rail": false, "left_open": true, "right_open": true, "scrollbar": true, "anchor_prompt": true},
 //!  "theme": {"mode": "dark", "monochrome": false, "animations": true},
 //!  "notifications": {"sound": true},
-//!  "dictation": {"option_key": true, "wake": false, "wake_nexus": true,
-//!                "wake_hey_nexus": true, "wake_sensitivity": "normal"},
+//!  "dictation": {"option_key": true},
 //!  "layouts": {"<project>\u{1f}<worktree>": {"root": {"node": "group", "id": 1, "tabs": [], "active": 0}, "focused": 1, "next_id": 2}}}
 //! ```
 //!
@@ -86,18 +85,6 @@ pub struct DictationPrefs {
     /// Either Option key holds to talk and double-taps to toggle.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub option_key: Option<bool>,
-    /// Listen for the offline wake word on native macOS.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub wake: Option<bool>,
-    /// Wake on "Nexus".
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub wake_nexus: Option<bool>,
-    /// Wake on "Hey Nexus".
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub wake_hey_nexus: Option<bool>,
-    /// `low`, `normal` or `high`.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub wake_sensitivity: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -188,10 +175,6 @@ pub fn merge_changes(stored: &mut Prefs, seen: &Prefs, now: &Prefs) {
     field!(theme.animations);
     field!(notifications.sound);
     field!(dictation.option_key);
-    field!(dictation.wake);
-    field!(dictation.wake_nexus);
-    field!(dictation.wake_hey_nexus);
-    field!(dictation.wake_sensitivity);
     // Layouts merge per key: another run's other projects survive.
     for (key, layout) in &now.layouts {
         if seen.layouts.get(key) != Some(layout) {
@@ -246,10 +229,6 @@ mod tests {
             notifications: NotificationsPrefs { sound: Some(false) },
             dictation: DictationPrefs {
                 option_key: Some(false),
-                wake: Some(true),
-                wake_nexus: Some(false),
-                wake_hey_nexus: Some(true),
-                wake_sensitivity: Some("high".into()),
             },
             layouts: BTreeMap::new(),
         }
@@ -366,26 +345,6 @@ mod tests {
         let missing = d.join("nope");
         assert!(save(&missing, &sample()).is_err());
         let _ = std::fs::remove_dir_all(d);
-    }
-
-    #[test]
-    fn wake_defaults_are_unset_and_merge_independently() {
-        let defaults = Prefs::default();
-        assert_eq!(defaults.dictation.wake, None);
-        assert_eq!(defaults.dictation.wake_nexus, None);
-        assert_eq!(defaults.dictation.wake_hey_nexus, None);
-        assert_eq!(defaults.dictation.wake_sensitivity, None);
-
-        let mut stored = sample();
-        let seen = Prefs::default();
-        let mut now = seen.clone();
-        now.dictation.wake = Some(true);
-        now.dictation.wake_sensitivity = Some("low".into());
-        merge_changes(&mut stored, &seen, &now);
-        assert_eq!(stored.dictation.wake, Some(true));
-        assert_eq!(stored.dictation.wake_sensitivity.as_deref(), Some("low"));
-        assert_eq!(stored.dictation.wake_nexus, Some(false));
-        assert_eq!(stored.dictation.option_key, Some(false));
     }
 
     #[test]

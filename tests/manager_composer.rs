@@ -1,15 +1,11 @@
-//! The Manager episode's composer (purple "Manager" label, plain prompts only), and the global `open_url` and
-//! `start_recording` events.
+//! The Manager episode's composer (purple "Manager" label, plain prompts only).
 
 mod common;
 use common::*;
 use nexus_tui::actions::ApiCall;
-use nexus_tui::api::Frame;
 use nexus_tui::app::{App, Effect};
-use nexus_tui::sync::SyncMsg;
 use nexus_tui::theme::{Mode, Tier};
 use serde_json::{json, Value};
-use std::time::{Duration, Instant};
 
 fn app_with_manager(model: Option<&str>, effort: Option<&str>, archived: bool) -> App {
     let mut a = with_turn(opts(Mode::Dark, Tier::TrueColor), (120, 36));
@@ -38,26 +34,6 @@ fn prompts(a: &App) -> Vec<(String, String, String)> {
                 mode,
                 ..
             }) => Some((session.clone(), text.clone(), mode.clone())),
-            _ => None,
-        })
-        .collect()
-}
-
-fn global(a: &mut App, id: i64, kind: &str, data: Value) {
-    let generation = a.state.model.generation.clone().unwrap();
-    let value = json!({"id": id, "type": kind, "session_id": null,
-        "cursor": format!("{generation}:{id}"), "time": 1793113317.0, "data": data});
-    let Frame::Event(event) = Frame::from_value(kind, None, &value).unwrap() else {
-        panic!("event")
-    };
-    a.apply_sync(SyncMsg::Event(event));
-}
-
-fn opened(a: &App) -> Vec<String> {
-    a.effects
-        .iter()
-        .filter_map(|e| match e {
-            Effect::OpenUrl(url) => Some(url.clone()),
             _ => None,
         })
         .collect()
@@ -138,68 +114,6 @@ fn an_archived_manager_session_is_read_only() {
     a.composer().set_text("hello");
     a.run_command("session.send");
     assert!(a.effects.is_empty(), "{:?}", a.effects.len());
-}
-
-#[test]
-fn open_url_opens_only_http_and_https() {
-    let mut a = app_with_manager(None, None, false);
-    for (i, url) in [
-        "https://example.com/a?b=1",
-        "HTTP://example.com",
-        "file:///etc/passwd",
-        "javascript:alert(1)",
-        "ftp://example.com",
-        "https://",
-        "https:///nohost",
-        "https://exa mple.com",
-        "https://example.com\nx",
-        "",
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        global(&mut a, 100 + i as i64, "open_url", json!({ "url": url }));
-    }
-    assert_eq!(
-        opened(&a),
-        vec!["https://example.com/a?b=1", "HTTP://example.com"]
-    );
-    global(&mut a, 200, "open_url", json!({}));
-    assert_eq!(opened(&a).len(), 2);
-}
-
-#[cfg(target_os = "macos")]
-#[test]
-fn start_recording_ends_the_call_first_and_then_starts_the_recorder() {
-    let mut a = app_with_manager(None, None, false);
-    a.ui.manager.silent = true;
-    a.manager_execute("manager.talk");
-    a.manager_reply(
-        "start",
-        Ok(json!({"call_id": "call_1", "holder": "TUI", "mode": "duplex"})),
-    );
-    assert!(a.ui.manager.call.as_ref().unwrap().live);
-    a.effects.clear();
-    global(&mut a, 300, "start_recording", json!({}));
-    assert!(a.ui.manager.call.is_none(), "the voice call ended");
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while !a.recorder_active() {
-        assert!(Instant::now() < deadline, "the recorder never started");
-        a.manager_tick(Instant::now());
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    // Core's call stop went out too.
-    assert!(a.effects.iter().any(|e| matches!(
-        e,
-        Effect::Sync(nexus_tui::sync::Command::Manager(c)) if c.path == "/api/manager/stop"
-    )));
-}
-
-#[test]
-fn start_recording_without_a_call_just_starts_the_recorder() {
-    let mut a = app_with_manager(None, None, false);
-    global(&mut a, 301, "start_recording", json!({}));
-    assert!(a.recorder_active());
 }
 
 #[test]

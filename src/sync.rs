@@ -155,51 +155,22 @@ pub enum SyncMsg {
         project_mcp: Result<Value, String>,
     },
     Event(Event),
-    /// The answer to a `Command::Manager`: `tag` is the caller's own label.
-    Manager {
-        tag: String,
-        result: Result<Value, ManagerError>,
-    },
     /// A recorder task reply (status, list, one recording, transcript, …).
     Recorder(RecorderUpdate),
-    /// A wake listener update (header status, detection, or visible failure).
-    Wake(crate::wake::WakeUpdate),
 }
 
 /// The current stream's id, for the one route that streams audio back
 /// (`/api/voice/speak` with text must name the holder's stream). Never logged.
 static STREAM: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
-static CLIENT_ID: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 
 pub(crate) fn current_stream() -> Option<String> {
     STREAM.lock().ok().and_then(|s| s.clone())
-}
-
-pub(crate) fn current_client_id() -> Option<String> {
-    CLIENT_ID.lock().ok().and_then(|s| s.clone())
 }
 
 fn remember_stream(id: Option<&str>) {
     if let Ok(mut s) = STREAM.lock() {
         *s = id.map(str::to_owned);
     }
-}
-
-fn remember_client_id(id: &str) {
-    if let Ok(mut s) = CLIENT_ID.lock() {
-        *s = Some(id.to_owned());
-    }
-}
-
-/// Why a Manager route failed: the status and `code` Core gave, or status 0
-/// when the call never reached it.
-#[derive(Debug, Clone, PartialEq)]
-pub struct ManagerError {
-    pub status: u16,
-    pub code: Option<String>,
-    pub message: String,
-    /// The error body as Core sent it (`consent_required` carries the notice).
-    pub body: Value,
 }
 
 /// The PATCH body for renaming one recording.
@@ -325,17 +296,6 @@ pub enum RecorderUpdate {
     Reconnected,
 }
 
-/// A Manager route that needs this stream's `stream_id`. The supervisor owns
-/// that bearer capability, so it adds it to `body` itself and the app never sees it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ManagerCall {
-    pub tag: String,
-    pub method: &'static str,
-    pub path: String,
-    pub body: Option<Value>,
-    pub with_stream: bool,
-}
-
 /// App -> supervisor.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Command {
@@ -394,12 +354,8 @@ pub enum Command {
         query: String,
         limit: u32,
     },
-    /// A Manager route call (start, say, activity, navigate result, ...).
-    Manager(ManagerCall),
     /// Recorder captures, reads and recovery run in their own task.
     Recorder(RecorderAction),
-    /// Commands for this process's wake-word listener task.
-    Wake(crate::wake::WakeAction),
     Shutdown,
 }
 
@@ -498,8 +454,6 @@ struct Ctx {
     newest_turn: Option<(String, String)>,
     /// The recorder task's command queue; `None` once it is gone.
     recorder: Option<mpsc::UnboundedSender<RecorderAction>>,
-    /// The wake listener task's command queue.
-    wake: Option<mpsc::UnboundedSender<crate::wake::WakeAction>>,
     shutdown: bool,
 }
 
@@ -583,82 +537,13 @@ impl Ctx {
                 query,
                 limit,
             } => self.complete = Some((project, session, query, limit)),
-            // Reached only while no stream is open (the stream loop intercepts it).
-            Command::Manager(call) => {
-                self.send(SyncMsg::Manager {
-                    tag: call.tag,
-                    result: Err(ManagerError {
-                        status: 0,
-                        code: None,
-                        message: "Core is not connected".into(),
-                        body: Value::Null,
-                    }),
-                });
-            }
             Command::Recorder(action) => {
                 if let Some(recorder) = &self.recorder {
                     let _ = recorder.send(action);
                 }
             }
-            Command::Wake(action) => {
-                if let Some(wake) = &self.wake {
-                    let _ = wake.send(action);
-                }
-            }
             Command::Shutdown => self.shutdown = true,
         }
-    }
-
-    /// Run a Manager call beside the stream, with this stream's `stream_id`.
-    fn run_manager(&self, api: &CoreApi, call: ManagerCall) {
-        let out = self.out.clone();
-        let mut body = call.body.clone().unwrap_or_else(|| serde_json::json!({}));
-        if call.with_stream {
-            let Some(stream_id) = self.stream_id.clone() else {
-                let _ = out.send(SyncMsg::Manager {
-                    tag: call.tag,
-                    result: Err(ManagerError {
-                        status: 0,
-                        code: None,
-                        message: "Core is not connected".into(),
-                        body: Value::Null,
-                    }),
-                });
-                return;
-            };
-            body["stream_id"] = Value::String(stream_id);
-        }
-        let api = api.clone();
-        tokio::spawn(async move {
-            let method = match call.method {
-                "GET" => reqwest::Method::GET,
-                _ => reqwest::Method::POST,
-            };
-            let body_ref = (call.method != "GET").then_some(&body);
-            let result = api
-                .http
-                .call(method, &call.path, &[], body_ref, None, None)
-                .await
-                .map(|r| r.body)
-                .map_err(|e| match e.api() {
-                    Some(a) => ManagerError {
-                        status: a.status,
-                        code: a.code.clone(),
-                        message: a.message.clone(),
-                        body: a.body.clone(),
-                    },
-                    None => ManagerError {
-                        status: 0,
-                        code: None,
-                        message: e.to_string(),
-                        body: Value::Null,
-                    },
-                });
-            let _ = out.send(SyncMsg::Manager {
-                tag: call.tag,
-                result,
-            });
-        });
     }
 
     /// Sleep, but wake early for a command. Returns false on shutdown.
@@ -672,10 +557,7 @@ impl Ctx {
                     Some(c) => {
                         let wake = !matches!(
                             c,
-                            Command::Select(_)
-                                | Command::View(_)
-                                | Command::Manager(_)
-                                | Command::Wake(_)
+                            Command::Select(_) | Command::View(_)
                         );
                         self.handle(c);
                         if self.shutdown { return false; }
@@ -736,9 +618,6 @@ impl Ctx {
                 self.view_reported = Some(result.view);
                 self.view_retry_at = None;
                 self.view_backoff.reset();
-                if let Some(wake) = &self.wake {
-                    let _ = wake.send(crate::wake::WakeAction::ViewReady);
-                }
                 ViewAction::None
             }
             ReportOutcome::Stale => {
@@ -1388,16 +1267,11 @@ pub async fn run(
 ) {
     let home = cfg.home.clone();
     let client_id = format!("tui-{}", uuid::Uuid::new_v4().simple());
-    remember_client_id(&client_id);
     let recorder_client_id = client_id.clone();
-    let wake_client_id = client_id.clone();
     let (recorder, recorder_commands) = mpsc::unbounded_channel();
-    let (wake, wake_actions) = mpsc::unbounded_channel();
     let recorder_out = out.clone();
-    let wake_out = out.clone();
     let stale_out = out.clone();
     let stale_home = home.clone();
-    let wake_home = home.clone();
     let mut cx = Ctx {
         cfg,
         out,
@@ -1434,7 +1308,6 @@ pub async fn run(
         complete: None,
         newest_turn: None,
         recorder: Some(recorder),
-        wake: Some(wake),
         shutdown: false,
     };
     // The task holds its own receiver; dropping it stops the recorder task.
@@ -1444,9 +1317,6 @@ pub async fn run(
         recorder_commands,
         recorder_client_id,
     ));
-    crate::wake::spawn(wake_home, wake_client_id, wake_actions, move |update| {
-        let _ = wake_out.send(SyncMsg::Wake(update));
-    });
     // `/api/info` decides staleness; the handshake alone would only notice on a
     // reconnect, so ask again now and then while this client runs.
     tokio::spawn(async move {
@@ -1648,9 +1518,6 @@ pub async fn run(
         load_files(&mut cx, &api).await;
         load_file_raw(&mut cx, &api).await;
         let end = stream(&mut cx, &api, &mut cursor, &mut backoff, &mut had_live).await;
-        if let Some(wake) = &cx.wake {
-            let _ = wake.send(crate::wake::WakeAction::ConnectionLost);
-        }
         // A view is bound to the stream that issued its id: never report the
         // old one while reconnecting. The next `server.connected` sets a new id.
         cx.stream_id = None;
@@ -2271,17 +2138,11 @@ async fn stream(
                         }
                         // Every connection has its own ephemeral identity, so a
                         // reconnect always reports the latest view again.
-                        let wake_stream = c.stream_id.clone();
                         remember_stream(c.stream_id.as_deref());
                         cx.stream_id = c.stream_id;
                         let _ = cx.send(SyncMsg::Recorder(RecorderUpdate::Reconnected));
                         if let Some(recorder) = &cx.recorder {
                             let _ = recorder.send(RecorderAction::Connected);
-                        }
-                        if let Some(wake) = &cx.wake {
-                            let _ = wake.send(crate::wake::WakeAction::Connected {
-                                stream_id: wake_stream,
-                            });
                         }
                         cx.view_reported = None;
                         cx.view_inflight = None;
@@ -2304,13 +2165,16 @@ async fn stream(
                     }
                     Ok(Frame::Overflow(_)) => return StreamEnd::Resync { cause: ResyncCause::Overflow, progressed },
                     Ok(Frame::Event(e)) => {
-                        if matches!(e.kind.as_str(), "wake.listener" | "voice.playback") {
-                            if let Some(wake) = &cx.wake {
-                                let _ = wake.send(crate::wake::WakeAction::CoreEvent {
-                                    kind: e.kind.clone(),
-                                    data: e.data.clone(),
-                                });
+                        let next = e.cursor.clone().or_else(|| {
+                            cursor.as_deref().and_then(crate::api::parse_cursor).filter(|_| e.id > 0).map(|(g, _)| format_cursor(g, e.id))
+                        });
+                        if crate::app::ignored_remote_event(&e.kind) {
+                            if next.is_some() {
+                                *cursor = next;
                             }
+                            progressed = true;
+                            backoff.reset();
+                            continue;
                         }
                         if e.kind.starts_with("input.") { if let Some(id) = e.session_id.as_ref() { cx.inputs = Some(id.clone()); load_inputs(cx, api).await; } }
                         if e.kind == "config.changed" { cx.config = true; load_config(cx, api).await; }
@@ -2328,9 +2192,6 @@ async fn stream(
                                 }
                             }
                         }
-                        let next = e.cursor.clone().or_else(|| {
-                            cursor.as_deref().and_then(crate::api::parse_cursor).filter(|_| e.id > 0).map(|(g, _)| format_cursor(g, e.id))
-                        });
                         if !cx.send(SyncMsg::Event(e)) {
                             return StreamEnd::Stop;
                         }
@@ -2350,10 +2211,6 @@ async fn stream(
             }
             cmd = cx.cmds.recv() => {
                 match cmd {
-                    Some(Command::Manager(call)) => {
-                        cx.run_manager(api, call);
-                        continue;
-                    }
                     Some(c) => {
                         let view_changed = matches!(&c, Command::View(_));
                         let was_catalog = matches!(c, Command::Config | Command::Context(_) | Command::ContextBreakdown(_) | Command::DraftContext(_) | Command::PatchConfig { .. } | Command::Catalog(_) | Command::Worktrees(_) | Command::ProjectWorktrees(_) | Command::Artifact(_) | Command::TabPreview(_) | Command::Resources | Command::KernelDetails(_) | Command::SkillMcp(_) | Command::Files { .. } | Command::Complete { .. });

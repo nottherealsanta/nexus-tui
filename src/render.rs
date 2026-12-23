@@ -149,7 +149,6 @@ fn render_frame(frame: &mut Frame, app: &mut App) {
     }
     let now = std::time::Instant::now();
     observe_splash(app, now);
-    app.manager_frame(now);
     if matches!(
         app.ui.splash.phase(app.ui.splash.frame(now), area.width),
         crate::splash::Phase::Loading | crate::splash::Phase::Flash
@@ -215,7 +214,6 @@ fn render_frame(frame: &mut Frame, app: &mut App) {
         left_width: app.ui.left_width,
         session_child: app.viewed().is_some_and(|s| s.parent_id.is_some())
             && app.ui.view == View::Session,
-        manager_width: crate::layout::MANAGER_GRID,
     };
     let mut regions = {
         let a: &App = app;
@@ -631,20 +629,6 @@ fn render_frame(frame: &mut Frame, app: &mut App) {
             );
         } else if let Some((title, body)) = a.blocking() {
             draw_dialog(&cx, buf, area, &title, &body, None, None, &mut hits);
-        }
-        // The Manager's indicator and card modal are painted over everything else.
-        crate::stage::draw(a, buf, area, regions.composer, regions.manager, &mut hits);
-        // The Manager's debug context is a modal above even the call stage.
-        if let Some(context) = &a.ui.manager.context {
-            draw_context_detail(
-                &cx,
-                buf,
-                area,
-                &context.title,
-                &context.text,
-                context.top,
-                &mut hits,
-            );
         }
         if a.ui.overlay.is_none() && a.ui.dialog.is_none() {
             for (anchor, label) in &tab_tips {
@@ -1363,18 +1347,6 @@ fn draw_header(cx: &Cx, buf: &mut Buffer, g: &Regions, hits: &mut HitMap) {
         .filter(|l| l.width.saturating_sub(1) > crate::layout::RAIL_WIDTH)
     {
         draw_tab_icons(cx, buf, l, hits);
-    }
-
-    // The Manager control, against the right toggle: one fixed dot grid in every state.
-    if g.manager.width > 0
-        && cx.app.manager_setting_value("manager.enabled").as_deref() == Some("on")
-    {
-        let m = &cx.app.ui.manager;
-        let call_active = m.call.is_some() || m.starting;
-        if !call_active {
-            crate::stage::draw_manager_dots(cx.app, buf, g.manager);
-            hits.add(g.manager, Target::ManagerSession);
-        }
     }
 
     // bell: only with unread notices
@@ -8154,17 +8126,6 @@ fn draw_composer(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
         );
         return;
     }
-    if cx.app.manager_debug_view() {
-        put(
-            buf,
-            r.x + 2,
-            r.y + 1,
-            "Manager session · read-only debug view",
-            cx.st(SECONDARY, PANEL),
-            r.width.saturating_sub(4),
-        );
-        return;
-    }
     // Schedule mode puts its strip in the rows above the card (plan 83).
     let mut r = r;
     if let Some(schedule) = cx.app.schedule_mode() {
@@ -9808,10 +9769,6 @@ fn settings_value(cx: &Cx, row: &crate::manifest::Row) -> (String, bool) {
         "manager.memory" => Some(manager_text_count(a.ui.manager_memory.as_ref())),
         "manager.soul" => Some(manager_text_count(a.ui.manager_soul.as_ref())),
         "dictation.option_key" => Some(on_off(a.ui.option_key)),
-        "dictation.wake" => Some(on_off(a.ui.wake)),
-        "dictation.wake_nexus" => Some(on_off(a.ui.wake_nexus)),
-        "dictation.wake_hey_nexus" => Some(on_off(a.ui.wake_hey_nexus)),
-        "dictation.wake_sensitivity" => Some(a.ui.wake_sensitivity.as_str().to_owned()),
         "about.inspector" | "about.onboarding" => Some("enter".into()),
         "appearance.theme" if a.theme_system => Some("system".into()),
         "appearance.theme" => Some(match a.theme.opts.mode {
@@ -9911,17 +9868,6 @@ fn settings_value(cx: &Cx, row: &crate::manifest::Row) -> (String, bool) {
                 .unwrap_or_default();
             if list.is_empty() {
                 "none · first words".to_owned()
-            } else {
-                list.join(", ")
-            }
-        }),
-        "dictation.wake_acknowledgements" => a.state.config.as_ref().map(|c| {
-            let list: Vec<&str> = c["values"]["wake"]["acknowledgements"]
-                .as_array()
-                .map(|l| l.iter().filter_map(|v| v.as_str()).collect())
-                .unwrap_or_default();
-            if list.is_empty() {
-                "off".to_owned()
             } else {
                 list.join(", ")
             }

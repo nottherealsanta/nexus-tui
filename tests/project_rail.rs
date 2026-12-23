@@ -466,8 +466,8 @@ fn general_is_not_on_the_rail_and_is_never_a_project() {
         rows.iter().all(|r| !r.chars().take(5).any(|c| c == '◆')),
         "the rail has no diamond entry: {rows:?}"
     );
-    // The Manager dropdown opens it; project actions ignore it.
-    app.run_command("manager.all_sessions");
+    // General is selected by opening a Manager episode; project actions ignore it.
+    app.ui.general = true;
     assert!(app.general_selected());
     assert_eq!(app.current_project(), None);
     app.run_command("project.status.passive");
@@ -480,7 +480,8 @@ fn general_lists_manager_sessions_newest_first_and_projects_hide_them() {
     let mut app = with_manager_sessions();
     let project_rows: Vec<String> = app.side_entries().into_iter().map(|e| e.id).collect();
     assert!(project_rows.iter().all(|id| !id.starts_with("mgr_")));
-    app.run_command("manager.all_sessions");
+    app.ui.general = true;
+    app.ui.left_open = true;
     let ids: Vec<String> = app.side_entries().into_iter().map(|e| e.id).collect();
     assert_eq!(ids, vec!["mgr_new".to_string(), "mgr_old".to_string()]);
     let (_, rows) = draw(&mut app, 120, 36);
@@ -499,7 +500,7 @@ fn general_lists_manager_sessions_newest_first_and_projects_hide_them() {
 #[test]
 fn general_with_no_manager_sessions_says_so() {
     let mut app = three_projects();
-    app.run_command("manager.all_sessions");
+    app.ui.general = true;
     app.ui.left_open = true;
     let (_, rows) = draw(&mut app, 120, 36);
     let text = rows.join(" ");

@@ -1881,11 +1881,10 @@ fn palette_filters_fuzzily_and_shows_keys() {
     let mut a = app();
     press(&mut a, &["ctrl+p"]);
     let all = a.palette_items();
-    // 233 = 236 manifest commands this build can run, minus the 3 the TUI does
-    // not implement: app.start_daemon, copy.tool_input, file.open_editor
-    // (Rune has those). The TUI runs these that Rune does not:
-    // session.change_directory, session.child.open, sidebar.row_menu.
-    assert_eq!(all.len(), 233, "the manifest catalogue drives the list");
+    // 219 = the manifest commands this build runs in the palette; Rune-only
+    // Manager commands, nsh-only commands and commands the TUI does not
+    // implement (app.start_daemon, copy.tool_input, file.open_editor) are out.
+    assert_eq!(all.len(), 219, "the manifest catalogue drives the list");
     let catalogue: Vec<_> = a
         .manifest
         .command
@@ -2726,7 +2725,15 @@ fn paste_message_shot() {
 #[test]
 fn every_vocabulary_term_is_known_to_this_client() {
     let a = app();
-    for t in &a.manifest.vocabulary.terms {
+    // The shared vocabulary also lists the Manager's terms, which only Rune's
+    // Manager control implements; the TUI has no Manager control.
+    for t in a
+        .manifest
+        .vocabulary
+        .terms
+        .iter()
+        .filter(|t| !t.starts_with("manager."))
+    {
         assert!(a.term(t).is_some(), "term {t} not implemented");
     }
 }
@@ -4628,41 +4635,6 @@ fn continued_sessions_link_back_and_title_models_are_editable() {
 }
 
 #[test]
-fn wake_reply_phrases_round_trip_comma_joined_to_a_config_patch() {
-    let mut a = app();
-    let manifest = nexus_interface::MANIFEST.replace(
-        "[[settings.section]]\nid = \"manager\"",
-        "[[settings.section.row]]\nid = \"dictation.wake_acknowledgements\"\nlabel = \"Wake reply phrases\"\nkind = \"text\"\nscope = \"core\"\nclients = \"both\"\nnote = \"Said right after the wake word, one picked at random. Empty to turn off.\"\n\n[[settings.section]]\nid = \"manager\"",
-    );
-    a.manifest = std::sync::Arc::new(nexus_tui::manifest::Manifest::parse(&manifest).unwrap());
-    a.state.config = Some(serde_json::json!({"revision": "cfg-1",
-        "values": {"wake": {"acknowledgements": ["On it", "Right away"]}}}));
-    a.execute("app.settings");
-    a.ui.settings_section = "dictation".into();
-    a.ui.settings_nav_focus = false;
-    let rows = a.settings_rows();
-    let items = a.settings_items();
-    a.ui.settings_row = rows
-        .iter()
-        .position(|at| matches!(&items[*at], SettingsItem::Row { row, .. } if row.id == "dictation.wake_acknowledgements"))
-        .expect("the wake reply phrases row is listed");
-    press(&mut a, &["enter"]);
-    let edit = a.ui.edit.as_ref().expect("an inline editor opens");
-    assert_eq!(edit.buf.text(), "On it, Right away");
-    a.ui.edit
-        .as_mut()
-        .unwrap()
-        .buf
-        .set_text(" Yes sir ,  , On it ");
-    a.effects.clear();
-    press(&mut a, &["enter"]);
-    assert!(
-        matches!(a.effects.last(), Some(Effect::Sync(nexus_tui::sync::Command::PatchConfig { path, value, .. }))
-        if path == "wake.acknowledgements" && value == &serde_json::json!(["Yes sir", "On it"]))
-    );
-}
-
-#[test]
 fn core_answers_the_starting_context_of_the_current_draft_only() {
     let mut a = nexus_tui::app::App::new(
         nexus_tui::state::AppState::new(),
@@ -5931,284 +5903,6 @@ fn browser_open_links_setting_defaults_to_nexus_and_patches_core() {
         Some(Effect::Sync(nexus_tui::sync::Command::PatchConfig { revision, path, value }))
             if revision == "cfg-1" && path == "links.open_in" && value == &serde_json::json!("system")
     ));
-}
-
-#[test]
-fn wake_settings_default_hide_off_macos_and_persist() {
-    let home = std::env::temp_dir().join(format!("nexus-tui-wake-prefs-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&home);
-    std::fs::create_dir_all(&home).unwrap();
-    let mut a = App::new(
-        nexus_tui::state::AppState::new(),
-        nexus_tui::theme::Theme::new(opts(Mode::Dark, Tier::TrueColor)),
-        (120, 36),
-    );
-    let prefs = nexus_tui::prefs::Prefs::default();
-    a.apply_prefs(&home, prefs.clone(), nexus_tui::prefs::Overrides::default());
-    assert!(!a.ui.wake, "wake listening is off by default");
-    assert!(a.ui.wake_nexus);
-    assert!(a.ui.wake_hey_nexus);
-    assert_eq!(a.ui.wake_sensitivity.as_str(), "normal");
-
-    a.ui.settings_section = "dictation".into();
-    let rows = a.settings_items();
-    let wake_rows: Vec<&str> = rows
-        .iter()
-        .filter_map(|item| match item {
-            SettingsItem::Row { row, .. } if row.id.starts_with("dictation.wake") => {
-                Some(row.id.as_str())
-            }
-            _ => None,
-        })
-        .collect();
-    if cfg!(target_os = "macos") {
-        assert_eq!(
-            wake_rows,
-            vec![
-                "dictation.wake",
-                "dictation.wake_nexus",
-                "dictation.wake_hey_nexus",
-                "dictation.wake_sensitivity",
-                "dictation.wake_acknowledgements"
-            ]
-        );
-    } else {
-        assert!(wake_rows.is_empty());
-    }
-
-    a.ui.wake = true;
-    a.ui.wake_nexus = false;
-    a.ui.wake_hey_nexus = false;
-    a.ui.wake_sensitivity = nexus_tui::wake::WakeSensitivity::High;
-    a.ui.wake_status = nexus_tui::wake::WakeHeader::Listening;
-    a.persist_prefs();
-    let saved = nexus_tui::prefs::load(&home);
-    assert_eq!(saved.dictation.wake, Some(true));
-    assert_eq!(saved.dictation.wake_nexus, Some(false));
-    assert_eq!(saved.dictation.wake_hey_nexus, Some(false));
-    assert_eq!(saved.dictation.wake_sensitivity.as_deref(), Some("high"));
-
-    let mut restored = App::new(
-        nexus_tui::state::AppState::new(),
-        nexus_tui::theme::Theme::new(opts(Mode::Dark, Tier::TrueColor)),
-        (120, 36),
-    );
-    restored.apply_prefs(&home, saved, nexus_tui::prefs::Overrides::default());
-    assert!(restored.ui.wake);
-    assert!(!restored.ui.wake_nexus);
-    assert!(!restored.ui.wake_hey_nexus);
-    assert_eq!(restored.ui.wake_sensitivity.as_str(), "high");
-    let _ = std::fs::remove_dir_all(home);
-}
-
-#[test]
-fn wake_settings_rows_change_and_push_the_listener_settings() {
-    if !cfg!(target_os = "macos") {
-        return;
-    }
-    let mut a = app();
-    a.execute("app.settings");
-    a.ui.settings_section = "dictation".into();
-    a.ui.settings_nav_focus = false;
-    let position = |a: &App, id: &str| {
-        let rows = a.settings_rows();
-        let items = a.settings_items();
-        rows.iter()
-            .position(|at| matches!(&items[*at], SettingsItem::Row { row, .. } if row.id == id))
-            .unwrap_or_else(|| panic!("missing Settings row {id}"))
-    };
-    a.ui.settings_row = position(&a, "dictation.wake");
-    a.effects.clear();
-    press(&mut a, &["enter"]);
-    assert!(a.ui.wake);
-    assert!(matches!(
-        a.effects.last(),
-        Some(Effect::Sync(nexus_tui::sync::Command::Wake(
-            nexus_tui::wake::WakeAction::Settings(settings)
-        ))) if settings.enabled
-    ));
-
-    a.ui.settings_row = position(&a, "dictation.wake_nexus");
-    a.effects.clear();
-    press(&mut a, &["enter"]);
-    assert!(!a.ui.wake_nexus);
-    assert!(matches!(
-        a.effects.last(),
-        Some(Effect::Sync(nexus_tui::sync::Command::Wake(
-            nexus_tui::wake::WakeAction::Settings(settings)
-        ))) if !settings.nexus
-    ));
-
-    a.ui.settings_row = position(&a, "dictation.wake_sensitivity");
-    a.effects.clear();
-    press(&mut a, &["enter", "right", "enter"]);
-    assert_eq!(a.ui.wake_sensitivity.as_str(), "high");
-    assert!(matches!(
-        a.effects.last(),
-        Some(Effect::Sync(nexus_tui::sync::Command::Wake(
-            nexus_tui::wake::WakeAction::Settings(settings)
-        ))) if settings.sensitivity == nexus_tui::wake::WakeSensitivity::High
-    ));
-}
-
-#[test]
-fn wake_detection_starts_the_manager_exactly_once() {
-    let mut a = app();
-    a.effects.clear();
-    let wakes = |a: &App| {
-        a.effects
-            .iter()
-            .filter(|effect| {
-                matches!(effect, Effect::Sync(nexus_tui::sync::Command::Manager(c))
-                    if c.path == "/api/manager/wake")
-            })
-            .count()
-    };
-    a.apply_sync(SyncMsg::Wake(nexus_tui::wake::WakeUpdate::Detected {
-        phrase: "nexus".into(),
-        score: 0.91,
-        token: "tok-1".into(),
-        at: 12.0,
-    }));
-    // The wake word always starts the Manager; it never starts dictation.
-    assert_eq!(a.ui.dictation.phase, Phase::Idle);
-    assert_eq!(wakes(&a), 1);
-    a.apply_sync(SyncMsg::Wake(nexus_tui::wake::WakeUpdate::Detected {
-        phrase: "nexus".into(),
-        score: 0.95,
-        token: "tok-1".into(),
-        at: 12.0,
-    }));
-    assert_eq!(wakes(&a), 1, "a call already starting is not restarted");
-}
-
-#[test]
-fn header_manager_control_shows_a_dim_dot_grid_when_wake_listens() {
-    use nexus_tui::wake::WakeHeader;
-    let mut a = app();
-    a.state.config = Some(serde_json::json!({"values": {"manager": {"enabled": true}}}));
-    let blue = a.theme.color("agent.blue").unwrap();
-    let violet = a.theme.color("agent.violet").unwrap();
-    let grid = |a: &mut App| {
-        let (buf, rows) = draw(a, 120, 36);
-        let rect = a
-            .hits
-            .rect_of(&Target::ManagerSession)
-            .expect("manager control");
-        let symbols: Vec<char> = (rect.x..rect.right())
-            .filter_map(|x| buf[(x, rect.y)].symbol().chars().next())
-            .collect();
-        let fg = (rect.x..rect.right())
-            .map(|x| buf[(x, rect.y)].clone())
-            .find(|c| c.symbol() != "\u{28ff}")
-            .map(|c| c.fg)
-            .unwrap_or(buf[(rect.x, rect.y)].fg);
-        (symbols, fg, rows)
-    };
-    a.ui.wake_status = WakeHeader::Off;
-    a.ui.wake = false;
-    let (off_symbols, off_fg, off_rows) = grid(&mut a);
-    assert!(
-        off_symbols.iter().all(|c| *c == '\u{28ff}'),
-        "the idle control is only the dot grid"
-    );
-    assert!(!off_rows[0].contains("Manager"), "{}", off_rows[0]);
-    assert_ne!(off_fg, blue);
-    assert_ne!(off_fg, violet);
-
-    a.ui.wake = true;
-    for status in [WakeHeader::Listening, WakeHeader::Elsewhere] {
-        a.ui.wake_status = status;
-        let (symbols, on_fg, rows) = grid(&mut a);
-        assert!(
-            symbols.iter().any(|c| *c != '\u{28ff}'),
-            "{status:?}: wake armed scatters blinking dots"
-        );
-        assert!(
-            symbols.contains(&'\u{28ff}'),
-            "{status:?}: the grid stays mostly unlit"
-        );
-        assert_ne!(
-            on_fg, off_fg,
-            "{status:?}: the dark-blue wake dots differ from the dim grey grid"
-        );
-        assert_ne!(on_fg, blue);
-        assert_ne!(on_fg, violet);
-        assert!(!rows[0].contains("Manager"), "{}", rows[0]);
-    }
-}
-
-#[test]
-fn wake_word_menu_item_toggles_setting_acquire_and_release_and_persists() {
-    use nexus_tui::ui::ManagerMenuItem;
-    use nexus_tui::wake::{WakeAction, WakeHeader};
-    let home = std::env::temp_dir().join(format!("nexus-tui-wake-click-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&home);
-    std::fs::create_dir_all(&home).unwrap();
-    let mut a = app();
-    a.state.config = Some(serde_json::json!({"values": {"manager": {"enabled": true}}}));
-    a.ui.wake_status = WakeHeader::Off;
-    a.apply_prefs(
-        &home,
-        nexus_tui::prefs::Prefs::default(),
-        nexus_tui::prefs::Overrides::default(),
-    );
-    a.effects.clear();
-
-    let toggle_wake = |a: &mut App, on: bool| {
-        let _ = draw(a, 120, 36);
-        let control = a
-            .hits
-            .rect_of(&Target::ManagerSession)
-            .expect("manager control");
-        right_click(a, control.x + 2, control.y);
-        let _ = draw(a, 120, 36);
-        let item = a
-            .hits
-            .rect_of(&Target::ManagerMenuItem(ManagerMenuItem::WakeWord))
-            .expect("Wake word item");
-        click(a, item.x + 2, item.y);
-        assert_eq!(a.ui.wake, on);
-    };
-
-    toggle_wake(&mut a, true);
-    let settings = a
-        .effects
-        .iter()
-        .rev()
-        .find_map(|effect| match effect {
-            Effect::Sync(nexus_tui::sync::Command::Wake(WakeAction::Settings(settings))) => {
-                Some(settings.clone())
-            }
-            _ => None,
-        })
-        .expect("the menu item sends the Shell settings to the wake listener");
-    assert!(settings.enabled);
-    a.persist_prefs();
-    assert_eq!(
-        nexus_tui::prefs::load(&home).dictation.wake,
-        Some(true),
-        "the menu toggle is saved like the Settings switch"
-    );
-
-    a.effects.clear();
-    a.ui.wake_status = WakeHeader::Listening;
-    toggle_wake(&mut a, false);
-    let settings = a
-        .effects
-        .iter()
-        .rev()
-        .find_map(|effect| match effect {
-            Effect::Sync(nexus_tui::sync::Command::Wake(WakeAction::Settings(settings))) => {
-                Some(settings.clone())
-            }
-            _ => None,
-        })
-        .expect("the menu item sends the release settings to the wake listener");
-    assert!(!settings.enabled);
-    a.persist_prefs();
-    assert_eq!(nexus_tui::prefs::load(&home).dictation.wake, Some(false));
-    let _ = std::fs::remove_dir_all(home);
 }
 
 fn subagent_tree() -> App {

@@ -1109,6 +1109,35 @@ fn is_diagnostic(e: &crate::api::Event) -> bool {
     is_manager_reply(e) || is_interrupt(e)
 }
 
+/// Ten braille cells whose dots travel on three slow waves while a handoff summary is written.
+fn compacting_wave(t: f32) -> String {
+    const WAVES: [(f32, f32, f32, f32, f32, f32); 3] = [
+        (1.05, 0.95, 0.55, 1.0, 0.0, 1.0),
+        (2.35, 0.80, 0.43, -0.8, 1.9, 1.0),
+        (1.70, 0.55, 0.80, 1.3, 3.7, 0.5),
+    ];
+    const BITS: [[u8; 2]; 4] = [[0x01, 0x08], [0x02, 0x10], [0x04, 0x20], [0x40, 0x80]];
+    let time = t * 2.6;
+    (0..10)
+        .map(|index| {
+            let mut bits = 0u8;
+            for (row, dots) in BITS.iter().enumerate() {
+                for (col, bit) in dots.iter().enumerate() {
+                    let dx = (index * 2 + col) as f32;
+                    for (centre, a, freq, drift, phase, reach) in WAVES {
+                        let y = centre + a * 0.78 * (dx * freq - time * drift + phase).sin();
+                        if (y - row as f32).abs() < 0.42 * reach {
+                            bits |= bit;
+                            break;
+                        }
+                    }
+                }
+            }
+            char::from_u32(0x2800 + u32::from(bits)).unwrap_or(' ')
+        })
+        .collect()
+}
+
 /// The user stopping a turn: a timeline row, not a status-strip outcome.
 fn is_interrupt(e: &crate::api::Event) -> bool {
     e.kind == "session.error" && e.data["kind"].as_str() == Some("interrupted")
@@ -2450,16 +2479,7 @@ impl Builder<'_> {
         let wave: String = if self.t.opts.ascii {
             self.t.spinner(self.frame).to_owned()
         } else {
-            (0..crate::indicator::WIDTH as usize)
-                .map(|i| {
-                    crate::indicator::braille_cell(
-                        secs,
-                        crate::indicator::IndicatorState::Thinking,
-                        0.5,
-                        i,
-                    )
-                })
-                .collect()
+            compacting_wave(secs)
         };
         let style = self.st(PRIMARY, CANVAS);
         let secondary = self.secondary();

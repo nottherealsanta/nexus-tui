@@ -29,15 +29,12 @@ pub const PREVIEW_STEP_SECONDS: f64 = 0.4;
 const MAX_SAMPLES: usize = MAX_SECONDS * TARGET_RATE as usize;
 const LEVEL_WINDOW: usize = TARGET_RATE as usize / 20;
 const CUE_RATE: u32 = 44_100;
-const CUE_NOTES: [(&str, &[f32]); 7] = [
+const CUE_NOTES: [(&str, &[f32]); 5] = [
     ("start", &[660.0, 880.0]),
     ("stop", &[880.0, 587.0]),
     ("loading", &[440.0, 440.0]),
     ("complete", &[660.0]),
     ("input", &[880.0, 1174.7]),
-    // The Manager call starting, and GPT-Live connecting (a rising third that ends higher than the start cue).
-    ("manager_start", &[523.3, 784.0]),
-    ("live_connected", &[659.3, 784.0, 1046.5]),
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -711,7 +708,7 @@ fn capture(
     controls: std_mpsc::Receiver<Control>,
     events: mpsc::UnboundedSender<CaptureEvent>,
 ) {
-    // Dictation, the Manager call and the recorder share one microphone owner.
+    // Dictation and the recorder share one microphone owner.
     // Acquire before the cue/open so a competing feature fails without a device.
     let _guard = match acquire_mic_after_dictation(
         MicOwner::Dictation,

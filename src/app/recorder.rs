@@ -465,7 +465,7 @@ impl App {
             self.recorder_sync_focus();
             return;
         }
-        // Dictation and the Manager share the microphone owner. Refuse before
+        // Dictation shares the microphone owner. Refuse before
         // asking Core, so the shared busy text appears instead of a device error.
         if let Some(owner) = crate::audio_capture::current_mic_owner() {
             let message = format!("The microphone is already in use by {}.", owner.label());

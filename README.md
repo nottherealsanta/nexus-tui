@@ -844,9 +844,7 @@ checks `GET /api/voice` first. If the STT model is absent, a confirmation names
 its Hugging Face repository and approximate download size before the client
 starts `POST /api/voice/stt/download`; Core's `voice.progress` events update the
 download strip above the composer. Missing runtimes and unsupported platforms
-show Core's status error instead of opening the microphone. Starting dictation
-while a Manager call is active or starting ends that call first, releasing the
-Manager's microphone before dictation captures.
+show Core's status error instead of opening the microphone.
 
 Capture uses the default input device through `cpal` on a dedicated thread.
 Interleaved channels are downmixed and resampled to mono 16 kHz PCM16 WAV. The
@@ -869,27 +867,15 @@ began. Capture is capped at 60 minutes; Core transcribes recordings longer than 
 
 ## Wake word
 
-On native macOS, Settings → **Voice and speech** offers **Listen for wake word**
-(off by default), the **Nexus** and **Hey Nexus** phrases and `low`/`normal`/`high`
-sensitivity. The header always shows a clickable sound-wave icon on native
-macOS (`∿`, ASCII fallback `~`): muted when off or listening elsewhere (with a
-small dot), `status.info` while this client holds Core's single wake listener
-lease, and `status.error` after a listener failure. Hover shows `Listen for wake
-word`, `Listening` or `Listening elsewhere`; clicking toggles the setting and
-acquires or releases the listener. The listener pauses while
-Core reports Nexus speech playback or this client dictates, records or has a
-Manager call, and yields the shared microphone owner to those features,
-resuming afterwards. A detection reports `{phrase, score, at}` to Core and starts
-dictation through the normal path without transcribing the wake phrase. Audio
-stays in memory; model load, microphone and Core failures stop listening and
-show an error toast while the setting remains on. The Core ML detector and
-capture run on dedicated threads; audio only feeds a bounded in-memory queue.
+The TUI has no wake word, header wave, Manager call or card (user decision 2026-12-22). Wake-word settings and
+listening live in Rune and NSH only; the TUI's Settings hides the `dictation.wake*` rows. Settings → Manager stays
+for Memory, Soul and the voice choice and test, and `via Manager` labels in session timelines remain.
 
 ## Standalone recorder
 
-The TUI's recorder (plan 54) is separate from dictation and the Manager. A
-`◉` record entry sits in the header against the right toggle, right of
-the bell and Manager button (the word `Record` in ASCII mode); while capturing
+The TUI's recorder (plan 54) is separate from dictation. A
+`◉` record entry sits in the header against the right toggle, left of it and
+right of the bell (the word `Record` in ASCII mode); while capturing
 the glyph keeps its state text after it and shows the elapsed time in the error
 tone, and another client's capture reads `◉ REC elsewhere`. Opening the modal never opens the microphone: `Start recording`
 creates the Core recording first, then opens the default input device with
@@ -905,8 +891,8 @@ available actions.
 Capture is mono 16 kHz PCM16 in roughly one-second chunks. Unacknowledged audio
 is spooled durably under `<Nexus home>/recorder-spool/<recording-id>/` with the
 recovery capability, bounded to 30 seconds; only Core-acknowledged chunks are
-shown as saved. The same process-wide microphone owner is shared with dictation
-and the Manager's live call, so only one of them can hold the device. If the
+shown as saved. The same process-wide microphone owner is shared with dictation,
+so only one of them can hold the device. If the
 stream or lease is lost, capture stops and the recording is `Interrupted`; the
 microphone is never restarted automatically, and recovery uploads only the
 already-spooled chunks up to the sealed final sample count. Missing audio is
@@ -959,8 +945,7 @@ Lower layers know nothing of higher ones.
 | `manifest`, `theme` | `manifest.toml` (nexus-interface) and `interface/theme.toml` embedded with `include_str!` and parsed into typed structs: commands, keys, Esc chain, navigation, settings; colour tokens per mode and tier (truecolor, 256, ANSI-16, monochrome), glyph tables (Unicode/ASCII). No command list, key, reason, colour or glyph is copied by hand. |
 | `completion` | Ranking (`rank_menu`, typo distance), acceptance text and the per-token reply cache for the composer's completion popup, copied from old Nexus. |
 | `dictation` | Local `cpal` capture on its own thread, mono conversion, streaming resampling, PCM16 WAV encoding, cue tones, waveform levels and preview pacing. No device handle crosses threads. |
-| `audio_capture` | Shared continuous `cpal` capture primitives and the process-wide microphone owner used by dictation, the Manager's live call, the recorder and the preemptable wake listener. |
-| `wake` | Offline wake-word listener (native macOS Core ML): Core listener lease/status machine, playback pause, microphone preemption/resume, bounded audio queue, detection reporting and start-dictation signal. |
+| `audio_capture` | Shared continuous `cpal` capture primitives and the process-wide microphone owner used by dictation and the recorder. |
 | `recorder` | The standalone recorder's I/O-free capture controller: one-second chunks with integer sample offsets, bounded spool hand-off, heartbeat/stop/retry commands, explicit loss reporting and lease-loss interruption. |
 | `recorder_driver` | Executes the recorder controller's commands over Core's HTTP API, persists recovery material and drives recovery uploads to Core. |
 | `recorder_spool` | Durable 30-second client spool under `<Nexus home>/recorder-spool/`, private files, crash reconciliation and recovery planning. |
@@ -1281,24 +1266,12 @@ The session context meter reads Core's context budget; `~` marks estimates.
 
 ## The Manager
 
-The header's **Manager** label toggles a borderless, fully opaque notification dropdown: caption, recent model-context lines,
-current tool/status, the Manager's card, **Tell the Manager…** input, **Open Manager session** and, right below it, **View all sessions** (closes the dropdown and lists the Manager sessions in the sessions sidebar under General; the project rail has no General entry). While it or a
-call is open, a one-row field of braille cells replaces the label: three slow sine waves travel across ten cells,
-lighting only a few dots. Waves travel only while the voice is connected (disconnected: a frozen quiet wave; muted microphone: a frozen flat line; no animation frames). Idle, thinking, listening and speaking change the speed and brightness; idle and thinking are gray, listening is
-drawn in `manager.listening` and speaking in `manager.speaking`, and their height follows the measured voice level.
-Reduced motion freezes the field (still in the speaker colour) and ASCII terminals get one state glyph. Click the field to toggle the dropdown; an open
-dropdown dims everything outside it except the indicator. With the live voice connected, hovering the field shows **Stop** and clicking it stops the
-voice (`/api/manager/live/stop`) while the control call, backend session and typed field stay.
-The dropdown has two voice buttons: **Connect** / **Disconnect** (opening Manager or choosing Connect starts the selected voice; Disconnect stops only audio) and **Mute** / **Unmute** (live voice only; keeps the connection, sends no microphone audio, wave gray and still, caption "Muted"; Disconnect clears it). The input has a solid inset surface; debug navigation does not start audio. Enter sends text; with the voice disconnected, the first typed request starts a control
-call with audio disabled. Esc/outside click closes the dropdown while audio continues. Automatic cards do not steal
-keyboard focus. With the dropdown closed, session keys work normally. The explicit stop shortcut or `/manager stop`
-ends the control call. The debug button reuses the current persistent Manager session and follows episode rollover;
-it shows canonical context inside Nexus with its composer disabled. The palette's Manager context view and the raw
-inspector remain available. See [Manager](https://github.com/nottherealsanta/nexus/blob/main/docs/manager.md).
-
-Choose `duplex` (Nexus Full Duplex, the default), `live` (GPT-Live) or `cascade` (local Cascade, same client audio as duplex) in Settings → Manager. Set **Nexus Full Duplex URL** to the independent service's WebSocket endpoint; the default is `ws://127.0.0.1:8765/voice`. A connection failure does not switch providers. None of the backends requires Dictation setup. The header indicator appears immediately with
-**Connecting…** in the dropdown. Playback uses an adaptive jitter buffer (120 ms, growing by 60 ms per mid-speech underrun up to 300 ms for that call) and the speaking state holds through
-350 ms pauses. Both clients draw the same braille field; real audio quality and talk-over interruption still need listening checks.
+The TUI has no Manager control, header wave, voice call, card, Manager command or key, or wake word (user decision
+2026-12-22; wake reconfirmed 2026-12-23). Manager and wake events arriving because another client holds a call are
+consumed with no effect. Rune keeps the Manager header control, calls, cards and wake word; NSH is frozen. The TUI
+keeps Settings → Manager (Memory, Soul, voice choice and voice test), dictation, the recorder, Manager session
+identification and `via Manager` timeline labels. See
+[Manager](https://github.com/nottherealsanta/nexus/blob/main/docs/manager.md).
 
 Working labels use the shared travelling shimmer: one pass every 1.5 seconds,
 with a brighter highlight over secondary text. Reduced motion keeps the label static.

@@ -38,8 +38,7 @@ pub fn scrim(theme: &Theme, buf: &mut Buffer, area: Rect) {
     scrim_by(theme, buf, area, 50);
 }
 
-/// The same scrim, lighter or heavier: `percent` of the way to the canvas. The
-/// Manager's card uses 25, far lighter than a modal's 50.
+/// The same scrim, lighter or heavier: `percent` of the way to the canvas.
 pub fn scrim_by(theme: &Theme, buf: &mut Buffer, area: Rect, percent: u8) {
     let area = area.intersection(buf.area);
     let canvas = match (theme.opts.tier, theme.color("surface.canvas")) {

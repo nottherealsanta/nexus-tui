@@ -702,15 +702,14 @@ fn opening_never_creates_a_recording_or_opens_the_microphone() {
 }
 
 #[test]
-fn header_order_is_bell_then_manager_then_toggle_and_recorder_is_on_the_rail() {
+fn header_order_is_bell_then_toggle_and_recorder_is_on_the_rail() {
     let mut a = app();
-    a.state.config = Some(json!({"values": {"manager": {"enabled": true}}}));
     a.ui.alerts
         .push(Level::Info, "notice", std::time::Instant::now());
     let _ = draw(&mut a, 120, 40);
     let bell = a.hits.rect_of(&Target::Notifications).expect("bell");
-    let manager = a.hits.rect_of(&Target::ManagerSession).expect("manager");
-    assert!(bell.right() <= manager.x, "{bell:?} {manager:?}");
+    let toggle = a.hits.rect_of(&Target::ToggleRight).expect("right toggle");
+    assert!(bell.right() <= toggle.x, "{bell:?} {toggle:?}");
     let recorder = a
         .hits
         .rect_of(&Target::RailRecorder)
@@ -727,14 +726,13 @@ fn header_order_is_bell_then_manager_then_toggle_and_recorder_is_on_the_rail() {
 }
 
 #[test]
-fn the_entry_shows_with_zero_notifications_and_manager_disabled() {
+fn the_entry_shows_with_zero_notifications() {
     let mut a = app();
     let (_, rows) = draw(&mut a, 120, 40);
     assert!(!rows[0].contains("\u{25c9}"), "{}", rows[0]);
     assert!(!rows[0].contains("Record"), "{}", rows[0]);
     assert!(a.hits.rect_of(&Target::RailRecorder).is_some());
     assert!(a.hits.rect_of(&Target::Notifications).is_none());
-    assert!(a.hits.rect_of(&Target::ManagerSession).is_none());
 }
 
 #[test]
@@ -1052,14 +1050,6 @@ fn a_busy_microphone_refuses_start_with_the_shared_text() {
             .map(|b| b.id.as_str())
             .collect::<Vec<_>>(),
         ["recorder.start", "recorder.recent"]
-    );
-    drop(guard);
-    let guard = acquire_mic(MicOwner::Manager).expect("microphone free");
-    a.execute("recorder.start");
-    let view = a.recorder_view(Width::Wide);
-    assert_eq!(
-        view.capture.as_deref(),
-        Some("Failed: The microphone is in use by the Manager call.")
     );
     drop(guard);
 }

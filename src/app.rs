@@ -70,11 +70,6 @@ pub enum Effect {
     Notify(String),
     /// A notification cue: a session finished or needs the user.
     Sound(Sound),
-    /// Play Core's spoken wake acknowledgement, holding the live mic until it ends.
-    WakeAck {
-        token: Option<String>,
-        detected_at: f64,
-    },
 }
 
 /// Identity of a persistent timeline copy control. Kept separate per action so
@@ -94,12 +89,6 @@ pub enum Sound {
     Finished,
     /// A session waiting for an approval or an answer.
     Input,
-    /// The Manager has been thinking for a moment: a soft cue so silence never reads as a dropped call.
-    Thinking,
-    /// `alt+m` started a Manager call.
-    ManagerStart,
-    /// GPT-Live is connected: the voice is listening.
-    LiveConnected,
 }
 
 /// Terminal notifications (Settings › Notifications › Terminal notifications).
@@ -303,20 +292,6 @@ pub const WIRED: &[&str] = &[
     "session.speak_stop",
     "session.handoff",
     "session.open_origin",
-    "manager.talk",
-    "manager.start",
-    "manager.header",
-    "manager.audio_toggle",
-    "manager.mute_toggle",
-    "manager.context",
-    "manager.open_session",
-    "manager.all_sessions",
-    "manager.stop",
-    "manager.reopen_card",
-    "manager.turn_cancel",
-    "manager.card_mic",
-    "manager.speech_stop",
-    "manager.card_dismiss",
     "recorder.open",
     "recorder.stop",
     "recorder.minimize",
@@ -456,6 +431,16 @@ const MUTATING: &[&str] = &[
     "recorder.recover",
     "recorder.delete",
 ];
+
+/// Events Core publishes for the Manager on another client's call. The TUI has no Manager control, call or card,
+/// so these are consumed with no effect: no state, toast, request, drawing or redraw.
+pub(crate) fn ignored_remote_event(kind: &str) -> bool {
+    kind.starts_with("manager.")
+        || kind.starts_with("wake.")
+        || kind == "voice.playback"
+        || kind == "open_url"
+        || kind == "start_recording"
+}
 
 const NOT_WIRED: &str = "Not available yet.";
 /// Manager sessions take plain prompts only.
@@ -1411,13 +1396,6 @@ pub struct Ui {
     /// Holding either Option key is push-to-talk and double-tapping toggles
     /// (`dictation.option_key` in `tui.json`).
     pub option_key: bool,
-    /// Offline wake-word listener settings (`dictation.wake*` in `tui.json`).
-    pub wake: bool,
-    pub wake_nexus: bool,
-    pub wake_hey_nexus: bool,
-    pub wake_sensitivity: crate::wake::WakeSensitivity,
-    /// The header's wake status, as reported by the local listener task.
-    pub wake_status: crate::wake::WakeHeader,
     pub view: View,
     /// The first-run tour's position, and whether Core's `ui.onboarded` has been seen false this run.
     pub onboarding: crate::onboarding::Onboarding,
@@ -1475,8 +1453,6 @@ pub struct Ui {
     /// cannot affect a newer dialog.
     pub dialog_inflight: Option<(u64, ApiCall)>,
     pub dictation: crate::dictation::DictationUi,
-    /// The Manager's indicator and card modal (`manager.rs`).
-    pub manager: crate::manager::ManagerUi,
     /// The recorder's page, capture, transcript and dialogs (`app/recorder.rs`).
     pub recorder: crate::ui::RecorderUi,
     /// Last `/api/voice` response used by Settings and download confirmations.
@@ -1626,10 +1602,6 @@ pub struct App {
     pub mouse: Option<(u16, u16)>,
     /// The view last handed to the supervisor; `sync_view` reports a change.
     view_sent: Option<ClientView>,
-    /// The last local-busy state sent to the wake listener.
-    wake_local_busy: bool,
-    /// The reason accompanying the local-busy state.
-    wake_local_busy_reason: &'static str,
     /// The session `ui.scroll` belongs to, so another session's offset is never reused.
     scroll_session: Option<String>,
     pub timeline_screen: Option<ratatui::buffer::Buffer>,
@@ -2177,11 +2149,6 @@ impl App {
                 notify: Notify::default(),
                 sound: true,
                 option_key: true,
-                wake: false,
-                wake_nexus: true,
-                wake_hey_nexus: true,
-                wake_sensitivity: crate::wake::WakeSensitivity::Normal,
-                wake_status: crate::wake::WakeHeader::Off,
                 view: View::Session,
                 onboarding: crate::onboarding::Onboarding::default(),
                 onboarding_offered: false,
@@ -2220,7 +2187,6 @@ impl App {
                 dialog: None,
                 dialog_inflight: None,
                 dictation: crate::dictation::DictationUi::default(),
-                manager: crate::manager::ManagerUi::default(),
                 recorder: crate::ui::RecorderUi::default(),
                 voice_status: None,
                 voice_status_error: None,
@@ -2300,8 +2266,6 @@ impl App {
             frame: 0,
             mouse: None,
             view_sent: None,
-            wake_local_busy: false,
-            wake_local_busy_reason: "local_busy",
             scroll_session: None,
             timeline_screen: None,
             timeline_drag: None,
@@ -2502,90 +2466,6 @@ impl App {
         }
         self.view_sent = Some(view.clone());
         self.effects.push(Effect::Sync(SyncCommand::View(view)));
-    }
-
-    pub fn wake_settings(&self) -> crate::wake::WakeSettings {
-        crate::wake::WakeSettings {
-            enabled: self.ui.wake,
-            nexus: self.ui.wake_nexus,
-            hey_nexus: self.ui.wake_hey_nexus,
-            sensitivity: self.ui.wake_sensitivity,
-        }
-    }
-
-    fn sync_wake_settings(&mut self) {
-        let settings = self.wake_settings();
-        self.effects.push(Effect::Sync(SyncCommand::Wake(
-            crate::wake::WakeAction::Settings(settings),
-        )));
-    }
-
-    /// The wake icon is always in the header on native macOS and nowhere else.
-    pub fn wake_header_visible(&self) -> bool {
-        cfg!(target_os = "macos")
-    }
-
-    /// The header wake icon's hover label.
-    pub fn wake_header_tooltip(&self) -> String {
-        match self.ui.wake_status {
-            crate::wake::WakeHeader::Listening => {
-                self.manifest.ui_text("wake.header.listening", &[])
-            }
-            crate::wake::WakeHeader::Elsewhere => {
-                self.manifest.ui_text("wake.header.elsewhere", &[])
-            }
-            crate::wake::WakeHeader::Off | crate::wake::WakeHeader::Error => self
-                .manifest
-                .settings_for_tui()
-                .into_iter()
-                .flat_map(|section| section.row)
-                .find(|row| row.id == "dictation.wake")
-                .map(|row| row.label)
-                .unwrap_or_default(),
-        }
-    }
-
-    /// Set the wake setting exactly as the Settings switch does.
-    pub fn set_wake_enabled(&mut self, enabled: bool) {
-        self.ui.wake = enabled;
-        self.sync_wake_settings();
-    }
-
-    pub fn toggle_wake(&mut self) {
-        self.set_wake_enabled(!self.ui.wake);
-    }
-
-    pub fn wake_update(&mut self, update: crate::wake::WakeUpdate) {
-        match update {
-            crate::wake::WakeUpdate::Status(status) => self.ui.wake_status = status,
-            crate::wake::WakeUpdate::Detected { token, at, .. } => {
-                self.wake_start_manager(token, at)
-            }
-            crate::wake::WakeUpdate::Error(message) => {
-                let text = self.mic_busy_text(&message).unwrap_or(message);
-                self.toast(Level::Error, text);
-            }
-        }
-    }
-
-    pub fn wake_local_busy_reason(&self) -> Option<&'static str> {
-        if self.ui.dictation.phase != crate::dictation::Phase::Idle {
-            Some("voice_busy")
-        } else if self.recorder_owner_active() {
-            Some("recorder")
-        } else if self.ui.manager.starting {
-            Some("manager_connecting")
-        } else if self.ui.manager.live_call || self.ui.manager.call.is_some() {
-            Some("manager_call")
-        } else if crate::live::ack_hold() {
-            Some("wake_ack")
-        } else {
-            None
-        }
-    }
-
-    pub fn wake_local_busy(&self) -> bool {
-        self.wake_local_busy_reason().is_some()
     }
 
     /// Session switches in their visible order: ordinary tools, then skills,
@@ -4972,7 +4852,7 @@ impl App {
     }
 
     /// The rail's entries: the active projects in saved order. General (the Manager's
-    /// sessions) is opened from the Manager header menu, not the rail.
+    /// sessions) is not on the rail.
     pub fn rail_project_ids(&self) -> Vec<String> {
         self.ordered_projects()
             .into_iter()
@@ -5254,7 +5134,6 @@ impl App {
             "provider.signed_in" => false,
             "has_notifications" => self.ui.alerts.unread() > 0,
             "text_edit.active" => self.ui.edit.is_some(),
-            n if n.starts_with("manager.") => self.manager_term(n),
             "recorder.active" => self.recorder_active(),
             "recorder.owner" => self.recorder_owner_active(),
             "recorder.modal" => self.recorder_modal(),
@@ -7464,6 +7343,9 @@ impl App {
         let Some(c) = self.manifest.command(id).cloned() else {
             return;
         };
+        if !c.for_tui() {
+            return;
+        }
         if self.viewing_manager_session()
             && matches!(
                 id,
@@ -8079,10 +7961,6 @@ impl App {
         if !self.writable() {
             self.toast(Level::Warning, READ_ONLY);
             return;
-        }
-        let manager = &self.ui.manager;
-        if manager.call.is_some() || manager.starting || manager.live_call {
-            self.stop_call();
         }
         let ask = self.ask_current();
         self.ui.focus = if ask.is_some() {
@@ -9257,20 +9135,6 @@ impl App {
         true
     }
 
-    /// List the Manager's sessions (General) in the sessions sidebar. It is not a project, so
-    /// the rail has no entry for it; the Manager header menu's View all sessions opens it.
-    pub(crate) fn show_general(&mut self) {
-        if self.edit_blocks() {
-            return;
-        }
-        self.ui.general = true;
-        self.ui.rail_top = None;
-        self.ui.drawer = None;
-        self.ui.scope_all = false;
-        self.ui.cursor.insert(Tab::Sessions, 0);
-        self.set_tab(Tab::Sessions);
-    }
-
     /// Switch to a rail project: its remembered session, or its newest root
     /// session the first time, or an empty new-session view.
     pub(crate) fn rail_activate(&mut self, index: usize) {
@@ -9414,7 +9278,7 @@ impl App {
                     .filter(|s| s.dragged())
                     .map(|s| s.text())
                     .unwrap_or_default();
-                if !text.is_empty() && self.writable() && !self.manager_debug_view() {
+                if !text.is_empty() && self.writable() {
                     if let Some(source) = self
                         .terminal_panel
                         .terminals
@@ -9949,7 +9813,6 @@ impl App {
                     None => {}
                 }
             }
-            id if id.starts_with("manager.") => self.manager_execute(id),
             "voice.dictate" if self.ui.dictation.phase == crate::dictation::Phase::Recording => {
                 self.stop_dictation();
             }
@@ -10948,7 +10811,7 @@ impl App {
             }
             Confirmed::AttachTerminalEvidence { draft, payload, .. } => {
                 self.apply_restore(restore);
-                if self.draft_key() == draft && self.writable() && !self.manager_debug_view() {
+                if self.draft_key() == draft && self.writable() {
                     let composer = self.composer();
                     let end = composer.text().len();
                     composer.select_range(end, end);
@@ -11136,10 +10999,6 @@ impl App {
     }
 
     fn send(&mut self) {
-        if self.manager_debug_view() {
-            self.toast(Level::Info, "Manager session · read-only debug view");
-            return;
-        }
         self.send_mode(None);
     }
 
@@ -11270,10 +11129,6 @@ impl App {
                 if let Some(c) = self.manifest.slash(word).cloned() {
                     self.composer().take();
                     let arg = arg.trim();
-                    if c.id == "manager.start" {
-                        self.manager_slash(arg);
-                        return;
-                    }
                     if c.id == "session.search" {
                         self.open_sessions_search(arg);
                         return;
@@ -11675,6 +11530,11 @@ impl App {
     }
 
     pub fn apply_sync(&mut self, msg: SyncMsg) {
+        if let SyncMsg::Event(event) = &msg {
+            if ignored_remote_event(&event.kind) {
+                return;
+            }
+        }
         if matches!(&msg, SyncMsg::Connection(state) if !state.is_live()) {
             self.ui.pending_messages.clear();
             for pending in self.ui.first_prompts.values_mut() {
@@ -11698,10 +11558,6 @@ impl App {
             .set(self.timeline_revision.get().wrapping_add(1));
         if let SyncMsg::Recorder(update) = msg {
             self.recorder_update(update);
-            return;
-        }
-        if let SyncMsg::Wake(update) = msg {
-            self.wake_update(update);
             return;
         }
         if let SyncMsg::SkillMcp {
@@ -11795,9 +11651,6 @@ impl App {
                 self.refresh_browser_status();
             }
         }
-        if let SyncMsg::Manager { tag, result } = msg {
-            return self.manager_reply(&tag, result);
-        }
         if let SyncMsg::Event(event) = &msg {
             if let Some(btw) = self.ui.btw.as_mut() {
                 btw.event(event);
@@ -11828,20 +11681,9 @@ impl App {
                 i.invalidate(now);
             }
         }
-        if let SyncMsg::Event(event) = &msg {
-            if event.kind.starts_with("manager.") {
-                self.manager_event(event);
-            }
-            match event.kind.as_str() {
-                "open_url" => self.open_url_event(&event.data),
-                "start_recording" => self.start_recording_event(),
-                _ => {}
-            }
-        }
         if matches!(&msg, SyncMsg::Snapshot { .. }) {
             self.api(ApiCall::ScheduledSends);
             self.api(ApiCall::Automations { project: None });
-            self.manager_restore();
         }
         if let SyncMsg::Event(event) = &msg {
             if event.kind == "session.handoff" && event.data["reason"].as_str() == Some("auto") {
@@ -13157,10 +12999,6 @@ impl App {
                 ..
             } => {
                 self.apply_transcription(generation, partial, done.result);
-                return;
-            }
-            ApiCall::ManagerLive { .. } => {
-                self.manager_done(done);
                 return;
             }
             ApiCall::Seen { .. } | ApiCall::Presence => return,
@@ -14604,7 +14442,6 @@ impl App {
             self.ui.dictation.fade_left = 0;
         }
         changed |= self.note_waits(now);
-        changed |= self.manager_tick(now);
         let held = self.mouse.and_then(|(x, y)| match self.hits.at(x, y) {
             Some(Target::ToastDismiss(id) | Target::ToastOpen(id)) => Some(*id),
             _ => None,
@@ -14615,18 +14452,6 @@ impl App {
         if self.ui.focus == Focus::Alert && !self.has_alerts() {
             self.ui.focus = Focus::Composer;
             changed = true;
-        }
-        let local_busy = self.wake_local_busy();
-        let local_busy_reason = self.wake_local_busy_reason().unwrap_or("local_busy");
-        if local_busy != self.wake_local_busy || local_busy_reason != self.wake_local_busy_reason {
-            self.wake_local_busy = local_busy;
-            self.wake_local_busy_reason = local_busy_reason;
-            self.effects.push(Effect::Sync(SyncCommand::Wake(
-                crate::wake::WakeAction::LocalBusy {
-                    busy: local_busy,
-                    reason: local_busy_reason,
-                },
-            )));
         }
         // A tick follows every interaction closely enough, and the supervisor
         // keeps the latest view for the next `server.connected`.
@@ -15269,16 +15094,12 @@ impl App {
                 crate::dictation::Phase::Starting | crate::dictation::Phase::Recording
             );
             let same_draft = key == self.draft_key();
-            let manager_owns = self.ui.manager.modal_open()
-                || self.ui.manager.consent.is_some()
-                || self.ui.manager.context.is_some();
             let ordinary_composer = self.ui.view == View::Session
                 && self.ui.focus == Focus::Composer
                 && self.ui.overlay.is_none()
                 && self.ui.dialog.is_none()
                 && self.ui.edit.is_none()
-                && !self.terminal_focused
-                && !manager_owns;
+                && !self.terminal_focused;
             let sending =
                 name.as_deref() == Some("enter") && d.phase == crate::dictation::Phase::Recording;
             let stop_on_any =
@@ -15423,10 +15244,6 @@ impl App {
                 return;
             }
             self.ui.rail_drag = None;
-        }
-        // The Manager's shortcuts always, its other keys only while it is engaged.
-        if self.manager_key(&ev, &name) {
-            return;
         }
         if self.ui.dialog.is_none() && self.ui.dictation.phase != crate::dictation::Phase::Idle {
             use crate::dictation::Phase;
@@ -16116,23 +15933,6 @@ impl App {
                     }
                     return;
                 }
-                if let EditTarget::WakeAcknowledgements { revision } = &target {
-                    let refs: Vec<&str> = title
-                        .split(',')
-                        .map(str::trim)
-                        .filter(|r| !r.is_empty())
-                        .collect();
-                    if !self.writable() {
-                        self.toast(Level::Warning, READ_ONLY);
-                    } else {
-                        self.effects.push(Effect::Sync(SyncCommand::PatchConfig {
-                            revision: revision.clone(),
-                            path: "wake.acknowledgements".into(),
-                            value: json!(refs),
-                        }));
-                    }
-                    return;
-                }
                 if let EditTarget::TitleModels { revision } = &target {
                     let refs: Vec<&str> = title
                         .split(',')
@@ -16219,7 +16019,6 @@ impl App {
                         key: Some(crate::actions::Secret(title)),
                     }),
                     EditTarget::TitleModels { .. }
-                    | EditTarget::WakeAcknowledgements { .. }
                     | EditTarget::BrowserSetting { .. }
                     | EditTarget::ManagerModel { .. }
                     | EditTarget::ManagerDuplexUrl { .. }
@@ -18973,16 +18772,8 @@ impl App {
             .find(|r| r.id == id && self.settings_row_visible(r))
     }
 
-    /// Wake-word rows exist only in the native macOS build.
-    pub fn settings_row_visible(&self, row: &crate::manifest::Row) -> bool {
-        cfg!(target_os = "macos")
-            || !matches!(
-                row.id.as_str(),
-                "dictation.wake"
-                    | "dictation.wake_nexus"
-                    | "dictation.wake_hey_nexus"
-                    | "dictation.wake_sensitivity"
-            )
+    pub fn settings_row_visible(&self, _row: &crate::manifest::Row) -> bool {
+        true
     }
 
     pub fn settings_wired(id: &str) -> bool {
@@ -19032,7 +18823,6 @@ impl App {
                 | "context.handoff_percent"
                 | "context.usage_refresh_minutes"
                 | "context.title_models"
-                | "dictation.wake_acknowledgements"
                 | "manager.enabled"
                 | "manager.mode"
                 | "manager.duplex_url"
@@ -19043,10 +18833,6 @@ impl App {
                 | "manager.soul"
                 | "manager.privacy"
                 | "dictation.option_key"
-                | "dictation.wake"
-                | "dictation.wake_nexus"
-                | "dictation.wake_hey_nexus"
-                | "dictation.wake_sensitivity"
                 | "dictation.stt_model"
                 | "dictation.stt_download"
                 | "dictation.stt_remove"
@@ -19060,6 +18846,144 @@ impl App {
                 | "about.inspector"
                 | "keybindings.list"
         )
+    }
+
+    /// The value shown for a Manager row of Settings, from Core's config.
+    pub fn manager_setting_value(&self, id: &str) -> Option<String> {
+        let values = &self.state.config.as_ref()?["values"]["manager"];
+        match id {
+            "manager.enabled" => Some(
+                if values["enabled"].as_bool().unwrap_or(false) {
+                    "on"
+                } else {
+                    "off"
+                }
+                .into(),
+            ),
+            "manager.mode" => Some(
+                match values["mode"].as_str() {
+                    Some("live") => "live",
+                    Some("cascade") => "cascade",
+                    _ => "duplex",
+                }
+                .into(),
+            ),
+            "manager.duplex_url" => Some(
+                values["duplex_url"]
+                    .as_str()
+                    .filter(|v| !v.is_empty())
+                    .unwrap_or("ws://127.0.0.1:8765/voice")
+                    .into(),
+            ),
+            "manager.live_warm" => Some(
+                if values[&id["manager.".len()..]].as_bool().unwrap_or(false) {
+                    "on"
+                } else {
+                    "off"
+                }
+                .into(),
+            ),
+            "manager.effort" => Some(values["effort"].as_str().unwrap_or("medium").into()),
+            "manager.model" => Some(
+                values["model"]
+                    .as_str()
+                    .unwrap_or("copilot/gpt-6-luna")
+                    .into(),
+            ),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn manager_set_config(&mut self, revision: String, path: &str, value: Value) {
+        if !self.writable() {
+            self.toast(Level::Warning, READ_ONLY);
+            return;
+        }
+        self.effects.push(Effect::Sync(SyncCommand::PatchConfig {
+            revision,
+            path: path.to_owned(),
+            value,
+        }));
+    }
+
+    /// Left and right, or enter: flip the switch or step through the choices.
+    pub(crate) fn manager_setting_change(&mut self, id: &str, step: isize) {
+        let Some(revision) = self
+            .state
+            .config
+            .as_ref()
+            .and_then(|c| c["revision"].as_str().map(str::to_owned))
+        else {
+            self.toast(Level::Warning, "Configuration is not loaded");
+            return;
+        };
+        match id {
+            "manager.enabled" => {
+                let on = self.manager_setting_value(id).as_deref() == Some("on");
+                self.manager_set_config(revision, "manager.enabled", json!(!on));
+            }
+            "manager.live_warm" => {
+                let on = self.manager_setting_value(id).as_deref() == Some("on");
+                self.manager_set_config(revision, id, json!(!on));
+            }
+            "manager.mode" | "manager.effort" => {
+                let choices: &[&str] = if id == "manager.mode" {
+                    &["duplex", "live", "cascade"]
+                } else {
+                    &["low", "medium", "high", "xhigh"]
+                };
+                let now = self.manager_setting_value(id).unwrap_or_default();
+                let at = choices.iter().position(|c| *c == now).unwrap_or(0) as isize;
+                let next =
+                    choices[(at + step.signum()).rem_euclid(choices.len() as isize) as usize];
+                self.manager_set_config(revision, id, json!(next));
+            }
+            _ => {}
+        }
+    }
+
+    pub(crate) fn manager_edit_model(&mut self) {
+        let Some(config) = &self.state.config else {
+            self.toast(Level::Warning, "Configuration is not loaded");
+            return;
+        };
+        let Some(revision) = config["revision"].as_str().map(str::to_owned) else {
+            return;
+        };
+        let current = self
+            .manager_setting_value("manager.model")
+            .unwrap_or_default();
+        let mut buf = Composer::new();
+        buf.set_text(&current);
+        let restore = self.restore_point();
+        self.ui.edit = Some(crate::ui::TextEdit {
+            label: "Manager model (provider/model)".into(),
+            target: crate::ui::EditTarget::ManagerModel { revision },
+            buf,
+            restore,
+        });
+    }
+
+    pub(crate) fn manager_edit_duplex_url(&mut self) {
+        let Some(config) = &self.state.config else {
+            self.toast(Level::Warning, "Configuration is not loaded");
+            return;
+        };
+        let Some(revision) = config["revision"].as_str().map(str::to_owned) else {
+            return;
+        };
+        let current = self
+            .manager_setting_value("manager.duplex_url")
+            .unwrap_or_default();
+        let mut buf = Composer::new();
+        buf.set_text(&current);
+        let restore = self.restore_point();
+        self.ui.edit = Some(crate::ui::TextEdit {
+            label: "Nexus Full Duplex URL".into(),
+            target: crate::ui::EditTarget::ManagerDuplexUrl { revision },
+            buf,
+            restore,
+        });
     }
 
     /// Load Settings › Manager Memory and Soul when entering the Manager section.
@@ -19348,13 +19272,6 @@ impl App {
             "appearance.turn_rail" => pair(&["off", "on"], on_off(self.ui.turn_rail)),
             "notifications.sound" => pair(&["off", "on"], on_off(self.ui.sound)),
             "dictation.option_key" => pair(&["off", "on"], on_off(self.ui.option_key)),
-            "dictation.wake" => pair(&["off", "on"], on_off(self.ui.wake)),
-            "dictation.wake_nexus" => pair(&["off", "on"], on_off(self.ui.wake_nexus)),
-            "dictation.wake_hey_nexus" => pair(&["off", "on"], on_off(self.ui.wake_hey_nexus)),
-            "dictation.wake_sensitivity" => pair(
-                &["low", "normal", "high"],
-                self.ui.wake_sensitivity.as_str().to_owned(),
-            ),
             "notifications.terminal" => pair(
                 &["off", "waiting", "all"],
                 match self.ui.notify {
@@ -19553,21 +19470,6 @@ impl App {
             "appearance.turn_rail" => self.ui.turn_rail = chosen == "on",
             "notifications.sound" => self.ui.sound = chosen == "on",
             "dictation.option_key" => self.ui.option_key = chosen == "on",
-            "dictation.wake" => self.set_wake_enabled(chosen == "on"),
-            "dictation.wake_nexus" => {
-                self.ui.wake_nexus = chosen == "on";
-                self.sync_wake_settings();
-            }
-            "dictation.wake_hey_nexus" => {
-                self.ui.wake_hey_nexus = chosen == "on";
-                self.sync_wake_settings();
-            }
-            "dictation.wake_sensitivity" => {
-                if let Some(sensitivity) = crate::wake::WakeSensitivity::parse(chosen) {
-                    self.ui.wake_sensitivity = sensitivity;
-                    self.sync_wake_settings();
-                }
-            }
             "notifications.terminal" => {
                 self.ui.notify = match chosen {
                     "off" => Notify::Off,
@@ -20005,35 +19907,6 @@ impl App {
         });
     }
 
-    /// The wake reply-phrase list as one editable, comma-separated line.
-    fn edit_wake_acknowledgements(&mut self) {
-        let Some(config) = &self.state.config else {
-            self.toast(Level::Warning, "Configuration is not loaded");
-            return;
-        };
-        let Some(revision) = config["revision"].as_str().map(str::to_owned) else {
-            return;
-        };
-        let current = config["values"]["wake"]["acknowledgements"]
-            .as_array()
-            .map(|list| {
-                list.iter()
-                    .filter_map(|v| v.as_str())
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            })
-            .unwrap_or_default();
-        let mut buf = Composer::new();
-        buf.set_text(&current);
-        let restore = self.restore_point();
-        self.ui.edit = Some(TextEdit {
-            label: "wake reply phrases (comma-separated)".into(),
-            target: EditTarget::WakeAcknowledgements { revision },
-            buf,
-            restore,
-        });
-    }
-
     fn settings_activate(&mut self, index: usize) {
         let Some(row) = self.settings_row_at(index) else {
             return;
@@ -20066,10 +19939,6 @@ impl App {
             | "appearance.scrollbar"
             | "appearance.anchor_prompt"
             | "appearance.turn_rail" => self.settings_change_row(row, 1),
-            "dictation.wake"
-            | "dictation.wake_nexus"
-            | "dictation.wake_hey_nexus"
-            | "dictation.wake_sensitivity" => self.settings_change_row(row, 1),
             "tools.pwa"
             | "mcp.full_definitions"
             | "browser.always_allow_user"
@@ -20078,7 +19947,6 @@ impl App {
             | "context.handoff_percent"
             | "context.usage_refresh_minutes" => self.settings_change_row(row, 1),
             "context.title_models" => self.edit_title_models(),
-            "dictation.wake_acknowledgements" => self.edit_wake_acknowledgements(),
             "browser.user_browser" => self.settings_change_row(row, 1),
             "browser.user_browser_path" | "browser.user_browser_profile" => {
                 if let Some(config) = &self.state.config {
@@ -21497,10 +21365,6 @@ impl App {
             },
             dictation: DictationPrefs {
                 option_key: Some(self.ui.option_key),
-                wake: Some(self.ui.wake),
-                wake_nexus: Some(self.ui.wake_nexus),
-                wake_hey_nexus: Some(self.ui.wake_hey_nexus),
-                wake_sensitivity: Some(self.ui.wake_sensitivity.as_str().to_owned()),
             },
             layouts: self.layouts_to_save(),
         }
@@ -21554,23 +21418,6 @@ impl App {
         }
         if let Some(option_key) = prefs.dictation.option_key {
             self.ui.option_key = option_key;
-        }
-        if let Some(wake) = prefs.dictation.wake {
-            self.ui.wake = wake;
-        }
-        if let Some(wake_nexus) = prefs.dictation.wake_nexus {
-            self.ui.wake_nexus = wake_nexus;
-        }
-        if let Some(wake_hey_nexus) = prefs.dictation.wake_hey_nexus {
-            self.ui.wake_hey_nexus = wake_hey_nexus;
-        }
-        if let Some(sensitivity) = prefs
-            .dictation
-            .wake_sensitivity
-            .as_deref()
-            .and_then(crate::wake::WakeSensitivity::parse)
-        {
-            self.ui.wake_sensitivity = sensitivity;
         }
         self.load_layouts(prefs.layouts.clone());
         let mut options = self.theme.opts;
@@ -21809,9 +21656,6 @@ impl App {
             self.ui.inline_own = None;
         }
         if self.annotate_mouse(&ev, pixel) {
-            return;
-        }
-        if self.manager_mouse(&ev) {
             return;
         }
         if self.groups_mouse(&ev) {
@@ -22571,11 +22415,6 @@ impl App {
             Target::EditScrim => self.execute("text_edit.cancel"),
             Target::DialogScrim => self.dialog_button(0),
             Target::Onboarding(t) => self.onboarding_click(t),
-            // The Manager's own targets are taken by `manager_mouse` before a click gets here.
-            Target::ManagerScrim
-            | Target::ManagerCard
-            | Target::ManagerRow(_)
-            | Target::ManagerChoice(_) => {}
             Target::OverviewRow(index) => {
                 if let Some(Overlay {
                     kind: OverlayKind::Projects(o),
@@ -22594,8 +22433,6 @@ impl App {
                     self.ui.mcp_detail = None;
                 } else if self.annotation_mut().is_some() {
                     self.annotate_key("esc");
-                } else if self.ui.manager.context.is_some() {
-                    self.ui.manager.context = None;
                 } else if self.recorder_modal() {
                     self.recorder_minimize();
                 } else if self.ui.overlay.is_some() {
@@ -22640,8 +22477,6 @@ impl App {
             }
             Target::RemoveProject(id) => self.ask_remove_project_id(id),
             Target::Notifications => self.run_command("notifications.open"),
-            Target::ManagerSession | Target::ManagerIndicator => self.manager_control_click(),
-            Target::ManagerMenuItem(item) => self.manager_menu_activate(item),
             Target::RecorderButton(id) => self.run_command(&id),
             Target::RecorderRecent(index) => {
                 self.recorder_row_click(index);
@@ -23874,7 +23709,6 @@ impl ActionDone {
                 VoiceOperation::Remove => "Voice model removal failed",
             },
             ApiCall::VoiceTranscribe { .. } => "Dictation failed",
-            ApiCall::ManagerLive { .. } => "Manager voice failed",
             ApiCall::Interrupt { .. } => "Interrupt failed",
             ApiCall::Seen { .. } | ApiCall::Presence => "",
             ApiCall::Archive { .. } => "Archive failed",

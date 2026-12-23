@@ -174,7 +174,6 @@ async fn main() {
         }
     };
     nexus_tui::perf::init(&home);
-    nexus_tui::wake::init_log(&home);
     let mut cfg = SyncConfig::new(home.clone());
     cfg.bootstrap = std::env::var_os("NEXUS_TUI_NO_START").is_none();
     let code = if args.once {
@@ -222,7 +221,6 @@ struct Interactive {
     /// The dictation gesture setting last pushed to the terminal.
     option_key: bool,
     presence_last_sent: Option<Instant>,
-    window_focused: bool,
 }
 
 fn presence_due(last_sent: Option<Instant>, now: Instant) -> bool {
@@ -471,25 +469,6 @@ impl Interactive {
                     nexus_tui::dictation::play_notification_cue(match sound {
                         Sound::Finished => "complete",
                         Sound::Input => "input",
-                        Sound::Thinking => "loading",
-                        Sound::ManagerStart => "manager_start",
-                        Sound::LiveConnected => "live_connected",
-                    });
-                }
-                Effect::WakeAck { token, detected_at } => {
-                    let api = actions::api_for(&self.home);
-                    tokio::spawn(async move {
-                        if let Some(api) = api {
-                            if let Err(error) = nexus_tui::speech::acknowledge(
-                                &api.http,
-                                token.as_deref(),
-                                detected_at,
-                            )
-                            .await
-                            {
-                                nexus_tui::wake::wake_log(format!("acknowledge failed: {error}"));
-                            }
-                        }
                     });
                 }
                 Effect::OpenUrl(url) => {
@@ -534,7 +513,6 @@ impl Interactive {
     /// before another input is handled, so hit maps and scrolls are current.
     fn apply_input(&mut self, ev: Event) -> std::io::Result<Applied> {
         self.report_presence(&ev);
-        self.note_focus(&ev);
         if self
             .app
             .ui
@@ -558,67 +536,11 @@ impl Interactive {
         Ok(applied)
     }
 
-    /// Report terminal focus to the wake listener. The TUI enables focus
-    /// reporting; the first key or mouse input also recovers focus when a
-    /// terminal does not send focus-in.
-    fn note_focus(&mut self, event: &Event) {
-        use crossterm::event::MouseEventKind;
-        match event {
-            Event::FocusLost => {
-                if self.window_focused {
-                    self.window_focused = false;
-                    let _ = self.commands.send(sync::Command::Wake(
-                        nexus_tui::wake::WakeAction::Focus(false),
-                    ));
-                }
-            }
-            Event::FocusGained => {
-                if !self.window_focused {
-                    self.window_focused = true;
-                }
-                let _ =
-                    self.commands
-                        .send(sync::Command::Wake(nexus_tui::wake::WakeAction::Focus(
-                            true,
-                        )));
-            }
-            Event::Paste(_)
-            | Event::Key(_)
-            | Event::Mouse(crossterm::event::MouseEvent {
-                kind:
-                    MouseEventKind::Down(_)
-                    | MouseEventKind::ScrollDown
-                    | MouseEventKind::ScrollUp
-                    | MouseEventKind::ScrollLeft
-                    | MouseEventKind::ScrollRight,
-                ..
-            }) if !self.window_focused
-                || self.app.ui.wake_status == nexus_tui::wake::WakeHeader::Elsewhere =>
-            {
-                self.window_focused = true;
-                let _ =
-                    self.commands
-                        .send(sync::Command::Wake(nexus_tui::wake::WakeAction::Focus(
-                            true,
-                        )));
-            }
-            _ => {}
-        }
-    }
-
     fn apply_tick(&mut self, now: Instant) -> std::io::Result<Applied> {
         let mut applied = Applied::dirty(self.app.tick(now));
         let settled = self.settle()?;
         applied.dirty |= settled.dirty;
         applied.halt = settled.halt;
-        Ok(applied)
-    }
-
-    /// A frame of the Manager's indicator: move the clock on and draw.
-    fn apply_indicator(&mut self, now: Instant) -> std::io::Result<Applied> {
-        self.app.manager_tick(now);
-        let mut applied = self.settle()?;
-        applied.dirty = true;
         Ok(applied)
     }
 
@@ -690,7 +612,7 @@ impl Interactive {
     }
 }
 
-enum Wake {
+enum Signal {
     SystemTheme(Option<Mode>),
     Terminal(Option<nexus_tui::terminal_panel::TerminalEvent>),
     Input(Option<Event>),
@@ -700,8 +622,6 @@ enum Wake {
     Capture(Option<nexus_tui::dictation::CaptureEvent>),
     Probe(Option<ProbeResult>),
     Splash,
-    /// A frame of the Manager's indicator; the clock runs only while something of it moves.
-    Indicator,
     /// A frame of the detail page's playhead, only while a recording plays.
     Recorder,
     Tick,
@@ -966,16 +886,6 @@ async fn run(
     // (or start) Core while the probes run in the background.
     draw_terminal(&mut terminal, &mut app)?;
     let mut handle = sync::spawn(cfg);
-    let _ = handle
-        .commands
-        .send(sync::Command::Wake(nexus_tui::wake::WakeAction::Settings(
-            app.wake_settings(),
-        )));
-    let _ = handle
-        .commands
-        .send(sync::Command::Wake(nexus_tui::wake::WakeAction::Focus(
-            true,
-        )));
     // The launcher runs cargo from the repo, so it passes the directory you started in.
     app.ui.launch_dir = std::env::var("NEXUS_TUI_LAUNCH_DIR")
         .ok()
@@ -1058,7 +968,6 @@ async fn run(
         terminal_tx,
         terminal_tasks: std::collections::HashMap::new(),
         presence_last_sent: None,
-        window_focused: true,
     };
     inter.report_presence(&Event::FocusGained);
 
@@ -1068,10 +977,6 @@ async fn run(
     // itself redraws on the slower tick.
     let mut splash_tick = tokio::time::interval(Duration::from_millis(16));
     splash_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-    // The Manager's indicator needs about 30 frames a second, but only while it is on
-    // screen: at rest this branch is disabled and costs no wakeup.
-    let mut indicator_tick = tokio::time::interval(Duration::from_millis(33));
-    indicator_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     // The detail page's playhead needs a smooth clock, but only while audio plays.
     let mut recorder_tick = tokio::time::interval(Duration::from_millis(50));
     recorder_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -1097,36 +1002,34 @@ async fn run(
             .ui
             .splash
             .animating(Instant::now(), inter.app.size.0);
-        let indicator_animating = inter.app.manager_animating(Instant::now());
         let recorder_animating = inter.app.recorder_animating();
         // tokio's select! picks a ready branch at random, so a continuously
         // ready input channel cannot starve sync or the tick (or the reverse).
         // Ready input is also a batch barrier, so a long sync queue cannot
         // delay it by more than the one message already being applied.
-        let wake = tokio::select! {
-            ev = ev_rx.recv() => Wake::Input(ev),
-            msg = handle.messages.recv() => Wake::Sync(msg),
-            res = image_rx.recv(), if image_open => Wake::Image(res),
-            res = done_rx.recv(), if done_open => Wake::Done(res.map(Box::new)),
-            res = capture_rx.recv(), if capture_open => Wake::Capture(res),
-            res = terminal_rx.recv() => Wake::Terminal(res),
-            mode = theme_rx.recv(), if theme_open => Wake::SystemTheme(mode),
-            res = probe_rx.recv(), if probe_open => Wake::Probe(res),
-            _ = splash_tick.tick(), if splash_animating => Wake::Splash,
-            _ = indicator_tick.tick(), if indicator_animating => Wake::Indicator,
-            _ = recorder_tick.tick(), if recorder_animating => Wake::Recorder,
-            _ = tick.tick() => Wake::Tick,
+        let signal = tokio::select! {
+            ev = ev_rx.recv() => Signal::Input(ev),
+            msg = handle.messages.recv() => Signal::Sync(msg),
+            res = image_rx.recv(), if image_open => Signal::Image(res),
+            res = done_rx.recv(), if done_open => Signal::Done(res.map(Box::new)),
+            res = capture_rx.recv(), if capture_open => Signal::Capture(res),
+            res = terminal_rx.recv() => Signal::Terminal(res),
+            mode = theme_rx.recv(), if theme_open => Signal::SystemTheme(mode),
+            res = probe_rx.recv(), if probe_open => Signal::Probe(res),
+            _ = splash_tick.tick(), if splash_animating => Signal::Splash,
+            _ = recorder_tick.tick(), if recorder_animating => Signal::Recorder,
+            _ = tick.tick() => Signal::Tick,
         };
-        match wake {
-            Wake::SystemTheme(Some(mode)) => dirty |= inter.app.update_system_theme(mode),
-            Wake::SystemTheme(None) => theme_open = false,
-            Wake::Probe(Some(probe)) => {
+        match signal {
+            Signal::SystemTheme(Some(mode)) => dirty |= inter.app.update_system_theme(mode),
+            Signal::SystemTheme(None) => theme_open = false,
+            Signal::Probe(Some(probe)) => {
                 inter.apply_probe(probe);
                 probe_open = false;
                 dirty = true;
             }
-            Wake::Probe(None) => probe_open = false,
-            Wake::Terminal(Some(event)) => {
+            Signal::Probe(None) => probe_open = false,
+            Signal::Terminal(Some(event)) => {
                 inter.app.terminal_event(event);
                 let applied = inter.settle()?;
                 dirty = true;
@@ -1134,16 +1037,16 @@ async fn run(
                     break 'main;
                 }
             }
-            Wake::Terminal(None) => {}
-            Wake::Input(Some(ev)) => {
+            Signal::Terminal(None) => {}
+            Signal::Input(Some(ev)) => {
                 let applied = inter.apply_input(ev)?;
                 dirty |= applied.dirty;
                 if applied.halt {
                     break 'main;
                 }
             }
-            Wake::Input(None) => break 'main,
-            Wake::Sync(Some(first)) => {
+            Signal::Input(None) => break 'main,
+            Signal::Sync(Some(first)) => {
                 let started = Instant::now();
                 let mut failure = None;
                 let outcome = frames::run_batch(
@@ -1176,40 +1079,36 @@ async fn run(
                     break 'main;
                 }
             }
-            Wake::Sync(None) => break 'main,
-            Wake::Image(Some((key, image))) => {
+            Signal::Sync(None) => break 'main,
+            Signal::Image(Some((key, image))) => {
                 let applied = inter.apply_image(key, image)?;
                 dirty |= applied.dirty;
                 if applied.halt {
                     break 'main;
                 }
             }
-            Wake::Image(None) => image_open = false,
-            Wake::Done(Some(done)) => {
+            Signal::Image(None) => image_open = false,
+            Signal::Done(Some(done)) => {
                 let applied = inter.apply_done(*done)?;
                 dirty |= applied.dirty;
                 if applied.halt {
                     break 'main;
                 }
             }
-            Wake::Done(None) => done_open = false,
-            Wake::Capture(Some(event)) => {
+            Signal::Done(None) => done_open = false,
+            Signal::Capture(Some(event)) => {
                 let applied = inter.apply_capture(event)?;
                 dirty |= applied.dirty;
                 if applied.halt {
                     break 'main;
                 }
             }
-            Wake::Capture(None) => capture_open = false,
-            Wake::Splash => dirty = true,
-            Wake::Indicator => {
-                let applied = inter.apply_indicator(Instant::now())?;
-                dirty |= applied.dirty;
-            }
-            Wake::Recorder => {
+            Signal::Capture(None) => capture_open = false,
+            Signal::Splash => dirty = true,
+            Signal::Recorder => {
                 dirty |= inter.app.recorder_playback_tick(Instant::now());
             }
-            Wake::Tick => {
+            Signal::Tick => {
                 let applied = inter.apply_tick(Instant::now())?;
                 dirty |= applied.dirty;
                 next_tick = tokio::time::Instant::now() + frames::TICK_INTERVAL;
@@ -1220,9 +1119,6 @@ async fn run(
         }
     }
     inter.shutdown();
-    // Let the supervisor drop the wake task's channel and the task release
-    // any held wake listener lease before the process exits.
-    tokio::time::sleep(Duration::from_millis(150)).await;
     Ok(())
 }
 
@@ -1297,22 +1193,6 @@ async fn pump(
             match effect {
                 Effect::Sync(c) => {
                     let _ = handle.commands.send(c);
-                }
-                Effect::WakeAck { token, detected_at } => {
-                    let api = actions::api_for(home);
-                    tokio::spawn(async move {
-                        if let Some(api) = api {
-                            if let Err(error) = nexus_tui::speech::acknowledge(
-                                &api.http,
-                                token.as_deref(),
-                                detected_at,
-                            )
-                            .await
-                            {
-                                nexus_tui::wake::wake_log(format!("acknowledge failed: {error}"));
-                            }
-                        }
-                    });
                 }
                 Effect::Api(call) => {
                     let api = actions::api_for(home);
@@ -1393,21 +1273,8 @@ async fn dump(cfg: SyncConfig, args: &Args) -> i32 {
         opts.tier = Tier::TrueColor;
     }
     let mut app = App::new(AppState::new(), Theme::new(opts), (120, 36));
-    // No audio device is touched in a captured frame: speech is shown as text,
-    // and `NEXUS_TUI_MANAGER_PIN=state[:level]` (or `none`) holds the indicator still.
-    // `NEXUS_TUI_MANAGER_LIVE=1` fakes the live voice, and `NEXUS_TUI_MOUSE=x,y` puts
-    // the pointer there for a captured hover (the Stop label); both are frame-only.
-    app.ui.manager.silent = true;
-    app.ui.manager.pin = std::env::var("NEXUS_TUI_MANAGER_PIN")
-        .ok()
-        .and_then(|spec| nexus_tui::manager::parse_pin(&spec));
-    app.ui.manager.live_call = std::env::var("NEXUS_TUI_MANAGER_LIVE").is_ok();
-    if std::env::var("NEXUS_TUI_WAKE").is_ok() {
-        app.ui.wake = true;
-    }
-    if std::env::var("NEXUS_TUI_MANAGER_MENU").is_ok() {
-        app.ui.manager.menu_open = true;
-    }
+    // No audio device is touched in a captured frame: speech is shown as text.
+    // `NEXUS_TUI_MOUSE=x,y` puts the pointer there for a captured hover.
     app.mouse = std::env::var("NEXUS_TUI_MOUSE").ok().and_then(|spec| {
         let (x, y) = spec.split_once(',')?;
         Some((x.trim().parse().ok()?, y.trim().parse().ok()?))
@@ -1523,124 +1390,6 @@ async fn dump(cfg: SyncConfig, args: &Args) -> i32 {
         if session_loading(&app) {
             eprintln!("nexus-tui: the opened session did not finish loading");
         }
-    }
-    if let Ok(spec) = std::env::var("NEXUS_TUI_MANAGER_HEADER") {
-        if let Some(mode) = nexus_tui::manager::HeaderMode::parse(&spec) {
-            app.ui.manager.header_pin = Some(mode);
-            if let Ok(t) = std::env::var("NEXUS_TUI_MANAGER_T") {
-                app.ui.manager.header_time_pin = t.parse().ok();
-            }
-            if let Some(from) = std::env::var("NEXUS_TUI_MANAGER_ENDING_FROM")
-                .ok()
-                .and_then(|v| nexus_tui::manager::HeaderMode::parse(&v))
-            {
-                app.ui.manager.ending_from = from;
-            } else if mode == nexus_tui::manager::HeaderMode::Ending {
-                app.ui.manager.ending_from = nexus_tui::manager::HeaderMode::ManagerSpeaking;
-            }
-            // NEXUS_TUI_MANAGER_OVERLAP=1 lights both lanes, as in a barge-in.
-            let overlap = std::env::var("NEXUS_TUI_MANAGER_OVERLAP").is_ok();
-            match mode {
-                nexus_tui::manager::HeaderMode::UserSpeaking => {
-                    app.ui.manager.wave_user = 0.8;
-                    app.ui.manager.wave_mgr = if overlap { 0.8 } else { 0.0 };
-                }
-                nexus_tui::manager::HeaderMode::ManagerSpeaking
-                | nexus_tui::manager::HeaderMode::Ending
-                | nexus_tui::manager::HeaderMode::Interrupt => {
-                    app.ui.manager.wave_user = if overlap { 0.8 } else { 0.0 };
-                    app.ui.manager.wave_mgr = 0.8;
-                }
-                _ => {}
-            }
-        }
-    }
-    // A frame-only working state (green field) for captured frames.
-    if let Ok(t) = std::env::var("NEXUS_TUI_MANAGER_WORKING") {
-        app.ui.manager.working = true;
-        app.ui.manager.working_t = t
-            .parse()
-            .unwrap_or(nexus_tui::manager::WORKING_HANDOFF_SECS);
-    }
-    // A frame-only dictation fixture, like the Manager pin above: no microphone is opened.
-    if std::env::var("NEXUS_TUI_MANAGER_CALL").is_ok() {
-        app.ui.manager.call = Some(nexus_tui::manager::Call {
-            id: "call_1".into(),
-            holder: "TUI".into(),
-            live: true,
-        });
-    }
-    // Frame-only card modal fixtures for captured frames: `NEXUS_TUI_MANAGER_CARD`
-    // names a preset (`markdown`, `diff`, `choices`, `sessions`) or a JSON payload,
-    // and `NEXUS_TUI_MANAGER_LAST_CARD=1` supplies a dismissed card for the menu.
-    if let Ok(spec) = std::env::var("NEXUS_TUI_MANAGER_CARD") {
-        use serde_json::json;
-        let value = match spec.as_str() {
-            "markdown" => json!({
-                "id": "card-markdown",
-                "type": "markdown",
-                "focused": true,
-                "title": "Release notes",
-                "markdown": "# Release notes\n\nThe migration adds `expires_at` and backfills it in batches.\n\n- Run `alembic upgrade head`\n- Then `pytest -q`",
-                "clipped": false
-            }),
-            "diff" => json!({
-                "id": "card-diff",
-                "type": "diff",
-                "focused": true,
-                "title": "Uncommitted changes",
-                "handle": "auth-refactor",
-                "path": "db.py",
-                "diff": "--- a/db.py\n+++ b/db.py\n@@ -1,3 +1,4 @@\n def upgrade():\n-    create_table()\n+    add_expires_at()\n+    backfill_batches(500)\n",
-                "clipped": false
-            }),
-            "choices" => json!({
-                "id": "card-choices",
-                "type": "choices",
-                "focused": true,
-                "title": "Deployment target",
-                "prompt": "Where should the migration run?",
-                "options": ["Staging", "Production", "Not yet"]
-            }),
-            "sessions" => json!({
-                "id": "card-sessions",
-                "type": "sessions",
-                "focused": true,
-                "title": "Matching sessions",
-                "rows": [
-                    {"n": 1, "session_id": "s_auth01", "handle": "auth-refactor", "title": "Refactor auth to tokens", "project": "nexus", "state": "waiting", "why": "matched \"auth\""},
-                    {"n": 2, "session_id": "s_mig02", "handle": "migration", "title": "Add expires_at column", "project": "nexus", "state": "waiting", "why": "matched \"migrate\""}
-                ],
-                "more": 3
-            }),
-            other => serde_json::from_str(other)
-                .unwrap_or_else(|e| panic!("NEXUS_TUI_MANAGER_CARD is not a card payload: {e}")),
-        };
-        app.ui.manager.card = Some(nexus_tui::manager::CardState {
-            id: value["id"].as_str().unwrap_or("").to_owned(),
-            value,
-            focused: true,
-            shown: Instant::now(),
-            scroll: 0,
-            choice: 0,
-            max_scroll: std::cell::Cell::new(0),
-        });
-    }
-    if std::env::var("NEXUS_TUI_MANAGER_LAST_CARD").is_ok() {
-        app.ui.manager.last_card = Some(serde_json::json!({
-            "id": "card-last",
-            "type": "note",
-            "focused": true,
-            "markdown": "Earlier card"
-        }));
-    }
-    if let Ok(pin) = std::env::var("NEXUS_TUI_WAKE_PIN") {
-        app.ui.wake_status = match pin.as_str() {
-            "listening" => nexus_tui::wake::WakeHeader::Listening,
-            "elsewhere" => nexus_tui::wake::WakeHeader::Elsewhere,
-            "error" => nexus_tui::wake::WakeHeader::Error,
-            _ => nexus_tui::wake::WakeHeader::Off,
-        };
     }
     if let (Ok(kind), Some(id)) = (
         std::env::var("NEXUS_TUI_DICTATION_PIN"),

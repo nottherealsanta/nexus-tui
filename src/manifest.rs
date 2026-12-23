@@ -107,7 +107,7 @@ impl Command {
         keys
     }
     pub fn for_tui(&self) -> bool {
-        self.clients != "nsh"
+        !matches!(self.clients.as_str(), "nsh" | "rune")
     }
     /// Every command is reachable from the palette (interface/README.md);
     /// Esc-chain actions and modal dialog keys are not commands to browse.
@@ -221,7 +221,7 @@ pub struct Row {
 
 impl Row {
     pub fn for_tui(&self) -> bool {
-        self.clients != "nsh"
+        !matches!(self.clients.as_str(), "nsh" | "rune")
     }
 }
 

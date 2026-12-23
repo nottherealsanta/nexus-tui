@@ -218,7 +218,6 @@ mod tests {
     fn slash_menu_keeps_only_prefix_then_substring_matches() {
         let r = rows(&[
             ("/model", &["/mo"]),
-            ("/manager-session", &[]),
             ("/compact", &[]),
             ("/remote", &[]),
             ("/theme", &[]),

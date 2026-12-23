@@ -1142,10 +1142,6 @@ pub enum EditTarget {
     TitleModels {
         revision: String,
     },
-    /// `[wake] acknowledgements`, comma separated; empty turns the reply off.
-    WakeAcknowledgements {
-        revision: String,
-    },
     BrowserSetting {
         revision: String,
         path: String,
@@ -1417,16 +1413,6 @@ pub enum OnboardingTarget {
     Retry,
 }
 
-/// The Manager control's right-click menu items.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ManagerMenuItem {
-    WakeWord,
-    Mute,
-    ReopenCard,
-    OpenSession,
-    AllSessions,
-}
-
 /// Everything the mouse can hit. Registered by the renderer as it draws.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Target {
@@ -1456,10 +1442,6 @@ pub enum Target {
     /// The heading row's compact back control: return to the viewed session's root.
     SessionRootBack,
     Notifications,
-    /// The header's Manager control (idle: the word or static wake wave).
-    ManagerSession,
-    /// One item of the Manager control's right-click menu.
-    ManagerMenuItem(ManagerMenuItem),
     /// A recorder action-row button, by command id.
     RecorderButton(String),
     /// One row of the Recent recordings page.
@@ -1690,18 +1672,8 @@ pub enum Target {
     ProviderDetailRow(usize),
     /// A row of an MCP server's detail modal.
     McpDetailRow(usize),
-    /// The Manager's indicator: a click starts or ends the call.
-    ManagerIndicator,
-    /// Outside the Manager card modal: a click dismisses the card.
-    ManagerScrim,
-    /// The Manager card modal's body: clicks stop here.
-    ManagerCard,
     /// One row of the projects overview.
     OverviewRow(usize),
-    /// Row `n` of a Manager card: a click opens the session.
-    ManagerRow(usize),
-    /// Choices option `n` of a Manager card: a click picks it.
-    ManagerChoice(usize),
 }
 
 /// One row of the composer's completion popup.
