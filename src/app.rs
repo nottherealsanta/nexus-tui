@@ -6678,10 +6678,14 @@ impl App {
                         .filter(|n| !n.is_empty())
                         .unwrap_or_else(|| r.split_once('/').map_or(r, |(_, name)| name))
                         .to_owned();
-                    let Some(score) = fuzzy(&q, &label).or_else(|| fuzzy(&q, r)) else {
+                    let provider = r.split_once('/').map_or("", |(provider, _)| provider);
+                    let provider = self.provider_display(provider);
+                    let Some(score) = fuzzy(&q, &label)
+                        .or_else(|| fuzzy(&q, r))
+                        .or_else(|| fuzzy(&q, provider))
+                    else {
                         continue;
                     };
-                    let provider = r.split_once('/').map_or("", |(provider, _)| provider);
                     let favorite = favorites.iter().any(|f| f == r);
                     scored.push((
                         score,
@@ -7257,7 +7261,7 @@ impl App {
                 }
             }
             PaletteKind::Provider(id, sign_out) => {
-                if id == "opencode" && !sign_out {
+                if self.provider_base(&id) == "opencode" && !sign_out {
                     let restore = self.restore_point();
                     self.ui.edit = Some(TextEdit {
                         label: "OpenCode API key".into(),
@@ -12105,7 +12109,10 @@ impl App {
                     }
                 }
                 match status.as_str() {
-                    "connected" => self.toast(Level::Success, format!("{provider} connected")),
+                    "connected" => {
+                        let name = self.provider_display(&provider).to_owned();
+                        self.toast(Level::Success, format!("{name} connected"));
+                    }
                     "failed" => self.toast(
                         Level::Error,
                         event.data["message"]
@@ -12124,6 +12131,15 @@ impl App {
                     self.effects
                         .push(Effect::Sync(SyncCommand::Catalog(self.current_project())));
                 }
+            }
+            if event.kind == "provider.account" {
+                if event.data["action"].as_str() == Some("removed") {
+                    if let Some(provider) = event.data["provider"].as_str() {
+                        self.ui.provider_logins.remove(provider);
+                    }
+                }
+                self.effects
+                    .push(Effect::Sync(SyncCommand::Catalog(self.current_project())));
             }
             if event.kind == "agents.changed" && self.ui.view == View::Settings {
                 self.effects
@@ -20861,6 +20877,56 @@ impl App {
             .any(|p| p["id"].as_str() == Some(provider) && p["connected"].as_bool() == Some(true))
     }
 
+    /// What a provider id reads as: an extra account's label, else the id itself.
+    pub(crate) fn provider_display<'a>(&'a self, id: &'a str) -> &'a str {
+        let row = self
+            .state
+            .providers
+            .iter()
+            .find(|p| p["id"].as_str() == Some(id))
+            .filter(|p| p["account"].as_u64().is_some_and(|n| n > 1))
+            .and_then(|p| p["label"].as_str());
+        row.or_else(|| {
+            self.extra_account_model(id)
+                .and_then(|m| m["provider_label"].as_str())
+        })
+        .filter(|label| !label.is_empty())
+        .unwrap_or(id)
+    }
+
+    /// The provider an account belongs to; the id itself for a first account or an older Core.
+    pub(crate) fn provider_base<'a>(&'a self, id: &'a str) -> &'a str {
+        self.state
+            .providers
+            .iter()
+            .find(|p| p["id"].as_str() == Some(id))
+            .and_then(|p| p["base"].as_str())
+            .or_else(|| {
+                self.extra_account_model(id)
+                    .and_then(|m| m["provider_base"].as_str())
+            })
+            .unwrap_or(id)
+    }
+
+    fn extra_account_model(&self, id: &str) -> Option<&Value> {
+        self.state.models.iter().find(|m| {
+            m["ref"]
+                .as_str()
+                .and_then(|r| r.split_once('/'))
+                .is_some_and(|(provider, _)| {
+                    provider == id && m["provider_base"].as_str().is_some_and(|base| base != id)
+                })
+        })
+    }
+
+    /// A model ref with an extra account's label in place of its id.
+    pub(crate) fn display_ref(&self, reference: &str) -> String {
+        match reference.split_once('/') {
+            Some((provider, model)) => format!("{}/{model}", self.provider_display(provider)),
+            None => reference.to_owned(),
+        }
+    }
+
     /// One provider's status line, shared with the first-run tour.
     pub fn provider_status_text(&self, p: &Value) -> String {
         self.provider_status(p)
@@ -20872,7 +20938,9 @@ impl App {
         let key = p["methods"]
             .as_array()
             .is_some_and(|m| m.iter().any(|v| v.as_str() == Some("api_key")));
-        let mut parts = vec![if !connected {
+        let mut parts = vec![if p["state"].as_str() == Some("pending") {
+            "sign-in not finished".to_owned()
+        } else if !connected {
             "not connected".to_owned()
         } else if p["key_source"].as_str() == Some("env") {
             format!("using ${}", p["key_env"].as_str().unwrap_or("key"))
@@ -20918,7 +20986,7 @@ impl App {
             .as_str()
             .filter(|m| !m.is_empty())
         {
-            Some(model) => format!("{model} (agent file)"),
+            Some(model) => format!("{} (agent file)", self.display_ref(model)),
             None => "parent's model".into(),
         }
     }
@@ -20939,7 +21007,7 @@ impl App {
                 "parent's model" => "Uses the parent's model".into(),
                 other => format!("Uses {other}"),
             },
-            1 => pool[0].clone(),
+            1 => self.display_ref(&pool[0]),
             n => format!("{n} models"),
         }];
         if fallbacks > 0 {
@@ -21104,7 +21172,9 @@ impl App {
                     .providers
                     .iter()
                     .filter(|p| {
-                        p["id"].as_str() != Some("mock") && p["connected"].as_bool() == Some(true)
+                        p["id"].as_str() != Some("mock")
+                            && (p["connected"].as_bool() == Some(true)
+                                || p["state"].as_str() == Some("pending"))
                     })
                     .collect();
                 if !self.state.providers.is_empty() && connected.is_empty() {
@@ -21254,7 +21324,7 @@ impl App {
                     let on = self.ref_connected(model);
                     let effort = self.effort_label(name, model);
                     out.push(PageLine::Item {
-                        label: format!("{}. {model}", i + 1),
+                        label: format!("{}. {}", i + 1, self.display_ref(model)),
                         value: format!(
                             "{}  {}{}",
                             if on {
@@ -21423,7 +21493,7 @@ impl App {
             } else {
                 Tone::Warning
             };
-            if id == "claude" {
+            if self.provider_base(id) == "claude" {
                 out.extend(
                     note.lines()
                         .map(|line| PageLine::Text(line.to_owned(), tone)),
@@ -21762,9 +21832,13 @@ impl App {
                 } else {
                     let restore = self.restore_point();
                     self.ui.dialog = Some(Dialog::new(
-                        format!("Disconnect {id}?"),
+                        format!("Disconnect {}?", self.provider_display(&id)),
                         vec![
-                            format!("Models from {id} are listed for {}.", users.join(", ")),
+                            format!(
+                                "Models from {} are listed for {}.",
+                                self.provider_display(&id),
+                                users.join(", ")
+                            ),
                             "They stay in those lists and are skipped while it is not connected."
                                 .into(),
                         ],
@@ -24039,7 +24113,7 @@ impl App {
                             favorite,
                         },
                         label,
-                        hint: provider.to_owned(),
+                        hint: self.provider_display(provider).to_owned(),
                         detail: Vec::new(),
                         current: r == current,
                         favorite,

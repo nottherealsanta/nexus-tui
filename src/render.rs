@@ -4815,6 +4815,7 @@ fn draw_inspector_panel(
         .viewed()
         .map(|s| a.effective_model(Some(s)))
         .filter(|m| !m.is_empty())
+        .map(|m| a.display_ref(&m))
         .unwrap_or_else(unknown);
     let mut rows: Vec<ContextRow> = vec![
         ("Model".into(), model, false),
@@ -7710,7 +7711,11 @@ fn model_parts(app: &App, reference: &str) -> (String, String, String) {
         .and_then(|m| m["name"].as_str())
         .filter(|n| !n.is_empty())
         .unwrap_or(id);
-    (provider.to_owned(), name.to_owned(), id.to_owned())
+    (
+        app.provider_display(provider).to_owned(),
+        name.to_owned(),
+        id.to_owned(),
+    )
 }
 
 fn model_name_for_id(app: &App, id: &str) -> String {
@@ -12072,7 +12077,8 @@ fn sidebar_context_rows(cx: &Cx) -> Option<Vec<ContextRow>> {
         section(&mut rows, "Session");
         if let Some(s) = cx.app.viewed() {
             rows.push(("Agent".into(), s.agent.clone(), false));
-            rows.push(("Model".into(), cx.app.effective_model(Some(s)), false));
+            let model = cx.app.display_ref(&cx.app.effective_model(Some(s)));
+            rows.push(("Model".into(), model, false));
             rows.push((
                 "Effort".into(),
                 s.extra["effort"]
@@ -15236,7 +15242,7 @@ fn draw_resources(
                 .unwrap_or_else(|| id.clone());
             let agent = ses.map(|s| s.agent.clone()).unwrap_or_default();
             let model = ses
-                .map(|s| cx.app.effective_model(Some(s)))
+                .map(|s| cx.app.display_ref(&cx.app.effective_model(Some(s))))
                 .unwrap_or_default();
             let live = matches!(
                 *status,
@@ -15444,8 +15450,8 @@ pub(crate) fn scheduled_row(app: &App, entry: &Value, now: u64) -> ScheduledRow 
     let model = entry["model"]
         .as_str()
         .filter(|m| !m.is_empty())
-        .unwrap_or("default")
-        .to_owned();
+        .unwrap_or("default");
+    let model = app.display_ref(model);
     ScheduledRow {
         at,
         project: crate::app::schedule::scheduled_project_name(app, entry),

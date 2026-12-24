@@ -332,7 +332,8 @@ pub fn rows(usage: &Value, now: f64) -> Vec<Row> {
     }
     let mut out = Vec::new();
     for p in usage["providers"].as_array().into_iter().flatten() {
-        let id = p["id"].as_str().unwrap_or_default();
+        // An extra account keeps its provider's display rules through `base`.
+        let id = p["base"].as_str().or(p["id"].as_str()).unwrap_or_default();
         if out.is_empty() {
             out.push(Row::Header);
         } else {
