@@ -26,6 +26,7 @@ use crate::theme::{Mode, Theme, Tier};
 use crate::ui::*;
 
 pub(crate) mod automations;
+pub mod lsp;
 pub mod mcp;
 mod recorder;
 pub(crate) mod schedule;
@@ -1469,6 +1470,9 @@ pub struct Ui {
     pub search_service: Option<Value>,
     pub pwa_service: Option<Value>,
     pub ripgrep_service: Option<Value>,
+    pub lsp: lsp::LspUi,
+    /// The last reply changed nothing on screen, so no frame is owed for it.
+    pub quiet_done: bool,
     pub pwa_service_error: Option<String>,
     pub pwa_event_since_refresh: bool,
     pub search_service_error: Option<String>,
@@ -2346,6 +2350,8 @@ impl App {
                 search_service: None,
                 pwa_service: None,
                 ripgrep_service: None,
+                lsp: Default::default(),
+                quiet_done: false,
                 pwa_service_error: None,
                 pwa_event_since_refresh: false,
                 search_service_error: None,
@@ -9747,6 +9753,7 @@ impl App {
                     self.refresh_search_service();
                     self.ui.pwa_event_since_refresh = false;
                     self.api(ApiCall::PwaServiceStatus);
+                    self.lsp_opened();
                     self.refresh_browser_status();
                     self.refresh_mcp();
                     self.ui.view = View::Settings;
@@ -12037,6 +12044,15 @@ impl App {
                 self.theme = self.theme.with(options);
             }
             // The browser status depends on this setting; ask again once Core has the new value.
+            let lsp = |c: &Value| c["values"]["lsp"]["enabled"].as_bool();
+            if self
+                .state
+                .config
+                .as_ref()
+                .is_some_and(|old| lsp(old) != lsp(config))
+            {
+                self.lsp_reload();
+            }
             let allow = |c: &Value| c["values"]["browser"]["always_allow_user"].as_bool();
             if self.ui.browser_status.is_some()
                 && self.state.config.as_ref().map(allow) != Some(allow(config))
@@ -12727,6 +12743,15 @@ impl App {
     }
 
     pub fn apply_done(&mut self, done: ActionDone) {
+        if let ApiCall::Lsp { op, seq } = &done.call {
+            if self.lsp_done(op, *seq, done.result) {
+                self.timeline_revision
+                    .set(self.timeline_revision.get().wrapping_add(1));
+            } else {
+                self.ui.quiet_done = true;
+            }
+            return;
+        }
         self.timeline_revision
             .set(self.timeline_revision.get().wrapping_add(1));
         if let ApiCall::PathsExist {
@@ -14835,6 +14860,7 @@ impl App {
             }
         }
         self.renew_file_watch(now);
+        self.lsp_tick();
         let mut changed = self.option_tick(now) || confirmation_expired;
         if self.writable() {
             let queued: Vec<(String, crate::api::RequestId)> = self
@@ -19027,7 +19053,10 @@ impl App {
                     SettingsItem::Row { row, .. } => Some(row),
                     _ => None,
                 })
-                .position(|row| row.id == id)
+                .position(|row| {
+                    row.id == id
+                        || (id == "tools.lsp_servers" && row.id.starts_with("tools.lsp_server:"))
+                })
                 .unwrap_or(0);
         }
     }
@@ -19061,16 +19090,21 @@ impl App {
                 if !self.settings_row_visible(&row) {
                     continue;
                 }
+                let rows = if row.id == "tools.lsp_servers" {
+                    self.lsp_rows()
+                } else {
+                    vec![row.clone()]
+                };
                 if let Some(group) = &row.group {
                     if group != &section.label && last_group.as_deref() != Some(group.as_str()) {
                         out.push(SettingsItem::Heading(group.clone()));
                     }
                 }
                 last_group = row.group.clone();
-                out.push(SettingsItem::Row {
+                out.extend(rows.into_iter().map(|row| SettingsItem::Row {
                     row: Box::new(row),
                     section_reason: section.unavailable_reason.clone(),
-                });
+                }));
             }
         }
         out
@@ -19355,6 +19389,15 @@ impl App {
 
     /// The manifest row with this id, from the open section.
     pub fn settings_row_by_id(&self, id: &str) -> Option<crate::manifest::Row> {
+        if lsp::is_lsp_row(id) {
+            return self
+                .settings_items()
+                .into_iter()
+                .find_map(|item| match item {
+                    SettingsItem::Row { row, .. } if row.id == id => Some(*row),
+                    _ => None,
+                });
+        }
         self.manifest
             .settings_for_tui()
             .into_iter()
@@ -19363,81 +19406,83 @@ impl App {
     }
 
     pub fn settings_row_visible(&self, row: &crate::manifest::Row) -> bool {
-        row.id != "tools.ripgrep_copy" || self.ripgrep_missing()
+        (row.id != "tools.ripgrep_copy" || self.ripgrep_missing())
+            && (row.id != "lsp.enabled" || !self.ui.lsp.unsupported)
     }
 
     pub fn settings_wired(id: &str) -> bool {
-        matches!(
-            id,
-            "about.onboarding"
-                | "providers.page"
-                | "agents.page"
-                | "mcp.page"
-                | "agents.default_effort"
-                | "agents.default_root"
-                | "tools.default_permission"
-                | "tools.defaults"
-                | "tools.ripgrep_status"
-                | "tools.ripgrep_copy"
-                | "tools.search_status"
-                | "tools.pwa"
-                | "tools.pwa_status"
-                | "browser.status"
-                | "tools.search_start"
-                | "appearance.theme"
-                | "appearance.monochrome"
-                | "appearance.animations"
-                | "notifications.sound"
-                | "notifications.terminal"
-                | "appearance.sidebar"
-                | "appearance.details"
-                | "appearance.timeline_detail"
-                | "appearance.time_format"
-                | "appearance.scrollbar"
-                | "appearance.anchor_prompt"
-                | "appearance.turn_rail"
-                | "appearance.session_scope"
-                | "appearance.show_archived"
-                | "appearance.show_automation_runs"
-                | "browser.always_allow_user"
-                | "browser.user_browser"
-                | "browser.user_browser_path"
-                | "browser.user_browser_profile"
-                | "browser.show_window"
-                | "browser.open_links"
-                | "browser.engine"
-                | "browser.chromium"
-                | "browser.download"
-                | "browser.clear"
-                | "mcp.full_definitions"
-                | "mcp.max_listed_tools"
-                | "workers.antigravity"
-                | "context.handoff_percent"
-                | "context.usage_refresh_minutes"
-                | "context.title_models"
-                | "manager.enabled"
-                | "manager.mode"
-                | "manager.duplex_url"
-                | "manager.live_warm"
-                | "manager.effort"
-                | "manager.model"
-                | "manager.memory"
-                | "manager.soul"
-                | "manager.privacy"
-                | "dictation.option_key"
-                | "dictation.stt_model"
-                | "dictation.stt_download"
-                | "dictation.stt_remove"
-                | "dictation.tts_model"
-                | "dictation.tts_voice"
-                | "dictation.tts_test"
-                | "dictation.tts_download"
-                | "dictation.tts_remove"
-                | "about.versions"
-                | "about.daemon"
-                | "about.inspector"
-                | "keybindings.list"
-        )
+        lsp::is_lsp_row(id)
+            || matches!(
+                id,
+                "about.onboarding"
+                    | "providers.page"
+                    | "agents.page"
+                    | "mcp.page"
+                    | "agents.default_effort"
+                    | "agents.default_root"
+                    | "tools.default_permission"
+                    | "tools.defaults"
+                    | "tools.ripgrep_status"
+                    | "tools.ripgrep_copy"
+                    | "tools.search_status"
+                    | "tools.pwa"
+                    | "tools.pwa_status"
+                    | "browser.status"
+                    | "tools.search_start"
+                    | "appearance.theme"
+                    | "appearance.monochrome"
+                    | "appearance.animations"
+                    | "notifications.sound"
+                    | "notifications.terminal"
+                    | "appearance.sidebar"
+                    | "appearance.details"
+                    | "appearance.timeline_detail"
+                    | "appearance.time_format"
+                    | "appearance.scrollbar"
+                    | "appearance.anchor_prompt"
+                    | "appearance.turn_rail"
+                    | "appearance.session_scope"
+                    | "appearance.show_archived"
+                    | "appearance.show_automation_runs"
+                    | "browser.always_allow_user"
+                    | "browser.user_browser"
+                    | "browser.user_browser_path"
+                    | "browser.user_browser_profile"
+                    | "browser.show_window"
+                    | "browser.open_links"
+                    | "browser.engine"
+                    | "browser.chromium"
+                    | "browser.download"
+                    | "browser.clear"
+                    | "mcp.full_definitions"
+                    | "mcp.max_listed_tools"
+                    | "workers.antigravity"
+                    | "context.handoff_percent"
+                    | "context.usage_refresh_minutes"
+                    | "context.title_models"
+                    | "manager.enabled"
+                    | "manager.mode"
+                    | "manager.duplex_url"
+                    | "manager.live_warm"
+                    | "manager.effort"
+                    | "manager.model"
+                    | "manager.memory"
+                    | "manager.soul"
+                    | "manager.privacy"
+                    | "dictation.option_key"
+                    | "dictation.stt_model"
+                    | "dictation.stt_download"
+                    | "dictation.stt_remove"
+                    | "dictation.tts_model"
+                    | "dictation.tts_voice"
+                    | "dictation.tts_test"
+                    | "dictation.tts_download"
+                    | "dictation.tts_remove"
+                    | "about.versions"
+                    | "about.daemon"
+                    | "about.inspector"
+                    | "keybindings.list"
+            )
     }
 
     /// The value shown for a Manager row of Settings, from Core's config.
@@ -19812,6 +19857,9 @@ impl App {
         let values = self.state.config.as_ref().map(|c| &c["values"]);
         let on_off = |on: bool| if on { "on" } else { "off" }.to_owned();
         let pair = |options: &[&'static str], current: String| Some((options.to_vec(), current));
+        if let Some(on) = self.lsp_switch(&row.id) {
+            return pair(&["on", "off"], on_off(on));
+        }
         match row.id.as_str() {
             "appearance.theme" => pair(
                 &["system", "light", "dark"],
@@ -19999,6 +20047,10 @@ impl App {
 
     /// Apply exactly one option of a segmented row.
     fn settings_apply_row(&mut self, row: &crate::manifest::Row, chosen: &str) {
+        if lsp::is_lsp_row(&row.id) {
+            self.lsp_apply(&row.id, chosen == "on");
+            return;
+        }
         match row.id.as_str() {
             "appearance.theme" => {
                 let mut options = self.theme.opts;
@@ -20209,6 +20261,10 @@ impl App {
     }
 
     fn settings_change_row(&mut self, row: crate::manifest::Row, step: isize) {
+        // Arrows move switches; they never stop a server or copy a command.
+        if lsp::is_lsp_row(&row.id) && self.lsp_switch(&row.id).is_none() {
+            return;
+        }
         // A segmented value moves one option per arrow, wrapping at the ends so
         // Enter still cycles a two-option switch.
         if let Some((options, current)) = self.settings_segments(&row) {
@@ -20511,6 +20567,13 @@ impl App {
     }
 
     fn settings_activate_row(&mut self, row: crate::manifest::Row) {
+        if lsp::is_lsp_row(&row.id) {
+            match self.lsp_switch(&row.id) {
+                Some(on) => self.lsp_apply(&row.id, !on),
+                None => self.lsp_activate(&row.id),
+            }
+            return;
+        }
         match row.id.as_str() {
             "tools.defaults" => self.toggle_default_tool(),
             "appearance.theme" => self.execute("app.theme"),
@@ -24351,6 +24414,7 @@ impl ActionDone {
             ApiCall::VoiceSettingsStatus { .. } => "Voice status failed",
             ApiCall::SearchServiceStatus => "Search status failed",
             ApiCall::PwaServiceStatus => "Phone app status failed",
+            ApiCall::Lsp { .. } => "Language server request failed",
             ApiCall::BrowserStatus => "Browser status failed",
             ApiCall::BrowserInstall => "Nexus Chromium download failed",
             ApiCall::BrowserClear => "Browser data could not be cleared",

@@ -9749,6 +9749,13 @@ fn settings_value(cx: &Cx, row: &crate::manifest::Row) -> (String, bool) {
         }
         "tools.ripgrep_status" => a.ripgrep_status_line(),
         "tools.ripgrep_copy" => Some("enter".into()),
+        id if id.starts_with("tools.lsp_copy:") || id.starts_with("tools.lsp_stop:") => {
+            Some("enter".into())
+        }
+        id if id == "lsp.enabled" || id.starts_with("tools.lsp_server:") => {
+            a.settings_segments(row).map(|(_, current)| current)
+        }
+        "tools.lsp_servers" => Some(String::new()),
         "tools.search_status" => a.search_status_lines().into_iter().next(),
         "tools.pwa" => a.settings_segments(row).map(|(_, current)| current),
         "tools.pwa_status" => a.pwa_status_lines().into_iter().next(),

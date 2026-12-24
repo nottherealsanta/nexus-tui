@@ -588,8 +588,9 @@ impl Interactive {
 
     fn apply_done(&mut self, done: ActionDone) -> std::io::Result<Applied> {
         self.app.apply_done(done);
+        let quiet = std::mem::take(&mut self.app.ui.quiet_done);
         let mut applied = self.settle(true)?;
-        applied.dirty = true;
+        applied.dirty |= !quiet;
         Ok(applied)
     }
 

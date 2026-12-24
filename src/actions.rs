@@ -316,6 +316,11 @@ pub enum ApiCall {
     /// The local search service's status (Settings › Tools).
     SearchServiceStatus,
     PwaServiceStatus,
+    /// Settings › Tools › Language servers (`/api/lsp`); `seq` drops stale replies.
+    Lsp {
+        op: LspOp,
+        seq: u64,
+    },
     /// Start the local search service and wait until it answers.
     SearchServiceStart,
     /// What the browser tools need on Core's machine (Settings › Browser).
@@ -613,6 +618,7 @@ impl ApiCall {
             | ApiCall::Presence => "",
             ApiCall::SearchServiceStatus
             | ApiCall::PwaServiceStatus
+            | ApiCall::Lsp { .. }
             | ApiCall::BrowserStatus
             | ApiCall::BrowserInstall
             | ApiCall::McpList { .. }
@@ -776,6 +782,9 @@ pub struct Done {
     pub search_service: Option<Value>,
     pub pwa_service: Option<Value>,
     pub ripgrep_service: Option<Value>,
+    /// `/api/lsp` payload, or `lsp_missing` when Core has no such route.
+    pub lsp: Option<Value>,
+    pub lsp_missing: bool,
     /// Core's `/api/browser` answer.
     pub browser_status: Option<Value>,
     /// Core's answer for a new Nexus browser tab.
@@ -798,6 +807,14 @@ pub struct Done {
     pub handoff_reply: Option<Value>,
     /// A reply the UI already explains (409 `handoff_stopped`), so no error toast is shown.
     pub suppress_error: bool,
+}
+
+/// A read or write of the language servers (Settings › Tools).
+#[derive(Debug, Clone, PartialEq)]
+pub enum LspOp {
+    List,
+    Set { language: String, enabled: bool },
+    Stop { language: String },
 }
 
 /// One write to an MCP server (Settings › MCP).
@@ -1839,6 +1856,35 @@ async fn execute(api: &CoreApi, call: &ApiCall) -> Result<Done, String> {
         }
         ApiCall::SearchServiceStatus => {
             done.search_service = Some(api.http.get("/api/search/service", &[]).await.map_err(e)?);
+        }
+        ApiCall::Lsp { op, .. } => {
+            let (method, path, body) = match op {
+                LspOp::List => (reqwest::Method::GET, "/api/lsp".to_owned(), None),
+                LspOp::Set { language, enabled } => (
+                    reqwest::Method::PATCH,
+                    format!("/api/lsp/{language}"),
+                    Some(json!({ "enabled": enabled })),
+                ),
+                LspOp::Stop { language } => (
+                    reqwest::Method::POST,
+                    format!("/api/lsp/{language}/stop"),
+                    Some(json!({})),
+                ),
+            };
+            match api
+                .http
+                .call(method, &path, &[], body.as_ref(), None, None)
+                .await
+            {
+                Ok(reply) => done.lsp = Some(reply.body),
+                // A Core from before language servers has no such route.
+                Err(crate::transport::Error::Api(err))
+                    if err.status == 404 && *op == LspOp::List =>
+                {
+                    done.lsp_missing = true;
+                }
+                Err(error) => return Err(error.to_string()),
+            }
         }
         ApiCall::PwaServiceStatus => {
             let services = api.http.get("/api/services", &[]).await.map_err(e)?;
