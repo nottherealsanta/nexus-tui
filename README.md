@@ -331,8 +331,8 @@ full-definitions switch and the 1–1000 name-listing limit. Code: `src/app/mcp.
 tests `shell.rs` `the_mcp_page_…`. NSH: `src/ui/mcp-settings.tsx`.
 
 Settings → Tools → **Language servers** has one switch for all (`lsp.enabled`) and, while it is on, a row per language
-from Core's `GET /api/lsp` with its switch and state, "Copy install command" when the server is not installed and
-"Stop" while it runs or indexes. It refreshes every 5 s while the page is visible. An older Core shows "Restart Core
+from Core's `GET /api/lsp` with its switch and state, "Copy <language> install command" when the server is not installed and
+"Stop <language>" while it runs or indexes. It refreshes every 5 s while the page is visible. An older Core shows "Restart Core
 to see language servers". Code: `src/app/lsp.rs`.
 
 Settings keys: two panes, the section list and the section's settings. Enter or Right on a section enters its

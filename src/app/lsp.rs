@@ -174,7 +174,7 @@ impl App {
             if install_command(server).is_some() {
                 rows.push(made(
                     format!("{COPY}{language}"),
-                    "Copy install command".into(),
+                    format!("Copy {} install command", display_name(language)),
                     "action",
                     String::new(),
                 ));
@@ -182,7 +182,7 @@ impl App {
             if matches!(server["state"].as_str(), Some("running" | "indexing")) {
                 rows.push(made(
                     format!("{STOP}{language}"),
-                    "Stop".into(),
+                    format!("Stop {}", display_name(language)),
                     "action",
                     String::new(),
                 ));
@@ -508,6 +508,23 @@ mod tests {
     }
 
     #[test]
+    fn action_rows_name_their_language() {
+        let app = loaded(
+            json!({"enabled": true, "servers": [server("python", "running"),
+            server("rust", "running"), server("go", "not_installed")]}),
+        );
+        let labels: Vec<String> = rows(&app)
+            .into_iter()
+            .filter(|row| row.kind == "action")
+            .map(|row| row.label)
+            .collect();
+        assert_eq!(
+            labels,
+            ["Stop Python", "Stop Rust", "Copy Go install command"]
+        );
+    }
+
+    #[test]
     fn global_off_shows_only_the_switch() {
         let mut app = loaded(payload());
         app.state.config = Some(json!({"revision": "r", "values": {"lsp": {"enabled": false}}}));
@@ -670,7 +687,7 @@ mod tests {
             select(&mut app, &format!("tools.lsp_server:{row}"));
             let text = screen(&mut app, 48, 60);
             let want = match row {
-                "python" => ["Python", "Not installed", "Copy install command"],
+                "python" => ["Python", "Not installed", "Copy Python install command"],
                 "go" => ["Go", "exited with status", "Indexing"],
                 _ => ["Ocaml", "Off", "Lua"],
             };
