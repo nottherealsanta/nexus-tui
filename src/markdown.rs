@@ -1184,7 +1184,6 @@ fn flatten_png(png: &[u8], background: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// Whether the fenced block spanning `block` (opening through closing line)
 /// Whether the body of a fence with no info string reads as a Mermaid diagram.
 /// Rune applies the same rule; change both together.
 fn is_untagged_mermaid(body: &str) -> bool {
