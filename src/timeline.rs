@@ -741,6 +741,8 @@ struct TurnMeta {
     /// The newest stored turn's status, when the turn has summaries and no
     /// live events after them.
     status: Option<String>,
+    /// The newest stored summary's checks.
+    checks: Option<crate::status::Checks>,
     /// Requests ran whose usage Core does not know (never shown as zero).
     unknown_usage: bool,
     effort: Option<String>,
@@ -1611,7 +1613,7 @@ pub fn session_outcome(view: &crate::reduce::SelectedView) -> Option<(String, &'
                 String::new()
             } else if message.is_empty() {
                 kind.into()
-            } else if message.to_lowercase().contains(&kind.to_lowercase()) {
+            } else if kind == "disk_full" || message.to_lowercase().contains(&kind.to_lowercase()) {
                 let mut chars = message.chars();
                 format!("{}{}", chars.next().unwrap().to_uppercase(), chars.as_str())
             } else {
@@ -2023,9 +2025,9 @@ impl Builder<'_> {
                 n + 1 == view.turns.len()
                     && !live_interrupt
                     && matches!(t.status.as_str(), "failed" | "interrupted")
-                    && t.error
-                        .as_ref()
-                        .is_some_and(|e| e["kind"].as_str() == Some("interrupted"))
+                    && t.error.as_ref().is_some_and(|e| {
+                        matches!(e["kind"].as_str(), Some("interrupted" | "disk_full"))
+                    })
             })
             .filter_map(|(n, t)| {
                 let last = turn_messages(view, n).end.checked_sub(1)?;
@@ -3049,6 +3051,10 @@ impl Builder<'_> {
                         )
                     });
                 meta.status = Some(last.status.clone());
+                meta.checks = stored
+                    .iter()
+                    .rev()
+                    .find_map(|t| crate::status::checks_of(t.checks.as_ref()?));
             }
             // The running turn's live events in the same time window.
             for e in &view.scratch {
@@ -3705,6 +3711,42 @@ impl Builder<'_> {
         }
         let sep = self.sep();
         let sep_w = width(&sep);
+
+        if let Some(checks) = &meta.checks {
+            details.extend(crate::status::detail_lines(checks, local_clock));
+            // Shortened before anything else gives way; if not even the shortest form fits
+            // beside the rest, it takes a row of its own.
+            let taken: usize = bits
+                .iter()
+                .map(|bit| bit.iter().map(|s| width(s.content.as_ref())).sum::<usize>() + sep_w)
+                .sum();
+            let forms = crate::status::footer_forms(checks);
+            let fits = |room: usize| {
+                forms.iter().find(|parts| {
+                    parts.iter().map(|p| width(&p.0)).sum::<usize>()
+                        + sep_w * parts.len().saturating_sub(1)
+                        <= room
+                })
+            };
+            let form = fits(self.bw.saturating_sub(taken))
+                .or_else(|| fits(self.bw))
+                .or(forms.last());
+            if let Some(parts) = form {
+                let mut bit = Vec::new();
+                for (i, (words, mark)) in parts.iter().enumerate() {
+                    if i > 0 {
+                        bit.push(Span::styled(sep.clone(), faint));
+                    }
+                    let style = match mark {
+                        crate::status::Mark::Failed => self.st("error", CANVAS),
+                        crate::status::Mark::Plain => value,
+                        crate::status::Mark::Muted => faint,
+                    };
+                    bit.push(Span::styled(words.clone(), style));
+                }
+                bits.push(bit);
+            }
+        }
 
         // Break the segments from the left onto extra right-aligned rows.
         let mut rows: Vec<Vec<Span<'static>>> = vec![Vec::new()];

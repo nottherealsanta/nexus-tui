@@ -11848,6 +11848,9 @@ fn draw_overlay(cx: &Cx, buf: &mut Buffer, area: Rect, o: &Overlay, hits: &mut H
             draw_alert_detail(cx, buf, area, *id, *top, hits)
         }
         OverlayKind::Usage { rows, top } => draw_usage(cx, buf, area, rows, *top, hits),
+        OverlayKind::BuildFolders { folders, cursor } => {
+            draw_build_folders(cx, buf, area, folders.as_ref(), *cursor, hits)
+        }
         OverlayKind::Resources {
             top,
             kind,
@@ -12470,6 +12473,65 @@ pub(crate) fn usage_scroll_max(area: Rect, rows: &[crate::usage::Row]) -> usize 
     rows.len()
         .saturating_sub(header)
         .saturating_sub(body.saturating_sub(header))
+}
+
+fn draw_build_folders(
+    cx: &Cx,
+    buf: &mut Buffer,
+    area: Rect,
+    folders: Option<&Result<Vec<(String, u64)>, String>>,
+    cursor: usize,
+    hits: &mut HitMap,
+) {
+    let rows = folders
+        .and_then(|f| f.as_ref().ok())
+        .map_or(1, |l| l.len().max(1));
+    let w = area.width.saturating_sub(4).min(100);
+    let h = (rows as u16 + 6).min(area.height.saturating_sub(2));
+    let r = Rect::new(
+        area.x + (area.width.saturating_sub(w)) / 2,
+        area.y + (area.height.saturating_sub(h)) / 2,
+        w,
+        h,
+    );
+    let m = modal(cx, buf, area, r, "Large build folders", hits);
+    let note = match folders {
+        None => Some("Measuring build folders\u{2026}".to_owned()),
+        Some(Err(e)) => Some(format!("Could not read the folders: {e}")),
+        Some(Ok(l)) if l.is_empty() => Some("Core found no build folders.".to_owned()),
+        Some(Ok(_)) => None,
+    };
+    if let Some(note) = note {
+        let note = truncate(&note, m.w as usize, cx.ell());
+        put(buf, m.x, m.body.y, &note, cx.st(SECONDARY, RAISED), m.w);
+    } else if let Some(Ok(list)) = folders {
+        let shown = m.body.height as usize;
+        let top = cursor.saturating_sub(shown.saturating_sub(1));
+        for (i, (path, size)) in list.iter().enumerate().skip(top).take(shown) {
+            let y = m.body.y + (i - top) as u16;
+            let style = if i == cursor {
+                band(cx, buf, &m, y, PRIMARY)
+            } else {
+                cx.st(PRIMARY, RAISED)
+            };
+            let size = format!("{:>9}  ", crate::status::bytes(*size));
+            // The end of a path names the folder, so a long one loses its start.
+            let room = (m.w as usize).saturating_sub(width(&size));
+            let mut shown_path = path.clone();
+            if width(path) > room {
+                let mut tail = path.as_str();
+                while !tail.is_empty() && width(tail) + width(cx.ell()) > room {
+                    let mut chars = tail.chars();
+                    chars.next();
+                    tail = chars.as_str();
+                }
+                shown_path = format!("{}{tail}", cx.ell());
+            }
+            put(buf, m.x, y, &format!("{size}{shown_path}"), style, m.w);
+            hits.add(Rect::new(m.x, y, m.w, 1), Target::FolderCopy(i));
+        }
+    }
+    hint_row(cx, buf, &m, &[("enter", "copy path"), ("esc", "close")]);
 }
 
 fn draw_usage(

@@ -55,6 +55,7 @@ pub mod speech;
 pub mod splash;
 pub mod state;
 pub mod stats;
+pub mod status;
 pub mod sticky;
 pub mod svg;
 pub mod sync;

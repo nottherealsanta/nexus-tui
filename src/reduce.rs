@@ -210,6 +210,7 @@ pub struct Model {
     pub generation: Option<String>,
     /// Highest durable event id applied (the snapshot head after a resync).
     pub last_id: i64,
+    pub disk: crate::status::Disk,
     pub projects: BTreeMap<String, Project>,
     pub sessions: BTreeMap<String, Session>,
     /// session id -> running turn id.
@@ -848,6 +849,15 @@ impl Model {
                     view.upsert_turn(turn, e.time);
                     // The summary now holds what the running turn's events said.
                     view.scratch.clear();
+                }
+            }
+            "disk.space" => self.disk.set(&e.data),
+            "session.checks" => {
+                if let Some(view) = sid.as_deref().and_then(|sid| self.view_mut(sid)) {
+                    let id = e.data["turn_id"].as_str();
+                    if let Some(turn) = view.turns.iter_mut().find(|t| Some(t.id.as_str()) == id) {
+                        turn.checks = Some(e.data["checks"].clone());
+                    }
                 }
             }
             "turn.recovered" => {

@@ -76,6 +76,7 @@ pub enum SyncMsg {
         compat: Compat,
     },
     /// Whether Core's running code still matches the checkout (`/api/info`).
+    Disk(Value),
     CoreStale {
         stale: bool,
     },
@@ -1335,6 +1336,7 @@ pub async fn run(
                 if stale_out
                     .send(SyncMsg::CoreStale { stale: info.stale })
                     .is_err()
+                    || stale_out.send(SyncMsg::Disk(info.disk)).is_err()
                 {
                     return;
                 }

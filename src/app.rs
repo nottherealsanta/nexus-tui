@@ -116,6 +116,9 @@ impl Notify {
 /// Commands this shell implements against an existing Core API. Everything
 /// else is shown disabled with a reason, never as a control that appears to work.
 /// Core update notice wording, identical in Rune.
+/// `BannerItem::hide` of the low-disk warning, which is not one of `AppState::banners`.
+const DISK_BANNER: usize = usize::MAX;
+
 pub const CORE_UPDATE_TITLE: &str = "Nexus Core update ready";
 pub const CORE_UPDATE_BODY: &str = "Nexus Core is running older code than is on disk. Restart Core to load it; running turns are interrupted and are not resumed automatically.";
 pub const CORE_UPDATE_ACTION: &str = "Restart Core";
@@ -5523,6 +5526,24 @@ impl App {
                 hide: Some(i),
             });
         }
+        let disk = &self.state.model.disk;
+        if let Some(text) = disk.banner() {
+            v.push(BannerItem {
+                level: if disk.critical() {
+                    Level::Error
+                } else {
+                    Level::Warning
+                },
+                loading: false,
+                text,
+                action: Some((
+                    "".into(),
+                    "Show large build folders".into(),
+                    "disk.folders".into(),
+                )),
+                hide: (!disk.critical()).then_some(DISK_BANNER),
+            });
+        }
         let elsewhere = self.waiting_elsewhere().len();
         if elsewhere > 0 {
             v.push(BannerItem {
@@ -5811,6 +5832,31 @@ impl App {
         }
         self.refresh_history();
         self.effects.push(Effect::Redraw);
+    }
+
+    /// Core walks every build file for this, so it is asked once per opening.
+    fn show_build_folders(&mut self) {
+        self.open_overlay(OverlayKind::BuildFolders {
+            folders: None,
+            cursor: 0,
+        });
+        self.api(ApiCall::BuildFolders);
+    }
+
+    fn copy_build_folder(&mut self, clicked: Option<usize>) {
+        let Some(OverlayKind::BuildFolders {
+            folders: Some(Ok(list)),
+            cursor,
+        }) = self.ui.overlay.as_mut().map(|o| &mut o.kind)
+        else {
+            return;
+        };
+        *cursor = clicked.unwrap_or(*cursor);
+        if let Some((path, _)) = list.get(*cursor) {
+            let path = path.clone();
+            self.effects.push(Effect::Copy(path));
+            self.toast(Level::Info, "Path copied");
+        }
     }
 
     fn close_overlay(&mut self) {
@@ -13702,6 +13748,17 @@ impl App {
             }
             return;
         }
+        if matches!(&done.call, ApiCall::BuildFolders) {
+            if let Some(OverlayKind::BuildFolders { folders, .. }) =
+                self.ui.overlay.as_mut().map(|o| &mut o.kind)
+            {
+                *folders = Some(
+                    done.result
+                        .map(|r| crate::status::folders_of(&r.usage.unwrap_or_default())),
+                );
+            }
+            return;
+        }
         if matches!(&done.call, ApiCall::Usage | ApiCall::RefreshUsage) {
             match done.result {
                 Ok(r) => {
@@ -17045,6 +17102,17 @@ impl App {
             {
                 self.context_entry_page();
             }
+            "enter" | "c"
+                if matches!(
+                    self.ui.overlay,
+                    Some(Overlay {
+                        kind: OverlayKind::BuildFolders { .. },
+                        ..
+                    })
+                ) =>
+            {
+                self.copy_build_folder(None);
+            }
             "enter" => match &self.ui.overlay {
                 Some(Overlay {
                     kind: OverlayKind::Palette(_),
@@ -17224,6 +17292,14 @@ impl App {
                     .clamp(0, checklist.skills.len().saturating_sub(1) as isize)
                     as usize;
             }
+            Some(OverlayKind::BuildFolders {
+                folders: Some(Ok(list)),
+                cursor,
+            }) => {
+                *cursor = (*cursor as isize + delta).clamp(0, list.len().saturating_sub(1) as isize)
+                    as usize;
+            }
+            Some(OverlayKind::BuildFolders { .. }) => {}
             Some(OverlayKind::Usage { rows, top }) => {
                 let max = crate::render::usage_scroll_max(area, rows);
                 *top = (*top as isize + delta).clamp(0, max as isize) as usize;
@@ -23775,11 +23851,18 @@ impl App {
             },
             Target::BannerAction(i) => {
                 if let Some((_, _, cmd)) = self.banners().get(i).and_then(|b| b.action.clone()) {
-                    self.run_command(&cmd);
+                    if cmd == "disk.folders" {
+                        self.show_build_folders();
+                    } else {
+                        self.run_command(&cmd);
+                    }
                 }
             }
+            Target::FolderCopy(i) => self.copy_build_folder(Some(i)),
             Target::BannerHide(i) => {
-                if i < self.state.banners.len() {
+                if i == DISK_BANNER {
+                    self.state.model.disk.hide();
+                } else if i < self.state.banners.len() {
                     self.state.banners.remove(i);
                 }
             }
@@ -24613,6 +24696,7 @@ impl ActionDone {
             ApiCall::Usage | ApiCall::UsagePreview | ApiCall::RefreshUsage => {
                 "Provider usage failed to load"
             }
+            ApiCall::BuildFolders => "",
             ApiCall::RestartCore { .. } => "Core restart failed",
             ApiCall::StopJob { .. } => "Could not stop the shell",
             ApiCall::DeleteKernel { .. } => "Could not delete the kernel",

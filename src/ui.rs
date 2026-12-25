@@ -631,6 +631,11 @@ pub enum OverlayKind {
     Palette(Palette),
     /// The recorder modal. Its page, focus and scroll live in `RecorderUi`.
     Recorder,
+    /// Core's largest build folders; `None` while it measures them.
+    BuildFolders {
+        folders: Option<Result<Vec<(String, u64)>, String>>,
+        cursor: usize,
+    },
     LearnChecklist(LearnChecklist),
     Notifications {
         selected: usize,
@@ -1470,6 +1475,8 @@ pub enum Target {
     Tab(Tab),
     SettingsEntry,
     UsageRefresh,
+    /// Copy the path of this row of the large build folders.
+    FolderCopy(usize),
     /// The rail's Automations button.
     RailAutomations,
     /// The rail's Scheduled button.

@@ -263,9 +263,11 @@ impl AppState {
                     Compat::Compatible | Compat::Incompatible { .. } => {}
                 }
                 self.stale = info.stale;
+                self.model.disk.set(&info.disk);
                 self.core = Some(info);
             }
             SyncMsg::CoreStale { stale } => self.stale = stale,
+            SyncMsg::Disk(disk) => self.model.disk.set(&disk),
             SyncMsg::Snapshot { snapshot, cause } => {
                 self.model.apply_snapshot(*snapshot);
                 self.snapshots_applied += 1;

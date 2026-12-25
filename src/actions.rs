@@ -492,6 +492,8 @@ pub enum ApiCall {
     UsagePreview,
     /// Refresh the stored provider usage snapshot.
     RefreshUsage,
+    /// The largest build folders (`GET /api/info?disk_folders=1`).
+    BuildFolders,
     /// Replace Core with the checkout's code (`POST /api/restart`); `force`
     /// accepts interrupting the turns that run now.
     RestartCore {
@@ -698,6 +700,7 @@ impl ApiCall {
             | ApiCall::InspectorPanel { .. }
             | ApiCall::InspectorRecord { .. }
             | ApiCall::RefreshUsage
+            | ApiCall::BuildFolders
             | ApiCall::RestartCore { .. }
             | ApiCall::ManagerText { .. } => "",
             ApiCall::SaveFile { .. } | ApiCall::SaveManagerText { .. } => "Saved",
@@ -1435,6 +1438,10 @@ async fn execute(api: &CoreApi, call: &ApiCall) -> Result<Done, String> {
                     .await
                     .map_err(e)?,
             );
+        }
+        ApiCall::BuildFolders => {
+            let query = [("disk_folders", "1".to_owned())];
+            done.usage = Some(api.http.get("/api/info", &query).await.map_err(e)?);
         }
         ApiCall::RefreshUsage => {
             done.usage = Some(

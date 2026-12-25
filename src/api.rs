@@ -125,6 +125,8 @@ pub struct Info {
     pub api_version: Option<ApiVersion>,
     /// `idempotency.lifetime_seconds`: how long a keyed retry stays safe.
     pub idempotency_lifetime: Option<Duration>,
+    /// Free disk space; `Null` from an older Core.
+    pub disk: Value,
 }
 
 impl Info {
@@ -144,6 +146,7 @@ impl Info {
             name: s("name"),
             version: s("version"),
             stale: v.get("stale").and_then(Value::as_bool).unwrap_or(false),
+            disk: v.get("disk").cloned().unwrap_or_default(),
             pid: v.get("pid").and_then(Value::as_i64).unwrap_or(0),
             home: s("home"),
             url: s("url"),
@@ -754,6 +757,9 @@ pub struct TurnSummary {
     pub requests: Vec<RequestSummary>,
     #[serde(default)]
     pub tools: Vec<ToolSummary>,
+    /// What Core saw run (root sessions); see [`crate::status::checks_of`].
+    #[serde(default)]
+    pub checks: Option<Value>,
 }
 
 /// One model's row of the session spend ledger.
