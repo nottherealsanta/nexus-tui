@@ -165,6 +165,15 @@ fn the_disk_banner_warns_pauses_hides_and_lists_folders() {
             && !text.contains("hide"),
         "{text}"
     );
+    // `/api/info` is read before the snapshot that rebuilds the model.
+    a.apply_sync(nexus_tui::sync::SyncMsg::Snapshot {
+        snapshot: Box::new(common::snapshot()),
+        cause: nexus_tui::sync::ResyncCause::Initial,
+    });
+    assert!(a
+        .banners()
+        .iter()
+        .any(|b| b.text.starts_with("Disk almost full")));
     event(&mut a, 103, "disk.space", None, disk("ok", 40.0));
     assert!(!draw(&mut a, 160, 36).1.join("\n").contains("Disk almost"));
 }

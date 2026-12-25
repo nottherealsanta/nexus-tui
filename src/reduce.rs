@@ -364,6 +364,8 @@ impl Model {
         *self = Model {
             generation: Some(s.watermark.generation.clone()),
             last_id: s.watermark.head,
+            // Disk space comes from `/api/info`, which the handshake read before this.
+            disk: std::mem::take(&mut self.disk),
             projects: s.projects.into_iter().map(|p| (p.id.clone(), p)).collect(),
             ..Default::default()
         };

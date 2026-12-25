@@ -3738,7 +3738,7 @@ impl Builder<'_> {
                         bit.push(Span::styled(sep.clone(), faint));
                     }
                     let style = match mark {
-                        crate::status::Mark::Failed => self.st("error", CANVAS),
+                        crate::status::Mark::Failed => self.st("status.error", CANVAS),
                         crate::status::Mark::Plain => value,
                         crate::status::Mark::Muted => faint,
                     };

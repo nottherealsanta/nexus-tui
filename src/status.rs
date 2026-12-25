@@ -90,18 +90,20 @@ pub fn footer_forms(c: &Checks) -> Vec<Vec<(String, Mark)>> {
         };
         (format!("{} {word}", x.name), mark)
     };
-    let form = |shown: usize, stale: bool| {
+    // Every form keeps the stale mark: a pass for older code never reads as a current one.
+    let stale = list.iter().any(|x| x.stale);
+    let form = |shown: usize, since: &str| {
         let mut parts: Vec<(String, Mark)> = list.iter().take(shown).map(|x| part(x)).collect();
         if list.len() > shown {
             parts.push((format!("+{}", list.len() - shown), Mark::Muted));
         }
-        if stale && list.iter().any(|x| x.stale) {
-            parts.push(("code changed since".into(), Mark::Muted));
+        if stale {
+            parts.push((since.into(), Mark::Muted));
         }
         parts
     };
     let failed = list.iter().filter(|x| x.result == "failed").count();
-    let short = if failed > 0 {
+    let mut short = vec![if failed > 0 {
         (format!("{failed} failed"), Mark::Failed)
     } else {
         (
@@ -112,8 +114,16 @@ pub fn footer_forms(c: &Checks) -> Vec<Vec<(String, Mark)>> {
             ),
             Mark::Muted,
         )
-    };
-    let mut forms = vec![form(2, true), form(1, true), form(1, false), vec![short]];
+    }];
+    if stale {
+        short.push(("changed since".into(), Mark::Muted));
+    }
+    let mut forms = vec![
+        form(2, "code changed since"),
+        form(1, "code changed since"),
+        form(1, "changed since"),
+        short,
+    ];
     forms.dedup();
     forms
 }
@@ -295,6 +305,15 @@ mod tests {
             line(&checks("ran", &[("pytest", "passed", true)])),
             "pytest passed · code changed since"
         );
+        for form in footer_forms(&checks(
+            "ran",
+            &[("pytest", "passed", true), ("ruff", "passed", false)],
+        )) {
+            assert!(
+                form.last().is_some_and(|p| p.0.ends_with("changed since")),
+                "{form:?}"
+            );
+        }
         assert_eq!(line(&checks("none", &[])), "no checks ran");
         assert_eq!(line(&checks("not_needed", &[])), "");
         assert_eq!(line(&checks("unknown", &[])), "");
