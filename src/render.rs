@@ -4136,15 +4136,10 @@ fn draw_sessions(cx: &Cx, buf: &mut Buffer, r: Rect, focused: bool, hits: &mut H
     hits.add(archive, Target::ArchivedFilter);
     let entries = a.side_entries();
     if entries.is_empty() {
-        let msg = if a.ui.general {
-            "No Manager sessions yet"
-        } else if a.state.model.projects.is_empty() {
-            "No sessions yet."
-        } else if a.ui.show_archived {
-            "No sessions here. Type in the composer to start one."
-        } else {
-            "No sessions yet. Type in the composer to start one."
-        };
+        if !a.ui.show_archived {
+            return;
+        }
+        let msg = "No archived sessions";
         for (i, l) in text::wrap(msg, list.width.saturating_sub(5) as usize)
             .iter()
             .enumerate()

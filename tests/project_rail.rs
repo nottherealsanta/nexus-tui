@@ -498,13 +498,13 @@ fn general_lists_manager_sessions_newest_first_and_projects_hide_them() {
 }
 
 #[test]
-fn general_with_no_manager_sessions_says_so() {
+fn general_with_no_manager_sessions_draws_no_message() {
     let mut app = three_projects();
     app.ui.general = true;
     app.ui.left_open = true;
     let (_, rows) = draw(&mut app, 120, 36);
     let text = rows.join(" ");
-    assert!(text.contains("No Manager"), "{text}");
+    assert!(!text.contains("No Manager"), "{text}");
 }
 
 #[test]

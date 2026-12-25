@@ -1824,3 +1824,23 @@ fn cancelling_the_inline_picker_keeps_the_draft_and_composer_focus_but_not_anoth
         "background updates do not pull focus back to the composer"
     );
 }
+
+#[test]
+fn an_empty_session_list_is_blank_unless_showing_archived() {
+    for (general, projects) in [(false, true), (false, false), (true, true)] {
+        for archived in [false, true] {
+            let mut app = app();
+            app.state.model.sessions.clear();
+            if !projects {
+                app.state.model.projects.clear();
+            }
+            app.ui.general = general;
+            app.ui.show_archived = archived;
+            let text = draw(&mut app, 120, 36).1.join("\n");
+            assert!(!text.contains("sessions yet"), "{text}");
+            assert!(!text.contains("No sessions"), "{text}");
+            assert_eq!(text.contains("No archived sessions"), archived, "{text}");
+            assert!(app.hits.rect_of(&Target::ArchivedFilter).is_some());
+        }
+    }
+}
