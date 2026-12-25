@@ -1578,6 +1578,11 @@ async fn execute(api: &CoreApi, call: &ApiCall) -> Result<Done, String> {
                     format!("{base}/{id}"),
                     Some(json!({"mode":"steer"})),
                 ),
+                "interrupt" => (
+                    reqwest::Method::PATCH,
+                    format!("{base}/{id}"),
+                    Some(json!({"mode":"interrupt"})),
+                ),
                 "move" => (
                     reqwest::Method::POST,
                     format!("{base}/{id}/move"),
@@ -2436,6 +2441,48 @@ mod tests {
             .draft(),
             None
         );
+    }
+
+    #[tokio::test]
+    async fn steer_and_interrupt_patch_the_input_mode_and_report_a_refusal() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        for mode in ["steer", "interrupt"] {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let url = format!("http://{}", listener.local_addr().unwrap());
+            let server = tokio::spawn(async move {
+                let (mut sock, _) = listener.accept().await.unwrap();
+                let mut buf = Vec::new();
+                let mut chunk = [0u8; 4096];
+                while !String::from_utf8_lossy(&buf).contains(r#""}"#) {
+                    let n = sock.read(&mut chunk).await.unwrap();
+                    assert!(n > 0);
+                    buf.extend_from_slice(&chunk[..n]);
+                }
+                sock.write_all(
+                    b"HTTP/1.1 409 Conflict\r\ncontent-length: 0\r\nconnection: close\r\n\r\n",
+                )
+                .await
+                .unwrap();
+                String::from_utf8_lossy(&buf).to_string()
+            });
+            let call = ApiCall::Input {
+                session: "ses_1".into(),
+                id: "in_1".into(),
+                action: mode.into(),
+                before: None,
+                parts: vec![],
+            };
+            let api = Http::new(&url, "tok").ok().map(CoreApi::new);
+            assert!(run(api, call).await.result.is_err());
+            let seen = server.await.unwrap();
+            assert!(
+                seen.starts_with("PATCH /api/session/ses_1/input/in_1 "),
+                "{seen}"
+            );
+            let body = seen.split_once("\r\n\r\n").unwrap().1;
+            let sent: Value = serde_json::from_str(body).unwrap();
+            assert_eq!(sent, json!({ "mode": mode }));
+        }
     }
 
     #[tokio::test]

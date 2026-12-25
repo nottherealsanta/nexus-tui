@@ -17235,6 +17235,9 @@ impl App {
             "up" => self.ui.pending_selected = Some(at.saturating_sub(1)),
             "down" if at + 1 < inputs.len() => self.ui.pending_selected = Some(at + 1),
             "down" | "esc" => self.ui.pending_selected = None,
+            "i" if inputs[at]["mode"] == "steer" => {
+                self.pending_action(at, PendingAction::Interrupt)
+            }
             "enter" | "backspace" | "s" | "shift+up" | "shift+down" => {
                 let item = &inputs[at];
                 if name == "backspace" {
@@ -17353,7 +17356,12 @@ impl App {
             return;
         };
         let queued = item["mode"] == "queue";
-        if !queued && !matches!(action, PendingAction::Edit | PendingAction::Remove) {
+        let allowed = match action {
+            PendingAction::Edit | PendingAction::Remove => true,
+            PendingAction::Interrupt => !queued,
+            PendingAction::Steer | PendingAction::Up | PendingAction::Down => queued,
+        };
+        if !allowed {
             return;
         }
         match action {
@@ -17430,7 +17438,7 @@ impl App {
                 ));
                 self.ui.pending_selected = None;
             }
-            PendingAction::Steer => {
+            PendingAction::Steer | PendingAction::Interrupt => {
                 if self.question_pending() {
                     self.toast(Level::Info, QUESTION_LOCK);
                     return;
@@ -17445,7 +17453,12 @@ impl App {
                 self.api(ApiCall::Input {
                     session,
                     id: item["id"].as_str().unwrap_or("").to_owned(),
-                    action: "steer".into(),
+                    action: if action == PendingAction::Steer {
+                        "steer"
+                    } else {
+                        "interrupt"
+                    }
+                    .into(),
                     before: None,
                     parts: item["parts"].as_array().cloned().unwrap_or_default(),
                 });

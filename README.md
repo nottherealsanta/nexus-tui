@@ -220,13 +220,14 @@ the timeline and composer; their text starts where the input starts (after a `vi
 with a primary-colour,
 normal-weight `Q` for a queued message or `S` for a steer one cell to its left. Alt+Enter (`ESC CR` in Ghostty, a modified Enter with the kitty protocol) while busy cancels the turn and sends the draft first (`composer.interrupt_send`); the busy placeholder lists `Enter steer · Tab queue · Alt+Enter interrupt`. A held queue says `held`
 after the message. Hovering or selecting a pending row right-aligns labeled actions: `Edit`, then on a
-**queued** row `↑ ↓` (ASCII `^ v`) and `Promote to steer`, then `×`. Edit puts the text in the
+**queued** row `↑ ↓` (ASCII `^ v`) and `Steer`, or on a steer row `Interrupt`, then `×`. Interrupt stops the
+running turn and starts a new one with that message first. Edit puts the text in the
 composer while the input stays in the stack with its id, mode and attachments; Enter saves it with a PATCH
 (never a new send) and Esc cancels. If Core dispatched the input meanwhile (the PATCH answers 404/409, or it
 leaves the list), a toast says it was already sent and the edited text stays in the composer as an unsent
 draft; nothing is resent. Up and down move a row within the queued group only (disabled on the first and last
 queued row), and remove asks before deleting it. The keyboard path is unchanged: Enter edits, Backspace
-removes, `s` promotes a queued row, Shift+↑/↓ moves. With text in the composer the footer's right side offers
+removes, `s` steers a queued row, `i` interrupts with a steer row, Shift+↑/↓ moves. With text in the composer the footer's right side offers
 labeled `[Send]` (idle) or `[Interrupt] [Queue] [Steer]` (busy); a click runs `session.send`,
 `composer.interrupt_send`, `composer.queue` or `composer.steer`, whose keys come from the manifest. The draft,
 caret and focus survive streaming, status updates and reconnects, and cancelling the inline model/agent/effort

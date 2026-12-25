@@ -1388,6 +1388,7 @@ pub enum WaitButton {
 pub enum PendingAction {
     Edit,
     Steer,
+    Interrupt,
     Up,
     Down,
     Remove,

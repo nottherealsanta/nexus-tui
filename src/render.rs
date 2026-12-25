@@ -8228,11 +8228,11 @@ fn draw_composer(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
             } else if queued_row && held {
                 "  n send next · enter edit · backspace remove · s steer · shift+↑/↓ move"
             } else if held {
-                "  n send next · enter edit · backspace remove · shift+↑/↓ move"
+                "  n send next · enter edit · backspace remove · i interrupt · shift+↑/↓ move"
             } else if queued_row {
                 "  enter edit · backspace remove · s steer · shift+↑/↓ move"
             } else {
-                "  enter edit · backspace remove · shift+↑/↓ move"
+                "  enter edit · backspace remove · i interrupt · shift+↑/↓ move"
             };
             let action_items: Vec<(&str, PendingAction, bool)> = if queued_row {
                 let position = queued.iter().position(|i| *i == idx).unwrap_or(0);
@@ -8240,12 +8240,13 @@ fn draw_composer(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
                     ("Edit", PendingAction::Edit, true),
                     (up_glyph, PendingAction::Up, position > 0),
                     (down_glyph, PendingAction::Down, position + 1 < queued.len()),
-                    ("Promote to steer", PendingAction::Steer, true),
+                    ("Steer", PendingAction::Steer, true),
                     (remove_glyph, PendingAction::Remove, true),
                 ]
             } else {
                 vec![
                     ("Edit", PendingAction::Edit, true),
+                    ("Interrupt", PendingAction::Interrupt, true),
                     (remove_glyph, PendingAction::Remove, true),
                 ]
             };

@@ -950,6 +950,57 @@ fn queue_rows_offer_promotion_and_steer_rows_offer_edit() {
     for action in [PendingAction::Up, PendingAction::Down, PendingAction::Steer] {
         assert!(action_rect(&app, 3, action).is_none());
     }
+    let edit = action_rect(&app, 3, PendingAction::Edit).unwrap();
+    let interrupt = action_rect(&app, 3, PendingAction::Interrupt).expect("interrupt");
+    let remove = action_rect(&app, 3, PendingAction::Remove).unwrap();
+    assert!(edit.x < interrupt.x && interrupt.x < remove.x);
+    assert!(action_rect(&app, 1, PendingAction::Interrupt).is_none());
+}
+
+#[test]
+fn steer_and_interrupt_run_from_their_button_and_key() {
+    for (index, id, label, action, key, verb) in [
+        (
+            1,
+            "q2",
+            "Second queued message",
+            PendingAction::Steer,
+            "s",
+            "steer",
+        ),
+        (
+            3,
+            "s1",
+            "Pending steer message",
+            PendingAction::Interrupt,
+            "i",
+            "interrupt",
+        ),
+    ] {
+        let sent = |app: &App| {
+            matches!(
+                input_call(app),
+                Some(ApiCall::Input { id: got, action, .. }) if got == id && action == verb
+            )
+        };
+        let mut app = pending_app();
+        hover_row(&mut app, label);
+        let button = action_rect(&app, index, action).unwrap();
+        click(&mut app, button.x, button.y);
+        assert!(sent(&app), "{verb} button");
+
+        let mut app = pending_app();
+        app.ui.pending_selected = Some(index);
+        press(&mut app, &[key]);
+        assert!(sent(&app), "{key} key");
+        assert_eq!(app.composer_ref().text(), "");
+    }
+    // `i` stays ordinary typing on a queued row.
+    let mut app = pending_app();
+    app.ui.pending_selected = Some(1);
+    press(&mut app, &["i"]);
+    assert!(input_call(&app).is_none());
+    assert_eq!(app.composer_ref().text(), "i");
 }
 
 #[test]
