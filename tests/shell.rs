@@ -1613,7 +1613,7 @@ fn project_worktrees_supply_sidebar_and_location_branches_without_a_session_list
     let all = joined(&rows);
     assert!(all.contains("\u{2325} project-branch"), "{all}");
     assert!(
-        all.contains("/work/nexus-home/ws  \u{2325} project-branch  ⑂"),
+        all.contains("⑂ /work/nexus-home/ws  project-branch"),
         "{all}"
     );
 }
@@ -2002,7 +2002,7 @@ fn location_shows_only_the_current_worktree_and_invalidates_on_move() {
         }),
     );
     let (_, rows) = draw(&mut app, 120, 36);
-    assert!(joined(&rows).contains("/work/nexus-home/ws  \u{2325} feature  ⑂"));
+    assert!(joined(&rows).contains("⑂ /work/nexus-home/ws  feature"));
     assert!(app.hits.rect_of(&Target::ComposerWorktree).is_some());
     app.effects.clear();
     app.apply_sync(SyncMsg::Event(Event {
@@ -2020,7 +2020,7 @@ fn location_shows_only_the_current_worktree_and_invalidates_on_move() {
         .iter()
         .any(|e| matches!(e, Effect::Sync(Command::Worktrees(id)) if id == SESSION)));
     let (_, rows) = draw(&mut app, 120, 36);
-    assert!(!joined(&rows).contains("/work/nexus-home/ws  \u{2325} feature  ⑂"));
+    assert!(!joined(&rows).contains("⑂ /work/nexus-home/ws  feature"));
 }
 
 #[test]

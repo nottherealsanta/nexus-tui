@@ -1266,7 +1266,8 @@ TUI can be driven by hand in a browser.
   row of top padding above the input and a half-height bottom edge. Its status
   shows the latest reported input tokens, the percentage of any known
   pricing-tier boundary and of the context window; hovering explains them. The
-  location strip keeps the current path and branch, centered gray indicators for a live
+  location strip keeps the current path and branch (no mark before the branch; a linked
+  worktree has its icon left of the path), centered gray indicators for a live
   kernel, running background shells and browser tabs when present. The kernel and
   background-shell indicators open separate detail lists,
   and a rule below it shows context occupancy when idle (against the first

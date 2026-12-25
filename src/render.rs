@@ -9069,8 +9069,8 @@ fn human_bytes(bytes: u64) -> String {
 /// Cells in the context meter (DESIGN_PLAN.md D11).
 const METER_CELLS: u16 = 10;
 
-/// The location strip under the card: path, branch, and a muted icon only
-/// for a linked worktree (DESIGN_PLAN.md screenshot refinements).
+/// The location strip under the card: a muted icon only for a linked
+/// worktree, then path and branch (DESIGN_PLAN.md screenshot refinements).
 fn draw_strip(cx: &Cx, buf: &mut Buffer, r: Rect, start: u16, hits: &mut HitMap) {
     let a = cx.app;
     if a.viewing_manager_session() {
@@ -9187,49 +9187,54 @@ fn draw_strip(cx: &Cx, buf: &mut Buffer, r: Rect, start: u16, hits: &mut HitMap)
     } else {
         end
     };
-    let reserved = branch.as_ref().map_or(0, |b| width(b) + 4) + if linked { 3 } else { 0 };
+    let icon_w = width(icon).max(1) as u16;
+    let reserved = branch.as_ref().map_or(0, |b| width(b) + 2)
+        + if linked { usize::from(icon_w) + 1 } else { 0 };
     let room = (left_end.saturating_sub(start) as usize).saturating_sub(reserved);
+    let mut path_x = start;
+    if linked && start.saturating_add(icon_w) <= left_end {
+        let icon_rect = Rect::new(start, y, icon_w, 1);
+        let hot = cx.hovered(icon_rect);
+        put(
+            buf,
+            start,
+            y,
+            icon,
+            cx.st(if hot { PRIMARY } else { MUTED }, CANVAS),
+            icon_w,
+        );
+        hits.add(icon_rect, Target::ComposerWorktreeInfo);
+        if hot && a.ui.overlay.is_none() && a.ui.dialog.is_none() && a.ui.edit.is_none() {
+            draw_tooltip(cx, buf, icon_rect, "Worktree session", hits);
+        }
+        path_x += icon_w + 1;
+    }
     let mut x = put(
         buf,
-        start,
+        path_x,
         y,
         &crate::text::truncate_path_tail(&path, room, cx.ell()),
         cx.st(MUTED, CANVAS),
-        left_end.saturating_sub(start),
+        left_end.saturating_sub(path_x),
     );
-    if a.viewed().is_some() && x > start {
-        hits.add(Rect::new(start, y, x - start, 1), Target::ComposerDirectory);
+    if a.viewed().is_some() && x > path_x {
+        hits.add(
+            Rect::new(path_x, y, x - path_x, 1),
+            Target::ComposerDirectory,
+        );
     }
     if let Some(branch) = &branch {
         let begin = x;
-        let mark = if cx.t.opts.ascii { "@" } else { "⌥" };
         x = put(
             buf,
             x,
             y,
-            &format!("  {mark} {branch}"),
+            &format!("  {branch}"),
             cx.st(SECONDARY, CANVAS),
             left_end.saturating_sub(x),
         );
         if x > begin {
             hits.add(Rect::new(begin, y, x - begin, 1), Target::ComposerWorktree);
-        }
-    }
-    if linked {
-        let icon_x = x + 2;
-        let icon_rect = Rect::new(icon_x, y, width(icon).max(1) as u16, 1);
-        let hot = cx.hovered(icon_rect);
-        put(
-            buf,
-            x,
-            y,
-            &format!("  {icon}"),
-            cx.st(if hot { PRIMARY } else { MUTED }, CANVAS),
-            left_end.saturating_sub(x),
-        );
-        hits.add(icon_rect, Target::ComposerWorktreeInfo);
-        if hot && a.ui.overlay.is_none() && a.ui.dialog.is_none() && a.ui.edit.is_none() {
-            draw_tooltip(cx, buf, icon_rect, "Worktree session", hits);
         }
     }
     if show_chip {

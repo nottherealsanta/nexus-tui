@@ -1147,6 +1147,45 @@ fn the_worktree_icon_has_a_tooltip_and_opens_the_compact_modal() {
 }
 
 #[test]
+fn the_location_line_puts_the_worktree_icon_before_the_path() {
+    for w in [160, 100, 70, 45] {
+        let mut app = app();
+        linked_worktree(&mut app);
+        let rows = draw(&mut app, w, 40).1;
+        let rect = |t| app.hits.rect_of(&t);
+        let icon = rect(Target::ComposerWorktreeInfo).expect("icon");
+        if let Some(path) = rect(Target::ComposerDirectory) {
+            assert_eq!(path.x, icon.right() + 1, "{w}");
+            if let Some(branch) = rect(Target::ComposerWorktree) {
+                assert_eq!(branch.x, path.right(), "{w}");
+            }
+        }
+        let line = &rows[usize::from(icon.y)];
+        assert!(!line.contains('⌥'), "{w}: {line}");
+        if w == 160 {
+            assert!(line.contains("ws  feature/session-controls"), "{line}");
+        }
+    }
+
+    // A main checkout has no icon and no gap: the path starts where the icon would.
+    let mut linked = app();
+    linked_worktree(&mut linked);
+    draw(&mut linked, 160, 40);
+    let start = linked
+        .hits
+        .rect_of(&Target::ComposerWorktreeInfo)
+        .unwrap()
+        .x;
+    let mut main = app();
+    linked_worktree(&mut main);
+    main.state.worktrees.get_mut(SESSION).unwrap()["worktrees"][1]["main"] = true.into();
+    draw(&mut main, 160, 40);
+    assert!(main.hits.rect_of(&Target::ComposerWorktreeInfo).is_none());
+    let path = main.hits.rect_of(&Target::ComposerDirectory).unwrap();
+    assert_eq!(path.x, start);
+}
+
+#[test]
 fn the_modal_copies_the_worktree_path_with_a_toast() {
     let mut app = app();
     linked_worktree(&mut app);
