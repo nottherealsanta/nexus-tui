@@ -755,6 +755,8 @@ pub struct Done {
     /// A project the app should make current (added projects).
     pub project: Option<String>,
     pub input_parts: Option<Vec<Value>>,
+    /// The 202 body of a prompt: `turn_id` or `input_id`.
+    pub accepted: Option<Value>,
     /// An edit of a pending input found it already dispatched (PATCH 404/409).
     pub input_dispatched: bool,
     /// The project's prompts, oldest first (history recall).
@@ -1537,7 +1539,7 @@ async fn execute(api: &CoreApi, call: &ApiCall) -> Result<Done, String> {
                         .map_err(e)?,
                 )?;
             }
-            conflict(
+            done.accepted = conflict(
                 api.prompt_images(session, text, images, pastes, mode, &key)
                     .await
                     .map_err(e)?,

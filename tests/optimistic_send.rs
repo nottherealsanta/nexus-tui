@@ -1,8 +1,8 @@
 mod common;
 
 use common::*;
-use nexus_tui::actions::{ActionDone, ApiCall};
-use nexus_tui::api::Frame;
+use nexus_tui::actions::{ActionDone, ApiCall, Done};
+use nexus_tui::api::{Frame, History};
 use nexus_tui::app::{App, Effect};
 use nexus_tui::state::ConnectionState;
 use nexus_tui::sync::{ResyncCause, SyncMsg};
@@ -280,4 +280,158 @@ fn snapshot_and_reconnect_clear_pending_rows() {
         reason: "offline".into(),
     }));
     assert!(a.ui.pending_messages.is_empty());
+}
+
+fn accept(a: &mut App, call: ApiCall, field: &str, id: &str) {
+    a.apply_done(ActionDone {
+        call,
+        result: Ok(Done {
+            accepted: Some(json!({ field: id })),
+            ..Default::default()
+        }),
+    });
+}
+
+/// The `n`th turn and its user message, as history loads them.
+fn history(a: &mut App, turns: usize) {
+    let sid = a.viewed_id().unwrap().to_owned();
+    let messages = (1..=turns)
+        .map(|n| {
+            serde_json::from_value(
+                json!({"id": format!("msg{n}"), "session_id": sid, "seq": n * 10,
+                "role": "user", "parts": [{"type": "text", "text": "same words"}]}),
+            )
+            .unwrap()
+        })
+        .collect();
+    let turns = (1..=turns)
+        .map(|n| {
+            serde_json::from_value(json!({"id": format!("trn{n}"), "start_seq": n * 10 - 1}))
+                .unwrap()
+        })
+        .collect();
+    a.apply_sync(SyncMsg::History(Box::new(History {
+        session_id: sid,
+        messages,
+        turns,
+        ..Default::default()
+    })));
+}
+
+fn busy_turn(a: &mut App, turn: &str, id: i64) {
+    let sid = a.viewed_id().unwrap().to_owned();
+    let status = json!({"type": "session.status", "data": {"status": "busy", "turn_id": turn}});
+    event(a, &status, &sid, id);
+}
+
+#[test]
+fn a_send_goes_with_the_202_and_history_in_either_order() {
+    let s = scenario();
+    for history_first in [false, true] {
+        let mut a = app();
+        let call = send(&mut a, &s["send"], "enter");
+        if history_first {
+            history(&mut a, 1);
+            assert_eq!(texts(&a).len(), 1, "unnamed rows are never dropped");
+            accept(&mut a, call, "turn_id", "trn1");
+        } else {
+            accept(&mut a, call, "turn_id", "trn1");
+            assert_eq!(texts(&a).len(), 1, "no gap before the real row");
+            history(&mut a, 1);
+        }
+        assert!(texts(&a).is_empty(), "history_first={history_first}");
+    }
+}
+
+#[test]
+fn an_input_goes_with_the_202_and_the_pending_list_in_either_order() {
+    let s = scenario();
+    let sid = s["session"].as_str().unwrap();
+    for list_first in [false, true] {
+        let mut a = app();
+        a.state.model.sessions.get_mut(sid).unwrap().status = Some("busy".into());
+        let call = send(&mut a, &s["steer"], "enter");
+        let list = SyncMsg::Inputs {
+            session: sid.into(),
+            data: json!({"inputs": [s["steer"]["confirmation"]["data"].clone()]}),
+        };
+        if list_first {
+            a.apply_sync(list);
+            accept(&mut a, call, "input_id", "inp1");
+        } else {
+            accept(&mut a, call, "input_id", "inp1");
+            assert_eq!(texts(&a).len(), 1);
+            a.apply_sync(list);
+        }
+        assert!(texts(&a).is_empty(), "list_first={list_first}");
+    }
+}
+
+#[test]
+fn a_guessed_steer_that_started_a_turn_goes_either_side_of_the_202() {
+    let s = scenario();
+    let sid = s["session"].as_str().unwrap();
+    for event_first in [false, true] {
+        let mut a = app();
+        a.state.model.sessions.get_mut(sid).unwrap().status = Some("busy".into());
+        let call = send(&mut a, &s["steer"], "enter");
+        let live = |a: &mut App| {
+            busy_turn(a, "trn1", 5000);
+            event(a, &s["send"]["confirmation"], sid, 5001);
+        };
+        if event_first {
+            live(&mut a);
+            accept(&mut a, call, "turn_id", "trn1");
+        } else {
+            accept(&mut a, call, "turn_id", "trn1");
+            assert_eq!(texts(&a).len(), 1);
+            live(&mut a);
+        }
+        assert!(texts(&a).is_empty(), "event_first={event_first}");
+    }
+}
+
+#[test]
+fn a_guessed_send_that_became_an_input_goes_either_side_of_the_202() {
+    let s = scenario();
+    let sid = s["session"].as_str().unwrap();
+    for event_first in [false, true] {
+        let mut a = app();
+        let call = send(&mut a, &s["send"], "enter");
+        if event_first {
+            event(&mut a, &s["steer"]["confirmation"], sid, 5000);
+            accept(&mut a, call, "input_id", "inp1");
+        } else {
+            accept(&mut a, call, "input_id", "inp1");
+            assert_eq!(texts(&a).len(), 1);
+            event(&mut a, &s["steer"]["confirmation"], sid, 5000);
+        }
+        assert!(texts(&a).is_empty(), "event_first={event_first}");
+    }
+}
+
+#[test]
+fn identical_sends_show_exactly_two_and_a_late_event_takes_neither_twice() {
+    let s = scenario();
+    let sid = s["session"].as_str().unwrap();
+    let mut a = app();
+    let mut item = s["send"].clone();
+    item["text"] = json!("same words");
+    item["images"] = json!([]);
+    let first = send(&mut a, &item, "enter");
+    a.ui.pending_turns.clear();
+    let second = send(&mut a, &item, "enter");
+    let shown = |a: &App| texts(a).len() + a.messages().iter().filter(|m| m.role == "user").count();
+    let before = a.messages().len();
+    accept(&mut a, first, "turn_id", "trn1");
+    history(&mut a, 1);
+    assert_eq!((texts(&a).len(), shown(&a)), (1, 2), "had {before}");
+    let mut late = s["send"]["confirmation"].clone();
+    late["data"]["id"] = json!("msg1");
+    event(&mut a, &late, sid, 5000);
+    assert_eq!(texts(&a).len(), 1, "msg1 already took its row");
+    accept(&mut a, second, "turn_id", "trn2");
+    assert_eq!(texts(&a).len(), 1);
+    history(&mut a, 2);
+    assert_eq!((texts(&a).len(), shown(&a)), (0, 2));
 }

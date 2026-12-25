@@ -1284,11 +1284,33 @@ pub struct PendingMessage {
     pub mode: String,
     pub text: String,
     pub images: Vec<crate::images::Image>,
+    pub receipt: Option<Receipt>,
+}
+
+/// What Core's 202 said the message became, whatever the row guessed.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Receipt {
+    Turn(String),
+    Input(String),
+}
+
+/// Identities seen while pending rows wait for their own message.
+#[derive(Debug, Default)]
+pub struct Receipts {
+    /// Session id -> a turn announced busy whose user message has not arrived.
+    open_turns: HashMap<String, String>,
+    /// Turn id -> its first ordinary user message.
+    turn_messages: HashMap<String, String>,
+    /// Pending inputs announced by `input.added`, even if since dispatched.
+    inputs: HashSet<String>,
+    /// Message and input ids that already removed a row.
+    confirmed: HashSet<String>,
 }
 
 pub struct Ui {
     pub pending_messages: HashMap<String, Vec<PendingMessage>>,
     next_pending_message: u64,
+    pub receipts: Receipts,
     /// Sessions opened as tabs, in the order they were opened. Where each
     /// tab sits is `groups` (plan 45).
     pub tabs: Vec<String>,
@@ -2243,6 +2265,7 @@ impl App {
                 pending_turns: HashMap::new(),
                 pending_messages: HashMap::new(),
                 next_pending_message: 0,
+                receipts: Receipts::default(),
                 pending_failed: HashMap::new(),
                 timing: HashMap::new(),
                 focus: Focus::Composer,
@@ -5772,6 +5795,7 @@ impl App {
         self.ui.overlay = None;
         self.ui.pending_turns.clear();
         self.ui.pending_messages.clear();
+        self.ui.receipts = Receipts::default();
         self.ui.pending_failed.clear();
         self.ui.timing.clear();
         self.ui.alerts.toasts.clear();
@@ -11596,6 +11620,7 @@ impl App {
                         mode: mode.clone(),
                         text: text.clone(),
                         images: images.clone(),
+                        receipt: None,
                     });
                 if anchor_now {
                     self.ui.prompt_anchors.insert(
@@ -12297,18 +12322,31 @@ impl App {
         }
         let confirmation = match &msg {
             SyncMsg::Event(event) => event.session_id.as_ref().and_then(|id| {
+                let item = event.data["id"].as_str().unwrap_or("").to_owned();
                 if event.kind == "message.added" && event.data["role"] == "user" {
-                    Some((id.clone(), false))
+                    let ordinary = event.data["notices"]
+                        .as_array()
+                        .is_none_or(|notices| notices.is_empty());
+                    Some((id.clone(), false, item, ordinary))
                 } else if event.kind == "input.added" {
-                    Some((id.clone(), true))
+                    Some((id.clone(), true, item, true))
                 } else {
                     None
                 }
             }),
             _ => None,
         };
+        let turn_start = match &msg {
+            SyncMsg::Event(event) if event.kind == "session.status" => event
+                .session_id
+                .clone()
+                .zip(event.data["turn_id"].as_str().map(str::to_owned))
+                .filter(|_| event.data["status"] == "busy"),
+            _ => None,
+        };
         if snapshot {
             self.ui.pending_messages.clear();
+            self.ui.receipts = Receipts::default();
             for pending in self.ui.first_prompts.values_mut() {
                 pending.visible = false;
             }
@@ -12370,8 +12408,14 @@ impl App {
                 self.refresh_details();
             }
         }
-        if self.state.events_applied > applied_before {
-            if let Some((id, input)) = confirmation {
+        let fresh = self.state.events_applied > applied_before;
+        // A delivered steer or queued input never stands for a send's row.
+        let mut by_order = None;
+        if fresh {
+            if let Some((id, turn)) = turn_start {
+                self.ui.receipts.open_turns.insert(id, turn);
+            }
+            if let Some((id, input, item, ordinary)) = confirmation {
                 if !input {
                     for pending in self.ui.first_prompts.values_mut() {
                         if pending.session.as_deref() == Some(id.as_str()) {
@@ -12379,12 +12423,29 @@ impl App {
                         }
                     }
                 }
+                if input {
+                    self.ui.receipts.inputs.insert(item.clone());
+                } else if ordinary {
+                    if let Some(turn) = self.ui.receipts.open_turns.remove(&id) {
+                        self.ui.receipts.turn_messages.insert(turn, item.clone());
+                    }
+                }
+                if ordinary {
+                    by_order = Some((id, input, item));
+                }
+            }
+        }
+        // Rows Core has named go by identity first; only unnamed ones go by order.
+        self.reconcile_pending();
+        if let Some((id, input, item)) = by_order {
+            if !self.ui.receipts.confirmed.contains(&item) {
                 if let Some(rows) = self.ui.pending_messages.get_mut(&id) {
-                    if let Some(index) = rows
-                        .iter()
-                        .position(|row| matches!(row.mode.as_str(), "steer" | "queue") == input)
-                    {
+                    if let Some(index) = rows.iter().position(|row| {
+                        row.receipt.is_none()
+                            && matches!(row.mode.as_str(), "steer" | "queue") == input
+                    }) {
                         rows.remove(index);
+                        self.ui.receipts.confirmed.insert(item);
                     }
                 }
             }
@@ -13785,6 +13846,31 @@ impl App {
                         .insert(session.clone(), reason.clone());
                 }
             }
+        }
+        if let (
+            ApiCall::Prompt {
+                session,
+                pending_id,
+                ..
+            },
+            Ok(reply),
+        ) = (&done.call, &done.result)
+        {
+            let receipt = reply.accepted.as_ref().and_then(|body| {
+                let id = |field: &str| body[field].as_str().map(str::to_owned);
+                id("turn_id")
+                    .map(Receipt::Turn)
+                    .or_else(|| id("input_id").map(Receipt::Input))
+            });
+            if let Some(row) = self
+                .ui
+                .pending_messages
+                .get_mut(session)
+                .and_then(|rows| rows.iter_mut().find(|row| Some(row.id) == *pending_id))
+            {
+                row.receipt = receipt;
+            }
+            self.reconcile_pending();
         }
         if let (
             ApiCall::Prompt {
@@ -17201,6 +17287,65 @@ impl App {
                 .position(|row| matches!(&row.choice, PaletteKind::Effort(e) if *e == now))
                 .unwrap_or(rows.len() - 1);
             self.apply_choice(rows[(current + 1) % rows.len()].choice.clone());
+        }
+    }
+
+    /// Drop the rows whose message or pending input Core named in its 202 and is now loaded.
+    fn reconcile_pending(&mut self) {
+        let model = &self.state.model;
+        let inputs = &self.state.inputs;
+        let receipts = &mut self.ui.receipts;
+        let mut removed = false;
+        for (session, rows) in &mut self.ui.pending_messages {
+            let view = model
+                .selected
+                .iter()
+                .chain(&model.cached)
+                .find(|view| view.session_id == *session);
+            rows.retain(|row| {
+                let found = match &row.receipt {
+                    None => None,
+                    Some(Receipt::Input(id)) => (receipts.inputs.contains(id)
+                        || inputs.get(session).is_some_and(|v| {
+                            v["inputs"]
+                                .as_array()
+                                .into_iter()
+                                .flatten()
+                                .any(|item| item["id"] == id.as_str())
+                        }))
+                    .then(|| id.clone()),
+                    Some(Receipt::Turn(turn)) => view.and_then(|view| {
+                        let live = receipts.turn_messages.get(turn);
+                        let at = view.turns.iter().position(|t| t.id == *turn);
+                        view.messages
+                            .iter()
+                            .find(|m| {
+                                if let Some(live) = live {
+                                    return m.id == *live;
+                                }
+                                at.is_some_and(|at| {
+                                    m.role == "user"
+                                        && m.notices.is_empty()
+                                        && m.seq > view.turns[at].start_seq
+                                        && view
+                                            .turns
+                                            .get(at + 1)
+                                            .is_none_or(|next| m.seq <= next.start_seq)
+                                })
+                            })
+                            .map(|m| m.id.clone())
+                    }),
+                };
+                let keep = found.is_none();
+                if let Some(id) = found {
+                    receipts.confirmed.insert(id);
+                    removed = true;
+                }
+                keep
+            });
+        }
+        if removed {
+            self.bump_timeline();
         }
     }
 
