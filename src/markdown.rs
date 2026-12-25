@@ -633,7 +633,8 @@ impl<'a> Walker<'a> {
     fn fence(&mut self, body: &str, language: &str, closed: bool) {
         let index = self.fences;
         self.fences += 1;
-        if closed && language == "mermaid" && !self.p.ascii {
+        let untagged = language.is_empty() && is_untagged_mermaid(body);
+        if closed && (language == "mermaid" || untagged) && !self.p.ascii {
             // The chart types that read as rows never go through the raster;
             // simple flowcharts use the Unicode box-art renderer;
             // in monochrome the box-art renderer keeps diagrams drawn instead of
@@ -649,7 +650,8 @@ impl<'a> Walker<'a> {
             if self.p.images && !self.p.mono && self.mermaid_png(body, index) {
                 return;
             }
-            if self.mermaid_source(body, index) {
+            // An untagged fence that cannot be drawn stays an ordinary code block.
+            if !untagged && self.mermaid_source(body, index) {
                 return;
             }
         }
@@ -1183,6 +1185,49 @@ fn flatten_png(png: &[u8], background: &str) -> Option<Vec<u8>> {
 }
 
 /// Whether the fenced block spanning `block` (opening through closing line)
+/// Whether the body of a fence with no info string reads as a Mermaid diagram.
+/// Rune applies the same rule; change both together.
+fn is_untagged_mermaid(body: &str) -> bool {
+    let mut lines = body
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .skip_while(|line| line.starts_with("%%"));
+    let Some(first) = lines.next() else {
+        return false;
+    };
+    let header = first.strip_suffix(';').unwrap_or(first);
+    let known = match header.split_once(char::is_whitespace) {
+        Some(("flowchart" | "graph", direction)) => {
+            matches!(direction.trim_start(), "TB" | "TD" | "BT" | "RL" | "LR")
+        }
+        _ => matches!(
+            header,
+            "sequenceDiagram"
+                | "classDiagram"
+                | "classDiagram-v2"
+                | "stateDiagram"
+                | "stateDiagram-v2"
+                | "erDiagram"
+                | "gantt"
+                | "mindmap"
+                | "timeline"
+                | "gitGraph"
+                | "journey"
+                | "quadrantChart"
+        ),
+    };
+    let pie = header.strip_prefix("pie").is_some_and(|rest| {
+        let rest = rest.strip_prefix(" showData").unwrap_or(rest);
+        rest.is_empty()
+            || rest
+                .strip_prefix(" title ")
+                .is_some_and(|title| !title.trim().is_empty())
+    });
+    (known || pie) && lines.next().is_some()
+}
+
+/// Whether the fenced block spanning `block` (opening through closing line)
 /// ends with a closing fence. pulldown-cmark ends an unclosed fence at the end
 /// of the document, so the parser alone cannot tell.
 fn fence_is_closed(block: &str) -> bool {
@@ -1563,6 +1608,90 @@ mod tests {
             .map(|span| span.content.as_ref())
             .collect::<String>();
         assert!(text.contains("unsupported diagram"));
+    }
+
+    #[test]
+    fn untagged_mermaid_rule_reads_only_known_headers_with_a_body() {
+        for header in [
+            "flowchart TB",
+            "flowchart TD",
+            "flowchart BT",
+            "graph RL",
+            "graph  LR;",
+            "sequenceDiagram",
+            "classDiagram",
+            "classDiagram-v2",
+            "stateDiagram",
+            "stateDiagram-v2",
+            "erDiagram",
+            "gantt",
+            "mindmap",
+            "timeline",
+            "gitGraph",
+            "journey",
+            "quadrantChart",
+            "pie",
+            "pie showData",
+            "pie title Pets",
+            "pie showData title Pets",
+        ] {
+            let body = format!("\n%% note\n  {header}  \n\n  x\n");
+            assert!(is_untagged_mermaid(&body), "{header}");
+            assert!(!is_untagged_mermaid(header), "{header} alone");
+        }
+        for prose in [
+            "graph of results\nx",
+            "graph\nx",
+            "flowchart LR extra\nx",
+            "Flowchart LR\nx",
+            "timeline of events\nx",
+            "timeline\n\n",
+            "pie chart\nx",
+            "pie title\nx",
+            "piet\nx",
+            "gantt;;\nx",
+            "%% graph LR\nx",
+        ] {
+            assert!(!is_untagged_mermaid(prose), "{prose}");
+        }
+    }
+
+    #[test]
+    fn untagged_mermaid_draws_like_a_tagged_fence_or_stays_code() {
+        let palette = Palette::from_theme(&Theme::new(Options::default()));
+        let text = |rows: &[Row]| {
+            rows.iter()
+                .flat_map(|row| row.prefix.iter().chain(&row.spans))
+                .map(|span| span.content.as_ref())
+                .collect::<String>()
+        };
+        let body = "flowchart LR\n  A[Start] --> B[Finish]";
+        let untagged = format!("```\n{body}\n```");
+        let drawn = text(&lines(&untagged, &palette, 60));
+        assert_eq!(
+            drawn,
+            text(&lines(&format!("```mermaid\n{body}\n```"), &palette, 60))
+        );
+        assert!(drawn.contains("◇ mermaid · copy source"), "{drawn}");
+        assert_eq!(fence_sources(&untagged), [body]);
+        for source in [
+            format!("```text\n{body}\n```"),
+            format!("```\n{body}"),
+            format!("    {}", body.replace('\n', "\n    ")),
+        ] {
+            let shown = text(&lines(&source, &palette, 60));
+            assert!(!shown.contains("◇ mermaid"), "{shown}");
+            assert!(shown.contains("A[Start] --> B[Finish]"), "{shown}");
+        }
+        // No image protocol and no box-art form: the ordinary code block.
+        let plain = Palette::from_theme(&Theme::new(Options::default())).with_images(false);
+        let source = "```\nflowchart LR\n  A[Alpha] --> B[Beta] --> C[Gamma]\n```";
+        let shown = text(&lines(source, &plain, 6));
+        assert!(
+            shown.contains("╭─") && shown.contains("│ flowchart LR"),
+            "{shown}"
+        );
+        assert!(!shown.contains("◇ mermaid"), "{shown}");
     }
 
     #[test]
