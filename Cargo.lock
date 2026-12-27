@@ -1350,7 +1350,7 @@ dependencies = [
 [[package]]
 name = "nexus-vt"
 version = "0.1.0"
-source = "git+https://github.com/nottherealsanta/nexus-vt?rev=86e71f403a0f2433e54d2983e93a847a372eb78a#86e71f403a0f2433e54d2983e93a847a372eb78a"
+source = "git+https://github.com/nottherealsanta/nexus-vt?rev=4266c1e4d9ae11328972edaa4cb46d30399ed9d9#4266c1e4d9ae11328972edaa4cb46d30399ed9d9"
 dependencies = [
  "memchr",
  "sha2 0.10.9",
