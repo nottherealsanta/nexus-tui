@@ -4634,7 +4634,8 @@ fn session_mark<'t>(cx: &Cx<'t>, id: &str) -> Option<(String, &'t str)> {
     }
 }
 
-/// Line 2 of a session row: `⌥ branch`, then the time and child count (`2m · 2 ↳`).
+/// Line 2 of a session row: `⌥ branch` (the worktree mark instead of `⌥` in a linked worktree), then
+/// the time and child count (`2m · 2 ↳`).
 fn session_detail(
     cx: &Cx,
     s: &crate::api::Session,
@@ -4659,8 +4660,19 @@ fn session_detail(
             })
     });
     if let Some(branch) = branch {
-        let mark = if cx.t.opts.ascii { "~" } else { "⌥" };
+        let linked = a
+            .session_worktree(s)
+            .is_some_and(|tree| tree["main"].as_bool() == Some(false));
+        let mark = if linked {
+            cx.t.control("worktree")
+        } else if cx.t.opts.ascii {
+            "~"
+        } else {
+            "⌥"
+        };
         left.push((format!("{mark} {branch}"), muted));
+    } else if let Some(name) = a.unlisted_checkout(s) {
+        left.push((format!("{} {name}", cx.t.control("worktree")), muted));
     }
     // The time is always known, so the meta line is never empty.
     let age = text::age(now_secs(), s.updated);

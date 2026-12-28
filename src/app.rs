@@ -4572,6 +4572,23 @@ impl App {
             })
     }
 
+    /// The folder name of a session directory outside the project and all its listed checkouts: a
+    /// worktree of a submodule or of another repository. `None` until the checkouts are listed.
+    pub fn unlisted_checkout<'a>(&self, session: &'a Session) -> Option<&'a str> {
+        let listed = self.state.project_worktrees.get(&session.project_id)?["worktrees"]
+            .as_array()
+            .is_some_and(|trees| !trees.is_empty());
+        let project = self.state.model.projects.get(&session.project_id)?;
+        let directory = std::path::Path::new(&session.directory);
+        if !listed
+            || directory.starts_with(&project.path)
+            || self.session_worktree(session).is_some()
+        {
+            return None;
+        }
+        directory.file_name()?.to_str()
+    }
+
     /// Session ids of the viewed session's tree (its root and every descendant).
     pub fn resource_tree(&self) -> HashSet<String> {
         let Some(id) = self.viewed_id() else {

@@ -1611,7 +1611,7 @@ fn project_worktrees_supply_sidebar_and_location_branches_without_a_session_list
     });
     let (_, rows) = draw(&mut app, 120, 36);
     let all = joined(&rows);
-    assert!(all.contains("\u{2325} project-branch"), "{all}");
+    assert!(all.contains("⑂ project-branch"), "{all}");
     assert!(
         all.contains("⑂ /work/nexus-home/ws  project-branch"),
         "{all}"
@@ -6241,8 +6241,8 @@ fn a_focused_session_row_has_no_bar_and_worktree_labels_are_on_rows() {
             .iter()
             .position(|l| l.contains(title))
             .expect("session row");
-        assert!(text[row + 1].contains("⌥ feat/cache"), "{text:#?}");
-        assert_eq!(col_of(&text[row + 1], "⌥"), 3);
+        assert!(text[row + 1].contains("⑂ feat/cache"), "{text:#?}");
+        assert_eq!(col_of(&text[row + 1], "⑂"), 3);
     }
     assert!(!text.iter().any(|l| l.contains("/work/aaa")));
     let cursor = app.cursor(nexus_tui::ui::Tab::Sessions);
@@ -9051,9 +9051,17 @@ fn sidebar_sessions_are_flat_recent_and_label_every_worktree() {
     app.ui.left_width = 40;
     let (_, lines) = draw(&mut app, 160, 36);
     let text = lines.join("\n");
-    assert_eq!(text.matches("⌥ feature-a").count(), 2, "{text}");
-    assert_eq!(text.matches("⌥ feature-b").count(), 1, "{text}");
-    assert_eq!(text.matches("⌥ demo-detached").count(), 1, "{text}");
+    assert_eq!(text.matches("⑂ feature-a").count(), 2, "{text}");
+    assert_eq!(text.matches("⑂ feature-b").count(), 1, "{text}");
+    assert_eq!(text.matches("⑂ demo-detached").count(), 1, "{text}");
+    assert_eq!(text.matches("⌥ main").count(), 1, "{text}");
+    // A worktree of a submodule is in none of the project's checkouts: its folder names it.
+    let session = app.state.model.sessions.get_mut("b1").unwrap();
+    let listed = std::mem::replace(&mut session.directory, "/work/wt/submodule-tree".into());
+    let (_, lines) = draw(&mut app, 160, 36);
+    let text = lines.join("\n");
+    assert_eq!(text.matches("⑂ submodule-tree").count(), 1, "{text}");
+    app.state.model.sessions.get_mut("b1").unwrap().directory = listed;
     assert!(!text.contains("/work/demo-a"), "{text}");
     app.ui.show_archived = true;
     let entries = app.side_entries();
