@@ -233,13 +233,4 @@ mod tests {
         assert_eq!(*sink.config().buffer_size(), cpal::BufferSize::Default);
         eprintln!("System buffer: {:?}", sink.config());
     }
-
-    #[test]
-    #[ignore = "plays through the default audio output"]
-    fn timed_mono_oneshot_reaches_device_playback() {
-        assert_eq!(
-            play_timed_oneshot(|rate| vec![0.25; rate as usize / 10], &|| false),
-            Ok(TimedPlayback::Played)
-        );
-    }
 }

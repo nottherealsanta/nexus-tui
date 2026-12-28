@@ -1204,8 +1204,13 @@ mod tests {
     #[test]
     #[ignore = "plays through the default audio output"]
     fn plays_dictation_cues_on_real_output() {
+        let (_control, controls) = std_mpsc::channel();
         for cue in ["loading", "start", "stop"] {
-            play_cue(cue, true).expect("audio output should be available");
+            if cue == "start" {
+                assert!(!play_start_cue(&controls).expect("audio output should be available"));
+            } else {
+                play_cue(cue, true).expect("audio output should be available");
+            }
             thread::sleep(Duration::from_millis(500));
         }
     }
