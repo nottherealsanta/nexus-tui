@@ -1,4 +1,4 @@
-//! Core's checks in the turn footer, the disk banner and a turn stopped by a full disk.
+//! Recorded checks stay out of the turn footer, plus the disk banner and a turn stopped by a full disk.
 
 mod common;
 
@@ -38,61 +38,40 @@ fn footer(value: Option<Value>, width: u16) -> (App, String) {
 }
 
 #[test]
-fn the_footer_words_checks_and_only_what_core_sent() {
+fn the_footer_and_details_ignore_recorded_checks() {
     let failed = checks(
         "ran",
-        &[("cargo test", "passed", false), ("ruff", "failed", false)],
+        &[("cargo test", "passed", true), ("ruff", "failed", false)],
     );
-    let (_, text) = footer(Some(failed), 160);
-    assert!(text.contains("ruff failed · cargo test passed"), "{text}");
-    let (_, text) = footer(Some(checks("ran", &[("pytest", "unclear", false)])), 160);
+    let (mut a, text) = footer(Some(failed), 160);
     assert!(
-        text.contains("pytest unclear") && !text.contains("passed"),
+        text.contains("15s")
+            && text.contains("10i")
+            && text.contains("5o")
+            && text.contains("Cost"),
         "{text}"
     );
-    let (_, text) = footer(Some(checks("ran", &[("pytest", "passed", true)])), 160);
-    assert!(
-        text.contains("pytest passed · code changed since"),
-        "{text}"
-    );
-    let (_, text) = footer(Some(checks("none", &[])), 160);
-    assert!(text.contains("no checks ran"), "{text}");
-    for value in [Some(checks("not_needed", &[])), None] {
-        let (_, text) = footer(value, 160);
-        assert!(!text.contains("check"), "{text}");
+    for needle in [
+        "cargo test",
+        "ruff",
+        "passed",
+        "failed",
+        "code changed since",
+        "no checks ran",
+        "check",
+    ] {
+        assert!(!text.contains(needle), "{needle} in {text}");
     }
-}
-
-#[test]
-fn a_narrow_footer_shortens_the_checks_first() {
-    let many = checks(
-        "ran",
-        &[("cargo test", "passed", false), ("ruff", "failed", false)],
-    );
-    let (_, text) = footer(Some(many), 52);
-    assert!(
-        text.contains("ruff failed") && !text.contains("cargo test passed"),
-        "{text}"
-    );
-    assert!(text.contains("10i"), "{text}");
-}
-
-#[test]
-fn session_checks_updates_live_and_the_details_name_the_command() {
-    let (mut a, _) = footer(
-        Some(checks("running", &[("pytest", "running", false)])),
-        160,
-    );
     event(
         &mut a,
         101,
         "session.checks",
         Some(SESSION),
-        json!({"session_id": SESSION, "turn_id": "trn_1", "checks": checks("ran", &[("pytest", "failed", false)])}),
+        json!({"session_id": SESSION, "turn_id": "trn_1", "checks": checks("ran", &[("pytest", "failed", true)])}),
     );
     let text = draw(&mut a, 160, 36).1.join("\n");
     assert!(
-        text.contains("pytest failed") && !text.contains("running"),
+        !text.contains("pytest") && !text.contains("failed"),
         "{text}"
     );
     let index = a
@@ -104,11 +83,24 @@ fn session_checks_updates_live_and_the_details_name_the_command() {
     click(&mut a, rect.right() - 2, rect.y);
     let text = draw(&mut a, 160, 36).1.join("\n");
     assert!(
-        text.contains("$ pytest --all")
-            && text.contains("in /r")
-            && text.contains("commit 9f2c0000"),
+        text.contains("Turn details")
+            && text.contains("15s")
+            && text.contains("10i")
+            && text.contains("Cost"),
         "{text}"
     );
+    for needle in [
+        "pytest",
+        "cargo test",
+        "ruff",
+        "$ ",
+        "in /r",
+        "commit 9f2c0000",
+        "code changed since",
+        "check",
+    ] {
+        assert!(!text.contains(needle), "{needle} in {text}");
+    }
 }
 
 #[test]

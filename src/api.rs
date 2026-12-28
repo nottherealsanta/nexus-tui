@@ -757,9 +757,6 @@ pub struct TurnSummary {
     pub requests: Vec<RequestSummary>,
     #[serde(default)]
     pub tools: Vec<ToolSummary>,
-    /// What Core saw run (root sessions); see [`crate::status::checks_of`].
-    #[serde(default)]
-    pub checks: Option<Value>,
 }
 
 /// One model's row of the session spend ledger.
