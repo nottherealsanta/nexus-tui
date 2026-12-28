@@ -629,22 +629,26 @@ pub fn encode_wav(samples: &[i16]) -> Vec<u8> {
     wav
 }
 
-fn cue_pcm(kind: &str) -> Vec<f32> {
+fn cue_pcm_at(kind: &str, rate: u32) -> Vec<f32> {
     let Some((_, notes)) = CUE_NOTES.iter().find(|(name, _)| *name == kind) else {
         return Vec::new();
     };
     notes
         .iter()
         .flat_map(|frequency| {
-            let count = (CUE_RATE as f32 * 0.07) as usize;
+            let count = (rate as f32 * 0.07) as usize;
             (0..count).map(move |i| {
                 let envelope = (PI * i as f32 / count as f32).sin().powi(2);
                 (9000.0 / 32768.0)
                     * envelope
-                    * (2.0 * PI * frequency * i as f32 / CUE_RATE as f32).sin()
+                    * (2.0 * PI * frequency * i as f32 / rate as f32).sin()
             })
         })
         .collect()
+}
+
+fn cue_pcm(kind: &str) -> Vec<f32> {
+    cue_pcm_at(kind, CUE_RATE)
 }
 
 fn sounds_off(variable: &str) -> bool {
@@ -690,6 +694,31 @@ fn play_cue(kind: &str, wait: bool) -> Result<(), String> {
     play_cue_now(kind, wait)
 }
 
+fn startup_cancelled(controls: &std_mpsc::Receiver<Control>) -> bool {
+    loop {
+        match controls.try_recv() {
+            Ok(Control::Cancel | Control::Stop) => return true,
+            Ok(Control::Preview) => {}
+            Err(std_mpsc::TryRecvError::Disconnected) => return true,
+            Err(std_mpsc::TryRecvError::Empty) => return false,
+        }
+    }
+}
+
+/// Play the start cue and wait for its last frame to reach the output device.
+/// Returns `Ok(true)` if the start was cancelled while the cue played.
+fn play_start_cue(controls: &std_mpsc::Receiver<Control>) -> Result<bool, String> {
+    if sounds_off("NEXUS_VOICE_SOUNDS") {
+        return Ok(startup_cancelled(controls));
+    }
+    let cancelled = || startup_cancelled(controls);
+    match crate::audio_output::play_timed_oneshot(|rate| cue_pcm_at("start", rate), &cancelled) {
+        Ok(crate::audio_output::TimedPlayback::Played) => Ok(false),
+        Ok(crate::audio_output::TimedPlayback::Cancelled) => Ok(true),
+        Err(message) => Err(message),
+    }
+}
+
 /// The notification cue for a session finishing or waiting for the user.
 /// `NEXUS_COMPLETION_SOUNDS=off` disables both, as in old Nexus.
 pub fn play_notification_cue(kind: &str) {
@@ -724,12 +753,27 @@ fn capture(
             return;
         }
     };
+    if startup_cancelled(&controls) {
+        let _ = events.send(CaptureEvent::Cancelled { generation });
+        return;
+    }
     // Play the start cue before opening the microphone so the tone is never recorded.
-    if let Err(message) = play_cue("start", true) {
-        let _ = events.send(CaptureEvent::CueWarning {
-            generation,
-            message,
-        });
+    match play_start_cue(&controls) {
+        Ok(false) => {}
+        Ok(true) => {
+            let _ = events.send(CaptureEvent::Cancelled { generation });
+            return;
+        }
+        Err(message) => {
+            let _ = events.send(CaptureEvent::CueWarning {
+                generation,
+                message,
+            });
+        }
+    }
+    if startup_cancelled(&controls) {
+        let _ = events.send(CaptureEvent::Cancelled { generation });
+        return;
     }
     let (audio_tx, audio_rx) = std_mpsc::channel();
     let opened = open_input(audio_tx);
@@ -743,6 +787,11 @@ fn capture(
             return;
         }
     };
+    if startup_cancelled(&controls) {
+        drop(stream);
+        let _ = events.send(CaptureEvent::Cancelled { generation });
+        return;
+    }
     if let Err(error) = stream.play() {
         let _ = events.send(CaptureEvent::Failed {
             generation,
@@ -1099,6 +1148,10 @@ mod tests {
             assert!(samples.last().is_some_and(|sample| sample.abs() < 1e-5));
             assert!(samples.iter().any(|sample| sample.abs() > 0.1));
         }
+        assert_eq!(
+            cue_pcm_at("start", 48_000).len(),
+            2 * (48_000.0 * 0.07) as usize
+        );
     }
 
     #[test]
@@ -1108,6 +1161,24 @@ mod tests {
             cue_pcm("input").len(),
             2 * (CUE_RATE as f32 * 0.07) as usize
         );
+    }
+
+    #[test]
+    fn cancelled_or_stopped_start_is_detected_before_input_opens() {
+        let (_control, controls) = std_mpsc::channel();
+        assert!(!startup_cancelled(&controls));
+        let (control, controls) = std_mpsc::channel();
+        control.send(Control::Cancel).unwrap();
+        drop(control);
+        assert!(startup_cancelled(&controls));
+        let (control, controls) = std_mpsc::channel();
+        control.send(Control::Stop).unwrap();
+        assert!(startup_cancelled(&controls));
+        let (control, controls) = std_mpsc::channel();
+        control.send(Control::Preview).unwrap();
+        assert!(!startup_cancelled(&controls));
+        drop(control);
+        assert!(startup_cancelled(&controls));
     }
 
     #[test]

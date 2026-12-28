@@ -869,7 +869,11 @@ show Core's status error instead of opening the microphone.
 
 Capture uses the default input device through `cpal` on a dedicated thread.
 Interleaved channels are downmixed and resampled to mono 16 kHz PCM16 WAV. The
-start cue plays before capture opens and the stop cue after it closes. While
+start cue plays before capture opens: it is written at the device's output rate
+from the first output callback with no added lead or tail, and input opens only
+after the device's playback timestamp predicts its last sample has played.
+Cancelling or stopping before that point reports the capture cancelled without
+opening input or playing the stop cue; the stop cue plays after capture closes. While
 recording, a red `■` blinks left of the agent name (`#` in ASCII; steady under
 reduced motion) and a muted braille-dot ribbon follows the microphone level behind
 the composer, fading after capture stops. The placeholder is hidden while listening,
