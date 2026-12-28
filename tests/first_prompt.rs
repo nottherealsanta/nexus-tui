@@ -1,6 +1,7 @@
 mod common;
 
 use common::*;
+use crossterm::event::{KeyModifiers, MouseEvent, MouseEventKind};
 use nexus_tui::actions::{ActionDone, ApiCall, Done};
 use nexus_tui::app::{App, Effect};
 use nexus_tui::state::ConnectionState;
@@ -452,6 +453,155 @@ fn a_later_send_at_the_bottom_anchors_its_message() {
         !a.ui.prompt_anchors.contains_key(SESSION),
         "the anchor is released once the reply fills the viewport"
     );
+}
+
+#[test]
+fn an_anchored_message_returns_to_its_row_after_scrolling_and_a_short_reply() {
+    let mut a = with_turn(opts(Mode::Dark, Tier::TrueColor), (120, 36));
+    a.theme.opts.reduced_motion = false;
+    push_reply(&mut a, "msg_history", 19, "History\n\n".repeat(100));
+    draw(&mut a, 120, 36);
+    assert!(a.ui.scroll.follow);
+    assert!(
+        a.ui.timeline_total > a.ui.timeline_height,
+        "the earlier history makes the timeline scrollable"
+    );
+
+    let ordinal = a.messages().iter().filter(|m| m.role == "user").count();
+    a.effects.clear();
+    a.composer().set_text("the anchored return prompt");
+    press(&mut a, &["enter"]);
+    let anchor =
+        a.ui.prompt_anchors
+            .get(SESSION)
+            .expect("the send is anchored")
+            .clone();
+    assert_eq!(anchor.user_ordinal, ordinal);
+
+    // Core confirms the send: the optimistic row becomes the model's message.
+    a.ui.pending_messages.get_mut(SESSION).unwrap().clear();
+    a.ui.pending_turns.clear();
+    a.state.model.selected.as_mut().unwrap().messages.push(
+        serde_json::from_value(serde_json::json!({
+            "id": "msg_anchored_return", "session_id": SESSION, "seq": 20, "role": "user",
+            "parts": [{"type": "text", "text": "the anchored return prompt"}], "created": 20
+        }))
+        .unwrap(),
+    );
+    a.timeline_revision
+        .set(a.timeline_revision.get().wrapping_add(1));
+    let start = a.clock;
+    draw(&mut a, 120, 36);
+    a.clock = start + nexus_tui::app::ANCHOR_SCROLL;
+    a.tick(a.clock);
+    assert!(
+        a.ui.anchor_scroll.is_none(),
+        "the anchor scroll has finished"
+    );
+
+    let message_row = |lines: &[String]| {
+        lines
+            .iter()
+            .position(|l| l.contains("the anchored return prompt"))
+    };
+    let (_, lines) = draw(&mut a, 120, 36);
+    let recorded = message_row(&lines).expect("the sent message is on screen");
+    assert!(a.ui.scroll.follow);
+    assert_eq!(
+        recorded,
+        a.regions.timeline.y as usize + 2,
+        "the sent message is anchored at the top"
+    );
+    let anchored_top = a.timeline_top();
+
+    let area = a.regions.timeline;
+    let (wheel_x, wheel_y) = (area.x + area.width / 2, area.y + area.height / 2);
+    let wheel = |a: &mut App, kind| {
+        a.handle_mouse(MouseEvent {
+            kind,
+            column: wheel_x,
+            row: wheel_y,
+            modifiers: KeyModifiers::NONE,
+        });
+    };
+
+    // Scroll up with real input, then back past the end with the wheel.
+    wheel(&mut a, MouseEventKind::ScrollUp);
+    let (_, up) = draw(&mut a, 120, 36);
+    assert!(!a.ui.scroll.follow, "the wheel detaches from the end");
+    assert!(a.timeline_top() < anchored_top, "the view moved up");
+    assert_ne!(message_row(&up), Some(recorded), "the message moved");
+    for _ in 0..4 {
+        wheel(&mut a, MouseEventKind::ScrollDown);
+    }
+    let (_, back) = draw(&mut a, 120, 36);
+    assert!(a.ui.scroll.follow, "scrolling past the end follows again");
+    assert_eq!(a.timeline_top(), anchored_top);
+    assert_eq!(
+        message_row(&back),
+        Some(recorded),
+        "the anchored message is at the recorded row after the wheel"
+    );
+
+    // The same round trip through PageUp and PageDown.
+    press(&mut a, &["pageup"]);
+    let (_, paged_up) = draw(&mut a, 120, 36);
+    assert!(!a.ui.scroll.follow, "PageUp detaches from the end");
+    assert!(a.timeline_top() < anchored_top, "the view moved up");
+    assert_ne!(message_row(&paged_up), Some(recorded), "the message moved");
+    press(&mut a, &["pagedown", "pagedown"]);
+    let (_, paged_back) = draw(&mut a, 120, 36);
+    assert!(a.ui.scroll.follow, "PageDown past the end follows again");
+    assert_eq!(a.timeline_top(), anchored_top);
+    assert_eq!(
+        message_row(&paged_back),
+        Some(recorded),
+        "the anchored message is at the recorded row after PageDown"
+    );
+
+    // A short reply streaming in while scrolled up keeps the reader in place;
+    // returning to the end restores the same anchored row.
+    wheel(&mut a, MouseEventKind::ScrollUp);
+    let (_, scrolled_up) = draw(&mut a, 120, 36);
+    assert!(!a.ui.scroll.follow);
+    assert_ne!(
+        message_row(&scrolled_up),
+        Some(recorded),
+        "the message moved"
+    );
+    let scrolled_top = a.timeline_top();
+    push_reply(&mut a, "msg_short_reply", 21, "A short reply.\n".into());
+    let (_, streamed) = draw(&mut a, 120, 36);
+    assert!(
+        !a.ui.scroll.follow,
+        "a short reply does not yank a scrolled-up reader"
+    );
+    assert_eq!(
+        a.timeline_top(),
+        scrolled_top,
+        "the viewport stays put while the reply streams"
+    );
+    assert_ne!(
+        message_row(&streamed),
+        Some(recorded),
+        "the message is still moved while scrolled up"
+    );
+    for _ in 0..4 {
+        wheel(&mut a, MouseEventKind::ScrollDown);
+    }
+    let (_, returned) = draw(&mut a, 120, 36);
+    assert!(a.ui.scroll.follow);
+    assert_eq!(a.timeline_top(), anchored_top);
+    assert_eq!(
+        message_row(&returned),
+        Some(recorded),
+        "the anchored message returns to the recorded row after a short reply"
+    );
+    assert!(
+        returned.iter().any(|l| l.contains("A short reply.")),
+        "the short reply is on screen below the anchored message"
+    );
+    assert!(a.ui.prompt_anchors.contains_key(SESSION));
 }
 
 #[test]
