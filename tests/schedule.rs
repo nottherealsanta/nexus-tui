@@ -50,6 +50,25 @@ fn api_calls(app: &App) -> Vec<ApiCall> {
         .collect()
 }
 
+/// The next local `hour:minute` after `now`, computed with libc's own local time handling rather
+/// than the schedule code under test.
+fn next_local_time(now: i64, hour: i32, minute: i32) -> i64 {
+    let now_t = now as libc::time_t;
+    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    assert!(!unsafe { libc::localtime_r(&now_t, &mut tm) }.is_null());
+    tm.tm_hour = hour;
+    tm.tm_min = minute;
+    tm.tm_sec = 0;
+    tm.tm_isdst = -1;
+    let mut at = unsafe { libc::mktime(&mut tm) };
+    if at <= now_t {
+        tm.tm_mday += 1;
+        tm.tm_isdst = -1;
+        at = unsafe { libc::mktime(&mut tm) };
+    }
+    at as i64
+}
+
 fn schedule_body(app: &App) -> serde_json::Value {
     api_calls(app)
         .into_iter()
@@ -342,7 +361,9 @@ fn a_custom_time_is_typed_and_used() {
     press(&mut app, &["enter", "enter"]);
     let body = schedule_body(&app);
     let at = parse_rfc3339(body["deliver_at"].as_str().unwrap());
-    assert_eq!(at, 1_800_000_000 + 6 * 3_600 + 30 * 60);
+    let now = 1_800_000_000;
+    assert!(at > now && at <= now + 86_400);
+    assert_eq!(at, next_local_time(now, 20, 0));
 }
 
 #[test]
