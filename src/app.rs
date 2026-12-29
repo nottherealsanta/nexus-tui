@@ -7673,6 +7673,8 @@ impl App {
         }
         match self.availability(&c) {
             Ok(()) => self.execute(id),
+            // Nothing unread is already the wanted result; a toast here would itself become unread.
+            Err(_) if id == "notifications.mark_all_read" => {}
             Err(reason) => self.toast(Level::Warning, format!("{}: {reason}", c.title)),
         }
     }

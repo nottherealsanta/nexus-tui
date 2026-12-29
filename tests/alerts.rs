@@ -809,6 +809,10 @@ fn badge_counts_unread_drawer_entries_and_mark_all_read_keeps_history() {
     app.run_command("notifications.mark_all_read");
     assert_eq!(app.ui.alerts.unread(), 0);
     assert_eq!(app.ui.alerts.history.len(), 2);
+    // Again with nothing unread: no toast about it.
+    app.run_command("notifications.mark_all_read");
+    assert_eq!(app.ui.alerts.unread(), 0);
+    assert_eq!(app.ui.alerts.history.len(), 2);
 }
 
 #[test]

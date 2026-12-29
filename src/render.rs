@@ -1351,17 +1351,17 @@ fn draw_header(cx: &Cx, buf: &mut Buffer, g: &Regions, hits: &mut HitMap) {
         draw_tab_icons(cx, buf, l, hits);
     }
 
-    // bell: only with unread notices
+    // unread notices: the plain number, only when there are some
     let unread = cx.app.ui.alerts.unread();
     if unread > 0 {
-        let s = format!("{} {unread}", cx.t.attention("unread").0);
+        let s = unread.to_string();
         let x = g.bell.x + g.bell.width.saturating_sub(width(&s) as u16 + 1);
         put(
             buf,
             x,
             g.bell.y,
             &s,
-            cx.st("status.info", SIDEBAR),
+            cx.st("text.secondary", SIDEBAR),
             g.bell.width,
         );
         hits.add(g.bell, Target::Notifications);
