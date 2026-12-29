@@ -864,7 +864,7 @@ mod tests {
     fn an_hh_mm_time_is_the_next_occurrence() {
         let now = 1_800_000_000;
         assert!(custom_time("08:00", now).unwrap() > now);
-        assert!(custom_time("08:00", now).unwrap() < now + 86_400);
+        assert!(custom_time("08:00", now).unwrap() <= now + 86_400);
     }
 
     #[test]
