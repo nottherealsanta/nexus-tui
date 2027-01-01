@@ -741,6 +741,8 @@ struct TurnMeta {
     /// The newest stored turn's status, when the turn has summaries and no
     /// live events after them.
     status: Option<String>,
+    /// The code changed after the newest recorded checks.
+    code_changed: bool,
     /// Requests ran whose usage Core does not know (never shown as zero).
     unknown_usage: bool,
     effort: Option<String>,
@@ -3097,6 +3099,11 @@ impl Builder<'_> {
                         )
                     });
                 meta.status = Some(last.status.clone());
+                meta.code_changed = stored
+                    .iter()
+                    .rev()
+                    .find_map(|t| crate::status::code_changed(t.checks.as_ref()?))
+                    .unwrap_or(false);
             }
             // The running turn's live events in the same time window.
             for e in &view.scratch {
@@ -3750,6 +3757,9 @@ impl Builder<'_> {
                 }
                 .to_owned(),
             );
+        }
+        if meta.code_changed {
+            details.push(crate::status::CODE_CHANGED.to_owned());
         }
         let sep = self.sep();
         let sep_w = width(&sep);

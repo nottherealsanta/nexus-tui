@@ -889,6 +889,14 @@ impl Model {
                 }
             }
             "disk.space" => self.disk.set(&e.data),
+            "session.checks" => {
+                if let Some(view) = sid.as_deref().and_then(|sid| self.view_mut(sid)) {
+                    let id = e.data["turn_id"].as_str();
+                    if let Some(turn) = view.turns.iter_mut().find(|t| Some(t.id.as_str()) == id) {
+                        turn.checks = Some(e.data["checks"].clone());
+                    }
+                }
+            }
             "turn.recovered" => {
                 if let Some(sid) = sid {
                     self.running.remove(&sid);

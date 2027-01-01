@@ -1,4 +1,4 @@
-//! Recorded checks stay out of the turn footer, plus the disk banner and a turn stopped by a full disk.
+//! Recorded checks stay out of the turn footer (its details say only that the code changed), plus the disk banner and a turn stopped by a full disk.
 
 mod common;
 
@@ -38,7 +38,7 @@ fn footer(value: Option<Value>, width: u16) -> (App, String) {
 }
 
 #[test]
-fn the_footer_and_details_ignore_recorded_checks() {
+fn recorded_checks_show_only_that_the_code_changed_and_only_in_the_details() {
     let failed = checks(
         "ran",
         &[("cargo test", "passed", true), ("ruff", "failed", false)],
@@ -71,7 +71,7 @@ fn the_footer_and_details_ignore_recorded_checks() {
     );
     let text = draw(&mut a, 160, 36).1.join("\n");
     assert!(
-        !text.contains("pytest") && !text.contains("failed"),
+        !text.contains("pytest") && !text.contains("failed") && !text.contains("changed since"),
         "{text}"
     );
     let index = a
@@ -86,7 +86,8 @@ fn the_footer_and_details_ignore_recorded_checks() {
         text.contains("Turn details")
             && text.contains("15s")
             && text.contains("10i")
-            && text.contains("Cost"),
+            && text.contains("Cost")
+            && text.contains("Code changed since checks ran"),
         "{text}"
     );
     for needle in [
@@ -96,11 +97,26 @@ fn the_footer_and_details_ignore_recorded_checks() {
         "$ ",
         "in /r",
         "commit 9f2c0000",
-        "code changed since",
-        "check",
+        "no checks",
     ] {
         assert!(!text.contains(needle), "{needle} in {text}");
     }
+    event(
+        &mut a,
+        102,
+        "session.checks",
+        Some(SESSION),
+        json!({"session_id": SESSION, "turn_id": "trn_1", "checks": checks("ran", &[("pytest", "passed", false)])}),
+    );
+    // The open popover keeps what it opened with; reopening it shows the new record.
+    click(&mut a, rect.right() - 2, rect.y);
+    draw(&mut a, 160, 36);
+    click(&mut a, rect.right() - 2, rect.y);
+    let text = draw(&mut a, 160, 36).1.join("\n");
+    assert!(
+        text.contains("Turn details") && !text.contains("Code changed"),
+        "{text}"
+    );
 }
 
 #[test]
