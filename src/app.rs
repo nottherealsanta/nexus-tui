@@ -666,7 +666,20 @@ pub struct WaitItem {
     pub child: Option<String>,
 }
 
-/// One offered choice on an approval card, in card order. A non-grantable card omits "Allow for session".
+/// The usual branch, which goes unsaid beside a session's place.
+pub fn main_branch(name: &str) -> bool {
+    matches!(name, "main" | "master")
+}
+
+/// Whether a subagent's [`App::work_status`] counts as working: it runs, or waits on someone.
+pub fn subagent_active(status: &str) -> bool {
+    matches!(
+        status,
+        "Working" | "Waiting on child" | "Waiting for approval" | "Waiting for answer"
+    )
+}
+
+/// One offered choice on an approval card, in card order. A non-grantable card omits "For this session".
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WaitChoice {
     pub command: &'static str,
@@ -3911,7 +3924,7 @@ impl App {
         if grantable {
             choices.push(WaitChoice {
                 command: "waiting.allow_session",
-                label: "Allow for session",
+                label: "For this session",
             });
         }
         choices.push(WaitChoice {
@@ -5032,16 +5045,17 @@ impl App {
                     || self.sidebar_snippet(&s.id).is_some()
             })
             .collect();
-        // Match Rune's active statuses: working, waiting for input, or waiting on a child.
-        // Failed sessions are finished unless they are themselves waiting for input.
-        let active_sessions: std::collections::HashSet<String> = sessions
+        // What needs you first, then what is working (DESIGN.md, Session groups).
+        let states: std::collections::HashMap<String, u8> = sessions
             .iter()
-            .filter(|s| {
-                s.status.as_deref() == Some("blocked")
-                    || self.session_waiting(&s.id)
-                    || (!self.ui.failed_sessions.contains(&s.id) && self.is_busy(&s.id))
+            .map(|s| {
+                let rank = match self.session_state_group(s) {
+                    Some("Needs you") => 0,
+                    Some(_) => 1,
+                    None => 2,
+                };
+                (s.id.clone(), rank)
             })
-            .map(|s| s.id.clone())
             .collect();
         sessions.sort_by(|a, b| {
             let recency = |s: &Session| s.last_user_message_at.unwrap_or(s.created);
@@ -5058,11 +5072,7 @@ impl App {
             project_order(a).cmp(&project_order(b)).then_with(|| {
                 a.archived
                     .cmp(&b.archived)
-                    .then_with(|| {
-                        active_sessions
-                            .contains(&b.id)
-                            .cmp(&active_sessions.contains(&a.id))
-                    })
+                    .then_with(|| states.get(&a.id).cmp(&states.get(&b.id)))
                     .then_with(|| recency(b).total_cmp(&recency(a)))
                     .then_with(|| a.id.cmp(&b.id))
             })
@@ -5087,6 +5097,59 @@ impl App {
                 }
             })
             .collect()
+    }
+
+    /// The group a session is listed under because of what it is doing: `Needs you` or `Working`. The rest
+    /// (and every archived session) are grouped by date.
+    pub fn session_state_group(&self, s: &Session) -> Option<&'static str> {
+        if s.archived {
+            None
+        } else if self.session_waiting(&s.id) || s.status.as_deref() == Some("blocked") {
+            Some("Needs you")
+        } else if !self.ui.failed_sessions.contains(&s.id) && self.is_busy(&s.id) {
+            Some("Working")
+        } else {
+            None
+        }
+    }
+
+    /// Where a session works, when a row says so: the branch, or the linked worktree (`true`) and its
+    /// branch or folder. `None` in the project's own checkout on its main branch.
+    pub fn row_place(&self, s: &Session) -> Option<(String, bool)> {
+        let Some(tree) = self.session_worktree(s) else {
+            return self
+                .unlisted_checkout(s)
+                .map(|name| (name.to_owned(), true));
+        };
+        let linked = tree["main"].as_bool() == Some(false);
+        let branch = tree["branch"].as_str().filter(|b| !b.is_empty());
+        if linked {
+            let folder = || {
+                tree["path"]
+                    .as_str()
+                    .and_then(|path| std::path::Path::new(path).file_name())
+                    .and_then(|name| name.to_str())
+                    .filter(|name| !name.is_empty())
+                    .unwrap_or("worktree")
+            };
+            return Some((branch.unwrap_or_else(folder).to_owned(), true));
+        }
+        branch
+            .filter(|b| !main_branch(b))
+            .map(|b| (b.to_owned(), false))
+    }
+
+    /// A session's subagents as `(working, total)`, every level counted; `None` without any.
+    pub fn subagent_count(&self, id: &str) -> Option<(usize, usize)> {
+        if self.frame_descendants(id) == 0 {
+            return None;
+        }
+        let all = self.subagents_of(id);
+        let working = all
+            .iter()
+            .filter(|c| subagent_active(self.work_status(&c.id)))
+            .count();
+        (!all.is_empty()).then_some((working, all.len()))
     }
 
     fn sidebar_query_changed(&mut self) {
@@ -5567,8 +5630,8 @@ impl App {
                 level: Level::Info,
                 loading: false,
                 text: format!(
-                    "{elsewhere} other session{} waiting for input",
-                    if elsewhere == 1 { "" } else { "s" }
+                    "{elsewhere} {} you",
+                    if elsewhere == 1 { "needs" } else { "need" }
                 ),
                 action: Some(("".into(), "go".into(), "waiting.go_to".into())),
                 hide: None,

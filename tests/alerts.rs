@@ -105,8 +105,8 @@ fn approval_card_height_is_header_table_choices_and_hint() {
     let (_, rows) = draw(&mut app, 120, 36);
     assert_eq!(app.regions.waiting.height, 13);
     let all = joined(&rows);
-    assert!(all.contains("Allow bash?"), "{all}");
-    assert!(all.contains("waiting on you · 0:00"), "{all}");
+    assert!(all.contains("Allow this command?"), "{all}");
+    assert!(all.contains("Waiting 0:00"), "{all}");
     assert!(all.contains("command  ls"), "{all}");
     // the heavy rail runs the card's height
     let rail = rows.iter().filter(|r| r.contains('\u{2503}')).count();
@@ -211,7 +211,7 @@ fn a_long_parameter_value_wraps_instead_of_clipping_to_one_row() {
     let (_, rows) = draw(&mut app, 160, 48);
     let at = rows
         .iter()
-        .position(|r| r.contains("command"))
+        .position(|r| r.contains("command  "))
         .expect("the parameter row");
     let value = rows[at..at + 3].join("\n");
     assert!(value.contains("cd /private/tmp/acp-parity/ws"), "{value}");
@@ -237,7 +237,7 @@ fn a_parameter_value_wraps_to_three_rows_then_ends_in_an_ellipsis() {
     assert_eq!(app.regions.waiting.height, 15);
     let at = rows
         .iter()
-        .position(|r| r.contains("command"))
+        .position(|r| r.contains("command  "))
         .expect("the parameter row");
     assert!(rows[at].contains("w000"), "{}", rows[at]);
     assert!(rows[at + 1].contains("w0"), "{}", rows[at + 1]);
@@ -274,12 +274,7 @@ fn a_diff_is_capped_at_twelve_rows_and_gives_way_when_the_card_is_short() {
     let all = joined(&rows);
     assert!(app.regions.waiting.height < 26);
     assert!(app.regions.timeline.height >= 3);
-    for want in [
-        "Allow once",
-        "Allow for session",
-        "Deny",
-        "Deny with a note",
-    ] {
+    for want in ["Allow once", "For this session", "Deny", "Deny with a note"] {
         assert!(all.contains(want), "{want}: {all}");
     }
 }
@@ -288,7 +283,7 @@ fn a_diff_is_capped_at_twelve_rows_and_gives_way_when_the_card_is_short() {
 fn all_four_choices_are_targets_and_the_cursor_walks_them() {
     let mut app = approving("bash", serde_json::json!({"command": "ls"}), (120, 36));
     let (_, rows) = draw(&mut app, 120, 36);
-    for label in ["Allow for session", "Deny with a note"] {
+    for label in ["For this session", "Deny with a note"] {
         let y = rows.iter().position(|r| r.contains(label)).unwrap() as u16;
         let x = rows[y as usize].find(label).unwrap() as u16;
         assert!(
@@ -327,7 +322,7 @@ fn question_card_marks_single_and_multiple_choice_and_offers_free_text() {
     let all = joined(&draw(&mut app, 120, 36).1);
     assert!(all.contains("• 2 SQLite"), "{all}");
     assert!(!all.contains("[•]"), "{all}");
-    assert!(!all.contains("waiting on you · 0:00"), "{all}");
+    assert!(!all.contains("0:00"), "{all}");
     // Question details use the composer placeholder, with no duplicate hint above it.
     assert_eq!(all.matches("Add more details here").count(), 1, "{all}");
     assert!(!all.contains("Answer the question above"), "{all}");
@@ -570,7 +565,10 @@ fn the_card_counts_how_long_it_has_waited_on_you() {
         "the clock text changed"
     );
     let all = joined(&draw(&mut app, 120, 36).1);
-    assert!(all.contains("waiting on you · 0:42"), "{all}");
+    assert!(
+        all.contains("Runs in /work/nexus-home/ws · Waiting 0:42"),
+        "{all}"
+    );
 }
 
 /// Writes colour SVGs of the cards and alerts for visual review:

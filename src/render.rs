@@ -2212,14 +2212,6 @@ fn rail_counts(a: &App, project: &str) -> [usize; 4] {
     a.frame_rail_counts(project)
 }
 
-fn rail_count(n: usize) -> String {
-    if n > 9 {
-        "*".to_owned()
-    } else {
-        n.to_string()
-    }
-}
-
 fn draw_rail(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
     let a = cx.app;
     clear(buf, r, cx.st(SECONDARY, SIDEBAR));
@@ -2344,41 +2336,24 @@ fn draw_rail(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
                 let label_x = tile.x + tile.width.saturating_sub(label_width) / 2;
                 put(buf, label_x, band.y + 1, label, style, label_width);
                 let counts = rail_counts(a, &p.id);
-                if counts.iter().all(|n| *n == 0) {
-                    let glyph = if cx.t.opts.ascii { "-" } else { "─" };
-                    let len = 3.min(tile.width);
+                // One mark at most, at the top right: something waits for you, else something finished unread.
+                let mark = if counts[0] > 0 {
+                    Some("waiting")
+                } else if counts[1] > 0 {
+                    Some("unread")
+                } else {
+                    None
+                };
+                if let Some(mark) = mark {
+                    let (glyph, token) = cx.t.attention(mark);
                     put(
                         buf,
-                        tile.x + (tile.width - len) / 2,
-                        band.y + 2,
-                        &glyph.repeat(len as usize),
-                        cx.st("border.default", bg).add_modifier(Modifier::DIM),
-                        len,
+                        tile.right().saturating_sub(2),
+                        band.y,
+                        glyph,
+                        cx.st(token, bg),
+                        1,
                     );
-                } else {
-                    // One counter in each corner: attention and unread on top,
-                    // running and idle below.
-                    let tokens = [MULTI, "status.info", "status.success", PRIMARY];
-                    let left = tile.x + 1;
-                    let right = tile.right().saturating_sub(2);
-                    let corners = [
-                        (left, band.y),
-                        (right, band.y),
-                        (left, band.y + 2),
-                        (right, band.y + 2),
-                    ];
-                    for (index, (x, y)) in corners.into_iter().enumerate() {
-                        if counts[index] > 0 {
-                            put(
-                                buf,
-                                x,
-                                y,
-                                &rail_count(counts[index]),
-                                cx.st(tokens[index], bg),
-                                1,
-                            );
-                        }
-                    }
                 }
                 if is_target && dragging.is_some_and(|d| d.from != d.to) {
                     let glyph = if cx.t.opts.ascii { "-" } else { "▔" };
@@ -3894,6 +3869,8 @@ enum SRow {
     Project(usize),
     Tree(usize),
     DateHeader(&'static str),
+    /// Needs you or Working, with how many sessions it holds.
+    StateHeader(&'static str, usize),
     Title(usize),
     Detail(usize),
     Spacer,
@@ -4186,13 +4163,34 @@ fn draw_sessions(cx: &Cx, buf: &mut Buffer, r: Rect, focused: bool, hits: &mut H
                 .last_user_message_at
                 .unwrap_or(session.created)
                 .max(0.0) as u64;
-            let group = session_date_group(crate::app::schedule::local_ymd(at), today);
+            let state = a.session_state_group(session);
+            let group = state
+                .unwrap_or_else(|| session_date_group(crate::app::schedule::local_ymd(at), today));
             if previous_date_group != Some(group) {
-                rows.push(SRow::DateHeader(group));
+                rows.push(match state {
+                    None => SRow::DateHeader(group),
+                    Some(_) => SRow::StateHeader(
+                        group,
+                        entries[i..]
+                            .iter()
+                            .take_while(|e| i == 0 || e.project.is_none() || e.id == session.id)
+                            .filter_map(|e| a.state.model.sessions.get(&e.id))
+                            .take_while(|s| a.session_state_group(s) == state)
+                            .count(),
+                    ),
+                });
                 previous_date_group = Some(group);
             }
         }
-        rows.extend([SRow::Title(i), SRow::Detail(i), SRow::Spacer]);
+        rows.push(SRow::Title(i));
+        if a.state.model.sessions.get(&e.id).is_some_and(|s| {
+            a.row_place(s).is_some()
+                || a.subagent_count(&s.id).is_some()
+                || row_snippet(a, s).is_some()
+        }) {
+            rows.push(SRow::Detail(i));
+        }
+        rows.push(SRow::Spacer);
     }
     let cursor = a.cursor(Tab::Sessions);
     let cur_row = rows
@@ -4217,6 +4215,18 @@ fn draw_sessions(cx: &Cx, buf: &mut Buffer, r: Rect, focused: bool, hits: &mut H
                     label,
                     muted.add_modifier(Modifier::BOLD),
                     rr.width.saturating_sub(3),
+                );
+            }
+            SRow::StateHeader(label, count) => {
+                let style = muted.add_modifier(Modifier::BOLD);
+                let x = put(buf, rr.x + 2, y, label, style, rr.width.saturating_sub(3));
+                put(
+                    buf,
+                    x + 1,
+                    y,
+                    &count.to_string(),
+                    muted,
+                    inner_right.saturating_sub(x + 1),
                 );
             }
             SRow::Rule => {
@@ -4293,6 +4303,7 @@ fn draw_sessions(cx: &Cx, buf: &mut Buffer, r: Rect, focused: bool, hits: &mut H
                 };
                 clear(buf, rr, cx.st(SECONDARY, SIDEBAR).patch(bg));
                 let mut close_hit: Option<(Rect, String)> = None;
+                let mut menu_hit: Option<Rect> = None;
                 if first {
                     if let Some((glyph, token)) = session_mark(cx, &s.id) {
                         put(buf, rr.x + 1, y, &glyph, cx.st(token, SIDEBAR).patch(bg), 1);
@@ -4306,104 +4317,103 @@ fn draw_sessions(cx: &Cx, buf: &mut Buffer, r: Rect, focused: bool, hits: &mut H
                     } else {
                         SECONDARY
                     };
-                    let style = cx.st(token, SIDEBAR).patch(bg).patch(focus_text);
-                    // Hovering the session exposes the archive control above its menu.
-                    let close = (!s.archived && cx.hovered(Rect::new(rr.x, y, rr.width, 2)))
-                        .then(|| Rect::new(inner_right.saturating_sub(2), y, 3, 1));
+                    let mut style = cx.st(token, SIDEBAR).patch(bg).patch(focus_text);
+                    if a.session_mark(&s.id) == Some("unread") {
+                        style = style.add_modifier(Modifier::BOLD);
+                    }
+                    let age = text::age(now_secs(), s.updated);
+                    let aw = width(&age) as u16;
                     let inner = rr.width.saturating_sub(4);
-                    // The title has the whole line; the time lives on the meta line. The archive
-                    // control is drawn over the end of it while hovered.
-                    draw_session_title(cx, buf, (rr.x + 3, y), inner, s, style, bg);
-                    if let Some(x) = close {
-                        let hot = cx.hovered(x);
-                        clear(buf, x, cx.st(MUTED, SIDEBAR).patch(bg));
-                        put(
-                            buf,
-                            x.x,
-                            y,
-                            cx.t.control("archive"),
-                            cx.st(if hot { PRIMARY } else { MUTED }, SIDEBAR).patch(bg),
-                            1,
-                        );
-                        close_hit = Some((x, s.id.clone()));
-                    }
-                } else {
-                    let (left, meta) = session_detail(cx, s, a.frame_descendants(&s.id));
-                    let inner = rr.width.saturating_sub(4) as usize;
-                    let mw = width(&meta);
-                    let show_meta = mw > 0 && inner >= mw;
-                    let room = if show_meta {
-                        inner.saturating_sub(mw + 1)
-                    } else {
-                        inner
-                    };
-                    let mut x = rr.x + 3;
-                    let end = rr.x + 3 + room as u16;
-                    let mut budget = room;
-                    for (text, st) in left {
-                        let t = truncate(&text, budget, cx.ell());
-                        budget = budget.saturating_sub(width(&t));
-                        x = put(
-                            buf,
-                            x,
-                            y,
-                            &t,
-                            st.patch(bg).patch(focus_text),
-                            end.saturating_sub(x),
-                        );
-                    }
-                    if !s
-                        .title
-                        .to_lowercase()
-                        .contains(&a.ui.sidebar_query.trim().to_lowercase())
-                    {
-                        if let Some(snippet) = a.sidebar_snippet(&s.id) {
-                            let dot = if cx.t.opts.ascii { "." } else { "·" };
-                            let snippet = format!(
-                                "{dot} {}",
-                                snippet.replace(['[', ']'], "").replace(['\n', '\r'], " ")
-                            );
-                            let snippet = truncate(&snippet, budget, cx.ell());
+                    draw_session_title(
+                        cx,
+                        buf,
+                        (rr.x + 3, y),
+                        inner.saturating_sub(aw + 1),
+                        s,
+                        style,
+                        bg,
+                    );
+                    put(
+                        buf,
+                        inner_right.saturating_sub(aw),
+                        y,
+                        &age,
+                        muted.patch(bg).patch(focus_text),
+                        aw,
+                    );
+                    // Hovering the session puts its archive and menu controls over the time.
+                    let has_detail = rows.get(vi + 1) == Some(&SRow::Detail(i));
+                    let whole = Rect::new(rr.x, y, rr.width, 1 + u16::from(has_detail));
+                    if cx.hovered(whole) {
+                        let menu = Rect::new(inner_right.saturating_sub(2), y, 3, 1);
+                        let archive = Rect::new(menu.x.saturating_sub(3), y, 3, 1);
+                        let mut control = |area: Rect, glyph: &str| {
+                            clear(buf, area, cx.st(MUTED, SIDEBAR).patch(bg));
+                            let token = if cx.hovered(area) { PRIMARY } else { MUTED };
                             put(
                                 buf,
-                                x,
+                                area.x + 1,
                                 y,
-                                &snippet,
-                                muted.patch(bg).patch(focus_text),
-                                end.saturating_sub(x),
+                                glyph,
+                                cx.st(token, SIDEBAR).patch(bg),
+                                1,
                             );
+                        };
+                        control(menu, cx.ell());
+                        menu_hit = Some(menu);
+                        if !s.archived {
+                            control(archive, cx.t.control("archive"));
+                            close_hit = Some((archive, s.id.clone()));
                         }
                     }
-                    if show_meta {
+                } else {
+                    let base = |token| cx.st(token, SIDEBAR).patch(bg).patch(focus_text);
+                    let inner = rr.width.saturating_sub(4) as usize;
+                    let agents = a.subagent_count(&s.id).map(|(working, total)| {
+                        let arrow = if cx.t.opts.ascii { ">" } else { "↳" };
+                        let token = if working > 0 { PRIMARY } else { MUTED };
+                        (format!("{arrow} {working}/{total}"), token)
+                    });
+                    let mw = agents.as_ref().map_or(0, |(text, _)| width(text));
+                    let mut budget = inner.saturating_sub(if mw > 0 { mw + 1 } else { 0 });
+                    let mut x = rr.x + 3;
+                    let end = x + budget as u16;
+                    if let Some((name, linked)) = a.row_place(s) {
+                        let mark = match (linked, cx.t.opts.ascii) {
+                            (true, _) => cx.t.control("worktree"),
+                            (false, true) => "~",
+                            (false, false) => "⌥",
+                        };
+                        let place = truncate(&format!("{mark} {name}"), budget, cx.ell());
+                        budget = budget.saturating_sub(width(&place));
+                        x = put(buf, x, y, &place, base(MUTED), end.saturating_sub(x));
+                    }
+                    if let Some(snippet) = row_snippet(a, s) {
+                        let dot = if cx.t.opts.ascii { "." } else { "·" };
+                        let snippet = format!(
+                            "{dot} {}",
+                            snippet.replace(['[', ']'], "").replace(['\n', '\r'], " ")
+                        );
+                        let snippet = truncate(&snippet, budget, cx.ell());
+                        put(buf, x, y, &snippet, base(MUTED), end.saturating_sub(x));
+                    }
+                    if let Some((text, token)) = agents.filter(|_| inner >= mw) {
                         put(
                             buf,
                             inner_right - mw as u16,
                             y,
-                            &meta,
-                            muted.patch(bg).patch(focus_text),
+                            &text,
+                            base(token),
                             mw as u16,
                         );
-                    }
-                    if cx.hovered(Rect::new(rr.x, y.saturating_sub(1), rr.width, 2)) {
-                        let button = Rect::new(inner_right.saturating_sub(2), y, 3, 1);
-                        clear(buf, button, cx.st(MUTED, SIDEBAR).patch(bg));
-                        put(
-                            buf,
-                            button.x,
-                            y,
-                            cx.ell(),
-                            cx.st(if cx.hovered(button) { PRIMARY } else { MUTED }, SIDEBAR)
-                                .patch(bg),
-                            1,
-                        );
-                        hits.add(rr, Target::SideRow(i));
-                        hits.add(button, Target::SessionRowMenu(i));
-                        continue;
                     }
                 }
                 hits.add(rr, Target::SideRow(i));
                 if let Some((x, id)) = close_hit {
                     hits.add(x, Target::ArchiveSession(id));
+                }
+                if let Some(x) = menu_hit {
+                    hits.add(x, Target::SessionRowMenu(i));
                 }
             }
         }
@@ -4634,57 +4644,13 @@ fn session_mark<'t>(cx: &Cx<'t>, id: &str) -> Option<(String, &'t str)> {
     }
 }
 
-/// Line 2 of a session row: `⌥ branch` (the worktree mark instead of `⌥` in a linked worktree), then
-/// the time and child count (`2m · 2 ↳`).
-fn session_detail(
-    cx: &Cx,
-    s: &crate::api::Session,
-    children: usize,
-) -> (Vec<(String, Style)>, String) {
-    let a = cx.app;
-    let muted = cx.st(MUTED, SIDEBAR);
-    let mut left = Vec::new();
-    let branch = a.session_worktree(s).and_then(|tree| {
-        tree["branch"]
-            .as_str()
-            .filter(|branch| !branch.is_empty())
-            .or_else(|| {
-                (tree["main"].as_bool() == Some(false)).then(|| {
-                    tree["path"]
-                        .as_str()
-                        .and_then(|path| std::path::Path::new(path).file_name())
-                        .and_then(|name| name.to_str())
-                        .filter(|name| !name.is_empty())
-                        .unwrap_or("worktree")
-                })
-            })
-    });
-    if let Some(branch) = branch {
-        let linked = a
-            .session_worktree(s)
-            .is_some_and(|tree| tree["main"].as_bool() == Some(false));
-        let mark = if linked {
-            cx.t.control("worktree")
-        } else if cx.t.opts.ascii {
-            "~"
-        } else {
-            "⌥"
-        };
-        left.push((format!("{mark} {branch}"), muted));
-    } else if let Some(name) = a.unlisted_checkout(s) {
-        left.push((format!("{} {name}", cx.t.control("worktree")), muted));
+/// The search hit's text for a row whose title does not hold the query itself.
+fn row_snippet<'a>(a: &'a App, s: &crate::api::Session) -> Option<&'a str> {
+    let query = a.ui.sidebar_query.trim().to_lowercase();
+    if s.title.to_lowercase().contains(&query) {
+        return None;
     }
-    // The time is always known, so the meta line is never empty.
-    let age = text::age(now_secs(), s.updated);
-    let meta = if children == 0 {
-        age
-    } else {
-        format!(
-            "{age} · {children} {}",
-            if cx.t.opts.ascii { ">" } else { "↳" }
-        )
-    };
-    (left, meta)
+    a.sidebar_snippet(&s.id)
 }
 
 // ============================================================================
@@ -6844,7 +6810,39 @@ fn approval_title(app: &App, id: &str) -> String {
         .map(str::trim)
         .filter(|t| !t.is_empty())
         .map(str::to_owned)
-        .unwrap_or_else(|| format!("Allow {}?", p.tool))
+        .unwrap_or_else(|| {
+            if approval_command(p) {
+                "Allow this command?".to_owned()
+            } else {
+                format!("Allow {}?", p.tool)
+            }
+        })
+}
+
+/// Whether an approval asks to run a shell command.
+fn approval_command(p: &crate::api::Approval) -> bool {
+    match &p.args {
+        Value::String(s) => {
+            serde_json::from_str::<Value>(s).is_ok_and(|v| v.get("command").is_some())
+        }
+        other => other.get("command").is_some(),
+    }
+}
+
+/// Where an approval's session works: `Runs in ~/code/nexus on main`.
+fn approval_place(app: &App, id: &str) -> Option<String> {
+    let p = app.state.model.approvals.get(id)?;
+    let s = app.state.model.sessions.get(&p.session_id)?;
+    if s.directory.is_empty() {
+        return None;
+    }
+    let verb = if approval_command(p) { "Runs in" } else { "In" };
+    let branch = app
+        .session_worktree(s)
+        .and_then(|tree| tree["branch"].as_str())
+        .filter(|b| !b.is_empty())
+        .map_or(String::new(), |b| format!(" on {b}"));
+    Some(format!("{verb} {}{branch}", short_home(&s.directory)))
 }
 
 /// Why the approval asks: Core's `reason`, or the `reason` argument when a caller put it there.
@@ -7262,9 +7260,13 @@ fn draw_waiting(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
             }
             WRow::Sub => {
                 let mut sub = if a.ask_current().is_some() {
-                    "waiting on you".to_string()
+                    "Waiting for you".to_string()
                 } else {
-                    format!("waiting on you{}{}", cx.sep(), mmss(a.wait_secs(&w.id)))
+                    let waited = format!("Waiting {}", mmss(a.wait_secs(&w.id)));
+                    match approval_place(a, &w.id) {
+                        Some(place) => format!("{place}{}{waited}", cx.sep()),
+                        None => waited,
+                    }
                 };
                 if let Some(c) = &ask {
                     if c.review() {
@@ -9137,7 +9139,7 @@ fn draw_strip(cx: &Cx, buf: &mut Buffer, r: Rect, start: u16, hits: &mut HitMap)
         });
     let branch = worktree
         .and_then(|tree| tree["branch"].as_str())
-        .filter(|b| !b.is_empty())
+        .filter(|b| !b.is_empty() && !crate::app::main_branch(b))
         .map(|b| truncate(b, 24, cx.ell()));
     let linked = worktree.is_some_and(|tree| tree["main"].as_bool() == Some(false));
     let y = r.bottom() - 1;
@@ -9147,15 +9149,31 @@ fn draw_strip(cx: &Cx, buf: &mut Buffer, r: Rect, start: u16, hits: &mut HitMap)
     let (kernels, jobs) = a.resource_counts();
     let tabs = a.browser_tab_count();
     let mut parts = Vec::new();
+    let glyph = |unicode: &'static str, ascii: &'static str| {
+        if cx.t.opts.ascii {
+            ascii
+        } else {
+            unicode
+        }
+    };
     if kernels > 0 {
-        parts.push(("kernel".to_string(), Target::ComposerResources));
+        parts.push((
+            format!("{} {kernels}", glyph("λ", "k")),
+            "Kernels".to_owned(),
+            Target::ComposerResources,
+        ));
     }
     if jobs > 0 {
-        parts.push((format!("{jobs} shell"), Target::ComposerShells));
+        parts.push((
+            format!("$ {jobs}"),
+            "Shells".to_owned(),
+            Target::ComposerShells,
+        ));
     }
     if tabs > 0 {
         parts.push((
-            format!("{tabs} {}", if tabs == 1 { "tab" } else { "tabs" }),
+            format!("{} {tabs}", glyph("◫", "#")),
+            "Browser tabs".to_owned(),
             Target::ComposerBrowserTabs,
         ));
     }
@@ -9164,36 +9182,23 @@ fn draw_strip(cx: &Cx, buf: &mut Buffer, r: Rect, start: u16, hits: &mut HitMap)
     if total > 0 {
         let working = subagents
             .iter()
-            .filter(|(_, _, status, _)| {
-                matches!(
-                    *status,
-                    "Working" | "Waiting on child" | "Waiting for approval" | "Waiting for answer"
-                )
-            })
+            .filter(|(_, _, status, _)| crate::app::subagent_active(status))
             .count();
         parts.push((
-            format!(
-                "{working}/{total} {}",
-                if total == 1 { "subagent" } else { "subagents" }
-            ),
+            format!("{} {working}/{total}", glyph("↳", ">")),
+            format!("Subagents, {working} of {total} working"),
             Target::ComposerSubagents,
         ));
     }
-    let chip = if parts.is_empty() {
-        String::new()
-    } else {
-        format!(
-            " {} ",
-            parts
-                .iter()
-                .map(|(label, _)| label.as_str())
-                .collect::<Vec<_>>()
-                .join(&cx.sep())
-        )
-    };
-    let chip_w = u16::try_from(width(&chip)).unwrap_or(u16::MAX);
+    // An icon and a number each, three cells apart, with the word on hover.
+    const PART_GAP: u16 = 3;
+    let chip_w = parts
+        .iter()
+        .map(|(label, _, _)| width(label) as u16)
+        .sum::<u16>()
+        + PART_GAP * (parts.len() as u16).saturating_sub(1);
     let available = end.saturating_sub(start);
-    let show_chip = chip_w > 2 && available > chip_w.saturating_add(8);
+    let show_chip = chip_w > 0 && available > chip_w.saturating_add(8);
     let chip_x = start + available.saturating_sub(chip_w) / 2;
     let left_end = if show_chip {
         chip_x.saturating_sub(2)
@@ -9251,12 +9256,18 @@ fn draw_strip(cx: &Cx, buf: &mut Buffer, r: Rect, start: u16, hits: &mut HitMap)
         }
     }
     if show_chip {
-        put(buf, chip_x, y, &chip, cx.st(SECONDARY, PANEL), chip_w);
-        let mut x = chip_x + 1;
-        for (label, target) in &parts {
-            let w = width(label) as u16;
-            hits.add(Rect::new(x, y, w, 1), target.clone());
-            x += w + width(&cx.sep()) as u16;
+        let mut x = chip_x;
+        let quiet = a.ui.overlay.is_none() && a.ui.dialog.is_none() && a.ui.edit.is_none();
+        for (label, help, target) in &parts {
+            let area = Rect::new(x, y, width(label) as u16, 1);
+            let hot = cx.hovered(area);
+            let token = if hot { PRIMARY } else { SECONDARY };
+            put(buf, x, y, label, cx.st(token, CANVAS), area.width);
+            hits.add(area, target.clone());
+            if hot && quiet {
+                draw_tooltip(cx, buf, area, help, hits);
+            }
+            x += area.width + PART_GAP;
         }
     }
 }

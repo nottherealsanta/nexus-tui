@@ -251,7 +251,7 @@ fn archive_is_a_slash_command_in_the_shared_manifest() {
 }
 
 #[test]
-fn hovered_session_row_has_stacked_archive_and_menu_actions() {
+fn hovered_session_row_has_archive_and_menu_side_by_side() {
     let mut app = app();
     draw(&mut app, 120, 36);
     let row = app.hits.rect_of(&Target::SideRow(0)).unwrap();
@@ -262,8 +262,8 @@ fn hovered_session_row_has_stacked_archive_and_menu_actions() {
         .rect_of(&Target::ArchiveSession(SESSION.to_owned()))
         .unwrap();
     let menu = app.hits.rect_of(&Target::SessionRowMenu(0)).unwrap();
-    assert_eq!(archive.x, menu.x);
-    assert_eq!(archive.y + 1, menu.y);
+    assert_eq!((archive.y, menu.y), (row.y, row.y), "over the time");
+    assert_eq!(archive.right(), menu.x);
     click(&mut app, menu.x, menu.y);
     assert!(app
         .palette_items()

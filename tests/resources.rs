@@ -37,15 +37,15 @@ fn with_resources() -> nexus_tui::app::App {
 fn indicators_stay_centered_when_working_starts() {
     let mut app = with_resources();
     let (_, rows) = draw(&mut app, 160, 50);
-    let line = rows.iter().find(|row| row.contains("1 shell")).unwrap();
-    let start = line[..line.find("kernel").unwrap()].chars().count();
-    let end = line[..line.find("1 shell").unwrap()].chars().count() + "1 shell".len();
+    let line = rows.iter().find(|row| row.contains("$ 1")).unwrap();
+    let start = line[..line.find("λ 1").unwrap()].chars().count();
+    let end = line[..line.find("$ 1").unwrap()].chars().count() + "$ 1".len();
     let center = app.regions.composer.x as usize + app.regions.composer.width as usize / 2;
     assert!(((start + end) / 2).abs_diff(center) <= 1, "{line}");
     busy(&mut app);
     let (_, rows) = draw(&mut app, 160, 50);
-    let line = rows.iter().find(|row| row.contains("1 shell")).unwrap();
-    assert_eq!(line[..line.find("kernel").unwrap()].chars().count(), start);
+    let line = rows.iter().find(|row| row.contains("$ 1")).unwrap();
+    assert_eq!(line[..line.find("λ 1").unwrap()].chars().count(), start);
 }
 
 #[test]
@@ -54,10 +54,10 @@ fn strip_counts_and_modal_list() {
     let (_, rows) = draw(&mut app, 160, 50);
     let strip = rows
         .iter()
-        .find(|row| row.contains("kernel"))
+        .find(|row| row.contains("λ 1"))
         .expect("the location strip has a kernel indicator")
         .clone();
-    assert!(strip.contains("1 shell"), "strip: {strip:?}");
+    assert!(strip.contains("$ 1"), "strip: {strip:?}");
 
     let chip = app
         .hits
@@ -105,7 +105,7 @@ fn a_user_terminal_tab_adds_no_location_chip() {
     app.execute("layout.focus_up");
     let (_, rows) = draw(&mut app, 160, 50);
     let shown = rows.join("\n");
-    assert!(shown.contains("1 shell"), "{shown}");
+    assert!(shown.contains("$ 1"), "{shown}");
     assert!(!shown.contains("terminal shell"), "{shown}");
     assert!(app.hits.rect_of(&Target::ComposerResources).is_some());
 }
@@ -115,7 +115,7 @@ fn background_shell_opens_the_jobs_list_without_a_kernel() {
     let mut app = with_resources();
     app.state.kernels.clear();
     let (_, rows) = draw(&mut app, 160, 50);
-    assert!(rows.join("\n").contains("1 shell"));
+    assert!(rows.join("\n").contains("$ 1"));
     let chip = app.hits.rect_of(&Target::ComposerShells).unwrap();
     click(&mut app, chip.x, chip.y);
     assert!(!app.terminal_tab_focused());
@@ -148,7 +148,7 @@ fn a_running_job_and_a_user_terminal_are_counted_separately() {
     let (_, rows) = draw(&mut app, 160, 50);
     let shown = rows.join("\n");
     assert!(!shown.contains("terminal shell"), "{shown}");
-    assert!(shown.contains("1 shell"), "{shown}");
+    assert!(shown.contains("$ 1"), "{shown}");
 }
 
 #[test]
@@ -156,8 +156,8 @@ fn no_kernel_or_shell_leaves_the_strip_unmarked() {
     let mut app = empty(opts(Mode::Dark, Tier::TrueColor), (160, 50));
     app.open_session(SESSION);
     let (_, rows) = draw(&mut app, 160, 50);
-    assert!(!rows.join("\n").contains("kernel"));
-    assert!(!rows.join("\n").contains("0 shell"));
+    assert!(!rows.join("\n").contains("λ"));
+    assert!(!rows.join("\n").contains("$ 0"));
     assert!(app.hits.rect_of(&Target::ComposerResources).is_none());
 }
 
@@ -285,10 +285,10 @@ fn previews(app: &nexus_tui::app::App) -> Vec<String> {
 fn the_strip_counts_this_trees_browser_tabs_and_opens_the_filtered_modal() {
     let mut app = with_tabs();
     let (_, rows) = draw(&mut app, 160, 50);
-    let strip = rows.iter().find(|row| row.contains("kernel")).unwrap();
-    assert!(strip.contains("2 tabs"), "{strip:?}");
+    let strip = rows.iter().find(|row| row.contains("λ 1")).unwrap();
+    assert!(strip.contains("◫ 2"), "{strip:?}");
     assert!(
-        strip.find("1 shell").unwrap() < strip.find("2 tabs").unwrap(),
+        strip.find("$ 1").unwrap() < strip.find("◫ 2").unwrap(),
         "tabs follow the shell count: {strip:?}"
     );
     let chip = app
@@ -455,8 +455,8 @@ fn the_strip_counts_child_sessions_and_the_list_opens_one() {
     done.status = Some("done".into());
     app.state.model.sessions.insert(done.id.clone(), done);
     let (_, rows) = draw(&mut app, 160, 50);
-    let strip = rows.iter().find(|row| row.contains("kernel")).unwrap();
-    assert!(strip.contains("1/2 subagents"), "{strip:?}");
+    let strip = rows.iter().find(|row| row.contains("λ 1")).unwrap();
+    assert!(strip.contains("↳ 1/2"), "{strip:?}");
     let chip = app
         .hits
         .rect_of(&Target::ComposerSubagents)
@@ -497,8 +497,8 @@ fn the_subagents_chip_and_header_show_zero_working() {
         app.state.model.sessions.insert(child.id.clone(), child);
     }
     let (_, rows) = draw(&mut app, 160, 50);
-    let strip = rows.iter().find(|row| row.contains("kernel")).unwrap();
-    assert!(strip.contains("0/2 subagents"), "{strip:?}");
+    let strip = rows.iter().find(|row| row.contains("λ 1")).unwrap();
+    assert!(strip.contains("↳ 0/2"), "{strip:?}");
     let chip = app
         .hits
         .rect_of(&Target::ComposerSubagents)

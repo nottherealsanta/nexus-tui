@@ -1303,7 +1303,7 @@ fn waiting_card_sits_above_the_composer_and_offers_all_four_choices() {
     let all = joined(&rows);
     assert!(
         all.contains("Allow once")
-            && all.contains("Allow for session")
+            && all.contains("For this session")
             && all.contains("Deny with a note")
     );
     assert!(!all.contains("not offered by Core yet"), "{all}");
@@ -1639,11 +1639,11 @@ fn new_session_refreshes_the_project_checkout_branch() {
     app.apply_sync(SyncMsg::ProjectWorktrees {
         project,
         data: Ok(serde_json::json!({
-            "worktrees": [{"path": "/work/nexus-home", "branch": "main", "main": true}]
+            "worktrees": [{"path": "/work/nexus-home", "branch": "next", "main": true}]
         })),
     });
     let (_, rows) = draw(&mut app, 120, 36);
-    assert!(joined(&rows).contains("⌥ main"));
+    assert!(joined(&rows).contains("⌥ next"));
 }
 
 #[test]
@@ -2030,17 +2030,30 @@ fn session_rows_show_project_and_cached_branch_and_both_lines_are_clickable() {
         SESSION.into(),
         serde_json::json!({
             "session_directory": "/work/nexus-home/ws",
-            "worktrees": [{"path": "/work/nexus-home", "branch": "main"}]
+            "worktrees": [{"path": "/work/nexus-home", "branch": "next"}]
         }),
     );
     let (_, rows) = draw(&mut app, 120, 36);
     let row = rows
         .iter()
-        .position(|line| line.contains("⌥ main"))
+        .position(|line| line.contains("⌥ next"))
         .unwrap();
     assert!(rows[row - 1].contains("New session"));
     assert_eq!(app.hits.at(10, row as u16), Some(&Target::SideRow(0)));
     assert_eq!(app.hits.at(10, row as u16 - 1), Some(&Target::SideRow(0)));
+
+    // The project's own checkout on its main branch goes unsaid: the row is one line.
+    app.state.worktrees.insert(
+        SESSION.into(),
+        serde_json::json!({
+            "session_directory": "/work/nexus-home/ws",
+            "worktrees": [{"path": "/work/nexus-home", "branch": "main"}]
+        }),
+    );
+    let (_, rows) = draw(&mut app, 120, 36);
+    assert!(!joined(&rows).contains("⌥ main"));
+    assert_eq!(app.hits.at(10, row as u16 - 1), Some(&Target::SideRow(0)));
+    assert_ne!(app.hits.at(10, row as u16), Some(&Target::SideRow(0)));
 }
 
 #[test]
@@ -2532,15 +2545,10 @@ fn selected_session_row_takes_the_gray_fill_and_no_bar() {
         "no left indicator"
     );
     let x = left.x;
-    // Both lines of the row sit on the block, to its right edge.
-    for line in [y, y + 1] {
-        assert_eq!(buf[(x + 4, line)].bg, active.bg.unwrap(), "line {line}");
-        assert_eq!(
-            buf[(left.right() - 2, line)].bg,
-            active.bg.unwrap(),
-            "line {line}"
-        );
-    }
+    // The row sits on the block, to its right edge; with nothing to add it is one line.
+    assert_eq!(buf[(x + 4, y)].bg, active.bg.unwrap());
+    assert_eq!(buf[(left.right() - 2, y)].bg, active.bg.unwrap());
+    assert_eq!(buf[(x + 4, y + 1)].bg, sidebar.bg.unwrap());
     // The title is white (`text.highlight`) and not bold.
     let tx = (x..left.right())
         .find(|x| buf[(*x, y)].symbol() == "S")
@@ -3150,7 +3158,7 @@ fn alt_up_in_the_project_rail_moves_the_project_not_the_turn() {
 }
 
 #[test]
-fn session_rows_end_with_child_count_and_age_and_truncate_the_place_first() {
+fn session_rows_end_with_subagents_and_truncate_the_place_first() {
     let mut app = with_turn(opts(Mode::Dark, Tier::TrueColor), (120, 36));
     let now = nexus_tui::app::now_secs();
     let parent = app.state.model.sessions.get_mut(SESSION).unwrap();
@@ -3169,23 +3177,29 @@ fn session_rows_end_with_child_count_and_age_and_truncate_the_place_first() {
         SESSION.into(),
         serde_json::json!({
             "session_directory": "/work/nexus-home/ws",
-            "worktrees": [{"path": "/work/nexus-home", "branch": "main"}]
+            "worktrees": [{"path": "/work/nexus-home", "branch": "next"}]
         }),
     );
     let (_, rows) = draw(&mut app, 120, 36);
     let row = rows
         .iter()
-        .position(|line| line.contains("⌥ main"))
+        .position(|line| line.contains("⌥ next"))
         .expect("parent row");
     let side: String = rows[row].chars().skip(6).take(28).collect();
-    assert!(side.trim_end().ends_with("2 ↳"), "{side:?}");
+    assert!(side.trim_end().ends_with("↳ 0/2"), "{side:?}");
     assert!(
-        side.contains("3h · 2 ↳"),
-        "age before the child count on the meta line: {side:?}"
+        !side.contains("3h"),
+        "the time is on the title line: {side:?}"
     );
-    assert!(!rows[row - 1].contains("3h"), "title line has no age");
-    // Child sessions are not listed, so only the parent row has a meta.
-    assert!(!rows.iter().any(|l| l.contains("1 ↳")), "{rows:#?}");
+    assert!(rows[row - 1].contains("3h"), "{:?}", rows[row - 1]);
+    // Working children count ahead of the slash.
+    app.state
+        .model
+        .running
+        .insert("ses_grandchild".into(), "trn_g".into());
+    let (_, busy) = draw(&mut app, 120, 36);
+    assert!(busy.iter().any(|l| l.contains("↳ 2/2")), "{busy:#?}");
+    app.state.model.running.remove("ses_grandchild");
 
     // A long branch is truncated and the child count survives.
     app.state.worktrees.insert(
@@ -3201,7 +3215,7 @@ fn session_rows_end_with_child_count_and_age_and_truncate_the_place_first() {
         .find(|line| line.contains("⌥ feature"))
         .expect("long row");
     assert!(row.contains('…'), "{row:?}");
-    assert!(row.contains("2 ↳"), "{row:?}");
+    assert!(row.contains("↳ 0/2"), "{row:?}");
     assert!(!row.contains("that-cannot-fit"), "{row:?}");
 }
 
@@ -6124,7 +6138,7 @@ fn session_rows_follow_d03_at_sidebar_widths_22_28_and_34() {
             SESSION.into(),
             serde_json::json!({
                 "session_directory": "/work/nexus-home/ws",
-                "worktrees": [{"path": "/work/nexus-home", "branch": "main"}]
+                "worktrees": [{"path": "/work/nexus-home", "branch": "next"}]
             }),
         );
         let (buf, rows) = draw(&mut app, 160, 40);
@@ -6179,25 +6193,21 @@ fn session_rows_follow_d03_at_sidebar_widths_22_28_and_34() {
         // right-aligned with a margin of 1.
         assert!(title.starts_with(" ●"), "{w}: unread mark: {title:?}");
         assert_eq!(col_of(title, "Refactor"), 3, "{w}");
-        // The age moved to line 2, so the title line carries none.
-        assert!(
-            !title.trim_end().ends_with("now") && !title.trim_end().ends_with('h'),
-            "{title:?}"
-        );
+        assert!(title.trim_end().ends_with("1h"), "{title:?}");
         assert!(
             nexus_tui::text::width(title.trim_end()) < w as usize - 1,
             "{w}: margin"
         );
-        // line 2: the branch and the child count right-aligned.
+        // line 2: the branch, and the subagents right-aligned.
         assert_eq!(col_of(detail, "⌥"), 3, "{w}");
         assert!(!detail.contains("build"), "{w}");
-        assert!(detail.trim_end().ends_with("1 ↳"), "{w}: {detail:?}");
+        assert!(detail.trim_end().ends_with("↳ 0/1"), "{w}: {detail:?}");
         assert!(
             nexus_tui::text::width(detail.trim_end()) < w as usize - 1,
             "{w}"
         );
         if w >= 28 {
-            assert!(detail.contains("⌥ main"), "{w}: {detail:?}");
+            assert!(detail.contains("⌥ next"), "{w}: {detail:?}");
         }
         // The open session carries the active block on both lines, not on the spacer (PLAN 15.5).
         let band = buf[(w / 2, (title_y + 1) as u16)].bg;
@@ -8490,44 +8500,22 @@ fn project_rail_counters_have_colors_overflow_and_hover_details() {
     app.ui.left_open = false;
     let (buf, _) = draw(&mut app, 120, 50);
     let band = app.hits.rect_of(&Target::RailProject(0)).unwrap();
-    // One counter per corner: attention and unread on top, running and idle below.
-    let row = |y: u16| -> String {
-        (band.x..band.right())
-            .map(|x| buf[(x, y)].symbol())
-            .collect()
+    // One mark, for what waits on you; the counts are in the card beside the rail.
+    let tile = |buf: &ratatui::buffer::Buffer| -> String {
+        (band.y..band.bottom())
+            .flat_map(|y| (band.x..band.right()).map(move |x| (x, y)))
+            .map(|at| buf[at].symbol().to_owned())
+            .collect::<String>()
+            .replace(' ', "")
     };
-    let (left, right) = (band.x + 1, band.right() - 2);
-    assert_eq!(right - left, 2, "one cell separates the counters");
-    assert_eq!(buf[(left, band.y)].symbol(), "*", "{:?}", row(band.y));
-    assert_eq!(buf[(right, band.y)].symbol(), "2", "{:?}", row(band.y));
-    assert_eq!(
-        buf[(left, band.y + 2)].symbol(),
-        "3",
-        "{:?}",
-        row(band.y + 2)
+    let shown = tile(&buf);
+    assert!(
+        shown.starts_with('◆') && shown.chars().count() == 2,
+        "{shown:?}"
     );
-    assert_eq!(
-        buf[(right, band.y + 2)].symbol(),
-        "4",
-        "{:?}",
-        row(band.y + 2)
-    );
-    let cell = |y: u16, symbol: &str| -> u16 {
-        (band.x..band.right())
-            .find(|x| buf[(*x, y)].symbol() == symbol)
-            .unwrap()
-    };
-    for (y, symbol, token) in [
-        (band.y, "*", "interactive.multi"),
-        (band.y, "2", "status.info"),
-        (band.y + 2, "3", "status.success"),
-        (band.y + 2, "4", "text.primary"),
-    ] {
-        assert_eq!(
-            buf[(cell(y, symbol), y)].fg,
-            app.theme.color(token).unwrap()
-        );
-    }
+    let mark = &buf[(band.right() - 2, band.y)];
+    assert_eq!(mark.symbol(), "◆");
+    assert_eq!(mark.fg, app.theme.color("interactive.accent").unwrap());
     app.mouse = Some((band.x + 2, band.y + 1));
     let (buf, _) = draw(&mut app, 120, 50);
     let screen: String = buf.content.iter().map(|cell| cell.symbol()).collect();
@@ -8563,7 +8551,7 @@ fn project_rail_counters_have_colors_overflow_and_hover_details() {
 }
 
 #[test]
-fn project_rail_counts_keep_their_corners_when_others_are_zero() {
+fn a_project_with_only_unread_results_has_the_blue_dot() {
     let mut app = with_turn(opts(Mode::Dark, Tier::TrueColor), (120, 50));
     let template = app.state.model.sessions[SESSION].clone();
     app.state.model.sessions.clear();
@@ -8595,16 +8583,14 @@ fn project_rail_counts_keep_their_corners_when_others_are_zero() {
     app.ui.left_open = false;
     let (buf, _) = draw(&mut app, 120, 50);
     let band = app.hits.rect_of(&Target::RailProject(0)).unwrap();
-    // Unread keeps the top right corner though attention is zero, and running
-    // and idle keep theirs.
-    let (left, right) = (band.x + 1, band.right() - 2);
-    assert_eq!(buf[(left, band.y)].symbol(), " ");
-    assert_eq!(buf[(right, band.y)].symbol(), "2");
-    assert_eq!(buf[(left, band.y + 2)].symbol(), "1");
-    assert_eq!(buf[(right, band.y + 2)].symbol(), "6");
+    let mark = &buf[(band.right() - 2, band.y)];
+    assert_eq!(mark.symbol(), "●");
+    assert_eq!(mark.fg, app.theme.color("status.info").unwrap());
+    assert_eq!(buf[(band.x + 1, band.y)].symbol(), " ");
+    assert_eq!(buf[(band.x + 1, band.y + 2)].symbol(), " ");
 }
 #[test]
-fn an_off_screen_session_updates_its_rail_count_at_once() {
+fn an_off_screen_session_updates_its_rail_mark_at_once() {
     let mut app = with_turn(opts(Mode::Dark, Tier::TrueColor), (120, 50));
     let template = app.state.model.sessions[SESSION].clone();
     let mut project = app.state.model.projects[&template.project_id].clone();
@@ -8623,33 +8609,24 @@ fn an_off_screen_session_updates_its_rail_count_at_once() {
         .iter()
         .position(|id| id == "prj_other")
         .expect("the other project tile");
-    let (buf, _) = draw(&mut app, 120, 50);
-    let band = app.hits.rect_of(&Target::RailProject(index)).unwrap();
-    let (left, right) = (band.x + 1, band.right() - 2);
-    assert_eq!(buf[(right, band.y + 2)].symbol(), "1", "idle count");
+    let mark = |app: &mut nexus_tui::app::App| {
+        let (buf, _) = draw(app, 120, 50);
+        let band = app.hits.rect_of(&Target::RailProject(index)).unwrap();
+        buf[(band.right() - 2, band.y)].symbol().to_owned()
+    };
+    assert_eq!(mark(&mut app), " ", "idle");
 
-    // The session starts running off-screen: the running tile count updates
-    // on the very next frame.
+    // Running needs nothing from you, so it has no mark.
     app.state
         .model
         .running
         .insert("ses_off".into(), "trn_off".into());
-    let (buf, _) = draw(&mut app, 120, 50);
-    let band = app.hits.rect_of(&Target::RailProject(index)).unwrap();
-    assert_eq!(buf[(left, band.y + 2)].symbol(), "1", "running count");
-    assert_eq!(buf[(right, band.y + 2)].symbol(), " ", "idle count cleared");
+    assert_eq!(mark(&mut app), " ", "running");
 
-    // It finishes off-screen (unread): the finished count updates at once.
+    // It finishes off-screen: the mark is there on the very next frame.
     app.state.model.running.remove("ses_off");
     app.ui.unread_sessions.insert("ses_off".into());
-    let (buf, _) = draw(&mut app, 120, 50);
-    let band = app.hits.rect_of(&Target::RailProject(index)).unwrap();
-    assert_eq!(buf[(right, band.y)].symbol(), "1", "finished count");
-    assert_eq!(
-        buf[(left, band.y + 2)].symbol(),
-        " ",
-        "running count cleared"
-    );
+    assert_eq!(mark(&mut app), "●", "finished, unread");
 }
 
 #[test]
@@ -8679,7 +8656,7 @@ fn focusing_the_sidebar_opens_no_rail_popup() {
 }
 
 #[test]
-fn project_rail_draws_a_three_cell_rule_under_a_project_without_counts() {
+fn a_project_with_nothing_new_shows_only_its_letter() {
     let mut app = with_turn(opts(Mode::Dark, Tier::TrueColor), (120, 36));
     let project_id = app.current_project().unwrap();
     let mut empty = app.state.model.projects[&project_id].clone();
@@ -8690,20 +8667,11 @@ fn project_rail_draws_a_three_cell_rule_under_a_project_without_counts() {
     app.ui.left_open = false;
     let (buf, _) = draw(&mut app, 120, 36);
     let band = app.hits.rect_of(&Target::RailProject(1)).unwrap();
-    let row: String = (band.x..band.right())
-        .map(|x| buf[(x, band.y + 2)].symbol())
+    let tile: String = (band.y..band.bottom())
+        .flat_map(|y| (band.x..band.right()).map(move |x| (x, y)))
+        .map(|at| buf[at].symbol().to_owned())
         .collect();
-    assert!(row.contains("───"), "{row:?}");
-    assert_eq!(row.matches('─').count(), 3, "{row:?}");
-    let x = (band.x..band.right())
-        .find(|x| buf[(*x, band.y + 2)].symbol() == "─")
-        .unwrap();
-    for offset in 0..3 {
-        assert_eq!(
-            buf[(x + offset, band.y + 2)].fg,
-            app.theme.color("border.default").unwrap()
-        );
-    }
+    assert_eq!(tile.trim(), "E", "{tile:?}");
 }
 
 #[test]
@@ -9054,7 +9022,7 @@ fn sidebar_sessions_are_flat_recent_and_label_every_worktree() {
     assert_eq!(text.matches("⑂ feature-a").count(), 2, "{text}");
     assert_eq!(text.matches("⑂ feature-b").count(), 1, "{text}");
     assert_eq!(text.matches("⑂ demo-detached").count(), 1, "{text}");
-    assert_eq!(text.matches("⌥ main").count(), 1, "{text}");
+    assert!(!text.contains("⌥ main"), "{text}");
     // A worktree of a submodule is in none of the project's checkouts: its folder names it.
     let session = app.state.model.sessions.get_mut("b1").unwrap();
     let listed = std::mem::replace(&mut session.directory, "/work/wt/submodule-tree".into());
@@ -9143,8 +9111,8 @@ fn sidebar_shows_active_sessions_before_finished_within_archived_groups() {
             .collect::<Vec<_>>(),
         [
             "old-waiting",
-            "old-working",
             "old-blocked",
+            "old-working",
             "new-finished",
             "failed-busy",
             "archived-working",
@@ -9156,13 +9124,17 @@ fn sidebar_shows_active_sessions_before_finished_within_archived_groups() {
     // a newer finished row must not leapfrog older working/waiting rows.
     let (_, rows) = draw(&mut app, 120, 48);
     let text = rows.join("\n");
-    assert!(text.contains("Earlier") && text.contains("Today"), "{text}");
+    assert!(text.contains("Today"), "{text}");
+    assert!(
+        text.contains("Needs you 2") && text.contains("Working 1"),
+        "{text}"
+    );
     let working = text.find("Old working").expect("working row is rendered");
     let waiting = text.find("Old waiting").expect("waiting row is rendered");
     let blocked = text.find("Old blocked").expect("blocked row is rendered");
     let finished = text.find("New finished").expect("finished row is rendered");
     assert!(
-        waiting < working && working < blocked && blocked < finished,
+        waiting < blocked && blocked < working && working < finished,
         "{text}"
     );
 }
