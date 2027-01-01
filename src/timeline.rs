@@ -1581,7 +1581,35 @@ fn summary_rows(
     out
 }
 
-pub fn session_outcome(view: &crate::reduce::SelectedView) -> Option<(String, &'static str)> {
+/// While a retry runs, the discarded-response notice still shows: the latest retry event is a
+/// discarded `retry_scheduled`, or the `retry_started` directly after one.
+pub fn retry_discarded_latest(scratch: &[crate::api::Event]) -> Option<&crate::api::Event> {
+    let discarded = |e: &crate::api::Event| {
+        e.kind == "retry_scheduled" && e.data["discarded"] == true
+    };
+    let retry: Vec<&crate::api::Event> = scratch
+        .iter()
+        .filter(|e| e.kind.starts_with("retry_"))
+        .collect();
+    let last = *retry.last()?;
+    if discarded(last) {
+        Some(last)
+    } else if last.kind == "retry_started" {
+        retry
+            .len()
+            .checked_sub(2)
+            .and_then(|i| retry.get(i))
+            .filter(|prev| discarded(prev))
+            .copied()
+    } else {
+        None
+    }
+}
+
+pub fn session_outcome(
+    view: &crate::reduce::SelectedView,
+    running: bool,
+) -> Option<(String, &'static str)> {
     let rows = summary_rows(view);
     let scratch: Vec<_> = view
         .scratch
@@ -1599,10 +1627,14 @@ pub fn session_outcome(view: &crate::reduce::SelectedView) -> Option<(String, &'
                 && !is_manager_reply(e))
         })
         .collect();
-    let e = scratch
-        .last()
-        .copied()
-        .or_else(|| rows.last().map(|r| &r.3))?;
+    let e = if running {
+        retry_discarded_latest(&view.scratch)?
+    } else {
+        scratch
+            .last()
+            .copied()
+            .or_else(|| rows.last().map(|r| &r.3))?
+    };
     let count = if scratch.is_empty() {
         rows.len()
     } else {

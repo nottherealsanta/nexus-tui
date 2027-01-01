@@ -8361,14 +8361,15 @@ fn draw_composer(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
             put(buf, x, r.y, "Retry", cx.st(SECONDARY, CANVAS), 5);
             hits.add(Rect::new(x, r.y, 5, 1), Target::Continue);
         }
-    } else if !cx.app.viewed_id().is_some_and(|id| cx.app.is_busy(id)) {
-        if let Some((text, tone)) = cx
-            .app
+    } else if let Some((text, tone)) = {
+        let running = cx.app.viewed_id().is_some_and(|id| cx.app.is_busy(id));
+        cx.app
             .state
             .model
             .selected
             .as_ref()
-            .and_then(crate::timeline::session_outcome)
+            .and_then(|v| crate::timeline::session_outcome(v, running))
+    } {
         {
             let label = format!("{} {text}", if tone == "error" { "×" } else { "!" });
             let available = r.width.saturating_sub(28);

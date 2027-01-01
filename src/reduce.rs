@@ -656,6 +656,21 @@ impl Model {
         if event.id > 0 {
             self.last_id = event.id;
         }
+        if matches!(
+            event.kind.as_str(),
+            "text_delta" | "reasoning_delta" | "tool_call_started" | "tool_args_delta"
+        ) {
+            if let Some(view) = event.session_id.as_deref().and_then(|sid| self.view_mut(sid)) {
+                if crate::timeline::retry_discarded_latest(&view.scratch).is_some() {
+                    view.scratch.retain(|e| {
+                        !matches!(
+                            e.kind.as_str(),
+                            "session.error" | "retry_scheduled" | "retry_started" | "retry_exhausted"
+                        )
+                    });
+                }
+            }
+        }
         if let (Some(sid), Some(_)) = (event.session_id.as_ref(), event.data["request_id"].as_str())
         {
             if matches!(
@@ -833,6 +848,16 @@ impl Model {
                     self.running.remove(&sid);
                     self.streaming.remove(&sid);
                     self.partials.remove(&sid);
+                    if let Some(view) = self.view_mut(&sid) {
+                        if crate::timeline::retry_discarded_latest(&view.scratch).is_some() {
+                            view.scratch.retain(|e| {
+                                !matches!(
+                                    e.kind.as_str(),
+                                    "session.error" | "retry_scheduled" | "retry_started" | "retry_exhausted"
+                                )
+                            });
+                        }
+                    }
                 } else if status == "busy" {
                     if let Some(turn) = str_field(&e.data, "turn_id") {
                         self.running.insert(sid, turn);
@@ -1250,7 +1275,7 @@ mod tests {
             !m.partials.contains_key(SESSION),
             "discarded partial tool calls"
         );
-        let (text, tone) = crate::timeline::session_outcome(m.selected.as_ref().unwrap()).unwrap();
+        let (text, tone) = crate::timeline::session_outcome(m.selected.as_ref().unwrap(), false).unwrap();
         assert!(
             text.starts_with(
                 "The response broke off. It was discarded and the request is being sent again."
@@ -1267,6 +1292,47 @@ mod tests {
         ));
         assert_eq!(m.streaming[SESSION].text, "fresh");
         assert_eq!(m.streaming[SESSION].reasoning, "");
+    }
+
+    #[test]
+    fn b4_running_discarded_retry_notice_shows_until_a_new_delta() {
+        let mut m = model();
+        let ev = |id: i64, kind: &str, data: serde_json::Value| Event {
+            id,
+            cursor: Some(format!("log_c915bfc9b6d826c4:{id}")),
+            seq: None,
+            time: 0.0,
+            kind: kind.into(),
+            session_id: Some(SESSION.into()),
+            data,
+        };
+        m.apply_event(&ev(
+            30,
+            "retry_scheduled",
+            serde_json::json!({"attempt":2,"max_attempts":3,"delay":1.5,"phase":"retry_response","discarded":true,"reason":"broken"}),
+        ));
+        let (text, tone) = crate::timeline::session_outcome(m.selected.as_ref().unwrap(), true).unwrap();
+        assert!(text.starts_with("The response broke off. It was discarded"), "{text}");
+        assert_eq!(tone, "warning");
+        m.apply_event(&ev(31, "retry_started", serde_json::json!({"attempt":2})));
+        let (text, _) = crate::timeline::session_outcome(m.selected.as_ref().unwrap(), true).unwrap();
+        assert!(text.starts_with("The response broke off. It was discarded"), "{text}");
+        m.apply_event(&ev(
+            32,
+            "text_delta",
+            serde_json::json!({"type":"text_delta","request_id":"r2","seq":1,"part_index":0,"text":"fresh"}),
+        ));
+        assert_eq!(crate::timeline::session_outcome(m.selected.as_ref().unwrap(), true), None);
+
+        let mut m = model();
+        m.apply_event(&ev(
+            33,
+            "retry_scheduled",
+            serde_json::json!({"attempt":2,"max_attempts":3,"delay":1.5,"phase":"retry_response","reason":"overloaded"}),
+        ));
+        assert_eq!(crate::timeline::session_outcome(m.selected.as_ref().unwrap(), true), None);
+        m.apply_event(&ev(34, "retry_started", serde_json::json!({"attempt":2})));
+        assert_eq!(crate::timeline::session_outcome(m.selected.as_ref().unwrap(), true), None);
     }
 
     #[test]
