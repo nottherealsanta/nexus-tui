@@ -1640,15 +1640,22 @@ pub fn session_outcome(view: &crate::reduce::SelectedView) -> Option<(String, &'
             "warning",
         ),
         "retry_scheduled" => (
-            format!(
-                "provider retry {}/{}{}",
-                d["attempt"],
-                d["max_attempts"],
-                d["delay"]
-                    .as_f64()
-                    .map(|delay| format!(" in {}", fmt_duration(delay)))
-                    .unwrap_or_default()
-            ),
+            {
+                let retry = format!(
+                    "provider retry {}/{}{}",
+                    d["attempt"],
+                    d["max_attempts"],
+                    d["delay"]
+                        .as_f64()
+                        .map(|delay| format!(" in {}", fmt_duration(delay)))
+                        .unwrap_or_default()
+                );
+                if d["discarded"] == true {
+                    format!("The response broke off. It was discarded and the request is being sent again. · {retry}")
+                } else {
+                    retry
+                }
+            },
             "warning",
         ),
         "retry_started" => (
@@ -5280,18 +5287,25 @@ impl Builder<'_> {
                 "warning",
             ),
             "retry_scheduled" => (
-                match d["max_attempts"].as_u64() {
-                    Some(max) => format!(
-                        "provider retry {}/{max} in {:.1}s",
-                        d["attempt"].as_u64().unwrap_or(0),
-                        d["delay"].as_f64().unwrap_or(0.0)
-                    ),
-                    // A stored attempt does not record the retry budget.
-                    None => format!(
-                        "provider retry {} in {:.1}s",
-                        d["attempt"].as_u64().unwrap_or(0),
-                        d["delay"].as_f64().unwrap_or(0.0)
-                    ),
+                {
+                    let retry = match d["max_attempts"].as_u64() {
+                        Some(max) => format!(
+                            "provider retry {}/{max} in {:.1}s",
+                            d["attempt"].as_u64().unwrap_or(0),
+                            d["delay"].as_f64().unwrap_or(0.0)
+                        ),
+                        // A stored attempt does not record the retry budget.
+                        None => format!(
+                            "provider retry {} in {:.1}s",
+                            d["attempt"].as_u64().unwrap_or(0),
+                            d["delay"].as_f64().unwrap_or(0.0)
+                        ),
+                    };
+                    if d["discarded"] == true {
+                        format!("The response broke off. It was discarded and the request is being sent again. · {retry}")
+                    } else {
+                        retry
+                    }
                 },
                 d["reason"].as_str().map(str::to_owned),
                 "warning",

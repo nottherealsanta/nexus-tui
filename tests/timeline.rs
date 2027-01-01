@@ -4789,6 +4789,66 @@ fn a_network_wait_reads_waiting_for_network_with_the_backoff() {
 }
 
 #[test]
+fn a_discarded_retry_removes_the_partial_and_shows_the_notice() {
+    let mut a = app();
+    let mk = |id: u64, kind: &str, data: serde_json::Value| {
+        serde_json::json!({"id": id, "type": kind, "session_id": SESSION,
+            "cursor": format!("log_c915bfc9b6d826c4:{id}"), "data": data})
+    };
+    for v in [
+        mk(
+            600,
+            "text_delta",
+            serde_json::json!({"type": "text_delta", "request_id": "r1", "seq": 1, "part_index": 0,
+                "text": "partial answer that is discarded"}),
+        ),
+        mk(
+            601,
+            "reasoning_delta",
+            serde_json::json!({"type": "reasoning_delta", "request_id": "r1", "seq": 2, "part_index": 1,
+                "text": "discarded thinking"}),
+        ),
+        mk(
+            602,
+            "tool_call_started",
+            serde_json::json!({"type": "tool_call_started", "request_id": "r1", "seq": 3, "part_index": 2,
+                "id": "call_partial", "name": "read"}),
+        ),
+        mk(
+            603,
+            "retry_scheduled",
+            serde_json::json!({"attempt": 2, "max_attempts": 3, "delay": 4.0,
+                "phase": "retry_response", "discarded": true, "reason": "connection closed"}),
+        ),
+    ] {
+        if let Ok(nexus_tui::api::Frame::Event(e)) =
+            nexus_tui::api::Frame::from_value(v["type"].as_str().unwrap(), None, &v)
+        {
+            a.apply_sync(nexus_tui::sync::SyncMsg::Event(e));
+        }
+    }
+    assert!(
+        !a.state.model.streaming.contains_key(SESSION),
+        "the discarded stream state is gone"
+    );
+    a.ui.right_open = false;
+    let (buffer, rows) = draw(&mut a, 240, 50);
+    if let Ok(path) = std::env::var("DISCARD_SHOT") {
+        let (fg, bg) = nexus_tui::svg::page_colors(false);
+        std::fs::write(path, nexus_tui::svg::to_svg(&buffer, fg, bg)).unwrap();
+    }
+    let text = rows.join("\n");
+    assert!(!text.contains("partial answer that is discarded"), "{text}");
+    assert!(!text.contains("discarded thinking"), "{text}");
+    assert!(
+        text.contains(
+            "The response broke off. It was discarded and the request is being sent again."
+        ),
+        "{text}"
+    );
+}
+
+#[test]
 fn any_message_origin_is_labelled_via_its_name() {
     use nexus_tui::timeline::{build, origin_tag};
     assert_eq!(origin_tag(Some("manager")).as_deref(), Some("via Manager"));

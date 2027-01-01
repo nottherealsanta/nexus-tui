@@ -902,6 +902,14 @@ impl Model {
                     self.partials.remove(&sid);
                 }
             }
+            "retry_scheduled" => {
+                if e.data["discarded"] == true {
+                    if let Some(sid) = sid {
+                        self.streaming.remove(&sid);
+                        self.partials.remove(&sid);
+                    }
+                }
+            }
             "text_delta" | "reasoning_delta" => {
                 if let (Some(sid), Some(text)) = (sid, e.data.get("text").and_then(Value::as_str)) {
                     let s = self.streaming.entry(sid).or_default();
@@ -1193,6 +1201,113 @@ mod tests {
         assert_eq!(m.last_id, 3);
         // The selection survives the resync and is re-filled by the snapshot's selected view.
         assert_eq!(m.selected.as_ref().unwrap().session_id, SESSION);
+    }
+
+    #[test]
+    fn discarded_retry_clears_streamed_text_reasoning_and_partial_tool_calls() {
+        let mut m = model();
+        let ev = |id: i64, kind: &str, data: serde_json::Value| Event {
+            id,
+            cursor: Some(format!("log_c915bfc9b6d826c4:{id}")),
+            seq: None,
+            time: 0.0,
+            kind: kind.into(),
+            session_id: Some(SESSION.into()),
+            data,
+        };
+        for e in [
+            ev(
+                20,
+                "text_delta",
+                serde_json::json!({"type":"text_delta","request_id":"r1","seq":1,"part_index":0,"text":"partial"}),
+            ),
+            ev(
+                21,
+                "reasoning_delta",
+                serde_json::json!({"type":"reasoning_delta","request_id":"r1","seq":2,"part_index":1,"text":"thinking"}),
+            ),
+            ev(
+                22,
+                "tool_call_started",
+                serde_json::json!({"type":"tool_call_started","request_id":"r1","seq":3,"part_index":2,"id":"c1","name":"read"}),
+            ),
+        ] {
+            assert_eq!(m.apply_event(&e), Applied::Applied);
+        }
+        assert_eq!(m.streaming[SESSION].text, "partial");
+        assert_eq!(m.streaming[SESSION].reasoning, "thinking");
+        assert!(m.partials.contains_key(SESSION));
+        m.apply_event(&ev(
+            23,
+            "retry_scheduled",
+            serde_json::json!({"attempt":2,"max_attempts":3,"delay":1.5,"phase":"retry_response","discarded":true,"reason":"broken"}),
+        ));
+        assert!(
+            !m.streaming.contains_key(SESSION),
+            "discarded streamed text and reasoning"
+        );
+        assert!(
+            !m.partials.contains_key(SESSION),
+            "discarded partial tool calls"
+        );
+        let (text, tone) = crate::timeline::session_outcome(m.selected.as_ref().unwrap()).unwrap();
+        assert!(
+            text.starts_with(
+                "The response broke off. It was discarded and the request is being sent again."
+            ),
+            "{text}"
+        );
+        assert!(text.contains("provider retry 2/3 in 1.5s"), "{text}");
+        assert_eq!(tone, "warning");
+        m.apply_event(&ev(24, "retry_started", serde_json::json!({"attempt":2})));
+        m.apply_event(&ev(
+            25,
+            "text_delta",
+            serde_json::json!({"type":"text_delta","request_id":"r2","seq":1,"part_index":0,"text":"fresh"}),
+        ));
+        assert_eq!(m.streaming[SESSION].text, "fresh");
+        assert_eq!(m.streaming[SESSION].reasoning, "");
+    }
+
+    #[test]
+    fn retry_without_discarded_keeps_streamed_state() {
+        let mut m = model();
+        let ev = |id: i64, kind: &str, data: serde_json::Value| Event {
+            id,
+            cursor: Some(format!("log_c915bfc9b6d826c4:{id}")),
+            seq: None,
+            time: 0.0,
+            kind: kind.into(),
+            session_id: Some(SESSION.into()),
+            data,
+        };
+        for e in [
+            ev(
+                20,
+                "text_delta",
+                serde_json::json!({"type":"text_delta","request_id":"r1","seq":1,"part_index":0,"text":"keep"}),
+            ),
+            ev(
+                21,
+                "reasoning_delta",
+                serde_json::json!({"type":"reasoning_delta","request_id":"r1","seq":2,"part_index":1,"text":"thought"}),
+            ),
+            ev(
+                22,
+                "tool_call_started",
+                serde_json::json!({"type":"tool_call_started","request_id":"r1","seq":3,"part_index":2,"id":"c1","name":"read"}),
+            ),
+            ev(
+                23,
+                "retry_scheduled",
+                serde_json::json!({"attempt":2,"max_attempts":3,"delay":1.5,"phase":"retry_response"}),
+            ),
+        ] {
+            assert_eq!(m.apply_event(&e), Applied::Applied);
+        }
+        assert_eq!(m.streaming[SESSION].text, "keep");
+        assert_eq!(m.streaming[SESSION].reasoning, "thought");
+        assert!(m.partials.contains_key(SESSION));
     }
 
     #[test]
