@@ -1238,6 +1238,12 @@ pub(crate) fn local_clock(_timestamp: f64) -> Option<String> {
 /// A stored timestamp's local date: `Oct 2`, with the year when not this year.
 #[cfg(unix)]
 pub(crate) fn local_date(timestamp: f64) -> Option<String> {
+    local_date_at(timestamp, crate::app::now_secs())
+}
+
+/// The local date, with its year only when that is not the year of `now`.
+#[cfg(unix)]
+pub(crate) fn local_date_at(timestamp: f64, now: f64) -> Option<String> {
     fn tm(t: f64) -> Option<libc::tm> {
         if !t.is_finite() || t < 0.0 || t > libc::time_t::MAX as f64 {
             return None;
@@ -1255,7 +1261,7 @@ pub(crate) fn local_date(timestamp: f64) -> Option<String> {
     ];
     let date = tm(timestamp)?;
     let month = MONTHS.get(usize::try_from(date.tm_mon).ok()?)?;
-    let this_year = tm(crate::app::now_secs()).map(|now| now.tm_year);
+    let this_year = tm(now).map(|now| now.tm_year);
     Some(if this_year == Some(date.tm_year) {
         format!("{month} {}", date.tm_mday)
     } else {
@@ -1264,6 +1270,10 @@ pub(crate) fn local_date(timestamp: f64) -> Option<String> {
 }
 #[cfg(not(unix))]
 pub(crate) fn local_date(_timestamp: f64) -> Option<String> {
+    None
+}
+#[cfg(not(unix))]
+pub(crate) fn local_date_at(_timestamp: f64, _now: f64) -> Option<String> {
     None
 }
 

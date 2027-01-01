@@ -632,7 +632,7 @@ pub(crate) fn local_label(at: u64, now: u64) -> String {
         return clock;
     }
     if date.0 == now_date.0 {
-        return match crate::timeline::local_date(at as f64) {
+        return match crate::timeline::local_date_at(at as f64, now as f64) {
             Some(day) => format!("{day} {clock}"),
             None => clock,
         };
