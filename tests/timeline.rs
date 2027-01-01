@@ -2033,7 +2033,8 @@ fn a_retry_notice_goes_once_the_turn_continues() {
         serde_json::json!({"attempt": 2}),
     );
     assert!(
-        nexus_tui::timeline::session_outcome(a.state.model.selected.as_ref().unwrap(), false).is_some()
+        nexus_tui::timeline::session_outcome(a.state.model.selected.as_ref().unwrap(), false)
+            .is_some()
     );
     send(&mut a, 502, "step_start", serde_json::json!({"step": 2}));
     assert_eq!(
@@ -3960,7 +3961,8 @@ fn stored_attempts_and_errors_move_to_the_status_strip() {
         .iter()
         .any(|r| r.contains("HTTP 500") || r.contains("provider retry")));
     let (outcome, tone) =
-        nexus_tui::timeline::session_outcome(a.state.model.selected.as_ref().unwrap(), false).unwrap();
+        nexus_tui::timeline::session_outcome(a.state.model.selected.as_ref().unwrap(), false)
+            .unwrap();
     assert_eq!(outcome, "provider: codex: HTTP 500 (+2)");
     assert_eq!(tone, "error");
     let shown = draw(&mut a, 160, 40).1.join("\n");
@@ -4779,7 +4781,8 @@ fn a_network_wait_reads_waiting_for_network_with_the_backoff() {
         a.apply_sync(nexus_tui::sync::SyncMsg::Event(e));
     }
     let (text, tone) =
-        nexus_tui::timeline::session_outcome(a.state.model.selected.as_ref().unwrap(), false).unwrap();
+        nexus_tui::timeline::session_outcome(a.state.model.selected.as_ref().unwrap(), false)
+            .unwrap();
     assert!(
         text.starts_with("Waiting for network · retrying in 12s"),
         "{text}"

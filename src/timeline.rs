@@ -1584,9 +1584,8 @@ fn summary_rows(
 /// While a retry runs, the discarded-response notice still shows: the latest retry event is a
 /// discarded `retry_scheduled`, or the `retry_started` directly after one.
 pub fn retry_discarded_latest(scratch: &[crate::api::Event]) -> Option<&crate::api::Event> {
-    let discarded = |e: &crate::api::Event| {
-        e.kind == "retry_scheduled" && e.data["discarded"] == true
-    };
+    let discarded =
+        |e: &crate::api::Event| e.kind == "retry_scheduled" && e.data["discarded"] == true;
     let retry: Vec<&crate::api::Event> = scratch
         .iter()
         .filter(|e| e.kind.starts_with("retry_"))
