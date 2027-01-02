@@ -1065,9 +1065,9 @@ fn dark_frames_use_the_theme_file_surfaces() {
     assert_eq!(buf[(100, 10)].bg, sidebar, "right sidebar");
     assert_eq!(buf[(27, 10)].symbol(), " ", "no edge rule in truecolor");
     assert_eq!(buf[(90, 10)].symbol(), " ");
-    assert_eq!(buf[(32, 10)].bg, sidebar, "last column of the left sidebar");
+    assert_eq!(buf[(33, 10)].bg, sidebar, "last column of the left sidebar");
     assert_eq!(
-        buf[(33, 10)].bg,
+        buf[(34, 10)].bg,
         Color::Rgb(0x0b, 0x0b, 0x0b),
         "first timeline column"
     );
@@ -1075,7 +1075,7 @@ fn dark_frames_use_the_theme_file_surfaces() {
     for tier in [Tier::Ansi16, Tier::Mono] {
         let mut low = with_turn(opts(Mode::Dark, tier), (120, 36));
         let (buf, _) = draw(&mut low, 120, 36);
-        assert_eq!(buf[(32, 10)].symbol(), "│", "{tier:?}");
+        assert_eq!(buf[(33, 10)].symbol(), "│", "{tier:?}");
         assert_eq!(buf[(90, 10)].symbol(), "│", "{tier:?}");
     }
     let mut light = with_turn(opts(Mode::Light, Tier::TrueColor), (120, 36));
@@ -1675,7 +1675,7 @@ fn files_tree_expands_with_git_marks_and_hides_ignored() {
     );
     let row = |name: &str| rows.iter().find(|row| row.contains(name)).unwrap();
     // The sidebar's last cell is its focus edge; the file marks end before it.
-    let row = |name: &str| row(name).chars().skip(6).take(26).collect::<String>();
+    let row = |name: &str| row(name).chars().skip(7).take(26).collect::<String>();
     assert!(row("a.rs").trim_end().ends_with('M'), "{all}");
     assert!(row("new.rs").trim_end().ends_with('?'), "{all}");
     assert!(row("gone.rs").trim_end().ends_with('D'), "{all}");
@@ -1709,7 +1709,7 @@ fn files_tree_expands_with_git_marks_and_hides_ignored() {
     assert!(
         child
             .chars()
-            .skip(6)
+            .skip(7)
             .collect::<String>()
             .starts_with(" \u{2502}"),
         "child has an indent guide: {child:?}"
@@ -3186,7 +3186,7 @@ fn session_rows_end_with_subagents_and_truncate_the_place_first() {
         .iter()
         .position(|line| line.contains("⌥ next"))
         .expect("parent row");
-    let side: String = rows[row].chars().skip(6).take(28).collect();
+    let side: String = rows[row].chars().skip(7).take(28).collect();
     assert!(side.trim_end().ends_with("↳ 0/2"), "{side:?}");
     assert!(
         !side.contains("3h"),
@@ -5334,7 +5334,7 @@ fn sidebar_icons_sit_in_the_band_over_the_sidebar() {
     let toggle = app.hits.rect_of(&Target::ToggleLeft).unwrap();
     assert!(rows[0].contains("[Sessions] [Files]"), "{:?}", rows[0]);
     assert_eq!(col_of(&rows[0], "[Sessions]"), left.x as usize);
-    let glyph_x = toggle.x + toggle.width / 2;
+    let glyph_x = toggle.x + toggle.width.saturating_sub(1) / 2;
     assert_ne!(buf[(glyph_x, 0)].symbol(), " ");
     let mut prev = toggle.right();
     for tab in [nexus_tui::ui::Tab::Sessions, nexus_tui::ui::Tab::Files] {
@@ -6113,7 +6113,7 @@ fn completion_is_an_overlay_with_a_footer_and_a_gray_selected_row() {
 fn sidebar(rows: &[String], width: usize) -> Vec<String> {
     rows.iter()
         // The project rail takes the first cells of every body row.
-        .map(|r| r.chars().skip(6).take(width).collect::<String>())
+        .map(|r| r.chars().skip(7).take(width).collect::<String>())
         .collect()
 }
 
@@ -7382,17 +7382,17 @@ fn the_files_root_header_and_indent_guides_follow_d16() {
     assert!(
         rows[y]
             .chars()
-            .skip(6)
+            .skip(7)
             .collect::<String>()
             .starts_with(" \u{2502} \u{2502}"),
         "two guides: {:?}",
         rows[y]
     );
     let border = app.theme.color("border.default").unwrap();
-    assert_eq!(buf[(7, y as u16)].fg, border, "guides use border.default");
+    assert_eq!(buf[(8, y as u16)].fg, border, "guides use border.default");
     let deep = rows.iter().position(|r| r.contains("deep")).unwrap();
     // (the selected row carries the focus bar in column 0)
-    let guides = |row: &str| row.chars().skip(7).take(4).collect::<String>();
+    let guides = |row: &str| row.chars().skip(8).take(4).collect::<String>();
     assert_eq!(guides(&rows[deep]), "│ ⌄ ", "{:?}", rows[deep]);
 
     // Git letters take their status colour through git_marker.
@@ -8377,42 +8377,63 @@ fn project_rail_labels_activity_and_session_restoration() {
     let first = app.hits.rect_of(&Target::RailProject(0)).unwrap();
     let second = app.hits.rect_of(&Target::RailProject(1)).unwrap();
     assert_eq!(first.y, 2, "the first project starts the rail");
-    let label = |y: u16| -> String {
-        (first.x + 1..first.right() - 1)
-            .map(|x| buf[(x, y)].symbol().to_owned())
+    assert_eq!(first.width, 6, "the rail is six cells wide");
+    let label = |buf: &ratatui::buffer::Buffer, tile: ratatui::layout::Rect| -> String {
+        (tile.x..tile.right())
+            .map(|x| buf[(x, tile.y + 1)].symbol().to_owned())
             .collect::<String>()
             .trim()
             .to_owned()
     };
-    assert_eq!(label(first.y + 1), "N");
-    assert_eq!(label(second.y + 1), "N");
-    // Both letters collide, so each gets its own palette colour in rail order.
-    let letter_x = |tile: ratatui::layout::Rect| tile.x + tile.width.saturating_sub(1) / 2;
+    assert_eq!(label(&buf, first), "NX");
+    assert_eq!(label(&buf, second), "NT");
+    let center = |tile: ratatui::layout::Rect| tile.x + tile.width / 2;
     assert_eq!(
-        buf[(letter_x(first), first.y + 1)].fg,
-        app.theme.color("rail_collision.blue").unwrap()
-    );
-    let x = letter_x(second);
-    assert_eq!(
-        buf[(x, second.y + 1)].fg,
-        app.theme.color("rail_collision.teal").unwrap()
+        buf[(center(first), first.y + 1)].fg,
+        app.theme.color("text.muted").unwrap(),
+        "an idle project is grey"
     );
 
     app.state.model.sessions.get_mut(SESSION).unwrap().status = Some("busy".into());
     let (active, _) = draw(&mut app, 120, 36);
     assert_eq!(
-        active[(letter_x(first), first.y + 1)].fg,
-        app.theme.color("agent.blue").unwrap()
+        active[(center(first), first.y + 1)].fg,
+        app.theme.color("text.primary").unwrap(),
+        "a running project is full strength"
     );
     assert_eq!(
-        active[(x, second.y + 1)].fg,
-        app.theme.color("rail_collision.teal").unwrap()
+        active[(center(second), second.y + 1)].fg,
+        app.theme.color("text.muted").unwrap(),
+        "the idle neighbour stays grey"
     );
     app.state.model.sessions.get_mut(SESSION).unwrap().status = None;
+
+    // A running subagent makes its project full strength too.
+    let mut subagent = app.state.model.sessions[SESSION].clone();
+    subagent.id = "sub".into();
+    subagent.parent_id = Some(SESSION.into());
+    subagent.status = Some("busy".into());
+    app.state
+        .model
+        .sessions
+        .insert(subagent.id.clone(), subagent);
+    let (child, _) = draw(&mut app, 120, 36);
+    assert_eq!(
+        child[(center(first), first.y + 1)].fg,
+        app.theme.color("text.primary").unwrap(),
+        "a running subagent counts as running"
+    );
+    app.state.model.sessions.remove("sub");
 
     click(&mut app, second.x + 2, second.y + 1);
     assert_eq!(app.current_project().as_deref(), Some("second"));
     assert_eq!(app.viewed_id(), None);
+    let (selected, _) = draw(&mut app, 120, 36);
+    assert_eq!(
+        selected[(center(second), second.y + 1)].fg,
+        app.theme.color("text.muted").unwrap(),
+        "the selected idle project stays grey"
+    );
     app.composer().set_text("Notes draft");
     draw(&mut app, 120, 36);
     click(&mut app, first.x + 2, first.y + 1);
@@ -8431,7 +8452,7 @@ fn project_rail_labels_activity_and_session_restoration() {
     assert_eq!(app.viewed_id(), None);
     assert_eq!(app.composer_ref().text(), "Nexus draft");
 
-    // A unique letter keeps the normal activity text colour rather than a collision colour.
+    // A project active within the last hour but not running is still grey.
     app.state.model.projects.get_mut("second").unwrap().name = "Site".into();
     let mut session = app.state.model.sessions[SESSION].clone();
     session.id = "recent".into();
@@ -8442,14 +8463,23 @@ fn project_rail_labels_activity_and_session_restoration() {
     app.ui.project = Some(project_id);
     let (buf, _) = draw(&mut app, 120, 36);
     assert_eq!(
-        buf[(x, second.y + 1)].fg,
-        app.theme.color("text.secondary").unwrap()
+        buf[(center(second), second.y + 1)].fg,
+        app.theme.color("text.muted").unwrap()
     );
     app.state.model.sessions.get_mut("recent").unwrap().updated -= 3600.0;
     let (buf, _) = draw(&mut app, 120, 36);
     assert_eq!(
-        buf[(x, second.y + 1)].fg,
+        buf[(center(second), second.y + 1)].fg,
         app.theme.color("text.muted").unwrap()
+    );
+
+    // The keyboard-focused tile keeps the focus colour.
+    app.ui.focus = nexus_tui::ui::Focus::Rail;
+    app.ui.rail_cursor = 0;
+    let (buf, _) = draw(&mut app, 120, 36);
+    assert_eq!(
+        buf[(center(first), first.y + 1)].fg,
+        app.theme.color("interactive.focus").unwrap()
     );
 }
 
@@ -8501,22 +8531,22 @@ fn project_rail_counters_have_colors_overflow_and_hover_details() {
     app.ui.left_open = false;
     let (buf, _) = draw(&mut app, 120, 50);
     let band = app.hits.rect_of(&Target::RailProject(0)).unwrap();
-    // One mark, for what waits on you; the counts are in the card beside the rail.
-    let tile = |buf: &ratatui::buffer::Buffer| -> String {
-        (band.y..band.bottom())
-            .flat_map(|y| (band.x..band.right()).map(move |x| (x, y)))
-            .map(|at| buf[at].symbol().to_owned())
-            .collect::<String>()
-            .replace(' ', "")
-    };
-    let shown = tile(&buf);
-    assert!(
-        shown.starts_with('◆') && shown.chars().count() == 2,
-        "{shown:?}"
-    );
-    let mark = &buf[(band.right() - 2, band.y)];
-    assert_eq!(mark.symbol(), "◆");
-    assert_eq!(mark.fg, app.theme.color("interactive.accent").unwrap());
+    // Four counters in the tile's corners; 10 overflows to *.
+    let left = band.x + 1;
+    let right = band.right() - 2;
+    for (x, y, symbol, token) in [
+        (left, band.y, "*", "status.warning"),
+        (right, band.y, "2", "agent.blue"),
+        (left, band.y + 2, "3", "status.success"),
+        (right, band.y + 2, "4", "text.muted"),
+    ] {
+        assert_eq!(buf[(x, y)].symbol(), symbol, "corner at {x},{y}");
+        assert_eq!(
+            buf[(x, y)].fg,
+            app.theme.color(token).unwrap(),
+            "corner {symbol} colour"
+        );
+    }
     app.mouse = Some((band.x + 2, band.y + 1));
     let (buf, _) = draw(&mut app, 120, 50);
     let screen: String = buf.content.iter().map(|cell| cell.symbol()).collect();
@@ -8552,7 +8582,7 @@ fn project_rail_counters_have_colors_overflow_and_hover_details() {
 }
 
 #[test]
-fn a_project_with_only_unread_results_has_the_blue_dot() {
+fn a_project_with_only_unread_results_shows_its_unread_counter() {
     let mut app = with_turn(opts(Mode::Dark, Tier::TrueColor), (120, 50));
     let template = app.state.model.sessions[SESSION].clone();
     app.state.model.sessions.clear();
@@ -8584,12 +8614,20 @@ fn a_project_with_only_unread_results_has_the_blue_dot() {
     app.ui.left_open = false;
     let (buf, _) = draw(&mut app, 120, 50);
     let band = app.hits.rect_of(&Target::RailProject(0)).unwrap();
-    let mark = &buf[(band.right() - 2, band.y)];
-    assert_eq!(mark.symbol(), "●");
-    assert_eq!(mark.fg, app.theme.color("status.info").unwrap());
-    assert_eq!(buf[(band.x + 1, band.y)].symbol(), " ");
-    assert_eq!(buf[(band.x + 1, band.y + 2)].symbol(), " ");
+    let left = band.x + 1;
+    let right = band.right() - 2;
+    assert_eq!(buf[(left, band.y)].symbol(), " ", "zero needs you is blank");
+    let unread = &buf[(right, band.y)];
+    assert_eq!(unread.symbol(), "2");
+    assert_eq!(unread.fg, app.theme.color("agent.blue").unwrap());
+    assert_eq!(buf[(left, band.y + 2)].symbol(), "1");
+    assert_eq!(buf[(right, band.y + 2)].symbol(), "6");
+    assert_eq!(
+        buf[(right, band.y + 2)].fg,
+        app.theme.color("text.muted").unwrap()
+    );
 }
+
 #[test]
 fn an_off_screen_session_updates_its_rail_mark_at_once() {
     let mut app = with_turn(opts(Mode::Dark, Tier::TrueColor), (120, 50));
@@ -8610,24 +8648,33 @@ fn an_off_screen_session_updates_its_rail_mark_at_once() {
         .iter()
         .position(|id| id == "prj_other")
         .expect("the other project tile");
-    let mark = |app: &mut nexus_tui::app::App| {
+    let corners = |app: &mut nexus_tui::app::App| {
         let (buf, _) = draw(app, 120, 50);
         let band = app.hits.rect_of(&Target::RailProject(index)).unwrap();
-        buf[(band.right() - 2, band.y)].symbol().to_owned()
+        let left = band.x + 1;
+        let right = band.right() - 2;
+        [
+            buf[(left, band.y)].symbol().to_owned(),
+            buf[(right, band.y)].symbol().to_owned(),
+            buf[(left, band.y + 2)].symbol().to_owned(),
+            buf[(right, band.y + 2)].symbol().to_owned(),
+        ]
     };
-    assert_eq!(mark(&mut app), " ", "idle");
+    assert_eq!(corners(&mut app), [" ", " ", " ", "1"], "idle");
+    assert_eq!(corners(&mut app)[3], "1");
 
-    // Running needs nothing from you, so it has no mark.
+    // Running shows its bottom-left counter, not a top mark.
     app.state
         .model
         .running
         .insert("ses_off".into(), "trn_off".into());
-    assert_eq!(mark(&mut app), " ", "running");
+    let running = corners(&mut app);
+    assert_eq!(running, [" ", " ", "1", " "], "running");
 
-    // It finishes off-screen: the mark is there on the very next frame.
+    // It finishes off-screen: the unread counter is there on the very next frame.
     app.state.model.running.remove("ses_off");
     app.ui.unread_sessions.insert("ses_off".into());
-    assert_eq!(mark(&mut app), "●", "finished, unread");
+    assert_eq!(corners(&mut app), [" ", "1", " ", " "], "finished, unread");
 }
 
 #[test]
@@ -8641,10 +8688,10 @@ fn the_rail_popup_sits_beside_the_rail_with_the_sidebar_open_or_closed() {
         let (_, rows) = draw(&mut app, 120, 36);
         let row = rows
             .iter()
-            .find(|row| row.contains("1 idle") && col_of(row, "1 idle") == 7)
+            .find(|row| row.contains("1 idle") && col_of(row, "1 idle") == 8)
             .unwrap_or_else(|| panic!("open {open}: {rows:#?}"));
-        // The rail's five cells, then the popup's padding and the count.
-        assert_eq!(col_of(row, "1 idle"), 7, "open {open}: {row:?}");
+        // The rail's six cells, then the popup's padding and the count.
+        assert_eq!(col_of(row, "1 idle"), 8, "open {open}: {row:?}");
     }
 }
 
@@ -8668,11 +8715,23 @@ fn a_project_with_nothing_new_shows_only_its_letter() {
     app.ui.left_open = false;
     let (buf, _) = draw(&mut app, 120, 36);
     let band = app.hits.rect_of(&Target::RailProject(1)).unwrap();
-    let tile: String = (band.y..band.bottom())
-        .flat_map(|y| (band.x..band.right()).map(move |x| (x, y)))
-        .map(|at| buf[at].symbol().to_owned())
+    let label: String = (band.x..band.right())
+        .map(|x| buf[(x, band.y + 1)].symbol().to_owned())
+        .collect::<String>()
+        .trim()
+        .to_owned();
+    assert_eq!(label, "EM", "two-character label");
+    let blank = (band.x..band.right())
+        .map(|x| buf[(x, band.y)].symbol().to_owned())
+        .collect::<String>();
+    assert!(blank.trim().is_empty(), "zero counters draw nothing");
+    let dash: String = (band.x..band.right())
+        .map(|x| buf[(x, band.y + 2)].symbol().to_owned())
         .collect();
-    assert_eq!(tile.trim(), "E", "{tile:?}");
+    assert!(
+        dash.contains('─'),
+        "the short dash for a project with no sessions: {dash:?}"
+    );
 }
 
 #[test]

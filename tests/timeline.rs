@@ -4902,7 +4902,7 @@ fn a_queued_input_from_the_browser_shows_its_origin() {
     let (_, rows) = draw(&mut a, 120, 36);
     let all = rows.join("\n");
     assert!(
-        all.contains("Q via Browser · Browser comment on https://example"),
+        all.contains("Q via Browser · Browser comment on https://exampl"),
         "{all}"
     );
 }

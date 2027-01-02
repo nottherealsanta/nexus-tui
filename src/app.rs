@@ -5231,18 +5231,22 @@ impl App {
         }
     }
 
-    /// Each rail project's one-letter label and, when another project shares
-    /// that letter, its collision colour slot in rail order.
-    pub(crate) fn rail_marks(&self) -> HashMap<String, (String, Option<usize>)> {
+    /// Each rail project's two-character label, in rail order.
+    pub(crate) fn rail_marks(&self) -> HashMap<String, String> {
         let entries: Vec<String> = self.rail_project_ids();
-        let names: Vec<String> = entries
+        let names: Vec<&str> = entries
             .iter()
-            .filter_map(|id| self.state.model.projects.get(id))
-            .map(|p| p.name.clone())
+            .map(|id| {
+                self.state
+                    .model
+                    .projects
+                    .get(id)
+                    .map_or("", |p| p.name.as_str())
+            })
             .collect();
         entries
             .into_iter()
-            .zip(crate::render::rail_marks(names))
+            .zip(nexus_interface::project_marks(&names))
             .collect()
     }
 
