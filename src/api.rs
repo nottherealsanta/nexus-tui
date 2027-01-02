@@ -337,6 +337,11 @@ pub const MANAGER_DEFAULT_MODEL: &str = "copilot/gpt-6-luna";
 pub const MANAGER_DEFAULT_EFFORT: &str = "medium";
 
 impl Session {
+    /// The time a sidebar row is ordered by and shows: the last user message, or creation without one.
+    pub fn listed_at(&self) -> f64 {
+        self.last_user_message_at.unwrap_or(self.created)
+    }
+
     /// Fill the new handoff fields from an older Core's `handing_off` flag, and keep `handing_off` in step.
     pub fn normalize_handoff(&mut self) {
         if self.handoff.is_none() && self.handing_off {

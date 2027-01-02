@@ -5068,7 +5068,6 @@ impl App {
             })
             .collect();
         sessions.sort_by(|a, b| {
-            let recency = |s: &Session| s.last_user_message_at.unwrap_or(s.created);
             let project_order = |s: &Session| {
                 if q.is_empty() || !self.ui.scope_all {
                     0
@@ -5083,7 +5082,7 @@ impl App {
                 a.archived
                     .cmp(&b.archived)
                     .then_with(|| states.get(&a.id).cmp(&states.get(&b.id)))
-                    .then_with(|| recency(b).total_cmp(&recency(a)))
+                    .then_with(|| b.listed_at().total_cmp(&a.listed_at()))
                     .then_with(|| a.id.cmp(&b.id))
             })
         });

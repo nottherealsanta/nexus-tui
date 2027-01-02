@@ -4109,10 +4109,7 @@ fn draw_sessions(cx: &Cx, buf: &mut Buffer, r: Rect, focused: bool, hits: &mut H
         }
         // An entry the model doesn't hold yet (e.g. a just-created row) keeps the current group.
         if let Some(session) = a.state.model.sessions.get(&e.id) {
-            let at = session
-                .last_user_message_at
-                .unwrap_or(session.created)
-                .max(0.0) as u64;
+            let at = session.listed_at().max(0.0) as u64;
             let state = a.session_state_group(session);
             let group = state
                 .unwrap_or_else(|| session_date_group(crate::app::schedule::local_ymd(at), today));
@@ -4265,7 +4262,7 @@ fn draw_sessions(cx: &Cx, buf: &mut Buffer, r: Rect, focused: bool, hits: &mut H
                     if a.session_mark(&s.id) == Some("unread") {
                         style = style.add_modifier(Modifier::BOLD);
                     }
-                    let age = text::age(now_secs(), s.updated);
+                    let age = text::age(now_secs(), s.listed_at());
                     let aw = width(&age) as u16;
                     let inner = rr.width.saturating_sub(4);
                     draw_session_title(

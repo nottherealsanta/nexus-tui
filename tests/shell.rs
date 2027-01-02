@@ -3163,7 +3163,8 @@ fn session_rows_end_with_subagents_and_truncate_the_place_first() {
     let mut app = with_turn(opts(Mode::Dark, Tier::TrueColor), (120, 36));
     let now = nexus_tui::app::now_secs();
     let parent = app.state.model.sessions.get_mut(SESSION).unwrap();
-    parent.updated = now - 3.0 * 3600.0 - 30.0;
+    parent.last_user_message_at = Some(now - 3.0 * 3600.0 - 30.0);
+    parent.updated = now;
     let mut child = parent.clone();
     child.id = "ses_child".into();
     child.parent_id = Some(SESSION.into());
@@ -6124,11 +6125,12 @@ fn session_rows_follow_d03_at_sidebar_widths_22_28_and_34() {
         app.ui.left_width = w;
         app.state.model.sessions.get_mut(SESSION).unwrap().title = "Refactor the loader".into();
         // Keep the fixture's age in the hour range regardless of the day this runs.
-        app.state.model.sessions.get_mut(SESSION).unwrap().updated = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
+        app.state
+            .model
+            .sessions
+            .get_mut(SESSION)
             .unwrap()
-            .as_secs_f64()
-            - 3600.0;
+            .last_user_message_at = Some(nexus_tui::app::now_secs() - 3600.0);
         app.ui.unread_sessions.insert(SESSION.into());
         let parent = app.state.model.sessions[SESSION].clone();
         let mut child = parent.clone();
