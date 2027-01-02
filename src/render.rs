@@ -4133,7 +4133,7 @@ fn draw_sessions(cx: &Cx, buf: &mut Buffer, r: Rect, focused: bool, hits: &mut H
         }
         return;
     }
-    // Headers scroll with their rows; each session is two lines and a spacer.
+    // Headers scroll with their rows; each session is two lines (the second may be blank) and a spacer.
     let mut rows = Vec::new();
     let archived_at = |i: usize| {
         a.state
@@ -4183,13 +4183,7 @@ fn draw_sessions(cx: &Cx, buf: &mut Buffer, r: Rect, focused: bool, hits: &mut H
             }
         }
         rows.push(SRow::Title(i));
-        if a.state.model.sessions.get(&e.id).is_some_and(|s| {
-            a.row_place(s).is_some()
-                || a.subagent_count(&s.id).is_some()
-                || row_snippet(a, s).is_some()
-        }) {
-            rows.push(SRow::Detail(i));
-        }
+        rows.push(SRow::Detail(i));
         rows.push(SRow::Spacer);
     }
     let cursor = a.cursor(Tab::Sessions);
@@ -4342,8 +4336,7 @@ fn draw_sessions(cx: &Cx, buf: &mut Buffer, r: Rect, focused: bool, hits: &mut H
                         aw,
                     );
                     // Hovering the session puts its archive and menu controls over the time.
-                    let has_detail = rows.get(vi + 1) == Some(&SRow::Detail(i));
-                    let whole = Rect::new(rr.x, y, rr.width, 1 + u16::from(has_detail));
+                    let whole = Rect::new(rr.x, y, rr.width, 2);
                     if cx.hovered(whole) {
                         let menu = Rect::new(inner_right.saturating_sub(2), y, 3, 1);
                         let archive = Rect::new(menu.x.saturating_sub(3), y, 3, 1);

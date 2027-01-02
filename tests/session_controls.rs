@@ -262,7 +262,8 @@ fn hovered_session_row_has_archive_and_menu_side_by_side() {
         .rect_of(&Target::ArchiveSession(SESSION.to_owned()))
         .unwrap();
     let menu = app.hits.rect_of(&Target::SessionRowMenu(0)).unwrap();
-    assert_eq!((archive.y, menu.y), (row.y, row.y), "over the time");
+    // `row` is the session's second line; the controls sit on the first, over the time.
+    assert_eq!((archive.y, menu.y), (row.y - 1, row.y - 1), "over the time");
     assert_eq!(archive.right(), menu.x);
     click(&mut app, menu.x, menu.y);
     assert!(app

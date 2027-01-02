@@ -2042,7 +2042,7 @@ fn session_rows_show_project_and_cached_branch_and_both_lines_are_clickable() {
     assert_eq!(app.hits.at(10, row as u16), Some(&Target::SideRow(0)));
     assert_eq!(app.hits.at(10, row as u16 - 1), Some(&Target::SideRow(0)));
 
-    // The project's own checkout on its main branch goes unsaid: the row is one line.
+    // The project's own checkout on its main branch goes unsaid: the second line is blank and still the row's.
     app.state.worktrees.insert(
         SESSION.into(),
         serde_json::json!({
@@ -2053,7 +2053,7 @@ fn session_rows_show_project_and_cached_branch_and_both_lines_are_clickable() {
     let (_, rows) = draw(&mut app, 120, 36);
     assert!(!joined(&rows).contains("⌥ main"));
     assert_eq!(app.hits.at(10, row as u16 - 1), Some(&Target::SideRow(0)));
-    assert_ne!(app.hits.at(10, row as u16), Some(&Target::SideRow(0)));
+    assert_eq!(app.hits.at(10, row as u16), Some(&Target::SideRow(0)));
 }
 
 #[test]
@@ -2545,10 +2545,11 @@ fn selected_session_row_takes_the_gray_fill_and_no_bar() {
         "no left indicator"
     );
     let x = left.x;
-    // The row sits on the block, to its right edge; with nothing to add it is one line.
+    // The row sits on the block, to its right edge, over both lines also when the second is blank.
     assert_eq!(buf[(x + 4, y)].bg, active.bg.unwrap());
     assert_eq!(buf[(left.right() - 2, y)].bg, active.bg.unwrap());
-    assert_eq!(buf[(x + 4, y + 1)].bg, sidebar.bg.unwrap());
+    assert_eq!(buf[(x + 4, y + 1)].bg, active.bg.unwrap());
+    assert_eq!(buf[(x + 4, y + 2)].bg, sidebar.bg.unwrap());
     // The title is white (`text.highlight`) and not bold.
     let tx = (x..left.right())
         .find(|x| buf[(*x, y)].symbol() == "S")
