@@ -1543,8 +1543,9 @@ fn waiting_groups_stay_open_and_live_groups_settle_without_changing_key() {
         .find(|b| b.kind == BlockKind::Group)
         .unwrap();
     let key = group.key.clone();
-    assert_eq!(group.default_open, Some(true));
-    assert!(line_text(&live.lines[group.start]).contains("⏷ Working"));
+    // Folded means the newest members; the marker opens once all of them show.
+    assert_eq!(group.default_open, Some(false));
+    assert!(line_text(&live.lines[group.start]).contains("⏵ Working"));
     assert!(live.blocks.iter().any(|b| b.key == "tool:c1"));
     assert_eq!(
         live.lines[group.start].spans.len(),
@@ -1664,17 +1665,19 @@ fn live_group_announces_clipping_and_explicit_expansion_restores_members() {
         .iter()
         .flat_map(|l| &l.spans)
         .any(|s| s.content.contains("2 earlier")));
-    a.ui.timeline_open.insert(group.key.clone(), true);
-    let t = build(&a, &a.theme, 0, 100);
-    assert_eq!(
-        t.blocks
-            .iter()
-            .filter(|b| b.kind == BlockKind::Tool)
-            .count(),
-        7
-    );
+    // Clicking the header shows every member; clicking again returns to the
+    // newest five, never to nothing.
+    let key = group.key.clone();
+    for want in [7, 5, 7, 5] {
+        rows(&mut a);
+        let at = a.blocks().iter().position(|b| b.key == key).unwrap();
+        a.click(nexus_tui::ui::Target::Block(at));
+        let t = build(&a, &a.theme, 0, 100);
+        let shown = t.blocks.iter().filter(|b| b.kind == BlockKind::Tool);
+        assert_eq!(shown.count(), want);
+    }
     // Low detail keeps the live group to its single `Working` row.
-    a.ui.timeline_open.remove(&group.key);
+    a.ui.timeline_open.remove(&key);
     a.ui.detail = nexus_tui::ui::Detail::Low;
     let t = build(&a, &a.theme, 0, 100);
     assert!(!t.blocks.iter().any(|b| b.kind == BlockKind::Tool));
@@ -3794,7 +3797,7 @@ fn a_group_settles_as_soon_as_reply_text_streams_below_it() {
         line_text(&t.lines[group.start])
     };
     for (id, kind, text, want) in [
-        (600, "reasoning_delta", "thinking", "⏷ Working"),
+        (600, "reasoning_delta", "thinking", "⏵ Working"),
         (601, "text_delta", "It worked", "⏵ 1 command, 1 thought"),
     ] {
         let v = serde_json::json!({"id": id, "type": kind, "session_id": SESSION,
@@ -3806,6 +3809,32 @@ fn a_group_settles_as_soon_as_reply_text_streams_below_it() {
         }
         let got = header(&a);
         assert!(got.contains(want), "after {kind}: {got:?}");
+    }
+}
+
+#[test]
+fn a_thought_still_arriving_shows_its_last_five_lines_until_expanded() {
+    let mut a = with_turn(opts(Mode::Dark, Tier::TrueColor), (120, 60));
+    let text: Vec<String> = (0..12).map(|i| format!("thought line {i}.")).collect();
+    let v = serde_json::json!({"id": 600, "type": "reasoning_delta", "session_id": SESSION,
+        "cursor": "log_c915bfc9b6d826c4:600",
+        "data": {"type": "reasoning_delta", "text": text.join("\n")}});
+    if let Ok(nexus_tui::api::Frame::Event(e)) =
+        nexus_tui::api::Frame::from_value("reasoning_delta", None, &v)
+    {
+        a.apply_sync(nexus_tui::sync::SyncMsg::Event(e));
+    }
+    for (shown, hint) in [(5, true), (12, false), (5, true)] {
+        let screen = draw(&mut a, 120, 60).1.join("\n");
+        assert_eq!(screen.matches("thought line").count(), shown, "{screen}");
+        assert!(screen.contains("thought line 11."), "{screen}");
+        assert_eq!(screen.contains("7 earlier lines"), hint, "{screen}");
+        let at = a
+            .blocks()
+            .iter()
+            .position(|b| b.key == "reason:streaming")
+            .unwrap();
+        a.click(nexus_tui::ui::Target::Block(at));
     }
 }
 

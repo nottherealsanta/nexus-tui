@@ -835,6 +835,10 @@ fn sidechain_lines(side: &Value) -> Vec<String> {
     out
 }
 
+/// Members of a running group, and lines of a thought still arriving, that
+/// show until expanded.
+const LIVE_TAIL: usize = 5;
+
 enum Activity<'a> {
     Thought(&'a crate::api::Message, usize, &'a Value),
     /// Reasoning of the live step, owned by the model until its message arrives; the flag is
@@ -4145,22 +4149,14 @@ impl Builder<'_> {
         if running {
             self.live_groups.push(key.clone());
         }
-        // A finished group folds to its count summary. While it runs, medium
-        // detail keeps the newest five members visible (D06); high detail opens
-        // every member, and low keeps a single `Working` row.
+        // Expanded (`full`) shows every member; waiting always is, high detail
+        // is by default. A running group that is not expanded keeps its newest
+        // five members visible (D06) instead of folding, except at low detail,
+        // which keeps a single `Working` row. A finished one folds to its counts.
         let detail = self.app.ui.detail;
-        let explicit = self
-            .app
-            .ui
-            .timeline_open
-            .get(&key)
-            .copied()
-            .unwrap_or(false);
-        let default_open = has_wait
-            || detail == crate::ui::Detail::High
-            || (running && detail != crate::ui::Detail::Low);
-        let open = has_wait || self.is_open(&key, default_open);
-        let clip_live = running && !has_wait && detail != crate::ui::Detail::High && !explicit;
+        let default_open = has_wait || detail == crate::ui::Detail::High;
+        let full = has_wait || self.is_open(&key, default_open);
+        let open = full || (running && detail != crate::ui::Detail::Low);
         // Nouns in first-seen order, with their counts.
         let mut order: Vec<&str> = Vec::new();
         let mut counts = std::collections::BTreeMap::<&str, usize>::new();
@@ -4245,8 +4241,8 @@ impl Builder<'_> {
                     "{}{} ",
                     " ".repeat(ACTIVITY_INDENT),
                     if b.t.opts.ascii {
-                        b.t.fold(open)
-                    } else if open {
+                        b.t.fold(full)
+                    } else if full {
                         "⏷"
                     } else {
                         "⏵"
@@ -4316,10 +4312,10 @@ impl Builder<'_> {
         if open {
             // Keep members contiguous: block() normally adds a separating row.
             self.out.pop();
-            let skipped = if clip_live {
-                activity.len().saturating_sub(5)
-            } else {
+            let skipped = if full {
                 0
+            } else {
+                activity.len().saturating_sub(LIVE_TAIL)
             };
             if skipped > 0 {
                 self.line(vec![Span::styled(
@@ -4481,10 +4477,11 @@ impl Builder<'_> {
     }
 
     /// The thought still arriving: the reasoning row of `reasoning_block`,
-    /// open by default while `live` so its text shows.
+    /// its last lines while `live`, all of them once expanded.
     fn streaming_reasoning_block(&mut self, text: &str, live: bool) {
         let key = "reason:streaming".to_owned();
-        let open = self.is_open(&key, live);
+        let full = self.is_open(&key, false);
+        let open = full || live;
         let label = if live { "Thinking" } else { "Thought" }.to_owned();
         let muted = self.meta();
         let italic = muted.add_modifier(Modifier::ITALIC);
@@ -4509,11 +4506,22 @@ impl Builder<'_> {
                 let indent = " ".repeat(ACTIVITY_INDENT + 2);
                 let room = b.bw.saturating_sub(indent.len() + 2).max(1);
                 let rows = b.wrap_text(text, room);
-                let hidden = rows.len().saturating_sub(10);
+                let hidden = if full {
+                    0
+                } else {
+                    rows.len().saturating_sub(LIVE_TAIL)
+                };
                 if hidden > 0 {
                     b.line(vec![
                         Span::raw(format!("{indent}  ")),
-                        Span::styled(format!("{} {hidden} earlier lines", b.ell()), muted),
+                        Span::styled(
+                            format!(
+                                "{} {hidden} earlier line{}",
+                                b.ell(),
+                                if hidden == 1 { "" } else { "s" }
+                            ),
+                            muted,
+                        ),
                     ]);
                 }
                 for row in rows.into_iter().skip(hidden) {
