@@ -4413,8 +4413,29 @@ fn draw_sessions(cx: &Cx, buf: &mut Buffer, r: Rect, focused: bool, hits: &mut H
     }
 }
 
+/// The lines before a nested row's title and before the line under it, two cells per level
+/// (`nexus_interface::tree_guides`).
+fn tree_prefix(cx: &Cx, guides: &[bool]) -> (String, String) {
+    let bar = cx.t.structure("rail");
+    let (mut first, mut below) = (String::new(), String::new());
+    for (level, open) in guides.iter().enumerate() {
+        let under = if *open {
+            format!("{bar} ")
+        } else {
+            "  ".to_owned()
+        };
+        if level + 1 < guides.len() {
+            first.push_str(&under);
+        } else {
+            first.push_str(cx.t.structure(if *open { "tree_mid" } else { "tree_end" }));
+        }
+        below.push_str(&under);
+    }
+    (first, below)
+}
+
 /// The Subagents section at the foot of the session list: the viewed tree's direct children (their own children
-/// indented below), each one line of title and one of status · age, one press to open.
+/// nested below at every level, tied by tree lines), each one line of title and one of status · age, one press to open.
 /// Returns the area left for sessions.
 fn draw_subagents_section(cx: &Cx, buf: &mut Buffer, list: Rect, hits: &mut HitMap) -> Rect {
     let a = cx.app;
@@ -4448,7 +4469,14 @@ fn draw_subagents_section(cx: &Cx, buf: &mut Buffer, list: Rect, hits: &mut HitM
         cx.st("border.default", SIDEBAR),
         area.width,
     );
-    let count = format!("{active} active");
+    // A long tree is cut here; the Subagents popover lists all of it.
+    let count = if shown < rows.len() {
+        format!("{shown} of {}{}{active} active", rows.len(), cx.sep())
+    } else {
+        format!("{active} active")
+    };
+    let depths: Vec<usize> = rows.iter().map(|(_, depth, _)| *depth).collect();
+    let guides = nexus_interface::tree_guides(&depths);
     put(
         buf,
         area.x + 2,
@@ -4518,6 +4546,11 @@ fn draw_subagents_section(cx: &Cx, buf: &mut Buffer, list: Rect, hits: &mut HitM
             "Finished" => (cx.t.dots_full(), ink),
             _ => (cx.t.dots_full(), muted),
         };
+        // Two cells of lines per level, under the parent's mark; levels past the fourth share its column.
+        let line_style = cx.st("border.strong", SIDEBAR).patch(bg);
+        let (branch, below) = tree_prefix(cx, &guides[i][..(indent / 2) as usize]);
+        put(buf, rr.x + 1, y, &branch, line_style, indent);
+        put(buf, rr.x + 1, y + 1, &below, line_style, indent);
         put(buf, rr.x + 1 + indent, y, mark, style.patch(bg), 1);
         let title_style = cx
             .st(if selected { HIGHLIGHT } else { PRIMARY }, SIDEBAR)
@@ -15316,7 +15349,10 @@ fn draw_resources(
             blocks.push(ListBlock::Note(Span::styled("No subagents.", quiet)));
         }
         let now = now_secs();
-        for (index, (id, depth, status, carried)) in subagents.iter().enumerate() {
+        let depths: Vec<usize> = subagents.iter().map(|(_, depth, _, _)| *depth).collect();
+        let guides = nexus_interface::tree_guides(&depths);
+        for (index, (id, _, status, carried)) in subagents.iter().enumerate() {
+            let (branch, below) = tree_prefix(cx, &guides[index]);
             let ses = cx.app.state.model.sessions.get(id);
             let title = ses
                 .map(|s| {
@@ -15352,12 +15388,12 @@ fn draw_resources(
             blocks.push(ListBlock::Entry(ListEntry {
                 marker: None,
                 toggle: None,
-                name: format!("{}{title}", "  ".repeat(*depth)),
+                name: format!("{branch}{title}"),
                 meta: vec![
                     Span::styled(" · ", quiet),
                     Span::styled(status.to_string(), cx.st(token, RAISED)),
                 ],
-                description: detail.join(&format!(" {}", cx.sep())),
+                description: format!("{below}{}", detail.join(&format!(" {}", cx.sep()))),
                 action: None,
                 action_extra: None,
                 target: Target::ResourceEntry(index),

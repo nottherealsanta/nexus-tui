@@ -5979,6 +5979,16 @@ fn subagents_section_opens_a_child_in_one_click_and_has_no_root_row() {
     let all = text.join("\n");
     assert!(all.contains("Subagents"), "{all}");
     assert!(all.contains("3 active"), "{all}");
+    // The nested row hangs from its parent by a line.
+    let grand = a
+        .hits
+        .rect_of(&Target::SubagentRow("sub_grand".into()))
+        .expect("nested row has a hit");
+    assert!(
+        text[grand.y as usize].contains("╰─"),
+        "{}",
+        text[grand.y as usize]
+    );
     assert!(all.contains("Waiting for approval"), "{all}");
     assert!(all.contains("Finished"), "{all}");
     assert!(
