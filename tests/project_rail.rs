@@ -183,6 +183,24 @@ fn alt_up_and_down_step_the_project_through_the_order() {
 }
 
 #[test]
+fn rail_labels_are_two_characters_and_distinct_for_projects_sharing_a_start() {
+    let mut app = three_projects();
+    let first = app.current_project().unwrap();
+    app.state.model.projects.get_mut(&first).unwrap().name = "myfinances".into();
+    app.state.model.projects.get_mut("bravo").unwrap().name = "myhome".into();
+    let (buf, _) = draw(&mut app, 120, 36);
+    for (i, expected) in [(0, "MF"), (1, "MH")] {
+        let band = app.hits.rect_of(&Target::RailProject(i)).unwrap();
+        let label: String = (band.x..band.right())
+            .map(|x| buf[(x, band.y + 1)].symbol().to_owned())
+            .collect::<String>()
+            .trim()
+            .to_owned();
+        assert_eq!(label, expected, "project {i}");
+    }
+}
+
+#[test]
 fn status_commands_set_core_status_and_passive_dims_the_label() {
     let mut app = three_projects();
     app.ui.project = Some("bravo".into());
@@ -291,7 +309,7 @@ fn visible_projects(app: &App) -> Vec<usize> {
 
 fn rail_column(rows: &[String]) -> String {
     rows.iter()
-        .map(|r| r.chars().take(5).collect::<String>())
+        .map(|r| r.chars().take(6).collect::<String>())
         .collect::<Vec<_>>()
         .join("\n")
 }
@@ -463,7 +481,7 @@ fn general_is_not_on_the_rail_and_is_never_a_project() {
     assert!(ids.iter().all(|id| app.project_ids().contains(id)));
     let (_, rows) = draw(&mut app, 120, 36);
     assert!(
-        rows.iter().all(|r| !r.chars().take(5).any(|c| c == '◆')),
+        rows.iter().all(|r| !r.chars().take(6).any(|c| c == '◆')),
         "the rail has no diamond entry: {rows:?}"
     );
     // General is selected by opening a Manager episode; project actions ignore it.
@@ -542,4 +560,114 @@ fn the_recorder_sits_in_the_rail_directly_above_provider_usage() {
     // Same action as the old header entry.
     click(&mut app, recorder.x + recorder.width / 2, recorder.y + 1);
     assert!(app.recorder_modal(), "the rail entry opens the recorder");
+}
+
+#[test]
+fn rail_marks_render_a_full_frame_and_save_it() {
+    let mut app = with_turn(opts(Mode::Dark, Tier::TrueColor), (120, 36));
+    let project_id = app.current_project().unwrap();
+    let base_project = app.state.model.projects[&project_id].clone();
+    let base_session = app.state.model.sessions.values().next().unwrap().clone();
+    app.state.model.projects.clear();
+    app.state.model.sessions.clear();
+    app.state.model.running.clear();
+    app.state.model.approvals.clear();
+    app.state.model.questions.clear();
+    app.ui.unread_sessions.clear();
+    app.state.model.selected = None;
+    for (i, (id, name)) in [
+        ("nexus", "nexus"),
+        ("wedready", "wedready"),
+        ("mydevices", "mydevices"),
+        ("myfinances", "myfinances"),
+        ("myhome", "myhome"),
+        ("santa.build", "santa.build"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut p = base_project.clone();
+        p.id = id.into();
+        p.name = name.into();
+        p.position = Some(i as i64);
+        p.created = 1.0 + i as f64;
+        p.status = Some("current".into());
+        app.state.model.projects.insert(id.into(), p);
+    }
+    let add = |app: &mut App, id: &str, project: &str, state: &str| {
+        let mut session = base_session.clone();
+        session.id = id.into();
+        session.project_id = project.into();
+        session.parent_id = None;
+        session.archived = false;
+        session.status = None;
+        match state {
+            "attention" => {
+                let approval =
+                    serde_json::from_value(serde_json::json!({"id": id, "session_id": id}))
+                        .unwrap();
+                app.state.model.approvals.insert(id.into(), approval);
+            }
+            "unread" => {
+                app.ui.unread_sessions.insert(id.into());
+            }
+            "running" => {
+                app.state.model.running.insert(id.into(), "turn".into());
+            }
+            _ => {}
+        }
+        app.state.model.sessions.insert(id.into(), session);
+    };
+    for n in 0..2 {
+        add(&mut app, &format!("nx-wait-{n}"), "nexus", "attention");
+    }
+    for n in 0..3 {
+        add(&mut app, &format!("nx-unread-{n}"), "nexus", "unread");
+    }
+    for n in 0..4 {
+        add(&mut app, &format!("nx-run-{n}"), "nexus", "running");
+    }
+    for n in 0..5 {
+        add(&mut app, &format!("nx-idle-{n}"), "nexus", "idle");
+    }
+    add(&mut app, "wd-wait", "wedready", "attention");
+    add(&mut app, "wd-unread", "wedready", "unread");
+    add(&mut app, "wd-idle", "wedready", "idle");
+    add(&mut app, "md-idle", "mydevices", "idle");
+    for n in 0..10 {
+        add(&mut app, &format!("mf-idle-{n}"), "myfinances", "idle");
+    }
+    add(&mut app, "sb-run", "santa.build", "running");
+    add(&mut app, "sb-idle", "santa.build", "idle");
+    app.ui.project = Some("mydevices".into());
+    app.ui.focus = nexus_tui::ui::Focus::Composer;
+    app.ui.left_open = false;
+    let (buf, rows) = draw(&mut app, 120, 50);
+    let rail_text = rail_column(&rows);
+    for mark in ["NX", "WD", "MD", "MF", "MH", "SB"] {
+        assert!(
+            rail_text.contains(mark),
+            "missing {mark} in rail:\n{rail_text}"
+        );
+    }
+    let band = app.hits.rect_of(&Target::RailProject(0)).unwrap();
+    assert_eq!(band.width, 6);
+    assert_eq!(
+        buf[(band.x + 1, band.y)].symbol(),
+        "2",
+        "needs you top-left"
+    );
+    assert_eq!(
+        buf[(band.right() - 2, band.y + 2)].symbol(),
+        "5",
+        "idle bottom-right"
+    );
+    let mf = app.hits.rect_of(&Target::RailProject(3)).unwrap();
+    assert_eq!(
+        buf[(mf.right() - 2, mf.y + 2)].symbol(),
+        "*",
+        "ten idle overflows to *"
+    );
+    let text = rows.join("\n");
+    save("tui-rail-marks-120x50.txt", &text);
 }

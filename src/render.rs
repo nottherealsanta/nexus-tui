@@ -2136,80 +2136,25 @@ pub(crate) fn rail_layout(a: &App, r: Rect) -> Vec<(RailItem, Rect)> {
     out
 }
 
-/// Dark colours for collided initials, in assignment order.
-pub(crate) const RAIL_COLLISION_TOKENS: [&str; 6] = [
-    "rail_collision.blue",
-    "rail_collision.teal",
-    "rail_collision.rose",
-    "rail_collision.gold",
-    "rail_collision.violet",
-    "rail_collision.green",
-];
-const RAIL_COLLISION_ACTIVE_TOKENS: [&str; 6] = [
-    "agent.blue",
-    "agent.teal",
-    "agent.rose",
-    "agent.gold",
-    "agent.violet",
-    "agent.green",
-];
-
-/// One uppercase letter per project: the first alphanumeric character of its display name.
-/// Punctuation and emoji are skipped; a name with no letter or digit shows `?`.
-pub(crate) fn rail_letter(name: &str) -> String {
-    name.chars()
-        .find(|c| c.is_alphanumeric())
-        .and_then(|c| c.to_uppercase().next())
-        .unwrap_or('?')
-        .to_string()
-}
-
-/// Rail letters in display order, each with a collision colour slot. A letter shared by two or
-/// more projects gets a distinct palette slot in that group's rail order, cycling if needed; a
-/// unique letter gets `None` and keeps the normal text colour.
-pub(crate) fn rail_marks(names: impl IntoIterator<Item = String>) -> Vec<(String, Option<usize>)> {
-    let letters: Vec<String> = names.into_iter().map(|name| rail_letter(&name)).collect();
-    let mut totals: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
-    for letter in &letters {
-        *totals.entry(letter.clone()).or_default() += 1;
-    }
-    let mut seen: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
-    letters
-        .into_iter()
-        .map(|letter| {
-            let slot = if totals.get(&letter).copied().unwrap_or(0) > 1 {
-                let next = seen.entry(letter.clone()).or_insert(0);
-                let slot = *next % RAIL_COLLISION_TOKENS.len();
-                *next += 1;
-                Some(slot)
-            } else {
-                None
-            };
-            (letter, slot)
-        })
-        .collect()
-}
-
-fn rail_activity(a: &App, project: &str) -> (usize, f64) {
-    let mut running = 0;
-    let mut latest: f64 = 0.0;
-    for s in a
-        .state
+/// Whether any session of a project is running, subagents included.
+fn rail_running(a: &App, project: &str) -> bool {
+    a.state
         .model
         .sessions
         .values()
-        .filter(|s| s.project_id == project)
-    {
-        if a.is_busy(&s.id) {
-            running += 1;
-        }
-        latest = latest.max(s.updated);
-    }
-    (running, latest)
+        .any(|s| s.project_id == project && a.is_busy(&s.id))
 }
 
 fn rail_counts(a: &App, project: &str) -> [usize; 4] {
     a.frame_rail_counts(project)
+}
+
+fn rail_count(n: usize) -> String {
+    if n > 9 {
+        "*".to_owned()
+    } else {
+        n.to_string()
+    }
 }
 
 fn draw_rail(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
@@ -2286,12 +2231,7 @@ fn draw_rail(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
                 let is_source = dragging.is_some_and(|d| d.active && d.from == i);
                 let is_target = dragging.is_some_and(|d| d.active && !d.cancelled && d.to == i);
                 let passive = a.project_status(&p.id) == crate::api::project_status::PASSIVE;
-                let (running, latest) = rail_activity(a, &p.id);
-                let token = if running > 0 || (latest > 0.0 && now_secs() - latest < 3600.0) {
-                    SECONDARY
-                } else {
-                    MUTED
-                };
+                let running = rail_running(a, &p.id);
                 let chosen = selected || focused;
                 let lifted = chosen || hovered;
                 let bg = if chosen {
@@ -2305,55 +2245,65 @@ fn draw_rail(cx: &Cx, buf: &mut Buffer, r: Rect, hits: &mut HitMap) {
                 if lifted {
                     clear(buf, tile, cx.st(PRIMARY, bg));
                 }
-                let label_color = marks
-                    .get(&p.id)
-                    .cloned()
-                    .unwrap_or_else(|| ("?".to_owned(), None));
-                let (label, colour) = label_color;
-                let token = colour
-                    .map(|slot| {
-                        if running > 0 {
-                            RAIL_COLLISION_ACTIVE_TOKENS[slot]
-                        } else {
-                            RAIL_COLLISION_TOKENS[slot]
-                        }
-                    })
-                    .unwrap_or(if selected { PRIMARY } else { token });
+                let label = marks.get(&p.id).cloned().unwrap_or_else(|| "?".to_owned());
+                let token = if focused {
+                    "interactive.focus"
+                } else if running {
+                    PRIMARY
+                } else {
+                    MUTED
+                };
                 let mut style = cx.st(token, bg);
-                if colour.is_none() && !selected && (token == MUTED || passive || is_source) {
+                if running || focused {
+                    style = style.add_modifier(Modifier::BOLD);
+                }
+                if !focused && !selected && (passive || is_source) {
                     style = style.add_modifier(Modifier::DIM);
                 }
-                if is_target && colour.is_none() {
+                if is_target {
                     style = cx
                         .st("interactive.focus", RAISED)
                         .add_modifier(Modifier::BOLD);
                 }
-                if selected {
-                    style = cx.st(token, bg).add_modifier(Modifier::BOLD);
-                }
-                let label = &label;
-                let label_width = width(label) as u16;
+                let label_width = width(&label) as u16;
                 let label_x = tile.x + tile.width.saturating_sub(label_width) / 2;
-                put(buf, label_x, band.y + 1, label, style, label_width);
+                put(buf, label_x, band.y + 1, &label, style, label_width);
                 let counts = rail_counts(a, &p.id);
-                // One mark at most, at the top right: something waits for you, else something finished unread.
-                let mark = if counts[0] > 0 {
-                    Some("waiting")
-                } else if counts[1] > 0 {
-                    Some("unread")
-                } else {
-                    None
-                };
-                if let Some(mark) = mark {
-                    let (glyph, token) = cx.t.attention(mark);
+                if counts.iter().all(|n| *n == 0) {
+                    let glyph = if cx.t.opts.ascii { "-" } else { "─" };
+                    let len = 3.min(tile.width);
                     put(
                         buf,
-                        tile.right().saturating_sub(2),
-                        band.y,
-                        glyph,
-                        cx.st(token, bg),
-                        1,
+                        tile.x + (tile.width - len) / 2,
+                        band.y + 2,
+                        &glyph.repeat(len as usize),
+                        cx.st("border.default", bg).add_modifier(Modifier::DIM),
+                        len,
                     );
+                } else {
+                    // One counter in each corner: needs you and unread on top,
+                    // running and idle below.
+                    let tokens = ["status.warning", "agent.blue", "status.success", MUTED];
+                    let left = tile.x + 1;
+                    let right = tile.right().saturating_sub(2);
+                    let corners = [
+                        (left, band.y),
+                        (right, band.y),
+                        (left, band.y + 2),
+                        (right, band.y + 2),
+                    ];
+                    for (index, (x, y)) in corners.into_iter().enumerate() {
+                        if counts[index] > 0 {
+                            put(
+                                buf,
+                                x,
+                                y,
+                                &rail_count(counts[index]),
+                                cx.st(tokens[index], bg),
+                                1,
+                            );
+                        }
+                    }
                 }
                 if is_target && dragging.is_some_and(|d| d.from != d.to) {
                     let glyph = if cx.t.opts.ascii { "-" } else { "▔" };
@@ -17247,57 +17197,6 @@ mod tests {
             1,
             "the MCP facts' Description is the only copy: {mcp}"
         );
-    }
-
-    #[test]
-    fn rail_letters_take_the_first_alphanumeric_grapheme() {
-        assert_eq!(rail_letter("nexus"), "N");
-        assert_eq!(rail_letter("  notes"), "N");
-        assert_eq!(rail_letter("42 things"), "4");
-        assert_eq!(rail_letter("🚀 lab"), "L");
-        assert_eq!(rail_letter("éclair"), "É");
-        assert_eq!(rail_letter("日本語"), "日");
-        assert_eq!(rail_letter("🚀"), "?");
-        assert_eq!(rail_letter(""), "?");
-    }
-
-    #[test]
-    fn rail_marks_colour_only_collisions_in_rail_order() {
-        let unique = rail_marks(["nexus".to_owned(), "site".to_owned()]);
-        assert_eq!(unique, vec![("N".to_owned(), None), ("S".to_owned(), None)]);
-
-        let three = rail_marks([
-            "nexus".to_owned(),
-            "notes".to_owned(),
-            "nova".to_owned(),
-            "site".to_owned(),
-        ]);
-        assert_eq!(three[0], ("N".to_owned(), Some(0)));
-        assert_eq!(three[1], ("N".to_owned(), Some(1)));
-        assert_eq!(three[2], ("N".to_owned(), Some(2)));
-        assert_eq!(three[3], ("S".to_owned(), None));
-
-        // An unrelated project does not move an existing collision group's colours.
-        let added = rail_marks([
-            "nexus".to_owned(),
-            "notes".to_owned(),
-            "nova".to_owned(),
-            "alpha".to_owned(),
-            "site".to_owned(),
-        ]);
-        assert_eq!(&added[..3], &three[..3]);
-        assert_eq!(added[3], ("A".to_owned(), None));
-    }
-
-    #[test]
-    fn rail_collision_colours_cycle_past_the_palette() {
-        let names: Vec<String> = (0..RAIL_COLLISION_TOKENS.len() + 1)
-            .map(|i| format!("node{i}"))
-            .collect();
-        let marks = rail_marks(names);
-        for (i, (_, slot)) in marks.iter().enumerate() {
-            assert_eq!(*slot, Some(i % RAIL_COLLISION_TOKENS.len()));
-        }
     }
 
     #[test]
