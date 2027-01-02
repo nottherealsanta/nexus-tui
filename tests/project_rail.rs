@@ -644,7 +644,7 @@ fn rail_marks_render_a_full_frame_and_save_it() {
     app.ui.left_open = false;
     let (buf, rows) = draw(&mut app, 120, 50);
     let rail_text = rail_column(&rows);
-    for mark in ["NX", "WD", "MD", "MF", "MH", "SB"] {
+    for mark in ["N", "W", "MD", "MF", "MH", "S"] {
         assert!(
             rail_text.contains(mark),
             "missing {mark} in rail:\n{rail_text}"

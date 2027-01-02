@@ -8453,7 +8453,7 @@ fn project_rail_labels_activity_and_session_restoration() {
     assert_eq!(app.composer_ref().text(), "Nexus draft");
 
     // A project active within the last hour but not running is still grey.
-    app.state.model.projects.get_mut("second").unwrap().name = "Site".into();
+    app.state.model.projects.get_mut("second").unwrap().name = "Nile".into();
     let mut session = app.state.model.sessions[SESSION].clone();
     session.id = "recent".into();
     session.project_id = "second".into();
@@ -8720,7 +8720,10 @@ fn a_project_with_nothing_new_shows_only_its_letter() {
         .collect::<String>()
         .trim()
         .to_owned();
-    assert_eq!(label, "EM", "two-character label");
+    assert_eq!(
+        label, "E",
+        "one letter while no other project starts with it"
+    );
     let blank = (band.x..band.right())
         .map(|x| buf[(x, band.y)].symbol().to_owned())
         .collect::<String>();

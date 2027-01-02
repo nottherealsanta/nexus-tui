@@ -22,7 +22,7 @@ pub const MIN_CENTRE: u16 = 40;
 /// The conversation column the docked Inspector section must leave (half of the 120-cell reading
 /// column); under it the section folds away without changing the remembered open state.
 pub const CONVERSATION_MIN: u16 = 60;
-/// The project rail, always left of the sidebar: two-character marks per project.
+/// The project rail, always left of the sidebar: one or two letters per project.
 pub const RAIL_WIDTH: u16 = 6;
 /// Below this many columns there is no room for the rail beside the page.
 pub const RAIL_FROM: u16 = 70;

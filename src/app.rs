@@ -5231,7 +5231,7 @@ impl App {
         }
     }
 
-    /// Each rail project's two-character label, in rail order.
+    /// Each rail project's label, one letter or two where several start alike, in rail order.
     pub(crate) fn rail_marks(&self) -> HashMap<String, String> {
         let entries: Vec<String> = self.rail_project_ids();
         let names: Vec<&str> = entries
