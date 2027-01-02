@@ -837,8 +837,9 @@ fn sidechain_lines(side: &Value) -> Vec<String> {
 
 enum Activity<'a> {
     Thought(&'a crate::api::Message, usize, &'a Value),
-    /// Reasoning still streaming, owned by the model until its message arrives.
-    StreamingThought(&'a str),
+    /// Reasoning of the live step, owned by the model until its message arrives; the flag is
+    /// true until reply text follows it.
+    StreamingThought(&'a str, bool),
     Tool {
         id: String,
         name: String,
@@ -2498,13 +2499,15 @@ impl Builder<'_> {
         // Reasoning that is still streaming belongs to the live activity group:
         // it is the newest member until its message arrives (D06/D07).
         let streaming = self.app.state.model.streaming.get(&view.session_id);
+        // Reply text below the group ends it before the message is stored.
+        let tail = streaming.is_none_or(|s| s.text.is_empty());
         if let Some(reasoning) = streaming
             .map(|s| s.reasoning.as_str())
             .filter(|text| !text.trim().is_empty())
         {
-            activity.push(Activity::StreamingThought(reasoning));
+            activity.push(Activity::StreamingThought(reasoning, tail));
         }
-        self.activity_group(&mut activity, &results, &traces, &waiting, busy, true);
+        self.activity_group(&mut activity, &results, &traces, &waiting, busy, tail);
         if turn_open && !folded {
             self.turn_footer(turn_no, &turns);
         }
@@ -4103,7 +4106,9 @@ impl Builder<'_> {
             for (index, item) in activity.iter().enumerate() {
                 match item {
                     Activity::Thought(m, i, p) => self.reasoning_block(m, *i, p),
-                    Activity::StreamingThought(text) => self.streaming_reasoning_block(text),
+                    Activity::StreamingThought(text, live) => {
+                        self.streaming_reasoning_block(text, *live)
+                    }
                     Activity::Tool { .. } => unreachable!(),
                 }
                 if index < last {
@@ -4115,7 +4120,7 @@ impl Builder<'_> {
         }
         let first = match &activity[0] {
             Activity::Thought(m, i, _) => format!("reason:{}:{i}", m.id),
-            Activity::StreamingThought(_) => "reason:streaming".to_owned(),
+            Activity::StreamingThought(..) => "reason:streaming".to_owned(),
             Activity::Tool { id, .. } => format!("tool:{id}"),
         };
         let key = format!("group:{first}");
@@ -4131,7 +4136,7 @@ impl Builder<'_> {
             .any(|a| matches!(a, Activity::Tool { id, .. } if waiting.contains_key(id)));
         let streaming = activity
             .iter()
-            .any(|a| matches!(a, Activity::StreamingThought(_)));
+            .any(|a| matches!(a, Activity::StreamingThought(_, true)));
         let running = streaming
             || has_wait
             || (busy && trailing)
@@ -4166,7 +4171,7 @@ impl Builder<'_> {
         for item in activity.iter() {
             let noun = match item {
                 Activity::Thought(_, _, _) => "thought",
-                Activity::StreamingThought(_) => "thought",
+                Activity::StreamingThought(..) => "thought",
                 Activity::Tool { id, name, args } => {
                     let failure = results.get(id).is_some_and(|d| d.is_error)
                         || traces.get(id).is_some_and(|t| t.failed);
@@ -4329,7 +4334,9 @@ impl Builder<'_> {
             for item in activity.iter().skip(skipped) {
                 match item {
                     Activity::Thought(m, i, p) => self.reasoning_block(m, *i, p),
-                    Activity::StreamingThought(text) => self.streaming_reasoning_block(text),
+                    Activity::StreamingThought(text, live) => {
+                        self.streaming_reasoning_block(text, *live)
+                    }
                     Activity::Tool { id, name, args } => self.tool_block(
                         &format!("tool:{id}"),
                         self.turn,
@@ -4474,11 +4481,11 @@ impl Builder<'_> {
     }
 
     /// The thought still arriving: the reasoning row of `reasoning_block`,
-    /// open by default so the live text shows.
-    fn streaming_reasoning_block(&mut self, text: &str) {
+    /// open by default while `live` so its text shows.
+    fn streaming_reasoning_block(&mut self, text: &str, live: bool) {
         let key = "reason:streaming".to_owned();
-        let open = self.is_open(&key, true);
-        let label = "Thinking".to_owned();
+        let open = self.is_open(&key, live);
+        let label = if live { "Thinking" } else { "Thought" }.to_owned();
         let muted = self.meta();
         let italic = muted.add_modifier(Modifier::ITALIC);
         self.block(key, BlockKind::Reasoning, self.turn, true, |b| {

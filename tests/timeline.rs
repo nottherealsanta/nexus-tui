@@ -3771,6 +3771,45 @@ fn streaming_text_aligns_with_the_finished_assistant_message() {
 }
 
 #[test]
+fn a_group_settles_as_soon_as_reply_text_streams_below_it() {
+    use nexus_tui::timeline::{build, BlockKind};
+    let mut a = app();
+    a.ui.detail = nexus_tui::ui::Detail::Medium;
+    let view = a.state.model.selected.as_mut().unwrap();
+    view.messages = serde_json::from_value(serde_json::json!([
+        {"id":"u", "session_id":SESSION, "seq":1, "created":1.0, "role":"user", "parts":[{"type":"text","text":"start"}]},
+        {"id":"a", "session_id":SESSION, "seq":2, "created":2.0, "role":"assistant", "parts":[{"type":"tool_call","id":"c1","name":"bash","arguments":"{\"command\":\"date\"}"}]},
+        {"id":"t", "session_id":SESSION, "seq":3, "created":3.0, "role":"tool", "parts":[{"type":"tool_result","call_id":"c1","output":"ok","is_error":false}]}
+    ]))
+    .unwrap();
+    view.scratch.clear();
+    busy(&mut a);
+    let header = |a: &nexus_tui::app::App| {
+        let t = build(a, &a.theme, 0, 100);
+        let group = t
+            .blocks
+            .iter()
+            .find(|b| b.kind == BlockKind::Group)
+            .unwrap();
+        line_text(&t.lines[group.start])
+    };
+    for (id, kind, text, want) in [
+        (600, "reasoning_delta", "thinking", "⏷ Working"),
+        (601, "text_delta", "It worked", "⏵ 1 command, 1 thought"),
+    ] {
+        let v = serde_json::json!({"id": id, "type": kind, "session_id": SESSION,
+            "cursor": "log_c915bfc9b6d826c4:600", "data": {"type": kind, "text": text}});
+        if let Ok(nexus_tui::api::Frame::Event(e)) =
+            nexus_tui::api::Frame::from_value(kind, None, &v)
+        {
+            a.apply_sync(nexus_tui::sync::SyncMsg::Event(e));
+        }
+        let got = header(&a);
+        assert!(got.contains(want), "after {kind}: {got:?}");
+    }
+}
+
+#[test]
 fn streaming_text_renders_markdown_as_it_arrives() {
     use ratatui::style::Modifier;
 
