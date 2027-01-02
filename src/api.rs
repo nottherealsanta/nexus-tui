@@ -411,6 +411,14 @@ impl Session {
         self.extra.get("kind").and_then(Value::as_str) == Some("manager")
     }
 
+    /// Listed under General: a General agent's conversation or a WhatsApp chat (`kind: "chat"`).
+    pub fn is_general(&self) -> bool {
+        matches!(
+            self.extra.get("kind").and_then(Value::as_str),
+            Some("manager" | "chat")
+        )
+    }
+
     /// The agent name the UI shows: `fork` for a fork (whose `agent` is the
     /// parent's), else the session's agent.
     pub fn agent_label(&self) -> &str {

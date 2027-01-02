@@ -207,3 +207,20 @@ fn an_automation_notification_is_a_notice_that_opens_its_run() {
     assert_eq!(app.ui.alerts.history.len(), 1);
     assert_eq!(app.ui.alerts.history[0].count, 2);
 }
+
+#[test]
+fn a_general_agents_routine_only_leaves_a_notice() {
+    let mut app = empty(opts(Mode::Dark, Tier::TrueColor), (140, 44));
+    app.ui.sound = true;
+    let mut run = app.state.model.sessions[SESSION].clone();
+    run.id = "ses_routine".into();
+    run.extra.insert("kind".into(), json!("manager"));
+    app.state.model.sessions.insert(run.id.clone(), run);
+    app.effects.clear();
+    notified(&mut app, 900, Some("ses_routine"));
+    assert_eq!(app.ui.alerts.history.len(), 1);
+    assert!(!app
+        .effects
+        .iter()
+        .any(|e| matches!(e, Effect::Notify(_) | Effect::Sound(_))));
+}

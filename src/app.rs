@@ -4562,6 +4562,16 @@ impl App {
         None
     }
 
+    /// Whether `id` or its root is a General session; those never notify or play a cue.
+    pub(crate) fn general_session(&self, id: &str) -> bool {
+        let root = self.root_session(id);
+        self.state
+            .model
+            .sessions
+            .get(root.as_deref().unwrap_or(id))
+            .is_some_and(Session::is_general)
+    }
+
     pub fn session_worktree<'a>(&'a self, session: &Session) -> Option<&'a Value> {
         let listing = self
             .state
@@ -12424,7 +12434,13 @@ impl App {
             _ => None,
         };
         let (finished_root, input_cue) = match &msg {
-            SyncMsg::Event(event) if self.ui.sound => {
+            SyncMsg::Event(event)
+                if self.ui.sound
+                    && !event
+                        .session_id
+                        .as_deref()
+                        .is_some_and(|id| self.general_session(id)) =>
+            {
                 let kind = event.kind.as_str();
                 let finished_root = event.session_id.as_deref().and_then(|id| {
                     self.root_session(id).filter(|root| {
@@ -12856,7 +12872,10 @@ impl App {
                 if kind == "session.status" && data["status"] == "busy" {
                     self.ui.failed_sessions.remove(&sid);
                 }
-                if sid == root && viewed_root.as_deref() != Some(root.as_str()) {
+                if sid == root
+                    && viewed_root.as_deref() != Some(root.as_str())
+                    && !self.general_session(&root)
+                {
                     if let Some(text) = self.notice(&root, &kind) {
                         self.effects.push(Effect::Notify(text));
                     }

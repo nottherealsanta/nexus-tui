@@ -600,6 +600,8 @@ turn or a failed session too). Terminal focus is not tracked, so a session in
 view never notifies. Settings › Notifications › Notification sounds (on by
 default) plays a rising cue when a root session and all its subagents have finished, and
 a higher cue when one needs input; `NEXUS_COMPLETION_SOUNDS=off` silences both.
+General sessions (`kind` `manager` or `chat`, their subagents and routine runs) never play either cue or send a
+terminal notification; a routine's message is still kept as a notice.
 
 The composer context meter shows the share of the known window (`23%`), or the token count when the
 window is unknown (`80 tok`), with `~` marking estimates; it reads Core's context budget.

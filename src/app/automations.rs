@@ -254,6 +254,7 @@ impl App {
 
     /// An automation told the user something (its run's `notify`, or Nexus's notice of a failure): a notice that
     /// opens the run, a terminal notification unless they are off or the run is in view, and the input cue.
+    /// A General agent's run only leaves the notice.
     pub(crate) fn automation_notified(&mut self, data: &Value) {
         let level = match data["level"].as_str() {
             Some("error") => Level::Error,
@@ -263,12 +264,15 @@ impl App {
         let title = data["title"].as_str().unwrap_or("Automation");
         let message = data["message"].as_str().unwrap_or("");
         let session = data["session"].as_str().map(str::to_owned);
+        let general = session
+            .as_deref()
+            .is_some_and(|id| self.general_session(id));
         let in_view = session.is_some() && self.viewed_id() == session.as_deref();
-        if !in_view && self.ui.notify != Notify::Off {
+        if !in_view && !general && self.ui.notify != Notify::Off {
             self.effects
                 .push(Effect::Notify(format!("Nexus: {title}: {message}")));
         }
-        if self.ui.sound {
+        if self.ui.sound && !general {
             self.effects.push(Effect::Sound(Sound::Input));
         }
         let now = self.clock;

@@ -3485,6 +3485,39 @@ fn terminal_notifications_fire_only_for_sessions_out_of_view() {
     assert!(a
         .effects
         .contains(&Effect::Notify("Nexus: Other failed".into())));
+
+    // a General session is never announced
+    for (n, kind) in ["manager", "chat"].into_iter().enumerate() {
+        let n = 24 + 3 * n as u64;
+        a.state
+            .model
+            .sessions
+            .get_mut("ses_2")
+            .unwrap()
+            .extra
+            .insert("kind".into(), serde_json::json!(kind));
+        a.effects.clear();
+        feed(&mut a, n, "permission.asked", "ses_2", approval);
+        feed(
+            &mut a,
+            n + 1,
+            "turn_end",
+            "ses_2",
+            r#"{"type": "turn_end", "stop": "end_turn", "steps": 1}"#,
+        );
+        feed(
+            &mut a,
+            n + 2,
+            "session.error",
+            "ses_2",
+            r#"{"message": "boom"}"#,
+        );
+        assert!(
+            !a.effects.iter().any(|e| matches!(e, Effect::Notify(_))),
+            "{kind}: {:?}",
+            a.effects
+        );
+    }
 }
 
 #[test]
@@ -5069,11 +5102,67 @@ fn only_the_root_turn_end_and_every_wait_play_their_cue() {
     assert_eq!(cues(&a), vec![nexus_tui::app::Sound::Input]);
     assert_eq!(a.session_state(SESSION), "needs input");
 
+    // General sessions and their subagents are silent.
+    let mut id = 2000;
+    for kind in ["manager", "chat"] {
+        a.state
+            .model
+            .sessions
+            .get_mut(SESSION)
+            .unwrap()
+            .extra
+            .insert("kind".into(), serde_json::json!(kind));
+        a.effects.clear();
+        for (event_kind, session, data) in [
+            (
+                "session.status",
+                SESSION,
+                serde_json::json!({"status": "busy", "turn_id": "trn_g"}),
+            ),
+            (
+                "session.status",
+                SESSION,
+                serde_json::json!({"status": "idle", "turn_id": "trn_g"}),
+            ),
+            (
+                "permission.asked",
+                "ses_child",
+                serde_json::json!(
+                {"id": format!("per_{kind}"), "session_id": "ses_child", "tool": "bash"}),
+            ),
+            (
+                "question.asked",
+                SESSION,
+                serde_json::json!(
+                {"id": format!("qst_{kind}"), "session_id": SESSION, "questions": []}),
+            ),
+        ] {
+            id += 1;
+            a.apply_sync(event(id, event_kind, session, data));
+        }
+        assert!(cues(&a).is_empty(), "{kind} is silent");
+    }
+    a.state
+        .model
+        .sessions
+        .get_mut(SESSION)
+        .unwrap()
+        .extra
+        .insert("kind".into(), serde_json::json!("user"));
+    a.effects.clear();
+    a.apply_sync(event(
+        2100,
+        "session.status",
+        SESSION,
+        serde_json::json!({"status": "idle", "turn_id": "trn_u"}),
+    ));
+    assert_eq!(cues(&a), vec![nexus_tui::app::Sound::Finished]);
+
     // The Settings toggle silences both cues.
     a.ui.sound = false;
     a.effects.clear();
     a.apply_sync(event(
-        1108,
+        2108,
         "question.asked",
         "ses_child",
         serde_json::json!(
